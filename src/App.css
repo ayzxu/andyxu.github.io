@@ -4260,7 +4260,8 @@
 
 .campus-settings,
 .campus-garage,
-.campus-controls {
+.campus-controls,
+.campus-tour {
   width: 300px;
   /* (wider than the column on a small window: it grows to the left) */
   flex-shrink: 1;
@@ -4272,6 +4273,18 @@
   font-size: 9px;
   border-bottom: 2px solid #000000;
   padding-bottom: 4px;
+}
+
+.campus-tour-count {
+  float: right;
+  font-weight: normal;
+}
+
+.campus-tour-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .campus-panel-title ~ .campus-panel-title {
