@@ -58,6 +58,7 @@ import { playBasso, playWindowClick } from '../lib/sounds';
 
 import ReadMeWindow from '../windows/ReadMeWindow';
 import { WALLPAPERS } from '../lib/wallpapers';
+import ErrorBoundary, { WindowCrash } from './ErrorBoundary';
 import { getSettings, settingsTitle, useSettings } from '../lib/settings';
 
 /* The campus world brings Three.js with it, so it loads only when opened */
@@ -651,13 +652,19 @@ export default function Desktop({
             fullscreen={compactIcons && win.id !== 'dropguard'}
             onHome={goHome}
           >
-            <Suspense fallback={<p className="window-loading">Loading…</p>}>
-              {win.id === 'settings' ? (
-                <SettingsWindow onReplayTour={() => setTourNonce((n) => n + 1)} />
-              ) : (
-                renderWindow(win.id, onOpenImage, openWindow, closeWindow, visited, section)
-              )}
-            </Suspense>
+            {/* a window that fails shows why, instead of blanking the desktop */}
+            <ErrorBoundary
+              needsWebGL={win.id === 'campus' || win.id === 'derby'}
+              fallback={(crash) => <WindowCrash title={meta.title} {...crash} />}
+            >
+              <Suspense fallback={<p className="window-loading">Loading…</p>}>
+                {win.id === 'settings' ? (
+                  <SettingsWindow onReplayTour={() => setTourNonce((n) => n + 1)} />
+                ) : (
+                  renderWindow(win.id, onOpenImage, openWindow, closeWindow, visited, section)
+                )}
+              </Suspense>
+            </ErrorBoundary>
           </MacWindow>
         );
       })}
