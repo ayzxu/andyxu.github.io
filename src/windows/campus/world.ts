@@ -195,6 +195,9 @@ function outside(zn: Zone, x: number, z: number) {
     }
   const walls = data.buildings.map((b) => points(b.p));
   const FADE = 8;
+  /** Ground this far from a wall is levelled in full; nearer, less, and none
+      within 1.5 m */
+  const WALL_REACH = 4.5;
   for (const g of new Set(ZONES.map((_, i) => root(i)))) {
     const zones = ZONES.filter((_, i) => root(i) === g);
     const samples: number[] = [];
@@ -215,7 +218,17 @@ function outside(zn: Zone, x: number, z: number) {
         x1 = Math.max(x1, x + FADE + T.cell);
         z1 = Math.max(z1, z + FADE + T.cell);
       }
-    const near = walls.filter((ring) => ring.some(([x, z]) => x > x0 - 60 && x < x1 + 60 && z > z0 - 60 && z < z1 + 60));
+    // a wall only matters within WALL_REACH, so each grid point checks the
+    // wall segments filed near it rather than every wall around the pitch
+    const near = grid<[number, number, number, number]>(WALL_REACH);
+    for (const ring of walls) {
+      if (!ring.some(([x, z]) => x > x0 - 60 && x < x1 + 60 && z > z0 - 60 && z < z1 + 60)) continue;
+      for (let k = 0; k < ring.length; k++) {
+        const [ax, az] = ring[k];
+        const [bx, bz] = ring[(k + 1) % ring.length];
+        near.add([ax, az, bx, bz], Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz));
+      }
+    }
     const changes: [number, number][] = [];
     for (let r = Math.max(0, Math.floor((z0 - T.z0) / T.cell)); r <= Math.min(T.rows - 1, Math.ceil((z1 - T.z0) / T.cell)); r++)
       for (let c = Math.max(0, Math.floor((x0 - T.x0) / T.cell)); c <= Math.min(T.cols - 1, Math.ceil((x1 - T.x0) / T.cell)); c++) {
@@ -227,13 +240,8 @@ function outside(zn: Zone, x: number, z: number) {
         for (const zn of zones) w = Math.max(w, Math.min(1, 1 - (outside(zn, x, z) - T.cell) / FADE));
         if (w <= 0) continue;
         let wall = Infinity;
-        for (const ring of near)
-          for (let k = 0; k < ring.length; k++) {
-            const [ax, az] = ring[k];
-            const [bx, bz] = ring[(k + 1) % ring.length];
-            wall = Math.min(wall, toSegment(x, z, ax, az, bx, bz).d);
-          }
-        w *= Math.min(1, Math.max(0, (wall - 1.5) / 3));
+        for (const [ax, az, bx, bz] of near.around(x, z, WALL_REACH)) wall = Math.min(wall, toSegment(x, z, ax, az, bx, bz).d);
+        w *= Math.min(1, Math.max(0, (wall - 1.5) / (WALL_REACH - 1.5)));
         if (w > 0) changes.push([r * T.cols + c, heights[r * T.cols + c] + (h - heights[r * T.cols + c]) * w]);
       }
     for (const [i, y] of changes) heights[i] = y;
