@@ -50,7 +50,9 @@ export type SfxKind =
   | 'buzzer'
   | 'cheer'
   /** the ref's whistle: a ball out of bounds */
-  | 'whistle';
+  | 'whistle'
+  /** Kit's guide: a move done, a bright little two-note ding */
+  | 'chime';
 
 export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number };
 

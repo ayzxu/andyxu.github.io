@@ -91,6 +91,8 @@ import {
 } from './graphics';
 import { CONTROLS_KEY, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS, type SectionId } from './controls';
 import { ControlsPanel } from './ControlsPanel';
+import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
+import { GuideCard } from './GuideCard';
 
 /* Coats of paint the Fence gets, one per press */
 
@@ -411,6 +413,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const [tourAt, setTourAt] = useState<number | null>(null);
   const tourNext = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  /** Kit's guide to the controls: on, and the move she's showing (none while she cheers) */
+  const guideOn = useSyncExternalStore(subscribeGuide, () => guide.on && !guide.paused);
+  const guideMove = useSyncExternalStore(subscribeGuide, () => (guide.on && !guide.paused && guide.cheer <= 0 ? STEPS[guide.at].id : null));
 
   const onPlace = useCallback((name: string | null) => setPlace(name), []);
   const onNearFence = useCallback((near: boolean) => setNearFence(near), []);
@@ -813,6 +818,44 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (tourAt !== null) tourNext.current?.focus();
   }, [tourAt]);
 
+  /* --- Kit's guide: on a first visit, a moment after the campus opens ------------ */
+  useEffect(() => {
+    // (not when a link opened on a view or a Fence: they came to see that)
+    if (opening || sharedFence || guideSeen()) return;
+    const t = window.setTimeout(() => {
+      const s = player.current;
+      if (s.mode === 'walk' && !photo.on && !s.seat) startGuide(s);
+    }, 1600);
+    return () => window.clearTimeout(t);
+  }, [opening, sharedFence]);
+  // closed part way: it shows again next time
+  useEffect(() => () => resetGuide(), []);
+  // a panel open, photo mode or the chess table: she waits
+  useEffect(() => pauseGuide(!!panel || shooting || seated), [panel, shooting, seated]);
+  // off to a race, a game, the flyover or the tour: you've moved on
+  const busy = race !== 'off' || hooping || playingTennis || kicking !== 'off' || mode === 'fly' || tourAt !== null;
+  useEffect(() => {
+    if (busy) endGuide();
+  }, [busy]);
+  const showGuide = () => {
+    const s = player.current;
+    if (busy || s.seat) return;
+    if (s.mode === 'ride') {
+      getOff(s);
+      setMode('walk');
+    }
+    setPanel(null);
+    startGuide(s);
+    focusView();
+  };
+  /** a touch button Kit's asking for, pulsing */
+  const wants = (label: string) => {
+    if (!touch || !guideMove) return '';
+    const step = STEPS.find((x) => x.id === guideMove)!;
+    if (guideMove === 'jet' && label === 'Jetpack' && jetOn) return '';
+    return step.touch.includes(label) ? ' campus-guide-pulse' : '';
+  };
+
   const toggleView = () => setCampusGraphics({ view: graphics.view === 'behind' ? 'eyes' : 'behind' });
 
   /* --- Photo mode ------------------------------------------------------------ */
@@ -1014,6 +1057,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       case 'KeyR':
         if (race !== 'off' && !e.repeat) startRace();
         return;
+      case 'KeyX':
+        if (!e.repeat && guide.on) endGuide();
+        return;
     }
     if (!MOVE_KEYS.has(e.code)) return;
     e.preventDefault();
@@ -1202,6 +1248,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           onNearChess={onNearChess}
           onNearCar={onNearCar}
           onNearCourt={onNearCourt}
+          touch={touch}
         />
       </Canvas>
 
@@ -1300,12 +1347,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 </button>
               )}
               {mode !== 'fly' && (
-                <button type="button" className="mac-button" onClick={toggleOwnRide}>
+                <button type="button" className={`mac-button${mode === 'walk' ? wants('Ride') : ''}`} onClick={toggleOwnRide}>
                   {mode === 'ride' ? (inCar ? 'Get out' : 'Get off') : 'Ride'}
                 </button>
               )}
               {mode === 'walk' && (
-                <button type="button" className="mac-button" aria-pressed={jetOn} onClick={toggleJet}>
+                <button type="button" className={`mac-button${wants('Jetpack')}`} aria-pressed={jetOn} onClick={toggleJet}>
                   {jetOn ? 'Jetpack on' : 'Jetpack'}
                 </button>
               )}
@@ -1430,6 +1477,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 canFull={canFull}
                 full={full}
                 onFull={toggleFull}
+                onGuide={busy ? undefined : showGuide}
                 onDone={() => {
                   setPanel(null);
                   focusView();
@@ -1889,7 +1937,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             <>
               <div
                 ref={stick}
-                className="campus-stick"
+                className={`campus-stick${touch && guideMove === 'move' ? ' campus-guide-pulse' : ''}`}
                 aria-hidden
                 onPointerDown={onStick}
                 onPointerMove={onStick}
@@ -1915,14 +1963,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     </button>
                   )}
                   {!playingTennis && (
-                    <button type="button" className="mac-button" {...holdKey('Space', () => (player.current.jump = true))}>
+                    <button type="button" className={`mac-button${wants('Jump')}${wants('Jump / fly')}`} {...holdKey('Space', () => (player.current.jump = true))}>
                       {jetOn ? 'Jump / fly' : 'Jump'}
                     </button>
                   )}
                   {jetOn && (
                     <button
                       type="button"
-                      className="mac-button"
+                      className={`mac-button${wants('Glide')}`}
                       onPointerDown={(e) => {
                         e.preventDefault();
                         player.current.glideAsk = true;
@@ -1986,7 +2034,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   ) : (
                     <button
                       type="button"
-                      className="mac-button"
+                      className={`mac-button${wants('Throw')}`}
                       onPointerDown={(e) => {
                         e.preventDefault();
                         player.current.throwAsk = true;
@@ -2013,6 +2061,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             !shooting && <p className="campus-hint">{hint}</p>
           ))}
         {mode === 'fly' && !touch && !shooting && <p className="campus-hint">{hint}</p>}
+
+        {guideOn && !shooting && !seated && (
+          <GuideCard player={player} touch={touch} onTour={TOUR.length > 0 ? startTour : undefined} onDone={focusView} />
+        )}
 
         <p className="campus-credit">
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">

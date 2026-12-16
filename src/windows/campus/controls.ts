@@ -17,7 +17,7 @@ export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC'
 /** The other keys the view answers to (its key handler's cases), besides
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
-  'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'Enter', 'Escape',
+  'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
 ] as const;
 
 /** How a key's code reads on the page */
@@ -218,6 +218,7 @@ function windowSection(canFull: boolean): ControlSection {
         ? { keys: [keyLabel(FULL_KEY)], what: 'Full screen on or off' }
         : { keys: [keyLabel(FULL_KEY)], what: 'Full screen (this browser doesn’t allow it)' },
       { keys: ['Esc'], what: 'Free the cursor. In full screen: pause' },
+      { keys: [keyLabel('KeyX')], what: 'While Kit’s showing you round: skip the guide' },
     ],
   };
 }

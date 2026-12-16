@@ -5099,3 +5099,214 @@
 
 /* tennis: the score up top, clear of the court */
 
+
+/* Kit's guide to the controls: her speech card along the bottom of the view,
+   the keys for the move (lit as her ghost presses them), and the dots for
+   how far along you are */
+.campus-guide {
+  position: absolute;
+  left: 50%;
+  bottom: 38px;
+  z-index: 3;
+  display: grid;
+  gap: 6px;
+  width: min(430px, calc(100% - 24px));
+  padding: 8px 12px 10px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  box-shadow: 3px 3px 0 #000000;
+  transform: translateX(-50%);
+  animation: campus-guide-in 0.28s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+@keyframes campus-guide-in {
+  from {
+    transform: translate(-50%, 14px) scale(0.96);
+    opacity: 0;
+  }
+}
+
+.campus-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.campus-guide-face {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 2px solid #000000;
+  border-radius: 50%;
+  background: #ffffff;
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.campus-guide-name {
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+}
+
+.campus-guide-dots {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.campus-guide-dots i {
+  width: 8px;
+  height: 8px;
+  border: 1px solid #000000;
+  background: #ffffff;
+}
+
+.campus-guide-dots i[data-state="now"] {
+  background: repeating-linear-gradient(45deg, #000000 0 1px, #ffffff 1px 3px);
+}
+
+.campus-guide-dots i[data-state="done"] {
+  background: #000000;
+}
+
+.campus-guide-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 16px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.campus-guide-dots + .campus-guide-skip {
+  margin-left: 6px;
+}
+
+.campus-guide-head > .campus-guide-name + .campus-guide-skip {
+  margin-left: auto;
+}
+
+.campus-guide-skip kbd {
+  padding: 0 3px;
+  border: 1px solid #000000;
+  font-family: "VT323", monospace;
+  font-size: 14px;
+  line-height: 1.1;
+  text-decoration: none;
+}
+
+.campus-guide-say {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.15;
+}
+
+.campus-guide-praise {
+  display: inline-block;
+  font-family: "Press Start 2P", monospace;
+  font-size: 13px;
+  animation: campus-guide-praise 0.45s cubic-bezier(0.2, 1.8, 0.4, 1) both;
+}
+
+@keyframes campus-guide-praise {
+  from {
+    transform: scale(0.4);
+  }
+}
+
+.campus-guide-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.campus-guide-keys kbd {
+  min-width: 30px;
+  padding: 2px 8px;
+  border: 2px solid #000000;
+  box-shadow: 2px 2px 0 #000000;
+  background: #ffffff;
+  font-family: "VT323", monospace;
+  font-size: 20px;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  transition: transform 0.06s, box-shadow 0.06s;
+}
+
+/* pressed, in time with the ghost */
+.campus-guide-keys kbd[data-down="yes"] {
+  background: #000000;
+  color: #ffffff;
+  box-shadow: 0 0 0 #000000;
+  transform: translate(2px, 2px);
+}
+
+.campus-guide-tip {
+  font-size: 17px;
+  font-style: italic;
+}
+
+.campus-guide-tip:empty {
+  display: none;
+}
+
+.campus-guide-next {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 17px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.campus-guide-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* the touch button (or the stick) Kit's asking for */
+.campus-guide-pulse {
+  animation: campus-guide-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes campus-guide-pulse {
+  50% {
+    outline: 3px solid #f2b134;
+    outline-offset: 3px;
+  }
+}
+
+/* on a phone: up top, under the campus name, clear of the thumbs' buttons */
+@media (pointer: coarse) {
+  .campus-guide {
+    bottom: auto;
+    top: 52px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-guide,
+  .campus-guide-praise,
+  .campus-guide-pulse {
+    animation: none;
+  }
+
+  .campus-guide-pulse {
+    outline: 3px solid #f2b134;
+    outline-offset: 3px;
+  }
+}
