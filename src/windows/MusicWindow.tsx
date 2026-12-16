@@ -172,6 +172,14 @@ export default function MusicWindow() {
       prevAudio.onended = null;
       prevAudio.pause();
     }
+    // An iPhone lets an audio element start only if it was first asked to
+    // inside a tap, and the song is only found after the lookup below, so
+    // ask the (still empty) player now, while this is still the click.
+    const first = ensureAudio();
+    if (!first.getAttribute('src')) {
+      void first.play().catch(() => {});
+      first.pause();
+    }
 
     const track = tracksRef.current[i];
     setSelected(i);

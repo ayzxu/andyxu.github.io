@@ -10,7 +10,16 @@
    back to plain audio elements turned down by their volume (or, on phones
    that don't let a page set that, simply heard close by). Nothing plays
    until the first click or key in the campus, and nothing while the campus
-   is muted, hidden or the Music window is playing. */
+   is muted, hidden or the Music window is playing.
+
+   iPhones need three things more. Each audio element may only ever start
+   if it was first asked to play inside a tap, so every spot's element is
+   made and asked in the first one, before it has a song. Web Audio stays
+   silent while the ring/silent switch is on, unless the page says it's
+   playing music (Safari's audioSession), so it says so while a busker is
+   heard, and goes back to the default when none is, so the campus doesn't
+   cut off music from other apps for nothing. And a phone call or another
+   app can pause the music's AudioContext, which is resumed when it can. */
 
 import * as THREE from 'three';
 import { findPreview } from '../../lib/itunesPreview';
@@ -24,6 +33,13 @@ const MIX = 0.55;
 const KEEP = 2;
 /** Wait this long after a song can't be had before trying the next */
 const RETRY = 4;
+/** Where a page can't turn an element down (iPhones): heard from this loud on */
+const AUDIBLE = 0.15;
+
+/** Safari's audio session (16.4+): 'playback' plays through the silent switch */
+type AudioSession = { type: string };
+const audioSession = (): AudioSession | null =>
+  (typeof navigator !== 'undefined' && (navigator as unknown as { audioSession?: AudioSession }).audioSession) || null;
 
 type Lane = {
   /** songs moved on since this spot's first */
@@ -64,6 +80,14 @@ export class BuskMusic {
   private volume = 0;
   private hidden = false;
   private closed = false;
+  /** the elements have been asked to play inside a tap */
+  private blessed = false;
+  /** a silent sound has gone through Web Audio inside a tap (older iPhones) */
+  private primed = false;
+  /** what this has set the page's audio session to, if anything */
+  private session: string | null = null;
+  /** when the context was last asked to carry on after something paused it */
+  private nudged = -Infinity;
   private v = new THREE.Vector3();
 
   constructor() {
@@ -86,10 +110,35 @@ export class BuskMusic {
 
   /** On a click or a key: let sound start (phones only allow it then) */
   unlock() {
-    if (this.closed) return;
-    if (this.ctx && this.volume > 0 && !this.hidden) void this.ctx.resume();
-    // the fallback's elements: a phone lets each start only inside a tap
-    if (this.mode === 'element' && this.volume > 0 && !this.hidden) for (const l of this.lanes) if (l.el && l.song && l.el.paused) void l.el.play().catch(() => {});
+    if (this.closed || this.volume <= 0 || this.hidden) return;
+    if (this.ctx) {
+      void this.ctx.resume().catch(() => {});
+      if (!this.primed) {
+        this.primed = true;
+        try {
+          const s = this.ctx.createBufferSource();
+          s.buffer = this.ctx.createBuffer(1, 1, 22050);
+          s.connect(this.ctx.destination);
+          s.start(0);
+        } catch {
+          /* nothing to prime */
+        }
+      }
+    }
+    // a phone lets an element start only if it was asked inside a tap: ask
+    // every spot's now, whether or not it has a song yet (one without isn't
+    // heard, and doesn't stop music from other apps)
+    for (const l of this.lanes) {
+      const el = (l.el ??= this.element());
+      if (!el.paused) continue;
+      if (l.song && el.getAttribute('src')) {
+        if (this.mode === 'element') void el.play().catch(() => {});
+      } else if (!this.blessed) {
+        void el.play().catch(() => {});
+        el.pause();
+      }
+    }
+    this.blessed = true;
   }
 
   setVolume(v: number) {
@@ -137,6 +186,11 @@ export class BuskMusic {
         l.setOrientation(f.x, f.y, f.z, 0, 1, 0);
       }
       if (this.master) this.master.gain.setTargetAtTime(quiet ? 0 : this.volume * MIX, t, 0.1);
+      // paused by a call or another app ('interrupted' on iPhones): carry on
+      if (!quiet && this.ctx.state !== 'running' && now() - this.nudged > 2) {
+        this.nudged = now();
+        void this.ctx.resume().catch(() => {});
+      }
     }
     const spots = buskSpots();
     this.lanes.forEach((lane, i) => {
@@ -157,13 +211,28 @@ export class BuskMusic {
         const g = level * this.volume * MIX;
         if (this.settable) lane.el.volume = Math.min(1, g);
         // no volume on this phone: heard only close by
-        else lane.el.muted = level < 0.3;
+        else lane.el.muted = level < AUDIBLE;
         if (lane.el.paused && now() - lane.asked > 2) {
           lane.asked = now();
           void lane.el.play().catch(() => {});
         }
       }
     });
+    this.say(!quiet && this.lanes.some((l) => this.sounding(l) && l.level > 0) ? 'playback' : 'auto');
+  }
+
+  /** Tell the page's audio session whether music is playing (and only
+      change it once this has, so a page that set its own is left alone) */
+  private say(type: 'playback' | 'auto') {
+    if (type === (this.session ?? 'auto')) return;
+    const s = audioSession();
+    if (!s) return;
+    try {
+      s.type = type;
+      this.session = type;
+    } catch {
+      /* not allowed here */
+    }
   }
 
   /** What's heard loudest here, for the HUD: "title · artist", or null */
@@ -307,6 +376,7 @@ export class BuskMusic {
   close() {
     this.closed = true;
     for (const l of this.lanes) this.release(l);
+    this.say('auto');
     this.buffers.clear();
     void this.ctx?.close();
   }

@@ -16,6 +16,8 @@ type Src = { buffer: unknown; started: boolean; stopped: boolean; onended: (() =
 const param = () => ({ value: 0, setTargetAtTime(v: number) { this.value = v; } });
 let sources: Src[] = [];
 let contexts: FakeCtx[] = [];
+/** the sources that play a song (not the silent one that opens Web Audio) */
+const songs = () => sources.filter((s) => (s.buffer as { duration?: number } | null)?.duration);
 
 class FakeCtx {
   state = 'running';
@@ -49,6 +51,9 @@ class FakeCtx {
     sources.push(s);
     return s;
   }
+  createBuffer() {
+    return {};
+  }
   decodeAudioData = vi.fn(async () => ({ duration: 30 }));
   resume = vi.fn(async () => {
     this.state = 'running';
@@ -59,9 +64,18 @@ class FakeCtx {
   close = vi.fn(async () => {});
 }
 
+/** set to make the elements act as an iPhone's: volume always reads 1 */
+let fixedVolume = false;
+
 class FakeAudio {
   src = '';
-  volume = 1;
+  private v = 1;
+  get volume() {
+    return fixedVolume ? 1 : this.v;
+  }
+  set volume(v: number) {
+    this.v = v;
+  }
   muted = false;
   paused = true;
   preload = '';
@@ -94,7 +108,9 @@ beforeEach(() => {
   contexts = [];
   audios = [];
   corsOk = true;
+  fixedVolume = false;
   vi.stubGlobal('window', { AudioContext: FakeCtx });
+  vi.stubGlobal('navigator', { audioSession: { type: 'auto' } });
   vi.stubGlobal(
     'Audio',
     class extends FakeAudio {
@@ -148,8 +164,8 @@ describe('busk music', () => {
     m.frame(cam);
     await flush();
     m.frame(cam);
-    expect(sources.length).toBe(1);
-    expect(sources[0].started).toBe(true);
+    expect(songs().length).toBe(1);
+    expect(songs()[0].started).toBe(true);
     const first = busking.songAt(g, 0, 10);
     const { FALLBACK_TRACKS } = await import('../../../lib/topTracks');
     expect(m.heard()).toBe(`${FALLBACK_TRACKS[first].title} · ${FALLBACK_TRACKS[first].artist}`);
@@ -167,11 +183,11 @@ describe('busk music', () => {
     at(g, 5);
     m.frame(cam);
     await flush();
-    sources[0].onended!();
+    songs()[0].onended!();
     m.frame(cam);
     await flush();
     m.frame(cam);
-    expect(sources.length).toBe(2);
+    expect(songs().length).toBe(2);
     const second = FALLBACK_TRACKS[busking.songAt(g, 1, 10)];
     expect(m.heard()).toBe(`${second.title} · ${second.artist}`);
     // walk off past earshot: stopped, and nothing new started
@@ -179,8 +195,8 @@ describe('busk music', () => {
     m.frame(cam);
     await flush();
     m.frame(cam);
-    expect(sources[1].stopped).toBe(true);
-    expect(sources.length).toBe(2);
+    expect(songs()[1].stopped).toBe(true);
+    expect(songs().length).toBe(2);
     expect(m.heard()).toBeNull();
   });
 
@@ -223,8 +239,9 @@ describe('busk music', () => {
     m.frame(cam);
     await flush();
     m.frame(cam);
-    expect(audios.length).toBe(1);
-    const el = audios[0];
+    // every spot's element was made (and asked to play) in the tap
+    expect(audios.length).toBe(spots.length);
+    const el = (m as unknown as { lanes: { el: FakeAudio }[] }).lanes[g].el;
     expect(el.src).toMatch(/^https:\/\/audio\.example\//);
     expect(el.play).toHaveBeenCalled();
     const near = el.volume;
@@ -245,6 +262,87 @@ describe('busk music', () => {
     m.close();
   });
 
+  it('asks every element to play inside the first tap, before any has a song', async () => {
+    const { spots, BuskMusic } = await setup();
+    const m = new BuskMusic();
+    m.setVolume(0.7);
+    m.unlock();
+    expect(audios.length).toBe(spots.length);
+    for (const a of audios) {
+      expect(a.play).toHaveBeenCalledTimes(1);
+      expect(a.paused).toBe(true);
+    }
+    // later taps don't ask the empty ones again
+    m.unlock();
+    for (const a of audios) expect(a.play).toHaveBeenCalledTimes(1);
+    m.close();
+  });
+
+  it("on an iPhone, plays through the silent switch only while a busker's heard", async () => {
+    const { spots, cam, at, BuskMusic } = await setup();
+    const session = (navigator as unknown as { audioSession: { type: string } }).audioSession;
+    const m = new BuskMusic();
+    m.setVolume(0.7);
+    m.unlock();
+    const g = spots.findIndex((s) => s.kind === 'guitar');
+    at(g, 150);
+    m.frame(cam);
+    expect(session.type).toBe('auto');
+    at(g, 4);
+    m.frame(cam);
+    await flush();
+    m.frame(cam);
+    expect(session.type).toBe('playback');
+    at(g, 150);
+    m.frame(cam);
+    expect(session.type).toBe('auto');
+    at(g, 4);
+    m.frame(cam);
+    await flush();
+    m.frame(cam);
+    m.close();
+    expect(session.type).toBe('auto');
+  });
+
+  it('carries on after a call or another app pauses the music', async () => {
+    const { spots, cam, at, BuskMusic } = await setup();
+    const m = new BuskMusic();
+    m.setVolume(0.7);
+    m.unlock();
+    at(spots.findIndex((s) => s.kind === 'dj'), 5);
+    m.frame(cam);
+    const ctx = contexts[0];
+    ctx.resume.mockClear();
+    ctx.state = 'interrupted';
+    m.frame(cam);
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    // not over and over
+    m.frame(cam);
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    m.close();
+  });
+
+  it("where volume can't be set, a busker is heard from a few steps off", async () => {
+    corsOk = false;
+    fixedVolume = true;
+    const { spots, cam, at, BuskMusic } = await setup();
+    const m = new BuskMusic();
+    m.setVolume(0.7);
+    m.unlock();
+    const g = spots.findIndex((s) => s.kind === 'guitar');
+    at(g, 6);
+    m.frame(cam);
+    await flush();
+    m.frame(cam);
+    const el = (m as unknown as { lanes: { el: FakeAudio }[] }).lanes[g].el;
+    expect(el.src).not.toBe('');
+    expect(el.muted).toBe(false);
+    at(g, 40);
+    m.frame(cam);
+    expect(el.muted).toBe(true);
+    m.close();
+  });
+
   it('makes nothing until the campus has been clicked', async () => {
     const { spots, cam, at, BuskMusic } = await setup();
     const m = new BuskMusic();
@@ -252,7 +350,7 @@ describe('busk music', () => {
     at(spots.findIndex((s) => s.kind === 'guitar'), 3);
     m.frame(cam);
     await flush();
-    expect(sources.length).toBe(0);
+    expect(songs().length).toBe(0);
     expect(fetch).not.toHaveBeenCalled();
   });
 });
