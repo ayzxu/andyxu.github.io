@@ -12,6 +12,7 @@ import {
   type Theme,
 } from '../lib/settings';
 import { WALLPAPERS } from '../lib/wallpapers';
+import { thumbFor } from '../lib/thumbs';
 import { centreOf, switchTheme } from '../lib/themeSwitch';
 import {
   getSfxVolume,
@@ -123,7 +124,7 @@ export default function SettingsWindow({ onReplayTour }: SettingsWindowProps) {
               />
               <img
                 className="settings-wallpaper-thumb"
-                src={w.src}
+                src={thumbFor(w.src)}
                 alt=""
                 loading="lazy"
                 decoding="async"

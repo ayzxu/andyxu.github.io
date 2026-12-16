@@ -2,6 +2,7 @@
    the lightbox reachable by keyboard (Tab + Enter/Space), not just mouse. */
 
 import MacImg from './MacImg';
+import { thumbFor } from '../lib/thumbs';
 
 type ThumbProps = {
   src: string;
@@ -25,7 +26,7 @@ export default function Thumb({ src, alt, onOpen }: ThumbProps) {
       }}
     >
       <MacImg
-        src={src}
+        src={thumbFor(src)}
         alt={alt}
         loading="lazy"
         decoding="async"
