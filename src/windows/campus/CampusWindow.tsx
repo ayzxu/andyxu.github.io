@@ -27,6 +27,8 @@ import { dismount, mount, syncRider } from './drive';
 import { carToTake, jack, leaveCar, resetJack, takeCar } from './carjack';
 import { CHESS_SEAT, CHESS_TABLE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
+import { TOUR, TOUR_CHESS } from './tour';
+import type { WindowId } from '../../components/windowConfig';
 import { MIDWAY_ARRIVE } from './carnival';
 import { chessLive } from '../../lib/chessLive';
 import { LOOK_LABEL, PHOTO_FOV, forgetSharedView, photo, readSharedView, shareLink, type Look, type SharedView } from './photo';
@@ -339,7 +341,7 @@ function KickHud({ touch, onChange }: { touch: boolean; onChange: () => void }) 
   );
 }
 
-export default function CampusWindow() {
+export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: WindowId) => void } = {}) {
   const { theme } = useSettings();
   const graphics = useCampusGraphics();
   const reducedMotion = useMedia('(prefers-reduced-motion: reduce)');
@@ -405,6 +407,9 @@ export default function CampusWindow() {
   const pauseable = useRef(true);
   const hud = useRef<HudEls>({ speed: null, drift: null, fuel: null, fps: null, hop: null, hopSpeed: null, hopChain: null, online: null, music: null });
   const [race, setRace] = useState<Phase>('off');
+  /** the stop of Andy's tour you're at */
+  const [tourAt, setTourAt] = useState<number | null>(null);
+  const tourNext = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
 
   const onPlace = useCallback((name: string | null) => setPlace(name), []);
@@ -693,6 +698,7 @@ export default function CampusWindow() {
     if (h) startMatch(h);
     else if (t) startTennis(t, s.x, s.z);
     setPanel(null);
+    setTourAt(null);
     focusView();
   };
   const leaveHoops = () => {
@@ -706,6 +712,7 @@ export default function CampusWindow() {
   const startRace = () => {
     const s = player.current;
     if (s.mode === 'fly') return;
+    setTourAt(null);
     if (kick.phase !== 'off') endFieldGoal();
     endMatch();
     endTennis();
@@ -785,6 +792,26 @@ export default function CampusWindow() {
     setMode(riding ? 'ride' : 'walk');
     focusView();
   };
+
+  /* --- Andy's tour ---------------------------------------------------------------- */
+  const tourTo = (i: number) => {
+    const stop = TOUR[i];
+    if (!stop) return;
+    setTourAt(i);
+    goTo(stop.place === TOUR_CHESS ? CHESS : stop.place);
+  };
+  const startTour = () => {
+    setPanel(null);
+    tourTo(0);
+  };
+  const endTour = () => {
+    setTourAt(null);
+    focusView();
+  };
+  // (the move focuses the view; keep the keyboard on the tour's buttons)
+  useEffect(() => {
+    if (tourAt !== null) tourNext.current?.focus();
+  }, [tourAt]);
 
   const toggleView = () => setCampusGraphics({ view: graphics.view === 'behind' ? 'eyes' : 'behind' });
 
@@ -1244,6 +1271,11 @@ export default function CampusWindow() {
                   Paint the Fence
                 </button>
               )}
+              {tourAt === null && race === 'off' && !inGame && TOUR.length > 0 && (
+                <button type="button" className="mac-button" aria-controls="campus-tour" onClick={startTour}>
+                  Andy's tour
+                </button>
+              )}
               <label className="campus-goto">
                 <span className="campus-visually-hidden">Go to a place on campus</span>
                 <select
@@ -1351,6 +1383,45 @@ export default function CampusWindow() {
                 </button>
               )}
             </div>
+
+            {tourAt !== null && TOUR[tourAt] && (
+              <div className="campus-panel campus-tour" id="campus-tour" role="dialog" aria-label="Andy's tour">
+                <p className="campus-panel-title">
+                  {TOUR[tourAt].title}
+                  <span className="campus-tour-count">
+                    {tourAt + 1} of {TOUR.length}
+                  </span>
+                </p>
+                <p className="campus-panel-note" aria-live="polite">
+                  {TOUR[tourAt].caption}
+                </p>
+                {onOpenWindow && TOUR[tourAt].open && (
+                  <div className="campus-tour-buttons">
+                    {TOUR[tourAt].open!.map((o) => (
+                      <button key={o.id} type="button" className="mac-button" onClick={() => onOpenWindow(o.id)}>
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="campus-tour-buttons">
+                  <button type="button" className="mac-button" onClick={endTour}>
+                    End tour
+                  </button>
+                  <button type="button" className="mac-button" disabled={tourAt === 0} onClick={() => tourTo(tourAt - 1)}>
+                    Back
+                  </button>
+                  <button
+                    ref={tourNext}
+                    type="button"
+                    className="mac-button default"
+                    onClick={() => (tourAt + 1 < TOUR.length ? tourTo(tourAt + 1) : endTour())}
+                  >
+                    {tourAt + 1 < TOUR.length ? 'Next stop' : 'Finish'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {panel === 'controls' && (
               <ControlsPanel
