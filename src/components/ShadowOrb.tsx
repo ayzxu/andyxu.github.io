@@ -1,10 +1,10 @@
 /* ShadowOrb — "AndyAI" on the phone: the mobile twin of ShadowUser, playing
-   on a visitor's first load (and again via "Replay Tour" in the Apple
-   menu). Touch has no cursor to ghost, so the guide is a small glowing orb
-   that floats around the screen narrating a short tour of iPhone mode: HOME
-   leaves a fullscreen app, tapping a tile opens one, and the Read Me hides
-   a checklist. Its taps are real — the orb sends the boot Read Me home,
-   opens the Apps folder, tidies it away, then restores the Read Me.
+   when asked for ("Replay Tour" in Control Center or Settings). Touch has
+   no cursor to ghost, so the guide is a small glowing orb that floats
+   around the screen narrating a short tour of the phone: tapping an app
+   opens it, Home (or a swipe up) leaves it, and the Read Me hides a
+   checklist. Its taps are real — the orb opens the Apps folder and tidies
+   it away again.
 
    Unlike the desktop ghost (which lives *below* the window layer), the orb
    rides above the fullscreen apps like a fingertip would. It is pointer-
@@ -54,6 +54,8 @@ type ShadowOrbProps = {
   onSelectIcons: (ids: DesktopIconId[]) => void;
   onOpenWindow: (id: WindowId) => void;
   onCloseWindow: (id: WindowId) => void;
+  /** Back to the home screen, closing whatever app is open */
+  onHome: () => void;
 };
 
 type OrbView = {
@@ -89,6 +91,7 @@ export default function ShadowOrb({
   onSelectIcons,
   onOpenWindow,
   onCloseWindow,
+  onHome,
 }: ShadowOrbProps) {
   const [view, setView] = useState<OrbView | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -105,8 +108,9 @@ export default function ShadowOrb({
     onSelectIcons,
     onOpenWindow,
     onCloseWindow,
+    onHome,
   });
-  propsRef.current = { iconPositions, onSelectIcons, onOpenWindow, onCloseWindow };
+  propsRef.current = { iconPositions, onSelectIcons, onOpenWindow, onCloseWindow, onHome };
   /* Lets the Skip Tutorial button end the tour from render land */
   const cancelRef = useRef<(() => void) | null>(null);
   /* Rendered caption position — trails its target so clamp flips glide */
@@ -137,10 +141,6 @@ export default function ShadowOrb({
     let selectedNow = false;
     /** Real window the orb opened (so skipping mid-act can close it) */
     let openedWindow: WindowId | null = null;
-    /* The orb sends the boot Read Me home for the tile lesson and restores
-       it at the end; skipping in between restores it early. */
-    let readmeDismissed = false;
-    let readmeRestored = false;
 
     /* HOME box of the fullscreen app with the given title — its spot depends
        on runtime chrome, so it's found from the DOM when the move starts. */
@@ -237,17 +237,16 @@ export default function ShadowOrb({
     wait(350);
 
     if (!passive) {
-      // 1. HOME sends the boot Read Me away, revealing the home screen.
-      wait(0, () => caption('apps fill the screen — HOME goes back'));
-      moveTo(homeBoxOf(WINDOW_META.readme.title), 850, 0.1);
-      tap(() => {
-        readmeDismissed = true;
-        propsRef.current.onCloseWindow('readme');
-      });
-      wait(550);
+      // 1. Replayed from inside an app? Home first.
+      if (document.querySelector('.mac-window--full .home-box')) {
+        wait(0, () => caption('apps fill the screen — Home goes back'));
+        moveTo(topHomeBox, 850, 0.1);
+        tap(() => propsRef.current.onHome());
+        wait(550);
+      }
 
       // 2. A single tap on a tile opens the app.
-      wait(0, () => caption('tap any tile to open it'));
+      wait(0, () => caption('tap any app to open it'));
       moveTo(tileCenter('apps'), 750, 0.1);
       wait(140, () => {
         cur.pressed = true;
@@ -261,31 +260,21 @@ export default function ShadowOrb({
       });
       wait(260, () => select([]));
       wait(700); // admire the folder
-      // Tidy it away again — uncaptioned; HOME was already the lesson.
+      // 3. Home (or a swipe up on the bar at the bottom) puts it away.
+      wait(0, () => caption('Home, or a swipe up from the bottom, goes back'));
       moveTo(homeBoxOf(WINDOW_META.apps.title), 750, 0.08);
       tap(() => {
         openedWindow = null;
         propsRef.current.onCloseWindow('apps');
       });
-      wait(350);
+      wait(450);
 
-      // 3. Farewell: restore the Read Me and point at its checklist.
+      // 4. Farewell: point at the Read Me and its checklist.
       wait(0, () =>
         caption('BTW- the Read Me has a checklist of things to try!'),
       );
       moveTo(tileCenter('readme'), 750, 0.1);
-      wait(140, () => {
-        cur.pressed = true;
-        taps += 1;
-        select(['readme']);
-      });
-      wait(170, () => {
-        cur.pressed = false;
-        readmeRestored = true;
-        propsRef.current.onOpenWindow('readme');
-      });
-      wait(260, () => select([]));
-      wait(500);
+      wait(1300);
     } else {
       // Deep-linked boot: point and narrate, but press nothing — the tour
       // must never navigate the visitor away from the page they came for.
@@ -308,10 +297,10 @@ export default function ShadowOrb({
       wait(1400);
     }
 
-    // Very last beat: float up beside the Apple menu so visitors know where
-    // to find the tour again ("Replay Tour" lives in that menu).
-    wait(0, () => caption('replay me anytime from the apple menu up here'));
-    moveTo({ x: 26, y: MENU_TOP + 28 }, 800, 0.1);
+    // Very last beat: float up to the status bar so visitors know where to
+    // find the tour again ("Replay Tour" lives in Control Center).
+    wait(0, () => caption('replay me anytime: tap the bar up here'));
+    moveTo({ x: vp.w - 48, y: MENU_TOP + 28 }, 800, 0.1);
     wait(1500);
 
     // Orb slips away under the menu bar and fades — tutorial over. The
@@ -402,8 +391,6 @@ export default function ShadowOrb({
       cancelAnimationFrame(raf);
       if (selectedNow) propsRef.current.onSelectIcons([]);
       if (openedWindow) propsRef.current.onCloseWindow(openedWindow);
-      if (readmeDismissed && !readmeRestored)
-        propsRef.current.onOpenWindow('readme');
       setLeaving(true);
       leaveTimer = window.setTimeout(() => setDone(true), 380);
     };
@@ -415,8 +402,6 @@ export default function ShadowOrb({
            back anything the orb was still holding. */
         if (selectedNow) propsRef.current.onSelectIcons([]);
         if (openedWindow) propsRef.current.onCloseWindow(openedWindow);
-        if (readmeDismissed && !readmeRestored)
-          propsRef.current.onOpenWindow('readme');
       }
       stopped = true;
       cancelAnimationFrame(raf);

@@ -1,0 +1,637 @@
+/* The phone: status bar, home screen (widget, app tiles, dock), Control
+   Center, the home indicator and apps zooming out of their tiles.
+   Classic (1-bit) first; the modern look follows. Only drawn on phone-sized
+   screens (see Desktop.tsx), so nothing here touches the computer. */
+
+/* --- Status bar ------------------------------------------------------------ */
+.phone-status {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-menu);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  margin: 0;
+  padding: 0 14px 0 20px;
+  border: 0;
+  border-bottom: 1px solid #000000;
+  background: #ffffff;
+  color: #000000;
+  font-family: "Press Start 2P", monospace;
+  font-size: 10px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone-status:focus-visible {
+  outline: 2px dotted #000000;
+  outline-offset: -4px;
+}
+
+.phone-status-icons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.phone-glyph {
+  display: block;
+  height: 11px;
+  width: auto;
+}
+
+.phone-glyph--battery {
+  height: 12px;
+}
+
+/* --- Home screen ---------------------------------------------------------- */
+.phone-home-layer {
+  position: absolute;
+  top: 28px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-icons);
+}
+
+.phone-home {
+  position: absolute;
+  inset: 0;
+}
+
+.phone-app {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone-tile {
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--phone-tile);
+  height: var(--phone-tile);
+  transition: filter 120ms ease, transform 120ms ease;
+}
+
+.phone-app.is-pressed .phone-tile {
+  transform: scale(0.94);
+}
+
+/* 1-bit tile: a white plate, black rule, hard shadow */
+.phone-tile--classic {
+  box-sizing: border-box;
+  padding: 17%;
+  background: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 24%;
+  box-shadow: 3px 3px 0 0 rgba(0, 0, 0, 0.45);
+}
+
+.phone-tile--classic > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.phone-app.is-pressed .phone-tile--classic {
+  background: #000000;
+}
+
+.phone-app.is-pressed .phone-tile--classic > svg {
+  filter: invert(1);
+}
+
+.phone-app-label {
+  display: block;
+  max-width: 100%;
+  padding: 1px 4px;
+  overflow: hidden;
+  border: 1px solid #000000;
+  background: #ffffff;
+  color: #000000;
+  font-family: "VT323", monospace;
+  font-size: calc(var(--phone-label) + 5px);
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.phone-app:focus-visible {
+  outline: none;
+}
+
+.phone-app:focus-visible .phone-tile {
+  outline: 2px dotted #ffffff;
+  outline-offset: 3px;
+}
+
+/* The dock: a plate along the bottom holding four favourites */
+.phone-dock {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  background: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 22px;
+  box-shadow: 3px 3px 0 0 rgba(0, 0, 0, 0.45);
+}
+
+/* The hello widget: Andy's portrait, greeting and the Read Me checklist */
+.phone-widget {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  padding: 14px;
+  overflow: hidden;
+  text-align: left;
+  background: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 20px;
+  box-shadow: 3px 3px 0 0 rgba(0, 0, 0, 0.45);
+  color: #000000;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease;
+}
+
+.phone-widget:active {
+  transform: scale(0.98);
+}
+
+.phone-widget:focus-visible {
+  outline: 2px dotted #ffffff;
+  outline-offset: 3px;
+}
+
+.phone-widget-photo {
+  flex: none;
+  width: 84px;
+  height: 84px;
+  object-fit: cover;
+  border: 2px solid #000000;
+  border-radius: 12px;
+}
+
+.phone-widget-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.phone-widget-heading {
+  font-family: "Press Start 2P", monospace;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.phone-widget-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-family: "VT323", monospace;
+  font-size: 18px;
+  line-height: 1.05;
+}
+
+.phone-widget-meta {
+  font-family: "VT323", monospace;
+  font-size: 17px;
+  line-height: 1;
+  text-decoration: underline;
+}
+
+/* --- Control Center ------------------------------------------------------- */
+.phone-cc {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-menu);
+  background: rgba(0, 0, 0, 0.74);
+  animation: phone-cc-in 180ms ease-out both;
+}
+
+@keyframes phone-cc-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.phone-cc-panel {
+  max-width: 420px;
+  margin: 44px auto 0;
+  padding: 0 16px;
+  animation: phone-cc-drop 260ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+@keyframes phone-cc-drop {
+  from {
+    transform: translateY(-24px) scale(0.96);
+    opacity: 0;
+  }
+}
+
+.phone-cc-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.phone-cc-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  margin: 0;
+  padding: 0 14px;
+  border: 2px solid #000000;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #000000;
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phone-cc-tile:active,
+.phone-cc-tile.is-on {
+  background: #000000;
+  color: #ffffff;
+}
+
+.phone-cc-tile--round {
+  min-height: 72px;
+}
+
+.phone-cc-glyph {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+.phone-cc-slider {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border: 2px solid #000000;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #000000;
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+}
+
+.phone-cc-slider input {
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 2px solid #000000;
+  border-radius: 8px;
+  background: linear-gradient(to right, #000000 var(--phone-cc-fill), #ffffff var(--phone-cc-fill));
+  cursor: pointer;
+  touch-action: none;
+}
+
+.phone-cc-slider input::-webkit-slider-thumb {
+  width: 6px;
+  height: 30px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+}
+
+.phone-cc-slider input::-moz-range-thumb {
+  width: 6px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+}
+
+.phone-cc-tile--power {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+.phone-cc-hint {
+  margin: 14px 0 0;
+  color: #ffffff;
+  font-family: "VT323", monospace;
+  font-size: 18px;
+  text-align: center;
+}
+
+/* --- Apps: home indicator, and the zoom in and out of the tile ------------ */
+.phone-home-indicator {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 150px;
+  height: 22px;
+  margin: 0 0 0 -75px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  /* the button is the bar's stacking context, so it does the blending */
+  mix-blend-mode: difference;
+}
+
+/* White, inverted against whatever is under it: dark on a page, light on
+   the campus at night */
+.phone-home-indicator-bar {
+  display: block;
+  width: 134px;
+  height: 5px;
+  border-radius: 3px;
+  background: #ffffff;
+  pointer-events: none;
+}
+
+.phone-home-indicator:focus-visible {
+  outline: 2px dotted currentColor;
+  outline-offset: -4px;
+}
+
+.mac-window--full {
+  overflow: hidden;
+  transform-origin: var(--app-origin, 50% 50%);
+  animation: phone-app-open 320ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+
+.mac-window--full.mac-window--closing {
+  pointer-events: none;
+  animation: phone-app-close 240ms cubic-bezier(0.4, 0, 0.8, 0.5) both;
+}
+
+@keyframes phone-app-open {
+  from {
+    transform: scale(0.14);
+    opacity: 0;
+    border-radius: 48px;
+  }
+  45% {
+    opacity: 1;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes phone-app-close {
+  from {
+    transform: none;
+    opacity: 1;
+  }
+  to {
+    transform: scale(0.14);
+    opacity: 0;
+    border-radius: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac-window--full,
+  .mac-window--full.mac-window--closing,
+  .phone-cc,
+  .phone-cc-panel {
+    animation: none;
+  }
+}
+
+/* --- Modern ---------------------------------------------------------------- */
+:root[data-theme="modern"] .phone-status {
+  padding: 0 18px 0 28px;
+  border-bottom: 0;
+  background: transparent;
+  color: #ffffff;
+  font-family: var(--m-font);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.25);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+:root[data-theme="modern"] .phone-status .phone-glyph {
+  filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.2));
+}
+
+/* Over an app the bar takes the app's own colours */
+:root[data-theme="modern"] .phone-status--app {
+  background: var(--m-window);
+  color: #000000;
+  text-shadow: none;
+}
+
+:root[data-theme="modern"] .phone-status--app .phone-glyph {
+  filter: none;
+}
+
+:root[data-theme="modern"] .phone-status:focus-visible {
+  outline: none;
+  box-shadow: inset var(--m-focus-ring);
+}
+
+:root[data-theme="modern"] .phone-app {
+  gap: 5px;
+}
+
+:root[data-theme="modern"] .phone-app.is-pressed .phone-tile {
+  filter: brightness(0.72);
+}
+
+/* App art is drawn as a 52-unit tile on a 64-unit grid: let the drawing
+   overhang so the tile itself fills the slot */
+:root[data-theme="modern"] .phone-tile--art .phone-tile-art {
+  position: absolute;
+  left: calc(var(--phone-tile) * -0.1154);
+  top: calc(var(--phone-tile) * -0.1154);
+  width: calc(var(--phone-tile) * 1.2308);
+  height: calc(var(--phone-tile) * 1.2308);
+}
+
+/* Folders, pages and the can sit on a white tile, as Files does */
+:root[data-theme="modern"] .phone-tile--plate {
+  border-radius: 23%;
+  background: linear-gradient(180deg, #ffffff 0%, #eef1f5 100%);
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.08),
+    0 1px 3px rgba(0, 0, 0, 0.16);
+}
+
+:root[data-theme="modern"] .phone-tile--plate .phone-tile-art {
+  position: absolute;
+  left: 6%;
+  top: 6%;
+  width: 88%;
+  height: 88%;
+}
+
+:root[data-theme="modern"] .phone-app-label {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: #ffffff;
+  font-family: var(--m-font);
+  font-size: var(--phone-label);
+  font-weight: 500;
+  line-height: 1.2;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="modern"] .phone-app:focus-visible .phone-tile {
+  outline: none;
+  border-radius: 23%;
+  box-shadow: var(--m-focus-ring);
+}
+
+:root[data-theme="modern"] .phone-dock {
+  border: 0.5px solid rgba(255, 255, 255, 0.4);
+  border-radius: 32px;
+  background: rgba(255, 255, 255, 0.26);
+  -webkit-backdrop-filter: blur(24px) saturate(1.7);
+  backdrop-filter: blur(24px) saturate(1.7);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-theme="modern"] .phone-widget {
+  gap: 16px;
+  padding: 16px;
+  border: 0.5px solid rgba(255, 255, 255, 0.55);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14);
+  color: #1d1d1f;
+  font-family: var(--m-font);
+}
+
+:root[data-theme="modern"] .phone-widget:focus-visible {
+  outline: none;
+  box-shadow: var(--m-focus-ring);
+}
+
+:root[data-theme="modern"] .phone-widget-photo {
+  width: 86px;
+  height: 86px;
+  border: 0;
+  border-radius: 50%;
+  filter: none;
+  image-rendering: auto;
+}
+
+:root[data-theme="modern"] .phone-widget-heading {
+  font-family: var(--m-font);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+:root[data-theme="modern"] .phone-widget-body {
+  font-family: var(--m-font);
+  font-size: 13px;
+  line-height: 1.3;
+  color: rgba(29, 29, 31, 0.78);
+}
+
+:root[data-theme="modern"] .phone-widget-meta {
+  font-family: var(--m-font);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--m-accent-text, #0a66d8);
+  text-decoration: none;
+}
+
+:root[data-theme="modern"] .phone-cc {
+  background: rgba(20, 20, 24, 0.32);
+  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+  backdrop-filter: blur(28px) saturate(1.4);
+}
+
+:root[data-theme="modern"] .phone-cc-tile,
+:root[data-theme="modern"] .phone-cc-slider {
+  border: 0;
+  border-radius: 22px;
+  background: rgba(60, 60, 67, 0.55);
+  color: #ffffff;
+  font-family: var(--m-font);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+:root[data-theme="modern"] .phone-cc-tile:active {
+  background: rgba(120, 120, 128, 0.7);
+  color: #ffffff;
+}
+
+:root[data-theme="modern"] .phone-cc-tile.is-on {
+  background: #ffffff;
+  color: #1d1d1f;
+}
+
+:root[data-theme="modern"] .phone-cc-tile--power {
+  color: #ff6961;
+}
+
+:root[data-theme="modern"] .phone-cc-slider {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+:root[data-theme="modern"] .phone-cc-slider input {
+  height: 44px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(
+    to right,
+    #ffffff var(--phone-cc-fill),
+    rgba(255, 255, 255, 0.22) var(--phone-cc-fill)
+  );
+}
+
+:root[data-theme="modern"] .phone-cc-hint {
+  font-family: var(--m-font);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+:root[data-theme="modern"] .mac-window--full {
+  overflow: hidden;
+}

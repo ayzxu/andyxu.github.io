@@ -22,6 +22,8 @@ import './theme/modern-chrome.css'
 import './theme/modern-desktop.css'
 import './theme/modern-content.css'
 import './theme/modern-glass.css'
+// The phone: status bar, home screen, Control Center (phone-sized screens)
+import './theme/phone.css'
 
 // The light on Liquid Glass follows the pointer (modern theme only)
 installGlassLight()
