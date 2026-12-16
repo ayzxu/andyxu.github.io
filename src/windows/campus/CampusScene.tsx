@@ -63,6 +63,7 @@ import { feetOn } from './terrain';
 import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from './glide';
 import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
+import { Guide } from './Guide';
 import { arena, flightAt } from './arena';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
@@ -186,6 +187,8 @@ type SceneProps = {
   onNearCar?: (near: boolean) => void;
   /** by a court free for a game: a basketball court or a tennis court */
   onNearCourt?: (near: NearCourt) => void;
+  /** a phone or tablet: the guide's ghost floats no keys */
+  touch?: boolean;
 };
 
 export default function CampusScene({
@@ -203,6 +206,7 @@ export default function CampusScene({
   onNearChess,
   onNearCar,
   onNearCourt,
+  touch = false,
 }: SceneProps) {
   const modern = theme === 'modern';
   const quality = QUALITY[graphics.quality];
@@ -243,6 +247,7 @@ export default function CampusScene({
       <Ride player={player} garage={garage} seat={seat} modern={modern} />
       <Runner player={player} view={graphics.view} seat={seat} body={garage.body} />
       <Visitors player={player} hud={hud} />
+      <Guide player={player} garage={garage} touch={touch} modern={modern} />
       <Ballgames player={player} onNearCourt={onNearCourt} />
       <CourtFx player={player} />
       <Snowballs player={player} />

@@ -116,7 +116,7 @@ function surfaceAt(x: number, y: number, z: number): Surface {
 /* --- The soundscape ----------------------------------------------------------------- */
 
 /** How close each sound is heard at full strength, metres (bigger things carry) */
-const NEAR: Partial<Record<SfxKind, number>> = { step: 3, jump: 3, land: 3, throw: 3, bump: 3, treeHit: 6, treeLand: 8, lampHit: 6, lampLand: 6, fenceHit: 6, crash: 5, carHit: 5, horn: 4, bounce: 4, kick: 3, rim: 5, racket: 5, swish: 6 };
+const NEAR: Partial<Record<SfxKind, number>> = { chime: 12, step: 3, jump: 3, land: 3, throw: 3, bump: 3, treeHit: 6, treeLand: 8, lampHit: 6, lampLand: 6, fenceHit: 6, crash: 5, carHit: 5, horn: 4, bounce: 4, kick: 3, rim: 5, racket: 5, swish: 6 };
 /** And how loud, against the rest of the mix */
 const MIX: Partial<Record<SfxKind, number>> = { step: 2, jump: 1.6, throw: 2, snowHit: 1.5, treeLand: 0.75, hop: 2.5, turbo: 3, boost: 2.5, horn: 0.5 };
 
@@ -755,6 +755,14 @@ class Soundscape {
       case 'buzzer':
         [196, 247].forEach((f) => sy.tone(o, t, { type: 'square', f, gain: 0.05, attack: 0.01, decay: 0.9 }));
         length = 1.2;
+        break;
+      case 'chime':
+        // a move done in the guide: two bell notes up a fifth, soft
+        [784, 1175].forEach((f, i) => {
+          sy.tone(o, t + i * 0.09, { type: 'sine', f, gain: 0.05, attack: 0.005, decay: 0.5 });
+          sy.tone(o, t + i * 0.09, { type: 'sine', f: f * 2.01, gain: 0.012, attack: 0.005, decay: 0.25 });
+        });
+        length = 0.8;
         break;
       case 'whistle':
         // a pea whistle, twice: a quick warble round 3 kHz, and the breath in it

@@ -8,10 +8,12 @@ type Props = {
   canFull: boolean;
   full: boolean;
   onFull: () => void;
+  /** Kit's guide again (when nothing's on that it would get in the way of) */
+  onGuide?: () => void;
   onDone: () => void;
 };
 
-export function ControlsPanel({ now, touch, canFull, full, onFull, onDone }: Props) {
+export function ControlsPanel({ now, touch, canFull, full, onFull, onGuide, onDone }: Props) {
   return (
     <div className="campus-panel campus-controls" id="campus-controls" role="dialog" aria-label="Controls">
       {controlsPage(now, touch, canFull).map((sec) => (
@@ -31,6 +33,11 @@ export function ControlsPanel({ now, touch, canFull, full, onFull, onDone }: Pro
           </dl>
         </section>
       ))}
+      {onGuide && (
+        <button type="button" className="mac-button" onClick={onGuide}>
+          Show me with Kit
+        </button>
+      )}
       {canFull && (
         <button type="button" className="mac-button" aria-pressed={full} onClick={onFull}>
           {full ? 'Leave full screen' : 'Full screen'}
