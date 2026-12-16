@@ -15,6 +15,7 @@ import './lib/settings'
 import './lib/launchQuery'
 import { installGlassLight } from './lib/glassLight'
 import App from './App'
+import ErrorBoundary, { SiteCrash } from './components/ErrorBoundary'
 // The modern look, layered over the classic stylesheets (Settings → Appearance)
 import './theme/modern-tokens.css'
 import './theme/modern-chrome.css'
@@ -27,8 +28,11 @@ installGlassLight()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    {/* the last resort: if the desktop itself fails, say so and offer a reload */}
+    <ErrorBoundary fallback={(crash) => <SiteCrash {...crash} />}>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </ErrorBoundary>
   </StrictMode>,
 )
