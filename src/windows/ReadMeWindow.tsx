@@ -4,6 +4,9 @@
 import { intro, socials } from '../data/experience';
 import MacImg from '../components/MacImg';
 import type { WindowId } from '../components/windowConfig';
+import { README_CHECKLIST } from '../lib/readmeChecklist';
+import { useViewport } from '../hooks/useViewport';
+import { isCompactIcons } from '../lib/windowBounds';
 
 type ReadMeWindowProps = {
   onOpenWindow: (id: WindowId) => void;
@@ -11,18 +14,11 @@ type ReadMeWindowProps = {
   visited: Set<WindowId>;
 };
 
-/* The work worth seeing, best first. Clicking a row opens it. */
-const TOUR: { id: WindowId; label: string }[] = [
-  { id: 'projects', label: 'Browse my Projects' },
-  { id: 'chess', label: 'Lose to Andy Chess Bot' },
-  { id: 'asteroids', label: "Track today's Asteroids" },
-  { id: 'campus', label: 'Walk around Carnegie Mellon' },
-  { id: 'writings', label: 'Read an essay in Writings' },
-  { id: 'resume', label: 'Read my Résumé' },
-];
+const TOUR = README_CHECKLIST;
 
 export default function ReadMeWindow({ onOpenWindow, visited }: ReadMeWindowProps) {
   const done = TOUR.filter((t) => visited.has(t.id)).length;
+  const phone = isCompactIcons(useViewport());
   return (
     <div className="readme-content">
       {/* Two columns when the window is wide enough (container query);
@@ -103,7 +99,9 @@ export default function ReadMeWindow({ onOpenWindow, visited }: ReadMeWindowProp
       </div>
 
       <p className="win-meta" style={{ marginTop: 14 }}>
-        Double-click a folder on the desktop to explore.
+        {phone
+          ? 'Tap an app on the home screen to explore.'
+          : 'Double-click a folder on the desktop to explore.'}
       </p>
     </div>
   );

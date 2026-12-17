@@ -33,6 +33,10 @@ type MacWindowProps = {
   fullscreen?: boolean;
   /** Home button handler in fullscreen mode — falls back to onClose */
   onHome?: () => void;
+  /** Fullscreen: the point on screen the app zooms out of (its tile) */
+  origin?: { x: number; y: number };
+  /** Fullscreen: the app is shrinking back into its tile on its way out */
+  closing?: boolean;
   children: React.ReactNode;
 };
 
@@ -52,6 +56,8 @@ export default function MacWindow({
   onFocus,
   fullscreen = false,
   onHome,
+  origin,
+  closing = false,
   children,
 }: MacWindowProps) {
   const { pos, size, zoomed, onDragStart, onResizeStart, toggleZoom } =
@@ -76,22 +82,30 @@ export default function MacWindow({
 
   /* --- fullscreen "standalone app" (iPhone mode) ------------------------- */
   if (fullscreen) {
+    const home = onHome ?? onClose;
     const goHome = (e: React.MouseEvent) => {
       e.stopPropagation();
-      (onHome ?? onClose)();
+      home();
     };
+    const top = MENU_TOP - 1;
     return (
       <div
-        className="mac-window mac-window--full"
+        className={`mac-window mac-window--full${closing ? ' mac-window--closing' : ''}`}
         role="dialog"
         aria-label={title}
-        style={{
-          left: 0,
-          top: MENU_TOP - 1,
-          width: viewport.w,
-          height: viewport.h - MENU_TOP + 1,
-          zIndex: stackZ,
-        }}
+        style={
+          {
+            left: 0,
+            top,
+            width: viewport.w,
+            height: viewport.h - MENU_TOP + 1,
+            zIndex: stackZ,
+            // the app grows out of its tile, and shrinks back into it
+            '--app-origin': origin
+              ? `${Math.round(origin.x)}px ${Math.round(origin.y - top)}px`
+              : '50% 50%',
+          } as React.CSSProperties
+        }
         onPointerDown={onFocus}
       >
         {modern ? (
@@ -148,6 +162,7 @@ export default function MacWindow({
         )}
 
         <div className="window-body mac-scroll">{children}</div>
+        <HomeIndicator onHome={home} />
       </div>
     );
   }
@@ -303,5 +318,46 @@ export function WindowControls({
         <span className="window-control window-control--zoom-off" aria-hidden />
       )}
     </div>
+  );
+}
+
+/** How far up the home indicator must be swiped to go home */
+const HOME_SWIPE_PX = 28;
+
+/* The bar along the bottom of a phone app: swipe it up (or tap it) to go
+   back to the home screen, as on an iPhone without a home button */
+function HomeIndicator({ onHome }: { onHome: () => void }) {
+  const from = useRef<number | null>(null);
+  const done = useRef(false);
+  return (
+    <button
+      type="button"
+      className="phone-home-indicator"
+      aria-label="Home screen"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        from.current = e.clientY;
+        done.current = false;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (from.current === null || done.current) return;
+        if (from.current - e.clientY > HOME_SWIPE_PX) {
+          done.current = true;
+          from.current = null;
+          onHome();
+        }
+      }}
+      onPointerUp={() => {
+        from.current = null;
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!done.current) onHome();
+        done.current = false;
+      }}
+    >
+      <span className="phone-home-indicator-bar" />
+    </button>
   );
 }

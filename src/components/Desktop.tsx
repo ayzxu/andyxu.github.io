@@ -6,6 +6,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import MenuBar from './MenuBar';
+import PhoneStatusBar from './PhoneStatusBar';
+import PhoneHome from './PhoneHome';
 import MacWindow from './MacWindow';
 import DesktopIcon from './DesktopIcon';
 import Lightbox from './Lightbox';
@@ -55,6 +57,8 @@ import { useMarqueeSelect } from './useMarqueeSelect';
 import ShadowUser from './ShadowUser';
 import ShadowOrb from './ShadowOrb';
 import { playBasso, playWindowClick } from '../lib/sounds';
+import { phoneLayout } from '../lib/phoneLayout';
+import { README_CHECKLIST } from '../lib/readmeChecklist';
 
 import ReadMeWindow from '../windows/ReadMeWindow';
 import { WALLPAPERS } from '../lib/wallpapers';
@@ -183,13 +187,29 @@ const DESKTOP_ICONS: {
   { id: 'trash', label: 'Trash', icon: <TrashIcon className="w-full h-full" /> },
 ];
 
+/** Shorter names under the phone's tiles, where a long one won't fit */
+const PHONE_LABELS: Partial<Record<DesktopIconId, string>> = {
+  derby: 'Derby',
+  settings: 'Settings',
+};
+
 /** Whether the Dock is showing (modern theme, not a phone) */
 function hasDock(theme: string, compact: boolean): boolean {
   return theme === 'modern' && !compact;
 }
 
+/** How long a phone app takes to shrink back into its tile */
+const PHONE_CLOSE_MS = 240;
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
 function buildInitialWindows(initialWindow?: WindowId): OpenWin[] {
   const screen = getViewport();
+  // A phone wakes to its home screen (the hello is a widget there); a deep
+  // link still opens its app
+  if (isCompactIcons(screen) && (!initialWindow || initialWindow === 'readme')) return [];
   const viewport = windowArea(screen, hasDock(getSettings().theme, isCompactIcons(screen)));
   const readmeSize = getDefaultWindowSize(WINDOW_META.readme, viewport);
   const readmePos = centerWindowPosition(readmeSize, viewport);
@@ -240,6 +260,8 @@ export default function Desktop({
   const navigate = useNavigate();
   const viewport = useViewport();
   const compactIcons = isCompactIcons(viewport);
+  /* Phones get a phone: a status bar, a home screen and full-screen apps */
+  const phone = compactIcons ? phoneLayout(viewport) : null;
   const settings = useSettings();
   /* Windows open, size and move above the Dock when there is one */
   const winArea = windowArea(viewport, hasDock(settings.theme, compactIcons));
@@ -333,6 +355,17 @@ export default function Desktop({
       return next;
     });
   }, [openWins]);
+  /* Phone: where each app was opened from (it zooms out of that tile), and
+     the apps shrinking back into theirs on the way home */
+  const origins = useRef(new Map<WindowId, { x: number; y: number }>());
+  const [closing, setClosing] = useState<Set<WindowId>>(() => new Set());
+  const closingTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (closingTimer.current !== null) window.clearTimeout(closingTimer.current);
+    },
+    [],
+  );
   const [busy, setBusy] = useState(false);
   const busyTimer = useRef<number | null>(null);
   /* Windows asked to open while another is "loading" — drained in order */
@@ -393,6 +426,14 @@ export default function Desktop({
     });
 
   const openWindow = (id: WindowId) => {
+    // Shrinking away? Keep it instead
+    if (closing.has(id)) {
+      setClosing((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
     // Already open → bring it to the front instantly, no "loading".
     if (openWins.some((w) => w.id === id)) {
       setOpenWins((wins) => {
@@ -404,7 +445,8 @@ export default function Desktop({
     }
     // Opened before this visit → no "loading" beat: the hourglass only shows
     // the first time each window opens.
-    if (loadedOnce.current.has(id) && busyTimer.current === null) {
+    // A phone opens apps at once, the way a phone does.
+    if ((phone || loadedOnce.current.has(id)) && busyTimer.current === null) {
       mountWindow(id);
       playWindowClick(true);
       return;
@@ -502,7 +544,14 @@ export default function Desktop({
   const closeWindow = (id: WindowId) => {
     if (openWins.some((w) => w.id === id)) playWindowClick(false);
     if (id === section?.id) setSection(null);
+    origins.current.delete(id);
     setOpenWins((wins) => wins.filter((w) => w.id !== id));
+  };
+
+  /** Phone: open an app from its tile, so it zooms out of it */
+  const openFromHome = (id: WindowId, from: { x: number; y: number }) => {
+    origins.current.set(id, from);
+    openWindow(id);
   };
 
   const focusWindow = (id: WindowId) =>
@@ -521,7 +570,26 @@ export default function Desktop({
      closes, like pressing home on an actual iPhone. */
   const goHome = () => {
     setSection(null);
-    setOpenWins([]);
+    if (!phone || prefersReducedMotion() || openWins.length === 0) {
+      origins.current.clear();
+      setOpenWins([]);
+      return;
+    }
+    // The app on top shrinks back into its tile, then everything closes
+    const leaving = new Set(openWins.map((w) => w.id));
+    setClosing(leaving);
+    if (closingTimer.current !== null) window.clearTimeout(closingTimer.current);
+    closingTimer.current = window.setTimeout(() => {
+      closingTimer.current = null;
+      setOpenWins((wins) => wins.filter((w) => !leaving.has(w.id)));
+      setClosing((prev) => {
+        const next = new Set(prev);
+        for (const id of leaving) {
+          if (next.delete(id)) origins.current.delete(id);
+        }
+        return next;
+      });
+    }, PHONE_CLOSE_MS);
   };
 
   const onOpenImage = (src: string, alt: string) => setLightbox({ src, alt });
@@ -556,6 +624,18 @@ export default function Desktop({
           />
         );
       })}
+      {phone ? (
+        <PhoneStatusBar
+          inApp={openWins.some((w) => !closing.has(w.id))}
+          onOpenWindow={openWindow}
+          onShutDown={onShutDown}
+          onOrbit={() => {
+            setTourNonce(0);
+            onOrbit();
+          }}
+          onReplayTour={() => setTourNonce((n) => n + 1)}
+        />
+      ) : (
       <MenuBar
         onOpenWindow={openWindow}
         onCloseActive={closeActive}
@@ -568,7 +648,29 @@ export default function Desktop({
         onReplayTour={() => setTourNonce((n) => n + 1)}
         hasActiveWindow={openWins.length > 0}
       />
+      )}
 
+      {phone && (
+        <div className="phone-home-layer">
+          <PhoneHome
+            layout={phone}
+            theme={settings.theme}
+            apps={DESKTOP_ICONS.map((ic) => ({
+              id: ic.id,
+              label: PHONE_LABELS[ic.id] ?? ic.label,
+              icon: ic.icon,
+            }))}
+            pressed={selectedIcons}
+            checklist={{
+              done: README_CHECKLIST.filter((t) => visited.has(t.id)).length,
+              total: README_CHECKLIST.length,
+            }}
+            onOpen={openFromHome}
+          />
+        </div>
+      )}
+
+      {!phone && (
       <div
         ref={layerRef}
         className={[
@@ -630,6 +732,7 @@ export default function Desktop({
           />
         ))}
       </div>
+      )}
 
       {[...openWins].sort((a, b) => a.seq - b.seq).map((win) => {
         const i = openWins.indexOf(win);
@@ -651,6 +754,8 @@ export default function Desktop({
             // iPhone mode: apps go fullscreen; system alerts stay dialogs
             fullscreen={compactIcons && win.id !== 'dropguard'}
             onHome={goHome}
+            origin={origins.current.get(win.id)}
+            closing={closing.has(win.id)}
           >
             {/* a window that fails shows why, instead of blanking the desktop */}
             <ErrorBoundary
@@ -722,7 +827,7 @@ export default function Desktop({
         <ShadowOrb
           key={tourNonce}
           viewport={viewport}
-          iconPositions={iconPositions}
+          iconPositions={phone ? phone.positions : iconPositions}
           replay={tourNonce > 0}
           // Deep-linked boot: the orb narrates without pressing anything, so
           // the tour never navigates the visitor away from shared content.
@@ -730,6 +835,7 @@ export default function Desktop({
           onSelectIcons={(ids) => setSelectedIcons(new Set(ids))}
           onOpenWindow={openWindow}
           onCloseWindow={closeWindow}
+          onHome={goHome}
         />
       ) : (
         <ShadowUser
