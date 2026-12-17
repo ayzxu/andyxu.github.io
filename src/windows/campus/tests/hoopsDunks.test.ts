@@ -155,9 +155,14 @@ describe('your dunks', () => {
     const f = arena.flight!;
     expect(f.y0).toBeCloseTo(h.y - HANG_REACH, 5);
     expect(Math.hypot(f.x0 - h.x, f.z0 - h.z)).toBeLessThan(0.5);
-    // still up there a second later, F still down
-    for (let t = 0; t < 1; t += DT) stepBot(bot, { shoot: true });
+    // still up there a second later, F still down, and the dunk counted
+    let scored = false;
+    for (let t = 0; t < 1; t += DT) {
+      stepBot(bot, { shoot: true });
+      if (match.phase === 'scored') scored = true;
+    }
     expect(arena.flight?.hang).toBe(true);
+    expect(scored || match.score.us > 0).toBe(true);
     // let go: down you come, and the arms come down
     for (let t = 0; t < 0.1; t += DT) stepBot(bot, { shoot: false });
     expect(arena.flight).toBeNull();
