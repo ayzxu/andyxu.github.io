@@ -91,8 +91,8 @@ export function TennisHud({ touch, onRematch, onLeave }: Props) {
               ? 'Hit to toss, Hit again when the meter fills · the stick aims'
               : 'Space to toss, Space again when the meter fills · A/D move along the line, then aim'
             : touch
-              ? 'Hit · Slice (stick back: drop shot) · Lob · Hit+Slice: flat · the stick aims as you hit'
-              : 'Space hit · Q slice (with S: drop shot) · E lob · Space+Q flat · hold a direction to aim · press early to charge'}
+              ? 'Hit · Slice (stick back: drop shot) · Lob · Hit+Slice: flat · charging slows you, Cancel to run'
+              : 'Space hit · Q slice (with S: drop shot) · E lob · Space+Q flat · hold a direction to aim · charging slows you, Shift to cancel'}
         </p>
       )}
     </>
