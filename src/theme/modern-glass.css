@@ -984,6 +984,9 @@
 }
 
 :root[data-theme="modern"] .is-touch .campus-pad > .mac-button {
+  /* (the round buttons keep their own small padding: the modern button's
+     wide sides would leave a 22px-wide middle and push the label off centre) */
+  padding: 2px;
   font-family: var(--m-font);
   font-size: var(--m-text-caption);
   font-weight: 600;

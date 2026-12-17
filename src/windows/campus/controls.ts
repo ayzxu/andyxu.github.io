@@ -33,7 +33,7 @@ export const keyLabel = (code: string) =>
           : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'hoops' | 'tennis' | 'kick' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'kick' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -53,7 +53,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['G'], what: 'Garage' },
       { keys: ['P'], what: 'Photo mode' },
       { keys: ['M'], what: 'Sound off or on' },
-      { keys: ['B'], what: 'By a court: play 2-on-2 or tennis' },
+      { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
       { keys: ['C'], what: 'By the chess table: play chess' },
     ],
@@ -104,6 +104,33 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['Space', 'Q'], what: 'Both together: a flat drive, or with Power full a comet' },
       { keys: ['Space'], what: 'Serve: once to toss, again when the meter fills at the top. A and D move you along the line first' },
       { keys: ['Shift'], what: 'Sprint. While a shot charges you only shuffle: Shift drops the charge so you can run' },
+      { keys: ['B'], what: 'Leave the game' },
+    ],
+  },
+  {
+    id: 'volley',
+    title: 'Grass volleyball',
+    rows: [
+      { keys: ['W', 'A', 'S', 'D'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['F'], what: 'Bump it (a click does too). In the air: spike' },
+      { keys: ['Q'], what: 'Set it (or a right click). In the air at the net: block' },
+      { keys: ['Space'], what: 'Jump, then F to spike or Q to block' },
+      { keys: ['W', 'A', 'S', 'D'], what: 'Held as you spike or serve: aim it' },
+      { keys: ['F'], what: 'Serve: once to toss, again at the top' },
+      { keys: ['Shift'], what: 'Sprint' },
+      { keys: ['B'], what: 'Leave the game' },
+    ],
+  },
+  {
+    id: 'spike',
+    title: 'Spikeball',
+    rows: [
+      { keys: ['W', 'A', 'S', 'D'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['F'], what: 'Pop it up to your partner (a click does too). On the third touch, smash it onto the net' },
+      { keys: ['Q'], what: 'Smash it onto the net now (or a right click)' },
+      { keys: ['F'], what: 'Serve: once to toss, again as it falls' },
+      { keys: ['Space'], what: 'Jump' },
+      { keys: ['Shift'], what: 'Sprint' },
       { keys: ['B'], what: 'Leave the game' },
     ],
   },
@@ -195,6 +222,28 @@ const TOUCH: ControlSection[] = [
       { keys: ['Hit', 'Slice'], what: 'Both together: a flat drive, or with Power full a comet' },
       { keys: ['Cancel'], what: 'Drop a charging shot so you can run again' },
       { keys: ['Hit'], what: 'Serve: once to toss, again when the meter fills at the top' },
+    ],
+  },
+  {
+    id: 'volley',
+    title: 'Grass volleyball',
+    rows: [
+      { keys: ['Stick'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['Hit'], what: 'Bump it. In the air: spike' },
+      { keys: ['Set'], what: 'Set it. In the air at the net: block' },
+      { keys: ['Jump'], what: 'Jump, then Hit to spike or Set to block' },
+      { keys: ['Stick'], what: 'Held as you spike or serve: aim it' },
+      { keys: ['Hit'], what: 'Serve: once to toss, again at the top' },
+    ],
+  },
+  {
+    id: 'spike',
+    title: 'Spikeball',
+    rows: [
+      { keys: ['Stick'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['Hit'], what: 'Pop it up to your partner. On the third touch, smash it onto the net' },
+      { keys: ['Smash'], what: 'Smash it onto the net now' },
+      { keys: ['Hit'], what: 'Serve: once to toss, again as it falls' },
     ],
   },
   {
