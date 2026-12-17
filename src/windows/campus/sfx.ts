@@ -70,6 +70,17 @@ export type SfxKind =
   | 'whistle'
   /** Kit's guide: a move done, a bright little two-note ding */
   | 'chime'
+  /** Tartan Topple on the track: the starter's gun, a foot slapping the
+      track, a knee or an elbow knocking it, the body hitting it (power:
+      how hard), a fall's crumple and yelp, the stands groaning, and the
+      fanfare over the line */
+  | 'topGun'
+  | 'topSlap'
+  | 'topKnock'
+  | 'topThud'
+  | 'topFall'
+  | 'topGroan'
+  | 'topFinish'
   /** the lawn games: a hand on a volleyball (power: 0.3 a soft set or
       bump … 1.5 a spike), a ball landing on the grass, a spikeball off the
       net's springy middle, off its hard rim, and the hand slapping it down */

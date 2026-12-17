@@ -76,6 +76,9 @@ import { Ride } from './Ride';
 import { Snowballs } from './Snowballs';
 import { Trial } from './Trial';
 import { FieldGoal } from './FieldGoal';
+import { Topple } from './Topple';
+import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
+import { P as PIECE } from './topple';
 import { RUNUP, aimBy, aimHeading, fieldAt, kick as fieldGoal, leaveKick, stepKick } from './kicking';
 import { Sports } from './Sports';
 import { Stadium } from './Stadium';
@@ -185,6 +188,7 @@ type SceneProps = {
   onPlace: (name: string | null) => void;
   onNearFence: (near: boolean) => void;
   onNearField: (near: boolean) => void;
+  onNearTrack: (near: boolean) => void;
   onNearChess: (near: boolean) => void;
   /** by a car you could take */
   onNearCar?: (near: boolean) => void;
@@ -206,6 +210,7 @@ export default function CampusScene({
   onPlace,
   onNearFence,
   onNearField,
+  onNearTrack,
   onNearChess,
   onNearCar,
   onNearCourt,
@@ -233,6 +238,7 @@ export default function CampusScene({
         onPlace={onPlace}
         onNearFence={onNearFence}
         onNearField={onNearField}
+        onNearTrack={onNearTrack}
         onNearChess={onNearChess}
         onNearCar={onNearCar}
       />
@@ -258,6 +264,7 @@ export default function CampusScene({
       <Snowballs player={player} />
       <Trial />
       <FieldGoal />
+      <Topple />
       <Crowd player={player} walkers={quality.crowd} near={quality.figures} still={reducedMotion} />
       <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
       <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
@@ -1304,7 +1311,7 @@ function Runner({
     printClock.current += dt;
     prints.tick(printClock.current);
     // (lying inside a buggy, nobody sees them; lining up a kick, the camera's behind them)
-    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && !(s.mode === 'ride' && body === 'buggy') && !jack.car;
+    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && !(s.mode === 'ride' && body === 'buggy') && !jack.car && !topple.on;
     // in photo mode, the runner holds the pose they were caught in
     if (photo.on) return;
 
@@ -1494,6 +1501,7 @@ type WalkerProps = {
   onPlace: (name: string | null) => void;
   onNearFence: (near: boolean) => void;
   onNearField: (near: boolean) => void;
+  onNearTrack: (near: boolean) => void;
   onNearChess: (near: boolean) => void;
   onNearCar?: (near: boolean) => void;
 };
@@ -1633,11 +1641,46 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
   camera.lookAt(look);
 }
 
-function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearChess, onNearCar }: WalkerProps) {
+/**
+ * A frame of Tartan Topple: the keys to the runner's legs, the physics, you
+ * held where the runner is (hidden: the ragdoll is you), and a camera side
+ * on, from the lane's side that has them running left to right, far enough
+ * out to keep the whole body in a narrow (phone) view.
+ */
+function runTopple(s: PlayerState, camera: THREE.PerspectiveCamera, dt: number) {
+  stepTopple({ a: held(s, 'KeyA'), s: held(s, 'KeyS'), k: held(s, 'KeyK'), l: held(s, 'KeyL') }, dt);
+  s.lookDX = s.lookDY = 0;
+  s.jump = false;
+  s.throwAsk = false;
+  s.glideAsk = false;
+  if (!LANE_PATH) return;
+  const r = topple.runner;
+  const d = r.bodies[PIECE.Torso].x - r.x0;
+  // the camera eases after the runner, a little ahead of them
+  topple.camD += (d + 0.6 - topple.camD) * Math.min(1, dt * 3);
+  const f = laneAt(LANE_PATH, d);
+  const g = groundAt(f.x, f.z);
+  Object.assign(s, { x: f.x, z: f.z, y: g, vx: 0, vz: 0, vy: 0, speed: 0, airborne: false, turnRate: 0 });
+  s.facing = Math.atan2(-f.tx, -f.tz);
+  const c = laneAt(LANE_PATH, topple.camD);
+  // keep about 6 m of track across the view, whatever its shape
+  const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+  const back = Math.max(4.4, 3 / Math.max(0.2, half));
+  const side = topple.side;
+  const cx = c.x + c.nx * side * back;
+  const cz = c.z + c.nz * side * back;
+  camera.position.set(cx, Math.max(g, groundAt(cx, cz)) + 1.35, cz);
+  camera.lookAt(c.x, g + 0.85, c.z);
+  s.yaw = Math.atan2(-(c.x - cx), -(c.z - cz));
+  s.pitch = -0.08;
+}
+
+function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearTrack, onNearChess, onNearCar }: WalkerProps) {
   const { camera } = useThree();
   const lastPlace = useRef<string | null | undefined>(undefined);
   const lastNear = useRef(false);
   const lastField = useRef(false);
+  const lastTrack = useRef(false);
   const lastChess = useRef(false);
   const lastCar = useRef(false);
   /** where the kick camera looks, eased */
@@ -1687,6 +1730,9 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     if (fieldGoal.phase !== 'off' && s.mode !== 'walk') leaveKick();
     if (s.mode === 'walk' && fieldGoal.phase !== 'off') {
       lineUpKick(s, camera, kickLook.current, dt);
+      kick = 0;
+    } else if (s.mode === 'walk' && topple.on) {
+      runTopple(s, cam, dt);
       kick = 0;
     } else if (s.mode === 'walk' && s.seat) {
       // sat at the chess table: still, the camera off past your shoulder so
@@ -2080,6 +2126,13 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         lastField.current = field;
         onNearField(field);
       }
+      // on the stadium's track, on foot (Tartan Topple); off foot, the run ends
+      if (topple.on && s.mode !== 'walk') leaveTopple();
+      const track = s.mode === 'walk' && !s.seat && onTrack(s.x, s.z);
+      if (track !== lastTrack.current) {
+        lastTrack.current = track;
+        onNearTrack(track);
+      }
       // at the chess table, on foot
       const chess = s.mode === 'walk' && !!CHESS_TABLE && Math.hypot(s.x - CHESS_TABLE.x, s.z - CHESS_TABLE.z) < 2.8;
       if (chess !== lastChess.current) {
@@ -2087,7 +2140,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         onNearChess(chess);
       }
       // by a car you could take, on foot (not in a game, a kick or a race)
-      const car = s.mode === 'walk' && !s.seat && !arena.on && fieldGoal.phase === 'off' && trial.phase === 'off' && !!carToTake(s);
+      const car = s.mode === 'walk' && !s.seat && !arena.on && fieldGoal.phase === 'off' && trial.phase === 'off' && !topple.on && !!carToTake(s);
       if (car !== lastCar.current) {
         lastCar.current = car;
         onNearCar?.(car);

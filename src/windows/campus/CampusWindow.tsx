@@ -94,7 +94,9 @@ import {
   type TimeOfDay,
   type View,
 } from './graphics';
-import { CONTROLS_KEY, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS, type SectionId } from './controls';
+import { CONTROLS_KEY, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS, TOPPLE_KEY, type SectionId } from './controls';
+import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
+import { ToppleHud } from './ToppleHud';
 import { ControlsPanel } from './ControlsPanel';
 import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
 import { GuideCard } from './GuideCard';
@@ -386,6 +388,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const [nearCourt, setNearCourt] = useState<NearCourt>(null);
   const hooping = useSyncExternalStore(subscribeMatch, () => match.on);
   const playingTennis = useSyncExternalStore(subscribeTennis, () => tennis.on);
+  const toppling = useSyncExternalStore(subscribeTopple, () => topple.on);
+  const [nearTrack, setNearTrack] = useState(false);
   const playingVolley = useSyncExternalStore(subscribeVolley, () => volley.on);
   const playingSpike = useSyncExternalStore(subscribeSpike, () => spike.on);
   /** on the grass, in the volleyball or the spikeball */
@@ -429,6 +433,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const onPlace = useCallback((name: string | null) => setPlace(name), []);
   const onNearFence = useCallback((near: boolean) => setNearFence(near), []);
   const onNearField = useCallback((near: boolean) => setNearField(near), []);
+  const onNearTrack = useCallback((near: boolean) => setNearTrack(near), []);
   const onNearChess = useCallback((near: boolean) => setNearChess(near), []);
   const onNearCar = useCallback((near: boolean) => setNearCar(near), []);
   const onNearCourt = useCallback((near: NearCourt) => setNearCourt(near), []);
@@ -690,6 +695,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (s.mode !== 'walk' || race !== 'off') return;
     s.jet.equipped = false;
     setJetOn(false);
+    leaveTopple();
     if (startKick(s.x, s.z, s.facing)) {
       setKicking(kick.phase);
       setPanel(null);
@@ -702,11 +708,43 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
   };
 
+  /* --- Tartan Topple on the track ------------------------------------------------- */
+  const TOPPLE_CODES = ['KeyA', 'KeyS', 'KeyK', 'KeyL'];
+  const startSprint = () => {
+    const s = player.current;
+    if (s.mode !== 'walk' || race !== 'off' || s.seat) return;
+    if (kick.phase !== 'off') endFieldGoal();
+    endMatch();
+    endTennis();
+    endVolley();
+    endSpike();
+    s.jet.equipped = false;
+    s.glide.on = false;
+    setJetOn(false);
+    for (const k of TOPPLE_CODES) s.keys.delete(k);
+    if (startTopple()) {
+      setPanel(null);
+      setTourAt(null);
+    }
+    focusView();
+  };
+  const endSprint = () => {
+    leaveTopple();
+    for (const k of TOPPLE_CODES) player.current.keys.delete(k);
+    focusView();
+  };
+  const againSprint = () => {
+    for (const k of TOPPLE_CODES) player.current.keys.delete(k);
+    restartTopple();
+    focusView();
+  };
+
   /* --- A 2-on-2 on the nearest court ------------------------------------------- */
   const startHoops = () => {
     const s = player.current;
     if (s.mode !== 'walk' || race !== 'off') return;
     if (kick.phase !== 'off') endFieldGoal();
+    leaveTopple();
     s.jet.equipped = false;
     s.glide.on = false;
     setJetOn(false);
@@ -739,6 +777,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     endTennis();
     endVolley();
     endSpike();
+    leaveTopple();
     s.jet.equipped = false;
     setJetOn(false);
     if (jack.car) getOff(s);
@@ -771,6 +810,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           : LANDMARKS.find((m) => m.n === name);
     if (!l) return;
     if (kick.phase !== 'off') endFieldGoal();
+    leaveTopple();
     // the chess table: a step behind your seat, facing it, in reach of a game
     const v =
       name === CHESS && CHESS_TABLE
@@ -851,7 +891,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   // a panel open, photo mode or the chess table: she waits
   useEffect(() => pauseGuide(!!panel || shooting || seated), [panel, shooting, seated]);
   // off to a race, a game, the flyover or the tour: you've moved on
-  const busy = race !== 'off' || hooping || playingTennis || onLawn || kicking !== 'off' || mode === 'fly' || tourAt !== null;
+  const busy = race !== 'off' || hooping || playingTennis || onLawn || kicking !== 'off' || toppling || mode === 'fly' || tourAt !== null;
   useEffect(() => {
     if (busy) endGuide();
   }, [busy]);
@@ -984,6 +1024,38 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       }
       return;
     }
+    if (topple.on && s.mode === 'walk') {
+      // Tartan Topple: A, S, K and L are the legs (held, read by the scene);
+      // R starts again (or Space, once you're down); T leaves. Nothing else
+      // moves you, and the window's own keys (H, M, P, Esc) still work.
+      switch (e.code) {
+        case 'KeyA':
+        case 'KeyS':
+        case 'KeyK':
+        case 'KeyL':
+          e.preventDefault();
+          s.keys.add(e.code);
+          return;
+        case 'KeyR':
+          if (!e.repeat) againSprint();
+          return;
+        case 'Space':
+          e.preventDefault();
+          if (!e.repeat && (topple.runner.phase === 'down' || topple.runner.phase === 'won')) againSprint();
+          return;
+        case TOPPLE_KEY:
+          if (!e.repeat) endSprint();
+          return;
+        case CONTROLS_KEY:
+        case 'KeyM':
+        case 'KeyP':
+        case 'Escape':
+          break;
+        default:
+          if (MOVE_KEYS.has(e.code)) e.preventDefault();
+          return;
+      }
+    }
     if (kick.phase !== 'off') {
       // lining up a kick: Space kicks, W and S walk the spot in and back,
       // A and D (below) aim; K or Done leaves
@@ -1044,6 +1116,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     switch (e.code) {
       case 'KeyK':
         if (!e.repeat && nearField) startFieldGoal();
+        return;
+      case 'KeyT':
+        if (!e.repeat && nearTrack && mode === 'walk' && race === 'off' && !inGame) startSprint();
         return;
       case 'KeyC':
         if (!e.repeat && nearChess && mode === 'walk') playChess();
@@ -1209,6 +1284,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             jetOn && !inGame ? 'Shift in the air to glide' : '',
             inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}` : '',
             nearField && kicking === 'off' && race === 'off' && !inGame ? 'K kick a field goal' : '',
+            nearTrack && !toppling && race === 'off' && !inGame ? `${keyLabel(TOPPLE_KEY)} run Tartan Topple` : '',
             nearChess && !inGame ? 'C play chess' : '',
             helpKey,
             esc,
@@ -1222,7 +1298,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         ? 'race'
         : kicking !== 'off'
           ? 'kick'
-          : hooping
+          : toppling
+            ? 'topple'
+            : hooping
             ? 'hoops'
             : playingTennis
               ? 'tennis'
@@ -1302,6 +1380,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       {kicking === 'off' ? 'Kick a field goal' : 'Done kicking'}
     </button>
   );
+  const toppleButton = mode === 'walk' && race === 'off' && !inGame && (nearTrack || toppling) && (
+    <button type="button" className="mac-button" aria-pressed={toppling} onClick={toppling ? endSprint : startSprint}>
+      {toppling ? 'Leave the track' : 'Run Tartan Topple'}
+    </button>
+  );
   const raceButton = mode !== 'fly' && (
     <button type="button" className="mac-button" onClick={race === 'off' ? startRace : endRace}>
       {race === 'off' ? 'Buggy race' : 'Leave race'}
@@ -1360,7 +1443,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </>
   );
   // (on a touch screen, these stay out of the menu)
-  const here = [paintButton, !inGame && gameButton, chessButton, kicking === 'off' && kickButton, mode === 'fly' && flyButton]
+  const here = [paintButton, !inGame && gameButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton]
     .filter(Boolean)
     .map((b, i) => <Fragment key={i}>{b}</Fragment>);
   const helpButton = (
@@ -1445,6 +1528,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           onPlace={onPlace}
           onNearFence={onNearFence}
           onNearField={onNearField}
+          onNearTrack={onNearTrack}
           onNearChess={onNearChess}
           onNearCar={onNearCar}
           onNearCourt={onNearCourt}
@@ -1559,6 +1643,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 {gameButton}
                 {chessButton}
                 {kickButton}
+                {toppleButton}
                 {raceButton}
                 {garageButton}
                 {settingsButton}
@@ -1954,6 +2039,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
         {race !== 'off' && !shooting && <RaceHud race={race} touch={touch} onPhase={setRace} />}
         {kicking !== 'off' && !shooting && <KickHud touch={touch} onChange={onKickChange} />}
+        {toppling && !shooting && <ToppleHud touch={touch} onAgain={againSprint} onDone={endSprint} />}
         {kicking !== 'off' && !shooting && (
           <div className="campus-panel campus-kick-panel" role="group" aria-label="Field goal">
             <div className="campus-kick-distance">
@@ -2054,7 +2140,38 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         )}
 
         {mode !== 'fly' &&
-          (touch ? (
+          (touch && toppling ? (
+            // Tartan Topple: the thighs under the left thumb, the knees
+            // under the right, held like keys; Again and Leave between
+            !shooting && (
+              <div className="campus-touch-buttons campus-topple-pads">
+                <div className="campus-topple-side">
+                  <button type="button" className="mac-button" {...holdKey('KeyA')}>
+                    Thigh A
+                  </button>
+                  <button type="button" className="mac-button" {...holdKey('KeyS')}>
+                    Thigh S
+                  </button>
+                </div>
+                <div className="campus-topple-mid">
+                  <button type="button" className="mac-button" onClick={againSprint}>
+                    Again
+                  </button>
+                  <button type="button" className="mac-button" onClick={endSprint}>
+                    Leave
+                  </button>
+                </div>
+                <div className="campus-topple-side">
+                  <button type="button" className="mac-button" {...holdKey('KeyK')}>
+                    Knee K
+                  </button>
+                  <button type="button" className="mac-button" {...holdKey('KeyL')}>
+                    Knee L
+                  </button>
+                </div>
+              </div>
+            )
+          ) : touch ? (
             <>
               <div
                 ref={stick}
