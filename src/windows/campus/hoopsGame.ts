@@ -25,7 +25,12 @@
    A made basket gets a short scene of its own: a moment watching it drop,
    then a cut to whoever scored, close in with the rim behind them, as they
    leap and spin (you) or hop about (them) and their teammate comes over.
-   It's skippable the same way as the out-of-bounds one. */
+   It's skippable the same way as the out-of-bounds one.
+
+   A dunk goes up in slow motion: as the dunker (you or one of them) rises
+   to the rim the whole world slows to under a third of real time, everyone on
+   the court alike, and the camera pushes in on the rim; it stays slow as
+   the ball's hammered through, then picks back up. */
 
 import { Act, knockPerson, people, SHIRTS, type Person } from './crowdSim';
 import { floorAt, PITCHES } from './world';
@@ -35,6 +40,7 @@ import { balls, ballClock, launch, makeBall, shotAt, type Ball } from './ballPhy
 import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo } from './fieldPlay';
 import { arena, leaveArena, setPose } from './arena';
 import { sfx } from './sfx';
+import { sim } from './sim';
 
 export const TARGET = 21;
 /** how near a court you need to be to start a game */
@@ -53,6 +59,10 @@ const SKIP_AFTER = 0.3;
 /** a made basket's scene: when it cuts to the scorer, and when it's over */
 export const CELEBRATE_CUT = 0.45;
 export const CELEBRATE = 2.9;
+/** a dunk at the rim: the world at this much of real time, and for how
+    long (game time) after the ball's hammered down it stays that slow */
+export const SLOWMO = 0.3;
+const SLOW_AFTER = 0.4;
 /** a loose ball nobody's got to in this long is a held ball */
 const STUCK = 8;
 /** the court camera's field of view, on a wide screen and a tall one */
@@ -370,6 +380,7 @@ function dress(w: Person, shirt: number) {
 
 export function startMatch(h: Hoop) {
   if (match.on) endMatch();
+  sim.rate = 1;
   setFrame(h);
   match.on = true;
   match.hoop = h;
@@ -434,6 +445,7 @@ export function endMatch() {
   }
   if (match.court) unbench(match.court);
   leaveArena();
+  sim.rate = 1;
   match.on = false;
   match.mate = null;
   match.opp = [];
@@ -518,6 +530,52 @@ function placeCamera(you: YouInput) {
   c.fov = tall ? FOV_TALL : FOV;
   // up at the rim for a dunk
   c.ly = frame.floor + (arena.flight || match.slam ? 2.9 : 1.9);
+  // and in slow motion, pushed in on the rim
+  const s = slowness();
+  if (s > 0) {
+    const h = match.hoop!;
+    c.x += (h.x - c.x) * 0.25 * s;
+    c.z += (h.z - c.z) * 0.25 * s;
+    c.lx += (h.x - c.lx) * 0.6 * s;
+    c.lz += (h.z - c.lz) * 0.6 * s;
+    c.ly += (h.y + 0.1 - c.ly) * 0.6 * s;
+    c.fov *= 1 - 0.25 * s;
+  }
+}
+
+/* --- Slow motion at the rim ---------------------------------------------------------------- */
+
+const smooth = (k: number) => {
+  const u = clamp(k, 0, 1);
+  return u * u * (3 - 2 * u);
+};
+
+/** How deep into a dunk's slow motion the game wants to be: 0 none, 1 all
+    the way (as the dunker rises to the rim, and the ball's through) */
+export function dunkSlow(): number {
+  if (match.phase !== 'live') return 0;
+  // you, carried up to the rim
+  const f = arena.flight;
+  if (match.dunking && f) return smooth((f.t / f.T - 0.2) / 0.35);
+  // one of them, off the floor at the rim
+  if (match.slam) return smooth((match.slam.t - 0.02) / 0.18);
+  // hammered down, and on its way through the net
+  if (match.shot?.dunk && match.flight?.kind === 'shot' && match.flight.t < SLOW_AFTER) return 1;
+  return 0;
+}
+
+/** How slowed the world is now: 0 not at all, 1 all the way to SLOWMO */
+export function slowness(): number {
+  return clamp((1 - sim.rate) / (1 - SLOWMO), 0, 1);
+}
+
+/** Ease the world's clock to where the dunk wants it, by real time: in
+    quickly, back out a little more gently */
+function stepSlowmo(dt: number) {
+  const real = dt / Math.max(sim.rate, 0.05);
+  const want = 1 - (1 - SLOWMO) * dunkSlow();
+  sim.rate += (want - sim.rate) * (1 - Math.exp(-real * (want < sim.rate ? 10 : 6)));
+  if (want === 1 && sim.rate > 0.995) sim.rate = 1;
 }
 
 /** The ball gone out: from the line it crossed, watching it go */
@@ -605,6 +663,7 @@ export function stepMatch(dt: number, you: YouInput) {
     [b.x, b.y, b.z] = [x, frame.floor + 1.1, z];
     if (match.phase === 'live' || match.phase === 'out') enter('check');
   }
+  stepSlowmo(dt);
   if (match.phase === 'out') placeOutCamera();
   else if (match.celebrate && match.t >= CELEBRATE_CUT) placeCelebrateCamera(you);
   else placeCamera(you);
