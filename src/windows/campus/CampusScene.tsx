@@ -1296,7 +1296,8 @@ function Runner({
   useFrame((_, delta) => {
     const s = player.current;
     if (!s) return;
-    const dt = Math.min(delta, 0.05);
+    // (in a game's slow motion, your arms and legs slow with you)
+    const dt = Math.min(delta, 0.05) * sim.rate;
     printClock.current += dt;
     prints.tick(printClock.current);
     // (lying inside a buggy, nobody sees them; lining up a kick, the camera's behind them)
@@ -1648,9 +1649,11 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     if (!s) return;
     // in a car you took, it drives as that car does
     const spec = jack.spec ?? garageSpec;
-    // the world's clock (this runs before everything else that moves)
-    if (!sim.paused) sim.time += Math.min(delta, 0.05);
-    const dt = Math.min(delta, 0.05);
+    // the world's clock (this runs before everything else that moves); a
+    // game's slow motion slows you with it, but not the camera
+    const real = Math.min(delta, 0.05);
+    if (!sim.paused) sim.time += real * sim.rate;
+    const dt = real * sim.rate;
     const cam = camera as THREE.PerspectiveCamera;
     // (the chase camera says when it's come in to the head)
     s.camClose = false;
@@ -1727,7 +1730,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         arena.flight = null;
         s.vy = -0.5;
       }
-      arenaCamera(camera, dt, reducedMotion);
+      arenaCamera(camera, real, reducedMotion);
       kick = 0;
     } else if (s.mode === 'walk') {
       // in a game on a court, the view's the game's and the keys go by it
@@ -1953,7 +1956,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       const dip = Math.abs(Math.cos(b.phase)) * b.amount;
       const sway = Math.sin(b.phase) * b.amount;
 
-      if (inArena) arenaCamera(camera, dt, reducedMotion);
+      if (inArena) arenaCamera(camera, real, reducedMotion);
       else if (eyes) {
         const right = { x: Math.cos(s.yaw), z: -Math.sin(s.yaw) };
         camera.position.set(s.x + right.x * sway * 0.035, s.y + 1.66 - dip * 0.06, s.z + right.z * sway * 0.035);
@@ -2040,7 +2043,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
 
     const fov = arena.on && arena.cam.fov ? arena.cam.fov : graphics.fov + kick * effects;
     // (a game's camera opening up to keep you in: quickly, or you're out of it)
-    const nextFov = cam.fov + (fov - cam.fov) * Math.min(1, dt * (arena.on && arena.cam.fov && fov > cam.fov ? 12 : 4));
+    const nextFov = cam.fov + (fov - cam.fov) * Math.min(1, real * (arena.on && arena.cam.fov && fov > cam.fov ? 12 : 4));
     // render distance: the far plane (the flyover always sees the whole campus)
     const far = (s.mode === 'fly' ? Math.max(graphics.distance, 2200) : graphics.distance) * 1.06 + 40;
     // and the near plane in close to a wall, so it never cuts into it
