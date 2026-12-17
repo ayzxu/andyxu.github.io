@@ -202,8 +202,8 @@ const TOUCH: ControlSection[] = [
       { keys: ['Jump'], what: 'Jump' },
       { keys: ['Throw'], what: 'Throw a snowball' },
       { keys: ['Ride'], what: 'Get on your ride' },
-      { keys: ['Take car'], what: 'Take the car you’re standing by' },
-      { keys: ['Jetpack'], what: 'Jetpack on or off, then Jump / fly and Glide' },
+      { keys: ['Car'], what: 'Take the car you’re standing by' },
+      { keys: ['Jet'], what: 'Jetpack on or off, then hold Jump to fly, and Glide' },
       { keys: ['Run Topple'], what: 'On the stadium’s track: Tartan Topple, a sprint where you work each leg' },
     ],
   },
@@ -213,7 +213,7 @@ const TOUCH: ControlSection[] = [
     rows: [
       { keys: ['Stick'], what: 'Push up to go, down to brake, sideways to steer' },
       { keys: ['Drift'], what: 'Hold while steering to drift, let go to boost' },
-      { keys: ['Get off'], what: 'Get off, or out of a car' },
+      { keys: ['Exit'], what: 'Get off, or out of a car' },
     ],
   },
   {
@@ -237,7 +237,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Slice'], what: 'Low and skidding. With the stick pulled back, a drop shot' },
       { keys: ['Lob'], what: 'Up over their head' },
       { keys: ['Hit', 'Slice'], what: 'Both together: a flat drive, or with Power full a comet' },
-      { keys: ['Cancel'], what: 'Drop a charging shot so you can run again' },
+      { keys: ['Stop'], what: 'Drop a charging shot so you can run again' },
       { keys: ['Hit'], what: 'Serve: once to toss, again when the meter fills at the top' },
     ],
   },
@@ -261,6 +261,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Jump'], what: 'Jump, then Hit to spike or Set to block' },
       { keys: ['Stick'], what: 'Held as you spike or serve: aim it' },
       { keys: ['Hit'], what: 'Serve: once to toss, again at the top' },
+      { keys: ['Dash'], what: 'Sprint' },
     ],
   },
   {
@@ -271,6 +272,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Hit'], what: 'Pop it up to your partner. On the third touch, smash it onto the net' },
       { keys: ['Smash'], what: 'Smash it onto the net now' },
       { keys: ['Hit'], what: 'Serve: once to toss, again as it falls' },
+      { keys: ['Dash'], what: 'Sprint' },
     ],
   },
   {

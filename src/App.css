@@ -574,6 +574,15 @@
   flex: 1;
 }
 
+/* on a phone the two links are buttons-sized: a finger needs 44px */
+@media (pointer: coarse) {
+  .resume-bar a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
 .resume-frame {
   flex: 1;
   min-height: 0;
@@ -5367,9 +5376,9 @@
 .is-touch .campus-place {
   top: var(--touch-top);
   left: var(--touch-left);
-  max-width: calc(100% - 190px);
+  max-width: calc(100% - 150px);
   padding: 3px 6px;
-  font-size: 7px;
+  font-size: 8px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5381,13 +5390,12 @@
   bottom: auto;
   left: var(--touch-left);
   right: auto;
-  max-width: calc(100% - 190px);
+  max-width: calc(100% - 150px);
   padding: 0 4px;
   border-width: 1px;
   font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.05;
+  white-space: normal;
   opacity: 0.8;
 }
 
@@ -5471,8 +5479,8 @@
   right: var(--touch-right);
   bottom: var(--touch-bottom);
   display: block;
-  width: 196px;
-  height: 196px;
+  width: 204px;
+  height: 204px;
   pointer-events: none;
 }
 
@@ -5480,16 +5488,17 @@
   position: absolute;
   display: grid;
   place-items: center;
-  width: 50px;
-  height: 50px;
+  width: 54px;
+  height: 54px;
   min-width: 0;
   min-height: 0;
-  padding: 2px;
+  padding: 0;
   border-radius: 50%;
-  font-size: 15px;
+  font-size: 18px;
   line-height: 0.95;
   text-align: center;
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
   pointer-events: auto;
   -webkit-touch-callout: none;
 }
@@ -5503,28 +5512,28 @@
 }
 
 .is-touch .campus-pad > :nth-child(2) {
-  right: 84px;
-  bottom: 4px;
+  right: 89px;
+  bottom: 10px;
 }
 
 .is-touch .campus-pad > :nth-child(3) {
-  right: 4px;
-  bottom: 84px;
+  right: 10px;
+  bottom: 89px;
 }
 
 .is-touch .campus-pad > :nth-child(4) {
-  right: 68px;
-  bottom: 68px;
+  right: 66px;
+  bottom: 66px;
 }
 
 .is-touch .campus-pad > :nth-child(5) {
-  right: 146px;
-  bottom: 4px;
+  right: 149px;
+  bottom: 10px;
 }
 
 .is-touch .campus-pad > :nth-child(6) {
-  right: 4px;
-  bottom: 146px;
+  right: 10px;
+  bottom: 149px;
 }
 
 .is-touch .campus-pad > [aria-pressed="true"] {
@@ -5538,7 +5547,7 @@
 }
 
 .is-touch .campus-hoops-keys[data-touch="true"] {
-  bottom: calc(var(--touch-bottom) + 206px);
+  bottom: calc(var(--touch-bottom) + 212px);
   left: 50%;
   max-width: min(320px, calc(100% - 24px));
   transform: translateX(-50%);
@@ -5566,7 +5575,7 @@
 /* the HUD's meters and scores: clear of the top row */
 .is-touch .campus-hoops,
 .is-touch .campus-guide {
-  top: calc(var(--touch-top) + 50px);
+  top: calc(var(--touch-top) + 60px);
 }
 
 .is-touch .campus-guide {
@@ -5603,7 +5612,7 @@
 
 /* the buggy race's time: under the place's name, clear of the speed */
 .is-touch .campus-race {
-  top: calc(var(--touch-top) + 50px);
+  top: calc(var(--touch-top) + 60px);
   bottom: auto;
   left: var(--touch-left);
   max-width: min(260px, calc(100% - 150px));
@@ -5612,7 +5621,7 @@
 
 /* the field goal's buttons: above the thumbs (on its side, between them) */
 .is-touch .campus-kick-panel {
-  bottom: calc(var(--touch-bottom) + 204px);
+  bottom: calc(var(--touch-bottom) + 210px);
   max-width: calc(100% - 20px);
 }
 
@@ -5661,6 +5670,58 @@
     bottom: var(--touch-bottom);
     max-width: calc(100% - 300px);
   }
+}
+
+/* a finger needs 44px: the small round buttons up top, Play tennis and the
+   like, and Kit's Skip keep their look but take a tap from a ring around them */
+.is-touch :is(.campus-touch-bar, .campus-touch-here) .mac-button,
+.is-touch .campus-guide-skip {
+  position: relative;
+}
+
+.is-touch :is(.campus-touch-bar, .campus-touch-here) .mac-button::after,
+.is-touch .campus-guide-skip::after {
+  content: "";
+  position: absolute;
+  inset: -5px -3px;
+}
+
+.is-touch .campus-touch-here .mac-button::after {
+  inset: -6px -3px;
+}
+
+.is-touch .campus-guide-skip::after {
+  inset: -12px -10px;
+}
+
+/* the 2-on-2 score: each side's names over its score, so they show whole */
+.is-touch .campus-hoops-team {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  padding: 3px 10px;
+}
+
+.is-touch .campus-hoops-names {
+  order: -1;
+  max-width: none;
+  font-size: 12px;
+}
+
+.is-touch .campus-hoops-team b {
+  font-size: 18px;
+}
+
+/* turbo (and tennis power) under the score, with a dark chip behind its
+   word so it reads over the dithered view */
+.is-touch .campus-hoops-turbo {
+  top: calc(var(--touch-top) + 120px);
+  left: var(--touch-left);
+}
+
+.is-touch .campus-hoops-turbo span {
+  padding: 2px 4px;
+  background: #000000;
 }
 
 /* Tartan Topple on a phone: four big pads held like keys, the thighs under

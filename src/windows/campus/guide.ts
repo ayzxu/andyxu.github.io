@@ -59,9 +59,9 @@ export const STEPS: GuideStep[] = [
   {
     id: 'jet',
     say: 'Jetpack: J straps it on, hold Space to fly.',
-    sayTouch: 'Jetpack: tap it on, then hold Jump / fly.',
+    sayTouch: 'Jetpack: tap Jet to put it on, then hold Jump.',
     keys: ['J', 'Space'],
-    touch: ['Jetpack', 'Jump / fly'],
+    touch: ['Jet', 'Jump'],
   },
   {
     id: 'glide',
@@ -363,15 +363,15 @@ export function didIt(id: GuideStepId, s: PlayerState, above: number, w: Watch):
 
 /** A nudge when what's needed first isn't done (or null) */
 export function nudge(id: GuideStepId, s: PlayerState, above: number, touch: boolean): string | null {
-  if (s.mode === 'ride' && id !== 'ride') return touch ? 'Get off first.' : 'E gets you off first.';
+  if (s.mode === 'ride' && id !== 'ride') return touch ? 'Tap Exit first.' : 'E gets you off first.';
   switch (id) {
     case 'jump':
-      return s.jet.equipped ? (touch ? 'Tap Jetpack to take it off first.' : 'J takes the jetpack off first.') : null;
+      return s.jet.equipped ? (touch ? 'Tap Jet to take it off first.' : 'J takes the jetpack off first.') : null;
     case 'jet':
-      return s.jet.equipped ? (touch ? 'Now hold Jump / fly.' : 'Now hold Space.') : null;
+      return s.jet.equipped ? (touch ? 'Now hold Jump.' : 'Now hold Space.') : null;
     case 'glide':
-      if (!s.jet.equipped) return touch ? 'Jetpack on first.' : 'J for the jetpack first.';
-      return above < 2.6 ? (touch ? 'Fly up first: hold Jump / fly.' : 'Fly up first: hold Space.') : null;
+      if (!s.jet.equipped) return touch ? 'Tap Jet first.' : 'J for the jetpack first.';
+      return above < 2.6 ? (touch ? 'Fly up first: hold Jump.' : 'Fly up first: hold Space.') : null;
     case 'ride':
       return s.airborne && above > 0.6 ? 'Land first.' : null;
     default:

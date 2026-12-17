@@ -39,6 +39,20 @@ describe('the campus on a touch screen', () => {
       }
   });
 
+  it('gives every round button on the pad a word short enough to fit, and a target of 44px or more', () => {
+    const src = readFileSync(fileURLToPath(new URL('../CampusWindow.tsx', import.meta.url)), 'utf8');
+    const pad = src.slice(src.indexOf('campus-touch-buttons campus-pad'), src.indexOf("!shooting && <p className=\"campus-hint\">"));
+    const words = [...pad.matchAll(/>\s*\n\s*([A-Z][a-z]+)\s*\n/g)].map((m) => m[1]);
+    for (const k of ['jetButton', 'rideButton', 'takeCarButton']) {
+      const body = src.slice(src.indexOf(`const ${k} =`), src.indexOf(');\n', src.indexOf(`const ${k} =`)));
+      words.push(...[...body.matchAll(/^\s+\{touch \? '([^']+)'/gm)].map((m) => m[1]));
+    }
+    expect(words.length).toBeGreaterThan(12);
+    for (const w of words) expect(w.length, w).toBeLessThanOrEqual(5);
+    // the pad shrinks to 86% when the phone is sideways
+    expect(Math.min(...slots().out.map((o) => o[2])) * 0.86).toBeGreaterThanOrEqual(44);
+  });
+
   it('leaves the computer layout alone: every rule in the touch section is for touch only', () => {
     const body = touchCss.replace(/\/\*[\s\S]*?\*\//g, '');
     // top-level selectors, and the ones inside @media blocks

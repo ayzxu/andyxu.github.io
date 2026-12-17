@@ -1011,11 +1011,20 @@
   font-size: var(--m-text-footnote);
 }
 :root[data-theme="modern"] .is-touch .campus-race {
-  top: calc(var(--touch-top) + 50px);
+  top: calc(var(--touch-top) + 60px);
 }
 
 :root[data-theme="modern"] .campus-photo-more > summary {
   font-size: var(--m-text-footnote);
   font-weight: 600;
   color: var(--m-label-2);
+}
+
+:root[data-theme="modern"] .is-touch .campus-hoops-turbo {
+  top: calc(var(--touch-top) + 130px);
+}
+
+:root[data-theme="modern"] .is-touch .campus-hoops-turbo span {
+  padding: 0;
+  background: none;
 }

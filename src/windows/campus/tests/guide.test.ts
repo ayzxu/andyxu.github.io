@@ -104,8 +104,8 @@ describe("Kit's guide: the steps", () => {
 
   it('names real buttons on a phone (or the stick)', () => {
     const page = new Set(controlsPage('walk', true, true).flatMap((sec) => sec.rows.flatMap((r) => r.keys)));
-    // (the buttons on screen: Jump / fly and Glide show once the jetpack's on, Ride with the rest)
-    const onScreen = new Set([...page, 'Jump / fly', 'Glide', 'Ride', '?']);
+    // (the buttons on screen: Glide shows once the jetpack's on, Ride with the rest)
+    const onScreen = new Set([...page, 'Glide', 'Ride', '?']);
     for (const s of STEPS) for (const k of s.touch) expect(onScreen, `${s.id}: ${k}`).toContain(k);
   });
 
@@ -190,7 +190,7 @@ describe("Kit's guide: knowing you've done it", () => {
     expect(nudge('glide', s, 0, false)).toMatch(/J for the jetpack/);
     s.jet.equipped = true;
     expect(nudge('glide', s, 0, false)).toMatch(/hold Space/);
-    expect(nudge('glide', s, 0, true)).toMatch(/Jump \/ fly/);
+    expect(nudge('glide', s, 0, true)).toMatch(/hold Jump/);
     expect(nudge('glide', s, 5, false)).toBeNull();
     s.mode = 'ride';
     expect(nudge('throw', s, 0, false)).toMatch(/E gets you off/);
