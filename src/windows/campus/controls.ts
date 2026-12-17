@@ -230,6 +230,7 @@ function touchWindow(canFull: boolean): ControlSection {
     id: 'window',
     title: 'Screen',
     rows: [
+      { keys: ['Menu'], what: 'The ☰ button at the top: Andy’s tour, Go to, the buggy race, the garage, settings, photos and the flyover' },
       canFull
         ? { keys: ['Full screen'], what: 'The corner button fills the screen, and gives it back' }
         : { keys: ['Turn sideways'], what: 'This browser doesn’t let a page fill the screen, so turn the phone for the most room' },

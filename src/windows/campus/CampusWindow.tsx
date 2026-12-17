@@ -16,7 +16,7 @@
    filtering), the view (field of view, bobbing, brightness, vignette,
    sharpness) and the controls (mouse sensitivity, inverted look). */
 
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useSettings } from '../../lib/settings';
@@ -220,7 +220,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-type Panel = 'settings' | 'garage' | 'paint' | 'controls' | null;
+type Panel = 'settings' | 'garage' | 'paint' | 'controls' | 'menu' | null;
 /** the Go to… entries for the chess table and the carnival */
 const CHESS = '__chess';
 const CARNIVAL = '__carnival';
@@ -1197,10 +1197,169 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   ? 'jet'
                   : 'walk';
 
+  /* The actions. On a computer, one row along the top; on a touch screen
+     only the ones for here and now stay out, by the menu button, and the
+     rest wait in the menu (Ride, Jetpack and Take car go on the pad) */
+  const paintButton = nearFence && mode !== 'fly' && (
+    <button type="button" className="mac-button" aria-expanded={panel === 'paint'} aria-controls="campus-paint" onClick={() => openPanel('paint')}>
+      Paint the Fence
+    </button>
+  );
+  const tourButton = tourAt === null && race === 'off' && !inGame && TOUR.length > 0 && (
+    <button type="button" className="mac-button" aria-controls="campus-tour" onClick={startTour}>
+      Andy's tour
+    </button>
+  );
+  const gotoSelect = (
+    <label className="campus-goto">
+      <span className="campus-visually-hidden">Go to a place on campus</span>
+      <select
+        value=""
+        onChange={(e) => {
+          if (e.target.value) {
+            if (panel === 'menu') setPanel(null);
+            goTo(e.target.value);
+          }
+        }}
+      >
+        <option value="">Go to…</option>
+        {LANDMARKS.map((l) => (
+          <option key={l.n} value={l.n}>
+            {l.n}
+          </option>
+        ))}
+        {CHESS_TABLE && <option value={CHESS}>The chess table</option>}
+        <option value={CARNIVAL}>Spring Carnival</option>
+      </select>
+    </label>
+  );
+  const takeCarButton = mode === 'walk' && nearCar && race === 'off' && !inGame && (
+    <button type="button" className="mac-button" onClick={takeNearCar}>
+      Take car
+    </button>
+  );
+  const rideButton = mode !== 'fly' && (
+    <button type="button" className={`mac-button${mode === 'walk' ? wants('Ride') : ''}`} onClick={toggleOwnRide}>
+      {mode === 'ride' ? (inCar ? 'Get out' : 'Get off') : 'Ride'}
+    </button>
+  );
+  const jetButton = mode === 'walk' && (
+    <button type="button" className={`mac-button${wants('Jetpack')}`} aria-pressed={jetOn} onClick={toggleJet}>
+      {jetOn && !touch ? 'Jetpack on' : 'Jetpack'}
+    </button>
+  );
+  const gameButton = mode === 'walk' && race === 'off' && (nearCourt || inGame) && (
+    <button type="button" className="mac-button" aria-pressed={inGame} onClick={inGame ? leaveHoops : startHoops}>
+      {inGame ? 'Leave game' : nearCourt === 'tennis' ? 'Play tennis' : 'Play 2-on-2'}
+    </button>
+  );
+  const chessButton = mode === 'walk' && nearChess && (
+    <button type="button" className="mac-button" onClick={playChess}>
+      Play chess
+    </button>
+  );
+  const kickButton = mode === 'walk' && race === 'off' && (nearField || kicking !== 'off') && (
+    <button type="button" className="mac-button" aria-pressed={kicking !== 'off'} onClick={kicking === 'off' ? startFieldGoal : endFieldGoal}>
+      {kicking === 'off' ? 'Kick a field goal' : 'Done kicking'}
+    </button>
+  );
+  const raceButton = mode !== 'fly' && (
+    <button type="button" className="mac-button" onClick={race === 'off' ? startRace : endRace}>
+      {race === 'off' ? 'Buggy race' : 'Leave race'}
+    </button>
+  );
+  const garageButton = (
+    <button type="button" className="mac-button" aria-expanded={panel === 'garage'} aria-controls="campus-garage" onClick={() => openPanel('garage')}>
+      Garage
+    </button>
+  );
+  const settingsButton = (
+    <button type="button" className="mac-button campus-gear" aria-expanded={panel === 'settings'} aria-controls="campus-settings" onClick={() => openPanel('settings')}>
+      Settings
+    </button>
+  );
+  const photoButton = (
+    <button type="button" className="mac-button" onClick={enterPhoto}>
+      Photo
+    </button>
+  );
+  const flyButton = (
+    <button type="button" className="mac-button default" onClick={() => switchMode(mode === 'fly' ? 'walk' : 'fly')}>
+      {mode === 'fly' ? 'Return to ground' : 'Flyover'}
+    </button>
+  );
+  const photoSettings = (
+    <>
+      <Segmented<TimeOfDay> label="Time of day" value={graphics.time} options={TIME_LABEL} onChange={(time) => setCampusGraphics({ time })} />
+      <Segmented<SeasonSetting> label="Season" value={graphics.season} options={SEASON_LABEL} onChange={(season) => setCampusGraphics({ season })} />
+      <label className="campus-photo-look">
+        <span>Look</span>
+        <select
+          value={look}
+          onChange={(e) => {
+            const v = e.target.value as Look;
+            photo.look = v;
+            setLook(v);
+          }}
+        >
+          {(Object.keys(LOOK_LABEL) as Look[]).map((k) => (
+            <option key={k} value={k}>
+              {LOOK_LABEL[k]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Slider label="Lens" value={Math.round(PHOTO_FOV[0] + PHOTO_FOV[1] - zoom)} min={PHOTO_FOV[0]} max={PHOTO_FOV[1]} format={(v) => lens(PHOTO_FOV[0] + PHOTO_FOV[1] - v)} onChange={(v) => setPhotoZoom(PHOTO_FOV[0] + PHOTO_FOV[1] - v)} />
+      <Toggle
+        label="Stop the world"
+        checked={frozen}
+        onChange={(v) => {
+          sim.paused = v;
+          setFrozen(v);
+        }}
+      />
+    </>
+  );
+  // (on a touch screen, these stay out of the menu)
+  const here = [paintButton, !inGame && gameButton, chessButton, kicking === 'off' && kickButton, mode === 'fly' && flyButton]
+    .filter(Boolean)
+    .map((b, i) => <Fragment key={i}>{b}</Fragment>);
+  const helpButton = (
+    <button
+      type="button"
+      className="mac-button campus-icon-button"
+      aria-expanded={panel === 'controls'}
+      aria-controls="campus-controls"
+      aria-label="Controls"
+      title={touch ? 'Controls' : `Controls (${keyLabel(CONTROLS_KEY)})`}
+      onClick={() => openPanel('controls')}
+    >
+      ?
+    </button>
+  );
+  const fullButton = canFull && (
+    <button
+      type="button"
+      className="mac-button campus-icon-button"
+      aria-pressed={full}
+      aria-label={full ? 'Leave full screen' : 'Full screen'}
+      title={`${full ? 'Leave full screen' : 'Full screen'}${touch ? '' : ` (${keyLabel(FULL_KEY)})`}`}
+      onClick={toggleFull}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+        {full ? (
+          <path d="M6 1v5H1M10 1v5h5M6 15v-5H1M10 15v-5h5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        ) : (
+          <path d="M1 6V1h5M15 6V1h-5M1 10v5h5M15 10v5h-5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        )}
+      </svg>
+    </button>
+  );
+
   return (
     <div
       ref={root}
-      className={`campus-content${locked ? ' is-locked' : ''}${shooting ? ' is-photo' : ''}`}
+      className={`campus-content${locked ? ' is-locked' : ''}${shooting ? ' is-photo' : ''}${touch ? ' is-touch' : ''}`}
       tabIndex={0}
       role="application"
       aria-roledescription="3D campus"
@@ -1307,130 +1466,68 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
         {!shooting && !seated && (
           <div className="campus-side">
-            <div className="campus-actions">
-              {nearFence && mode !== 'fly' && (
-                <button
-                  type="button"
-                  className="mac-button"
-                  aria-expanded={panel === 'paint'}
-                  aria-controls="campus-paint"
-                  onClick={() => openPanel('paint')}
-                >
-                  Paint the Fence
-                </button>
-              )}
-              {tourAt === null && race === 'off' && !inGame && TOUR.length > 0 && (
-                <button type="button" className="mac-button" aria-controls="campus-tour" onClick={startTour}>
-                  Andy's tour
-                </button>
-              )}
-              <label className="campus-goto">
-                <span className="campus-visually-hidden">Go to a place on campus</span>
-                <select
-                  value=""
-                  onChange={(e) => {
-                    if (e.target.value) goTo(e.target.value);
-                  }}
-                >
-                  <option value="">Go to…</option>
-                  {LANDMARKS.map((l) => (
-                    <option key={l.n} value={l.n}>
-                      {l.n}
-                    </option>
-                  ))}
-                  {CHESS_TABLE && <option value={CHESS}>The chess table</option>}
-                  <option value={CARNIVAL}>Spring Carnival</option>
-                </select>
-              </label>
-              {mode === 'walk' && nearCar && race === 'off' && !inGame && (
-                <button type="button" className="mac-button" onClick={takeNearCar}>
-                  Take car
-                </button>
-              )}
-              {mode !== 'fly' && (
-                <button type="button" className={`mac-button${mode === 'walk' ? wants('Ride') : ''}`} onClick={toggleOwnRide}>
-                  {mode === 'ride' ? (inCar ? 'Get out' : 'Get off') : 'Ride'}
-                </button>
-              )}
-              {mode === 'walk' && (
-                <button type="button" className={`mac-button${wants('Jetpack')}`} aria-pressed={jetOn} onClick={toggleJet}>
-                  {jetOn ? 'Jetpack on' : 'Jetpack'}
-                </button>
-              )}
-              {mode === 'walk' && race === 'off' && (nearCourt || inGame) && (
-                <button type="button" className="mac-button" aria-pressed={inGame} onClick={inGame ? leaveHoops : startHoops}>
-                  {inGame ? 'Leave game' : nearCourt === 'tennis' ? 'Play tennis' : 'Play 2-on-2'}
-                </button>
-              )}
-              {mode === 'walk' && nearChess && (
-                <button type="button" className="mac-button" onClick={playChess}>
-                  Play chess
-                </button>
-              )}
-              {mode === 'walk' && race === 'off' && (nearField || kicking !== 'off') && (
-                <button type="button" className="mac-button" aria-pressed={kicking !== 'off'} onClick={kicking === 'off' ? startFieldGoal : endFieldGoal}>
-                  {kicking === 'off' ? 'Kick a field goal' : 'Done kicking'}
-                </button>
-              )}
-              {mode !== 'fly' && (
-                <button type="button" className="mac-button" onClick={race === 'off' ? startRace : endRace}>
-                  {race === 'off' ? 'Buggy race' : 'Leave race'}
-                </button>
-              )}
-              <button
-                type="button"
-                className="mac-button"
-                aria-expanded={panel === 'garage'}
-                aria-controls="campus-garage"
-                onClick={() => openPanel('garage')}
-              >
-                Garage
-              </button>
-              <button
-                type="button"
-                className="mac-button campus-gear"
-                aria-expanded={panel === 'settings'}
-                aria-controls="campus-settings"
-                onClick={() => openPanel('settings')}
-              >
-                Settings
-              </button>
-              <button type="button" className="mac-button" onClick={enterPhoto}>
-                Photo
-              </button>
-              <button type="button" className="mac-button default" onClick={() => switchMode(mode === 'fly' ? 'walk' : 'fly')}>
-                {mode === 'fly' ? 'Return to ground' : 'Flyover'}
-              </button>
-              <button
-                type="button"
-                className="mac-button campus-icon-button"
-                aria-expanded={panel === 'controls'}
-                aria-controls="campus-controls"
-                aria-label="Controls"
-                title={touch ? 'Controls' : `Controls (${keyLabel(CONTROLS_KEY)})`}
-                onClick={() => openPanel('controls')}
-              >
-                ?
-              </button>
-              {canFull && (
-                <button
-                  type="button"
-                  className="mac-button campus-icon-button"
-                  aria-pressed={full}
-                  aria-label={full ? 'Leave full screen' : 'Full screen'}
-                  title={`${full ? 'Leave full screen' : 'Full screen'}${touch ? '' : ` (${keyLabel(FULL_KEY)})`}`}
-                  onClick={toggleFull}
-                >
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
-                    {full ? (
-                      <path d="M6 1v5H1M10 1v5h5M6 15v-5H1M10 15v-5h5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-                    ) : (
-                      <path d="M1 6V1h5M15 6V1h-5M1 10v5h5M15 10v5h-5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-                    )}
-                  </svg>
-                </button>
-              )}
-            </div>
+            {touch ? (
+              <>
+                <div className="campus-actions campus-touch-bar">
+                  <button
+                    type="button"
+                    className="mac-button campus-icon-button campus-menu-button"
+                    aria-expanded={panel === 'menu'}
+                    aria-controls="campus-menu"
+                    aria-label="Menu"
+                    title="Menu"
+                    onClick={() => openPanel('menu')}
+                  >
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+                      <path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                  {helpButton}
+                  {fullButton}
+                </div>
+                {here.length > 0 && <div className="campus-actions campus-touch-here">{here}</div>}
+                {panel === 'menu' && (
+                  <div
+                    className="campus-panel campus-menu"
+                    id="campus-menu"
+                    role="dialog"
+                    aria-label="Menu"
+                    // a button picked here closes the menu (or opens its own panel in its place)
+                    onClickCapture={(e) => {
+                      if ((e.target as HTMLElement).closest('button')) setPanel(null);
+                    }}
+                  >
+                    {inGame && gameButton}
+                    {tourButton}
+                    {gotoSelect}
+                    {raceButton}
+                    {garageButton}
+                    {settingsButton}
+                    {photoButton}
+                    {mode !== 'fly' && flyButton}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="campus-actions">
+                {paintButton}
+                {tourButton}
+                {gotoSelect}
+                {takeCarButton}
+                {rideButton}
+                {jetButton}
+                {gameButton}
+                {chessButton}
+                {kickButton}
+                {raceButton}
+                {garageButton}
+                {settingsButton}
+                {photoButton}
+                {flyButton}
+                {helpButton}
+                {fullButton}
+              </div>
+            )}
 
             {tourAt !== null && TOUR[tourAt] && (
               <div className="campus-panel campus-tour" id="campus-tour" role="dialog" aria-label="Andy's tour">
@@ -1738,34 +1835,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 : `${locked ? '' : 'Click to look · '}WASD fly · Space up · Q down · Shift faster · scroll to zoom · ${locked ? 'click' : 'Enter'} takes the photo · Esc or P to leave`}
             </p>
             <div className="campus-photo-row">
-              <Segmented<TimeOfDay> label="Time of day" value={graphics.time} options={TIME_LABEL} onChange={(time) => setCampusGraphics({ time })} />
-              <Segmented<SeasonSetting> label="Season" value={graphics.season} options={SEASON_LABEL} onChange={(season) => setCampusGraphics({ season })} />
-              <label className="campus-photo-look">
-                <span>Look</span>
-                <select
-                  value={look}
-                  onChange={(e) => {
-                    const v = e.target.value as Look;
-                    photo.look = v;
-                    setLook(v);
-                  }}
-                >
-                  {(Object.keys(LOOK_LABEL) as Look[]).map((k) => (
-                    <option key={k} value={k}>
-                      {LOOK_LABEL[k]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Slider label="Lens" value={Math.round(PHOTO_FOV[0] + PHOTO_FOV[1] - zoom)} min={PHOTO_FOV[0]} max={PHOTO_FOV[1]} format={(v) => lens(PHOTO_FOV[0] + PHOTO_FOV[1] - v)} onChange={(v) => setPhotoZoom(PHOTO_FOV[0] + PHOTO_FOV[1] - v)} />
-              <Toggle
-                label="Stop the world"
-                checked={frozen}
-                onChange={(v) => {
-                  sim.paused = v;
-                  setFrozen(v);
-                }}
-              />
+              {touch ? (
+                // (on a phone the view is small: the settings fold away)
+                <details className="campus-photo-more">
+                  <summary>Time, season, look, lens</summary>
+                  <div className="campus-photo-row">{photoSettings}</div>
+                </details>
+              ) : (
+                photoSettings
+              )}
               <div className="campus-photo-buttons">
               <button type="button" className="mac-button" onClick={leavePhoto}>
                 Done
@@ -1947,102 +2025,101 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               >
                 <span className="campus-stick-knob" style={{ transform: `translate(${knob.x * 26}px, ${knob.y * 26}px)` }} />
               </div>
-              {shooting ? (
-                <div className="campus-touch-buttons">
-                  <button type="button" className="mac-button" {...holdKey('Space')}>
-                    Up
-                  </button>
-                  <button type="button" className="mac-button" {...holdKey('KeyQ')}>
-                    Down
-                  </button>
-                </div>
-              ) : mode === 'walk' ? (
-                <div className="campus-touch-buttons">
-                  {nearCar && race === 'off' && !inGame && (
-                    <button type="button" className="mac-button" onClick={takeNearCar}>
-                      Take car
+              {/* the pad, by the right thumb: the main button big in the
+                  corner, the rest around it */}
+              <div className="campus-touch-buttons campus-pad">
+                {shooting ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('Space')}>
+                      Up
                     </button>
-                  )}
-                  {!playingTennis && (
-                    <button type="button" className={`mac-button${wants('Jump')}${wants('Jump / fly')}`} {...holdKey('Space', () => (player.current.jump = true))}>
-                      {jetOn ? 'Jump / fly' : 'Jump'}
+                    <button type="button" className="mac-button" {...holdKey('KeyQ')}>
+                      Down
                     </button>
-                  )}
-                  {jetOn && (
+                  </>
+                ) : mode === 'ride' ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('Drift')}>
+                      Drift
+                    </button>
+                    <button type="button" className="mac-button" onClick={toggleOwnRide}>
+                      {inCar ? 'Get out' : 'Get off'}
+                    </button>
+                  </>
+                ) : playingTennis ? (
+                  <>
                     <button
                       type="button"
-                      className={`mac-button${wants('Glide')}`}
+                      className="mac-button campus-pad-main"
                       onPointerDown={(e) => {
                         e.preventDefault();
-                        player.current.glideAsk = true;
+                        player.current.throwAsk = true;
                       }}
                     >
-                      Glide
+                      Hit
                     </button>
-                  )}
-                  {playingTennis ? (
-                    <>
-                      <button
-                        type="button"
-                        className="mac-button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          player.current.throwAsk = true;
-                        }}
-                      >
-                        Hit
-                      </button>
-                      <button
-                        type="button"
-                        className="mac-button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          tennisInput.q = true;
-                        }}
-                      >
-                        Slice
-                      </button>
-                      <button
-                        type="button"
-                        className="mac-button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          tennisInput.lob = true;
-                        }}
-                      >
-                        Lob
-                      </button>
-                      <button
-                        type="button"
-                        className="mac-button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          tennisInput.cancel = true;
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : hooping ? (
-                    <>
-                      <button type="button" className="mac-button" {...holdKey('KeyF', () => (player.current.throwAsk = true))}>
-                        Shoot
-                      </button>
-                      <button
-                        type="button"
-                        className="mac-button"
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          matchInput.pass = true;
-                        }}
-                      >
-                        Pass
-                      </button>
-                      <button type="button" className="mac-button" {...holdKey('ShiftLeft')}>
-                        Turbo
-                      </button>
-                    </>
-                  ) : (
+                    <button
+                      type="button"
+                      className="mac-button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        tennisInput.q = true;
+                      }}
+                    >
+                      Slice
+                    </button>
+                    <button
+                      type="button"
+                      className="mac-button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        tennisInput.lob = true;
+                      }}
+                    >
+                      Lob
+                    </button>
+                    <button
+                      type="button"
+                      className="mac-button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        tennisInput.cancel = true;
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : hooping ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('KeyF', () => (player.current.throwAsk = true))}>
+                      Shoot
+                    </button>
+                    <button
+                      type="button"
+                      className="mac-button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        matchInput.pass = true;
+                      }}
+                    >
+                      Pass
+                    </button>
+                    <button type="button" className={`mac-button${wants('Jump')}`} {...holdKey('Space', () => (player.current.jump = true))}>
+                      Jump
+                    </button>
+                    <button type="button" className="mac-button" {...holdKey('ShiftLeft')}>
+                      Turbo
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={`mac-button campus-pad-main${wants('Jump')}${wants('Jump / fly')}`}
+                      {...holdKey('Space', () => (player.current.jump = true))}
+                    >
+                      {jetOn ? 'Jump / fly' : 'Jump'}
+                    </button>
                     <button
                       type="button"
                       className={`mac-button${wants('Throw')}`}
@@ -2053,20 +2130,24 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     >
                       Throw
                     </button>
-                  )}
-                </div>
-              ) : (
-                <div className="campus-touch-buttons">
-                  {inCar && (
-                    <button type="button" className="mac-button" onClick={toggleOwnRide}>
-                      Get out
-                    </button>
-                  )}
-                  <button type="button" className="mac-button" {...holdKey('Drift')}>
-                    Drift
-                  </button>
-                </div>
-              )}
+                    {jetOn && (
+                      <button
+                        type="button"
+                        className={`mac-button${wants('Glide')}`}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          player.current.glideAsk = true;
+                        }}
+                      >
+                        Glide
+                      </button>
+                    )}
+                    {jetButton}
+                    {rideButton}
+                    {takeCarButton}
+                  </>
+                )}
+              </div>
             </>
           ) : (
             !shooting && <p className="campus-hint">{hint}</p>
