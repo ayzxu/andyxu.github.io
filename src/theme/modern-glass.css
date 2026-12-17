@@ -929,3 +929,90 @@
   font-style: normal;
   font-weight: 600;
 }
+
+/* --- The campus on a touch screen (App.css: .is-touch) ----------------------- */
+
+:root[data-theme="modern"] .campus-content.is-touch {
+  --touch-top: calc(var(--m-titlebar-h) + 8px);
+}
+
+:root[data-theme="modern"] .campus-content.is-touch:fullscreen {
+  --touch-top: max(8px, env(safe-area-inset-top));
+}
+
+:root[data-theme="modern"] .is-touch :is(.campus-place, .campus-side) {
+  top: var(--touch-top);
+}
+
+:root[data-theme="modern"] .is-touch .campus-place {
+  padding: 4px 10px;
+  font-size: var(--m-text-footnote);
+}
+
+:root[data-theme="modern"] .is-touch .campus-credit {
+  top: calc(var(--touch-top) + 30px);
+  padding: 0 7px;
+  font-size: 9px;
+}
+
+:root[data-theme="modern"] .is-touch .campus-touch-bar .mac-button {
+  min-height: 0;
+  font-size: var(--m-text-footnote);
+  font-weight: 600;
+}
+
+:root[data-theme="modern"] .is-touch :is(.campus-speedo, .campus-fuel) {
+  top: calc(var(--touch-top) + 44px);
+}
+
+:root[data-theme="modern"] .is-touch .campus-speed {
+  font-size: 22px;
+}
+
+:root[data-theme="modern"] .is-touch .campus-hop-jet {
+  top: calc(var(--touch-top) + 80px);
+}
+
+:root[data-theme="modern"] .is-touch .campus-touch-here .mac-button {
+  min-height: 0;
+  font-size: var(--m-text-footnote);
+  font-weight: 600;
+}
+
+:root[data-theme="modern"] .is-touch .campus-stick {
+  background: var(--lg-tint);
+}
+
+:root[data-theme="modern"] .is-touch .campus-pad > .mac-button {
+  font-family: var(--m-font);
+  font-size: var(--m-text-caption);
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--m-label);
+}
+
+:root[data-theme="modern"] .is-touch .campus-pad > .campus-pad-main {
+  font-size: var(--m-text-callout);
+}
+
+:root[data-theme="modern"] .is-touch .campus-pad > [aria-pressed="true"] {
+  background: var(--lg-glass-shine-soft), var(--lg-prominent);
+  color: var(--m-on-accent);
+}
+
+:root[data-theme="modern"] .is-touch .campus-guide {
+  padding: 8px 12px 10px;
+}
+
+:root[data-theme="modern"] .is-touch .campus-guide-say {
+  font-size: var(--m-text-footnote);
+}
+:root[data-theme="modern"] .is-touch .campus-race {
+  top: calc(var(--touch-top) + 50px);
+}
+
+:root[data-theme="modern"] .campus-photo-more > summary {
+  font-size: var(--m-text-footnote);
+  font-weight: 600;
+  color: var(--m-label-2);
+}
