@@ -41,6 +41,23 @@ export type SfxKind =
   | 'rim'
   | 'racket'
   | 'swish'
+  /** a basketball on a court: the deep, ringing bounce of a dribble (power:
+      how hard), and off the backboard */
+  | 'hoopsBounce'
+  | 'board'
+  /** a pass caught (a frisbee or a ball on the lawns too), a ball slapped away in a steal */
+  | 'catch'
+  | 'steal'
+  /** a tennis ball's bounce: a quick, high pock (power: how hard) */
+  | 'tennisBounce'
+  /** a tennis ball into the net */
+  | 'net'
+  /** the line judge's call on a ball out, long or a fault */
+  | 'lineCall'
+  /** a point over in tennis: power 1 if it's yours, 0 if not */
+  | 'point'
+  /** sneakers on a court, squeaking on a hard cut or stop */
+  | 'squeak'
   /** a field goal off an upright or the crossbar */
   | 'doink'
   /** the jetpack's wings snapping open */
@@ -52,7 +69,15 @@ export type SfxKind =
   /** the ref's whistle: a ball out of bounds */
   | 'whistle'
   /** Kit's guide: a move done, a bright little two-note ding */
-  | 'chime';
+  | 'chime'
+  /** the lawn games: a hand on a volleyball (power: 0.3 a soft set or
+      bump … 1.5 a spike), a ball landing on the grass, a spikeball off the
+      net's springy middle, off its hard rim, and the hand slapping it down */
+  | 'volley'
+  | 'turf'
+  | 'netPop'
+  | 'rimClack'
+  | 'slap';
 
 export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number };
 
@@ -62,4 +87,17 @@ export const sfxQueue: SfxEvent[] = [];
 
 export function sfx(kind: SfxKind, x: number, y: number, z: number, power = 1) {
   if (sfxQueue.length < 48) sfxQueue.push({ kind, x, y, z, power });
+}
+
+/** Sneakers on a court: how hard a squeak moving at (lagX, lagZ) a moment
+    ago and (vx, vz) now makes, 0 for none. Only a real cut or a stop from a
+    run squeaks: easing off, or turning gently, doesn't. */
+export function squeakFor(lagX: number, lagZ: number, vx: number, vz: number): number {
+  const was = Math.hypot(lagX, lagZ);
+  if (was < 3.2) return 0;
+  const change = Math.hypot(vx - lagX, vz - lagZ);
+  if (change < 3.2) return 0;
+  // how much of the old way you're still going: under half, it's a cut
+  if ((vx * lagX + vz * lagZ) / (was * was) > 0.5) return 0;
+  return Math.min(1.3, Math.max(0.4, change / 6));
 }

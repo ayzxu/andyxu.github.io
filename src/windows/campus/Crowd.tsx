@@ -22,6 +22,12 @@ import type { PlayerState } from './runner';
 import { sim, stepOf } from './sim';
 import { joinGames, PLAY_ROOM, sportPose } from './fieldPlay';
 import { BUSK_ROOM, buskPose, joinBuskers } from './busking';
+import { joinLife, LIFE_ROOM } from './campusLife';
+import { joinSpike } from './spikeballGame';
+import { joinVolley } from './volleyGame';
+
+/** room for the lawn games' players: four on the volleyball court, four round the spikeball net */
+const LAWN_ROOM = 8;
 
 /** People further than this aren't drawn */
 const DRAW = 230;
@@ -281,7 +287,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
   const kit = useMemo(() => {
     const geos = parts();
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, envMapIntensity: 0.5 });
-    const max = walkers + GROUP_ROOM + PLAY_ROOM + BUSK_ROOM;
+    const max = walkers + GROUP_ROOM + PLAY_ROOM + BUSK_ROOM + LIFE_ROOM + LAWN_ROOM;
     const white = new THREE.Color(1, 1, 1);
     const make = (geo: THREE.BufferGeometry, n: number, shadow = true) => {
       const m = new THREE.InstancedMesh(geo, mat, n);
@@ -338,6 +344,9 @@ export function Crowd({ player, walkers, near, still }: Props) {
     populate(walkers, s.x, s.z);
     joinGames();
     joinBuskers();
+    joinVolley();
+    joinSpike();
+    joinLife();
     ready.current = true;
     return () => {
       people.length = 0;

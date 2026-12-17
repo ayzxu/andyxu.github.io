@@ -223,6 +223,54 @@ export class Synth {
     osc.stop(t + 0.32);
     this.burst(out, t, { type: 'bandpass', f: 1200, q: 0.7, gain: gain * 0.25, attack: 0.01, decay: 0.12 });
   }
+  /** A voice calling a word across a court: a buzz through the formants of
+      its vowels, sliding from one to the next, with its consonants as noise.
+      "out" is ah-oo-t; "fault" is f-aw-l-t. */
+  shout(out: AudioNode, t: number, gain: number, pitch: number, word: 'out' | 'fault') {
+    const fault = word === 'fault';
+    // where the voice starts, and its vowels' formants: [time, F1, F2, F3]
+    const start = fault ? 0.07 : 0;
+    const vowels: [number, number, number, number][] = fault
+      ? [
+          [0, 620, 1000, 2500],
+          [0.13, 560, 900, 2450],
+          [0.2, 380, 880, 2400],
+        ]
+      : [
+          [0, 760, 1250, 2500],
+          [0.08, 700, 1150, 2450],
+          [0.2, 400, 850, 2350],
+        ];
+    const end = start + vowels[vowels.length - 1][0] + 0.03;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(pitch * 1.12, t + start);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.82, t + end);
+    const mix = this.ctx.createGain();
+    for (let i = 0; i < 3; i++) {
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = [7, 9, 11][i];
+      vowels.forEach(([at, ...f], j) => {
+        if (j === 0) bp.frequency.setValueAtTime(f[i], t + start + at);
+        else bp.frequency.linearRampToValueAtTime(f[i], t + start + at);
+      });
+      const lvl = this.ctx.createGain();
+      lvl.gain.value = [1, 0.55, 0.25][i];
+      osc.connect(bp).connect(lvl).connect(mix);
+    }
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t + start);
+    env.gain.exponentialRampToValueAtTime(gain * 2.4, t + start + 0.02);
+    env.gain.setValueAtTime(gain * 2.4, t + end - 0.06);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + end);
+    mix.connect(env).connect(out);
+    osc.start(t + start);
+    osc.stop(t + end + 0.02);
+    // the consonants: an f's hiss before, a t's click after
+    if (fault) this.burst(out, t, { type: 'highpass', f: 2600, gain: gain * 0.35, attack: 0.02, decay: 0.05 });
+    this.burst(out, t + end + 0.04, { type: 'highpass', f: 3800, gain: gain * 0.6, decay: 0.02 });
+  }
 }
 
 /** Gain from silence up to `gain` and back down, exponentially */
