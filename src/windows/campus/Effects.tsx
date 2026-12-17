@@ -25,6 +25,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { Lighting, QualitySpec } from './graphics';
 import { gradeNow, photo } from './photo';
+import { leftOutOfAO } from './aoMask';
 
 /** A photo asked for: the frame just drawn, read before the browser shows
     (and clears) it */
@@ -40,8 +41,7 @@ export type Finish = { vignette: number; sharpness: number };
 
 /* --- Modern --------------------------------------------------------------------- */
 
-/** GTAO, minus whatever is marked userData.noAO (the grass is placed by its
-    own shader, which the occlusion pass's normal material doesn't run) */
+/** GTAO, minus whatever leftOutOfAO says has no solid surface to shade with */
 class CampusAO extends GTAOPass {
   render(
     renderer: THREE.WebGLRenderer,
@@ -52,7 +52,7 @@ class CampusAO extends GTAOPass {
   ) {
     const hidden: THREE.Object3D[] = [];
     this.scene.traverse((o) => {
-      if (o.userData.noAO && o.visible) {
+      if (o.visible && leftOutOfAO(o)) {
         o.visible = false;
         hidden.push(o);
       }
@@ -63,7 +63,11 @@ class CampusAO extends GTAOPass {
 }
 
 /** Caps the brightest pixels before bloom: the sky shader's sun disc is
-    thousands of times brighter than anything else and would flood the frame */
+    thousands of times brighter than anything else and would flood the frame.
+    It also turns any pixel that isn't a number (NaN, which some phone GPUs
+    make where a desktop one doesn't) or is below zero into black first:
+    bloom blurs each pixel over a block of its neighbours, so one such pixel
+    would otherwise come out as a black square round it. */
 const CLAMP = {
   uniforms: { tDiffuse: { value: null }, uMax: { value: 6 } },
   vertexShader: /* glsl */ `
@@ -76,7 +80,9 @@ const CLAMP = {
     varying vec2 vUv;
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
-      gl_FragColor = vec4(min(c.rgb, vec3(uMax)), c.a);
+      // a NaN fails every comparison, so it takes the 0.0 here
+      vec3 k = vec3(c.r >= 0.0 ? c.r : 0.0, c.g >= 0.0 ? c.g : 0.0, c.b >= 0.0 ? c.b : 0.0);
+      gl_FragColor = vec4(min(k, vec3(uMax)), c.a >= 0.0 ? c.a : 1.0);
     }
   `,
 };

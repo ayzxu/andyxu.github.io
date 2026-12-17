@@ -16,6 +16,8 @@ import type { PlayerState } from './runner';
 
 const RED = '#e8253b';
 const BLUE = '#3d7bd8';
+/** A name tag's height in metres, at its smallest; it's four times as wide */
+const TAG_TALL = 0.375;
 const SHOT: Record<string, string> = { topspin: '#ff5a3c', slice: '#4aa8ff', flat: '#ffffff', lob: '#ffd23a', drop: '#c9a0ff', comet: '#ff8a00', smash: '#ff3df0', serve: '#ffffff' };
 
 /** A soft round glow, white at the heart */
@@ -27,6 +29,23 @@ function haloTexture(): THREE.CanvasTexture {
   r.addColorStop(0, 'rgba(255,255,255,1)');
   r.addColorStop(0.22, 'rgba(255,255,255,0.95)');
   r.addColorStop(0.32, 'rgba(255,255,255,0.45)');
+  r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A soft round glow that fades to nothing at its edge, so a sprite drawn
+    with it is a round glow and not the square the sprite is cut from */
+function glowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)');
+  r.addColorStop(0.35, 'rgba(255,255,255,0.55)');
   r.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = r;
   g.fillRect(0, 0, 64, 64);
@@ -83,7 +102,7 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     const tagGroup = new THREE.Group();
     // the ball's fire (hot) or its shot's trail (tennis); a glow on it; its shadow; the landing mark
     const trail = new Contrail(40, '#ffffff');
-    const glowMat = keep(new THREE.SpriteMaterial({ color: '#ff7a1a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const glowMat = keep(new THREE.SpriteMaterial({ map: keep(glowTexture()), color: '#ff7a1a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
     const glow = new THREE.Sprite(glowMat);
     glow.scale.setScalar(0.9);
     glow.renderOrder = 5;
@@ -130,6 +149,7 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
   useFrame(() => {
     const s = player.current;
     const k = kit;
+    const fov = (camera as THREE.PerspectiveCamera).fov || 50;
     let n = 0;
     const seen = new Set<string>();
     const ring = (x: number, y: number, z: number, colour: string, scale = 1) => {
@@ -144,13 +164,16 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       if (!sp) {
         const mat = new THREE.SpriteMaterial({ map: tagTexture(text, colour), transparent: true, depthTest: false, depthWrite: false });
         sp = new THREE.Sprite(mat);
-        sp.scale.set(1.5, 0.375, 1);
         sp.renderOrder = 6;
         k.tags.set(key + text + colour, sp);
         k.tagGroup.add(sp);
       }
       sp.visible = true;
       sp.position.set(x, y, z);
+      // never smaller on screen than about 22 px on a 1000 px view, so a
+      // far player's name stays readable instead of shrinking to a blot
+      const grow = Math.max(1, onScreen(22, camera.position.distanceTo(tmp.p.set(x, y, z)), fov) / TAG_TALL);
+      sp.scale.set(TAG_TALL * 4 * grow, TAG_TALL * grow, 1);
       seen.add(key + text + colour);
     };
     let trailColour = '';
@@ -208,12 +231,11 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       const b = tennis.ball;
       const w = tennis.opp!;
       ring(s.x, floorAt(s.x, s.z, s.y + 0.5).y, s.z, RED);
-      ring(w.x, w.y, w.z, '#9a9a9a');
+      ring(w.x, w.y, w.z, BLUE);
       tag('t0', 'YOU', RED, s.x, s.y + 2.3, s.z);
-      tag('t1', tennis.name, '#555a66', w.x, w.y + w.hop + 2.3, w.z);
+      tag('t1', tennis.name, BLUE, w.x, w.y + w.hop + 2.3, w.z);
       // the ball kept big enough to follow (about 12 px on a 1000 px view,
       // never smaller than the ball), the shadow under it, and where it's headed
-      const fov = (camera as THREE.PerspectiveCamera).fov || 50;
       const d = camera.position.distanceTo(tmp.p.set(b.x, b.y, b.z));
       k.halo.visible = true;
       k.halo.position.set(b.x, b.y, b.z);
