@@ -263,12 +263,14 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         f: walking && s.throwAsk,
         q: walking && tennisInput.q,
         lob: walking && tennisInput.lob,
+        cancel: walking && tennisInput.cancel,
         aimX: Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)),
         aimY: Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)),
       });
       s.throwAsk = false;
       tennisInput.q = false;
       tennisInput.lob = false;
+      tennisInput.cancel = false;
       // on your own half, and when you serve, on your mark: walked back there
       const keep = walking ? tennisKeep(s.x, s.z) : null;
       if (keep) {

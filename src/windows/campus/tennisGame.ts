@@ -5,8 +5,9 @@
    F or a click) is a topspin drive, Slice (Q or a right click) floats low
    and skids, Lob (E) goes up over them; a slice aimed short is a drop
    shot, and Hit and Slice together a flat drive. Press early, as the ball's
-   on its way, and the shot charges while you wait for it (you're a little
-   slower while it does): a charged shot is harder and truer, and fills
+   on its way, and the shot charges while you wait for it. As in Mario
+   Tennis, charging slows you to a shuffle, so get to the ball first and
+   then charge; Shift drops the charge and lets you run again. A charged shot is harder and truer, and fills
    your power meter. Full, Hit and Slice together hit a comet: a shot so
    heavy that getting a racket on it knocks them back. The direction you're
    holding when you hit aims it: left and right, deep and short. Press
@@ -53,12 +54,14 @@ export type TennisYou = {
   f: boolean;
   q: boolean;
   lob?: boolean;
+  /** drop the shot that's charging, to run again */
+  cancel?: boolean;
   aimX: number;
   aimY: number;
 };
 
 /** Slice and Lob pressed, from the keys or a button (Hit is the throw button) */
-export const tennisInput = { q: false, lob: false };
+export const tennisInput = { q: false, lob: false, cancel: false };
 
 /* --- The court, in its own frame: u toward their end, v to your right --------------------- */
 
@@ -330,8 +333,8 @@ export function startTennis(c: Pitch, x: number, z: number) {
   // straight to the court's camera, not eased there through whatever's between
   arena.cut = true;
   arena.racket = true;
-  arena.run = 7;
-  arena.sprint = 8.2;
+  arena.run = RUN;
+  arena.sprint = SPRINT;
   arena.jump = 5;
   arena.cam.fov = 50;
   const [fx, fz] = toWorld(1, 0);
@@ -440,9 +443,18 @@ export function stepTennis(dt: number, you: TennisYou) {
   }
   placeCamera(yu, yv, dt);
 
-  // your speed: a little slower while a shot charges
-  arena.run = tennis.pending ? 5 : 7;
-  arena.sprint = tennis.pending ? 5.4 : 8.2;
+  // your speed: charging a shot slows you to a shuffle (over a moment, so a
+  // press just as the ball arrives costs nothing), and there's no sprinting
+  // with a shot wound up; drop the charge to run again
+  if (you.cancel && tennis.pending) {
+    tennis.pending = null;
+    tennis.charge = 0;
+    if (arena.pose === 'charge') setPose('none');
+    arena.face = null;
+  }
+  const slow = tennis.pending ? clamp(tennis.pending.t / CHARGE_SLOWING, 0, 1) : 0;
+  arena.run = RUN + (CHARGE_RUN - RUN) * slow;
+  arena.sprint = SPRINT + (CHARGE_RUN - SPRINT) * slow;
 
   switch (tennis.phase) {
     case 'intro':
@@ -947,6 +959,12 @@ function fault(what: string) {
 
 /* --- You ----------------------------------------------------------------------------------- */
 
+/** your top speeds on court, running and sprinting (m/s) */
+const RUN = 7;
+const SPRINT = 8.2;
+/** charging a shot: your top speed, reached this many seconds into the charge */
+export const CHARGE_RUN = 1.6;
+const CHARGE_SLOWING = 0.25;
 /** Hit and Slice this close together count as both at once: flat */
 const FLAT_BEAT = 0.15;
 /** Pressing nothing, a ball this close (or going past you in reach) is put back for you */

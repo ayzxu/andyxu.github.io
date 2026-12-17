@@ -993,7 +993,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     }
     if (tennis.on && s.mode === 'walk') {
       // tennis: Space (or F, or a click) hits, Q (or a right click) slices,
-      // E lobs; no jump, jetpack or ride in the middle of a match
+      // E lobs, Shift drops a charge; no jump, jetpack or ride mid-match
+      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) tennisInput.cancel = true;
       switch (e.code) {
         case 'Space':
           e.preventDefault();
@@ -2010,6 +2011,16 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                         }}
                       >
                         Lob
+                      </button>
+                      <button
+                        type="button"
+                        className="mac-button"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          tennisInput.cancel = true;
+                        }}
+                      >
+                        Cancel
                       </button>
                     </>
                   ) : hooping ? (

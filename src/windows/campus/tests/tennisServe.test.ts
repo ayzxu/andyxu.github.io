@@ -6,7 +6,7 @@ import { joinGames } from '../fieldPlay';
 import { clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, postAt, PITCHES } from '../world';
 import { pitchLocal, pitchWorld } from '../pitches';
 import { arena } from '../arena';
-import { endTennis, serveBox, startTennis, stepTennis, tennis, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
+import { CHARGE_RUN, endTennis, serveBox, startTennis, stepTennis, tennis, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
 
 /* Serving by the rules, the shot buttons doing what they say, and you
    kept on your side of the net and the fence. */
@@ -38,7 +38,7 @@ function game() {
     stepTennis(DT, me);
     Object.assign(s, { x: me.x, y: me.y, z: me.z });
     stepCrowd(DT, s, () => true);
-    me.f = me.q = me.lob = false;
+    me.f = me.q = me.lob = me.cancel = false;
     const keep = tennisKeep(me.x, me.z);
     if (keep) [me.x, me.z] = keep;
   };
@@ -221,6 +221,42 @@ describe('tennis controls', () => {
     press(g, { f: true, q: true });
     until(g.frame, () => tennis.flight?.by === 'you' || tennis.phase !== 'rally', 1.5);
     expect(tennis.lastShot).toBe('comet');
+    endTennis();
+  });
+
+  it('slows you to a shuffle while a shot charges, and Shift drops the charge to run again', () => {
+    const g = game();
+    until(g.frame, () => tennis.phase === 'serve');
+    g.put(-L, 0);
+    Object.assign(tennis, { phase: 'rally', t: 0, pending: null, charge: 0, plan: null, landing: null });
+    // their ball, still on its way: a long wait to charge through
+    const far = () => {
+      tennis.flight = { u: 6, v: 0, h: 1.5, vu: 0, vv: 0, vh: 0, spin: 0, shot: 'topspin', by: 'them', charge: 0, bounces: 1, serve: false, box: 0 };
+    };
+    far();
+    g.frame();
+    expect(arena.run).toBe(7);
+    expect(arena.sprint).toBe(8.2);
+    press(g, { f: true });
+    // a press just as the ball gets there hardly slows you
+    g.frame();
+    expect(arena.run).toBeGreaterThan(5.5);
+    // a moment on, a shuffle, sprinting or not
+    for (let i = 0; i < 20; i++) {
+      far();
+      g.frame();
+    }
+    expect(tennis.pending).not.toBeNull();
+    expect(tennis.charge).toBeGreaterThan(0);
+    expect(arena.run).toBeCloseTo(CHARGE_RUN, 5);
+    expect(arena.sprint).toBeCloseTo(CHARGE_RUN, 5);
+    expect(CHARGE_RUN).toBeLessThan(2.5);
+    // Shift: the charge goes, and your legs come back
+    press(g, { cancel: true });
+    expect(tennis.pending).toBeNull();
+    expect(tennis.charge).toBe(0);
+    expect(arena.run).toBe(7);
+    expect(arena.sprint).toBe(8.2);
     endTennis();
   });
 
