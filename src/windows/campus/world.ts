@@ -15,6 +15,7 @@ import { blockTop } from './blocks';
 import { BOOTHS, WHEEL, boothCorners, wheelPoint } from './carnival';
 import { smoothTerrain } from './terrain';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
+import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
 
 export type BuildingStyle = 'cmu' | 'stone' | 'house' | 'plain' | 'limestone' | 'aluminium' | 'zinc' | 'glass' | 'concrete';
 export const STYLES: BuildingStyle[] = ['cmu', 'stone', 'house', 'plain', 'limestone', 'aluminium', 'zinc', 'glass', 'concrete'];
@@ -989,7 +990,11 @@ for (const p of PITCHES) {
 }
 for (const l of LANDMARKS) {
   if (l.n === 'Scotty') addPost(l.x, l.z, 0.9, 2, 'statue');
-  if (l.n === 'Walking to the Sky') addPost(l.x, l.z + 0.6, 3.2, Infinity, 'statue');
+  if (l.n === 'Walking to the Sky') {
+    // the pole where it meets the ground, and the three looking up at it
+    addPost(l.x, l.z, SKY.radius + 0.05, Infinity, 'statue');
+    for (const w of WATCHERS) addPost(l.x + w.dx, l.z + w.dz, WATCHER_RADIUS * w.scale + 0.05, 1.8 * w.scale, 'statue');
+  }
 }
 
 /** The Fence in sections of up to 4 m, each of which can be knocked down on
