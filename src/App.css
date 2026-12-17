@@ -5622,3 +5622,84 @@
     max-width: calc(100% - 300px);
   }
 }
+
+/* Tartan Topple on a phone: four big pads held like keys, the thighs under
+   the left thumb and the knees under the right. Upright, Again and Leave sit
+   in a row above them, out of the thumbs' way; on its side, between them.
+   The run's card sits where the buggy race's does, under the place's name. */
+.is-touch .campus-topple-pads {
+  left: var(--touch-left);
+  right: var(--touch-right);
+  bottom: var(--touch-bottom);
+  justify-content: space-between;
+  align-items: flex-end;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.is-touch .campus-topple-side {
+  display: flex;
+  gap: 10px;
+}
+
+.is-touch .campus-topple-mid {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  display: flex;
+  gap: 10px;
+  transform: translateX(-50%);
+}
+
+.is-touch .campus-topple-pads .campus-topple-side .mac-button {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  border-radius: 18px;
+  font-size: 16px;
+  line-height: 1.05;
+  text-align: center;
+  white-space: normal;
+  -webkit-touch-callout: none;
+}
+
+.is-touch .campus-topple-pads .campus-topple-side .mac-button:active {
+  background: #000000;
+  color: #ffffff;
+}
+
+.is-touch .campus-topple-pads .campus-topple-mid .mac-button {
+  min-width: 76px;
+  min-height: 0;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 16px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.is-touch .campus-topple .campus-race-time {
+  white-space: nowrap;
+}
+
+@media (max-height: 500px) {
+  .is-touch .campus-topple-mid {
+    position: static;
+    align-self: center;
+    transform: none;
+  }
+
+  .is-touch .campus-topple-pads .campus-topple-side .mac-button {
+    width: 68px;
+    height: 68px;
+    font-size: 15px;
+  }
+
+  .is-touch .campus-topple.is-ready .campus-race-time {
+    font-size: 22px;
+  }
+}

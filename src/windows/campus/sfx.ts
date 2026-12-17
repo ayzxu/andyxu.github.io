@@ -69,7 +69,18 @@ export type SfxKind =
   /** the ref's whistle: a ball out of bounds */
   | 'whistle'
   /** Kit's guide: a move done, a bright little two-note ding */
-  | 'chime';
+  | 'chime'
+  /** Tartan Topple on the track: the starter's gun, a foot slapping the
+      track, a knee or an elbow knocking it, the body hitting it (power:
+      how hard), a fall's crumple and yelp, the stands groaning, and the
+      fanfare over the line */
+  | 'topGun'
+  | 'topSlap'
+  | 'topKnock'
+  | 'topThud'
+  | 'topFall'
+  | 'topGroan'
+  | 'topFinish';
 
 export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number };
 

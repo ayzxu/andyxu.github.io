@@ -18,7 +18,11 @@ export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC'
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
+  'KeyT', 'KeyL',
 ] as const;
+
+/** By the stadium's track: run Tartan Topple, and leave it */
+export const TOPPLE_KEY = 'KeyT';
 
 /** How a key's code reads on the page */
 export const keyLabel = (code: string) =>
@@ -33,7 +37,7 @@ export const keyLabel = (code: string) =>
           : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'hoops' | 'tennis' | 'kick' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'hoops' | 'tennis' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -56,6 +60,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['B'], what: 'By a court: play 2-on-2 or tennis' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
       { keys: ['C'], what: 'By the chess table: play chess' },
+      { keys: ['T'], what: 'On the stadium’s track: run Tartan Topple' },
     ],
   },
   {
@@ -118,6 +123,17 @@ const KEYBOARD: ControlSection[] = [
     ],
   },
   {
+    id: 'topple',
+    title: 'Tartan Topple',
+    rows: [
+      { keys: ['A', 'S'], what: 'Thighs: A swings the right one forward and the left back, S the other way' },
+      { keys: ['K', 'L'], what: 'Knees: K bends the right and straightens the left, L the other way' },
+      { keys: ['A', 'K'], what: 'Hold two at once, or none: let go and the joints go floppy' },
+      { keys: ['R'], what: 'Back to the start line (Space too, once you’ve fallen)' },
+      { keys: ['T'], what: 'Leave the track' },
+    ],
+  },
+  {
     id: 'race',
     title: 'Buggy race',
     rows: [
@@ -161,6 +177,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Ride'], what: 'Get on your ride' },
       { keys: ['Take car'], what: 'Take the car you’re standing by' },
       { keys: ['Jetpack'], what: 'Jetpack on or off, then Jump / fly and Glide' },
+      { keys: ['Run Topple'], what: 'On the stadium’s track: Tartan Topple, a sprint where you work each leg' },
     ],
   },
   {
@@ -195,6 +212,16 @@ const TOUCH: ControlSection[] = [
       { keys: ['Hit', 'Slice'], what: 'Both together: a flat drive, or with Power full a comet' },
       { keys: ['Cancel'], what: 'Drop a charging shot so you can run again' },
       { keys: ['Hit'], what: 'Serve: once to toss, again when the meter fills at the top' },
+    ],
+  },
+  {
+    id: 'topple',
+    title: 'Tartan Topple',
+    rows: [
+      { keys: ['Thigh A', 'Thigh S'], what: 'Left thumb: swing the thighs, one forward as the other goes back' },
+      { keys: ['Knee K', 'Knee L'], what: 'Right thumb: bend one knee as the other straightens' },
+      { keys: ['Again'], what: 'Back to the start line' },
+      { keys: ['Leave'], what: 'Off the track' },
     ],
   },
   {
