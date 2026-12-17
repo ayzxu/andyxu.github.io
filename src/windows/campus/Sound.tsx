@@ -171,6 +171,14 @@ const NEAR: Partial<Record<SfxKind, number>> = {
   whistle: 20,
   buzzer: 25,
   cheer: 16,
+  // Tartan Topple, watched side on from a few metres
+  topGun: 14,
+  topFinish: 14,
+  topGroan: 20,
+  topFall: 8,
+  topSlap: 6,
+  topKnock: 6,
+  topThud: 7,
   // the lawn games
   volley: 8,
   turf: 5,
@@ -1028,6 +1036,56 @@ class Soundscape {
         length = 0.8;
         break;
       }
+      case 'topGun':
+        // the starter's pistol: a sharp crack and its echo off the stands
+        sy.burst(o, t, { type: 'highpass', f: 900, gain: 0.5, decay: 0.05 });
+        sy.thud(o, t, 0.3, 140, 0.08);
+        sy.burst(o, t + 0.16, { type: 'bandpass', f: 1500, q: 0.6, gain: 0.12, attack: 0.01, decay: 0.35 });
+        length = 0.7;
+        break;
+      case 'topSlap': {
+        // a bare-ish foot on the rubber: a flat smack, pitched by how hard
+        const g = clamp(k, 0.3, 2.5);
+        sy.burst(o, t, { type: 'bandpass', f: 1600 + r() * 500, q: 1.4, gain: 0.09 * g, decay: 0.035 });
+        sy.thud(o, t, 0.07 * g, 120 + r() * 30, 0.05);
+        length = 0.2;
+        break;
+      }
+      case 'topKnock': {
+        const g = clamp(k, 0.3, 2.5);
+        sy.thud(o, t, 0.12 * g, 160 + r() * 60, 0.06);
+        sy.burst(o, t, { type: 'bandpass', f: 900, q: 2, gain: 0.05 * g, decay: 0.04 });
+        length = 0.2;
+        break;
+      }
+      case 'topThud': {
+        const g = clamp(k, 0.4, 2.5);
+        sy.thud(o, t, 0.22 * g, 80, 0.18);
+        sy.burst(o, t, { type: 'lowpass', f: 700, gain: 0.1 * g, decay: 0.1 });
+        length = 0.4;
+        break;
+      }
+      case 'topFall':
+        // down: a cartoon slide whistle falling, an oof, and a flump
+        sy.tone(o, t, { type: 'sine', f: 1500, f2: 260, glide: 0.55, gain: 0.05, attack: 0.02, decay: 0.6 });
+        sy.oof(o, t + 0.12, 0.09, 150 + r() * 40);
+        sy.thud(o, t + 0.5, 0.25, 70, 0.22);
+        length = 1;
+        break;
+      case 'topGroan':
+        // the stands: a falling "ohhh"
+        sy.burst(o, t, { type: 'bandpass', f: 700, f2: 420, q: 1.2, gain: 0.12, attack: 0.12, decay: 1.1 });
+        sy.burst(o, t + 0.05, { type: 'bandpass', f: 1100, f2: 650, q: 2.5, gain: 0.05, attack: 0.1, decay: 0.9 });
+        length = 1.4;
+        break;
+      case 'topFinish':
+        // over the line: a bright little four-note brass fanfare
+        [523, 659, 784, 1047].forEach((f, i) => {
+          sy.tone(o, t + i * 0.12, { type: 'sawtooth', f, gain: 0.035, attack: 0.01, decay: i === 3 ? 0.7 : 0.14, filter: 2400 });
+          sy.tone(o, t + i * 0.12, { type: 'square', f: f / 2, gain: 0.012, attack: 0.01, decay: i === 3 ? 0.6 : 0.12, filter: 1200 });
+        });
+        length = 1.4;
+        break;
     }
     this.release(o, length);
   }

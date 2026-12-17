@@ -271,6 +271,8 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     /* a 2-on-2 on: it says when its ball's yours (any other's put down), and
        F and Q are the game's */
     const game = match.on ? match.ball : null;
+    // (a dunk's slow motion never outlives the game)
+    if (!match.on && sim.rate !== 1) sim.rate = 1;
     if (game) {
       if (mine && mine !== game) {
         launch(mine, 0, 0, 0, 'you');
