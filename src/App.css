@@ -5431,8 +5431,8 @@
   right: var(--touch-right);
   bottom: var(--touch-bottom);
   display: block;
-  width: 196px;
-  height: 196px;
+  width: 204px;
+  height: 204px;
   pointer-events: none;
 }
 
@@ -5440,16 +5440,17 @@
   position: absolute;
   display: grid;
   place-items: center;
-  width: 50px;
-  height: 50px;
+  width: 54px;
+  height: 54px;
   min-width: 0;
   min-height: 0;
-  padding: 2px;
+  padding: 0;
   border-radius: 50%;
-  font-size: 15px;
+  font-size: 18px;
   line-height: 0.95;
   text-align: center;
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
   pointer-events: auto;
   -webkit-touch-callout: none;
 }
@@ -5463,28 +5464,28 @@
 }
 
 .is-touch .campus-pad > :nth-child(2) {
-  right: 84px;
-  bottom: 4px;
+  right: 89px;
+  bottom: 10px;
 }
 
 .is-touch .campus-pad > :nth-child(3) {
-  right: 4px;
-  bottom: 84px;
+  right: 10px;
+  bottom: 89px;
 }
 
 .is-touch .campus-pad > :nth-child(4) {
-  right: 68px;
-  bottom: 68px;
+  right: 66px;
+  bottom: 66px;
 }
 
 .is-touch .campus-pad > :nth-child(5) {
-  right: 146px;
-  bottom: 4px;
+  right: 149px;
+  bottom: 10px;
 }
 
 .is-touch .campus-pad > :nth-child(6) {
-  right: 4px;
-  bottom: 146px;
+  right: 10px;
+  bottom: 149px;
 }
 
 .is-touch .campus-pad > [aria-pressed="true"] {
@@ -5498,7 +5499,7 @@
 }
 
 .is-touch .campus-hoops-keys[data-touch="true"] {
-  bottom: calc(var(--touch-bottom) + 206px);
+  bottom: calc(var(--touch-bottom) + 212px);
   left: 50%;
   max-width: min(320px, calc(100% - 24px));
   transform: translateX(-50%);
@@ -5572,7 +5573,7 @@
 
 /* the field goal's buttons: above the thumbs (on its side, between them) */
 .is-touch .campus-kick-panel {
-  bottom: calc(var(--touch-bottom) + 204px);
+  bottom: calc(var(--touch-bottom) + 210px);
   max-width: calc(100% - 20px);
 }
 

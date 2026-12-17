@@ -852,7 +852,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const wants = (label: string) => {
     if (!touch || !guideMove) return '';
     const step = STEPS.find((x) => x.id === guideMove)!;
-    if (guideMove === 'jet' && label === 'Jetpack' && jetOn) return '';
+    if (guideMove === 'jet' && label === 'Jet' && jetOn) return '';
     return step.touch.includes(label) ? ' campus-guide-pulse' : '';
   };
 
@@ -1234,8 +1234,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </label>
   );
   const takeCarButton = mode === 'walk' && nearCar && race === 'off' && !inGame && (
-    <button type="button" className="mac-button" onClick={takeNearCar}>
-      Take car
+    <button type="button" className="mac-button" aria-label={touch ? 'Take car' : undefined} onClick={takeNearCar}>
+      {touch ? 'Car' : 'Take car'}
     </button>
   );
   const rideButton = mode !== 'fly' && (
@@ -1244,8 +1244,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </button>
   );
   const jetButton = mode === 'walk' && (
-    <button type="button" className={`mac-button${wants('Jetpack')}`} aria-pressed={jetOn} onClick={toggleJet}>
-      {jetOn && !touch ? 'Jetpack on' : 'Jetpack'}
+    <button
+      type="button"
+      className={`mac-button${wants('Jet')}`}
+      aria-label={touch ? 'Jetpack' : undefined}
+      aria-pressed={jetOn}
+      onClick={toggleJet}
+    >
+      {touch ? 'Jet' : jetOn ? 'Jetpack on' : 'Jetpack'}
     </button>
   );
   const gameButton = mode === 'walk' && race === 'off' && (nearCourt || inGame) && (
@@ -2042,8 +2048,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     <button type="button" className="mac-button campus-pad-main" {...holdKey('Drift')}>
                       Drift
                     </button>
-                    <button type="button" className="mac-button" onClick={toggleOwnRide}>
-                      {inCar ? 'Get out' : 'Get off'}
+                    <button type="button" className="mac-button" aria-label={inCar ? 'Get out' : 'Get off'} onClick={toggleOwnRide}>
+                      Exit
                     </button>
                   </>
                 ) : playingTennis ? (
@@ -2085,8 +2091,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                         e.preventDefault();
                         tennisInput.cancel = true;
                       }}
+                      aria-label="Cancel the shot"
                     >
-                      Cancel
+                      Stop
                     </button>
                   </>
                 ) : hooping ? (
@@ -2115,10 +2122,18 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   <>
                     <button
                       type="button"
-                      className={`mac-button campus-pad-main${wants('Jump')}${wants('Jump / fly')}`}
+                      className={`mac-button campus-pad-main${wants('Jump')}`}
                       {...holdKey('Space', () => (player.current.jump = true))}
                     >
-                      {jetOn ? 'Jump / fly' : 'Jump'}
+                      {jetOn ? (
+                        <>
+                          Jump
+                          <br />
+                          fly
+                        </>
+                      ) : (
+                        'Jump'
+                      )}
                     </button>
                     <button
                       type="button"
