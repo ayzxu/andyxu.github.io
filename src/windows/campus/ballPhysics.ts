@@ -226,7 +226,7 @@ function hoopHits(b: Ball, h: Hoop, prevY: number) {
       b.x += h.nx * s * (b.r + 0.02 - Math.abs(d));
       b.z += h.nz * s * (b.r + 0.02 - Math.abs(d));
       const hit = bounceOff(b, h.nx * s, 0, h.nz * s, 0.6);
-      if (hit > 1) sfx('rim', b.x, b.y, b.z, Math.min(1, hit / 10));
+      if (hit > 1) sfx('board', b.x, b.y, b.z, Math.min(1.4, hit / 7));
     }
   }
   // down through the ring: a basket
@@ -320,7 +320,14 @@ export function stepBalls(dt: number, px: number, pz: number) {
           const hit = -b.vy;
           b.vy = hit * e;
           if (b.vy < 0.5) b.vy = 0;
-          if (hit > 1.1) sfx('bounce', b.x, b.y, b.z, Math.min(1.5, hit / (b.kind === 'tennis' ? 12 : 6)) * (b.kind === 'soccer' ? 0.5 : 1));
+          if (hit > 1.1)
+            sfx(
+              b.kind === 'basket' ? 'hoopsBounce' : b.kind === 'tennis' ? 'tennisBounce' : 'bounce',
+              b.x,
+              b.y,
+              b.z,
+              Math.min(1.5, hit / (b.kind === 'tennis' ? 12 : 6)) * (b.kind === 'soccer' ? 0.5 : 1),
+            );
         }
         grounded = b.vy === 0;
         if (grounded) {
