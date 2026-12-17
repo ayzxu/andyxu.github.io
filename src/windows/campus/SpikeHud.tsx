@@ -1,0 +1,98 @@
+/* SpikeHud — the spikeball (roundnet) game over the view: the score, you and your mate against
+   the two of them, first to 11 and two clear; a dot by whichever side is serving; in the middle,
+   the touches the side with the ball has used of its three (as dots, filled as they go), or who's
+   serving between rallies; what just happened (a kill, a rim, a second serve); a line on what to
+   press right now (from spikeballGame's prompt, which follows the ball: 'F to pop it to your mate',
+   'F to smash it onto the net'), and at the end who won, with Rematch and Done. It reads
+   spikeballGame.ts and re-renders only when that bumps its version, which it does a few times a
+   rally, not every frame, so nothing here needs drawing outside React. It uses the hoops and
+   tennis HUD's classes, so it looks like them and needs no new CSS. */
+
+import { useSyncExternalStore } from 'react';
+import { SPIKE_TO, spike, spikeVersion, subscribeSpike } from './spikeballGame';
+import { TouchHint } from './TouchHint';
+
+type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
+
+/** One side at game point: ahead, at 10 or more (or one off the cap), and a point from winning */
+function gamePoint(a: number, b: number): boolean {
+  return (a >= SPIKE_TO - 1 && a - b >= 1) || a === 14;
+}
+
+export function SpikeHud({ touch, onRematch, onLeave }: Props) {
+  useSyncExternalStore(subscribeSpike, spikeVersion);
+  if (!spike.on) return null;
+  const { score, banner, phase, serving, touches, side, mate, them, winner } = spike;
+  const usServe = serving !== 'them';
+  const over = phase === 'over';
+  // the middle: three dots for the touches in a rally (filled as they're
+  // used, the side's name under them), else who's about to serve
+  let mid: string;
+  let midLabel: string;
+  if (over) {
+    mid = `to ${SPIKE_TO}`;
+    midLabel = mid;
+  } else if (phase === 'rally') {
+    mid = '●'.repeat(Math.min(3, touches)) + '○'.repeat(Math.max(0, 3 - touches));
+    midLabel = `${side === 'us' ? 'your side' : 'their side'}, ${touches} of 3 touches`;
+  } else {
+    mid = serving === 'you' ? 'your serve' : serving === 'mate' ? `${mate} serves` : 'their serve';
+    midLabel = mid;
+  }
+  const keys =
+    (touch ? spike.touchPrompt : spike.prompt) ||
+    (touch
+      ? 'Hit: pop or smash · second button: smash now'
+      : 'F pop it to your mate (smashes on the third) · Q smash now · Space jump · WASD move, Shift sprint · B leave');
+  return (
+    <>
+      <div
+        className="campus-hoops campus-spike"
+        role="status"
+        aria-label={`Spikeball to ${SPIKE_TO}: you and ${mate} ${score.us}, ${them} ${score.them}, ${midLabel}`}
+      >
+        <div className="campus-hoops-team" data-side="us" data-ball={usServe && !over}>
+          <span className="campus-hoops-names">You & {mate}</span>
+          <b data-point={!over && gamePoint(score.us, score.them)}>{score.us}</b>
+        </div>
+        <div className="campus-hoops-mid" data-side={phase === 'rally' ? side : undefined}>
+          <small>{mid}</small>
+        </div>
+        <div className="campus-hoops-team" data-side="them" data-ball={!usServe && !over}>
+          <b data-point={!over && gamePoint(score.them, score.us)}>{score.them}</b>
+          <span className="campus-hoops-names">{them}</span>
+        </div>
+      </div>
+      {banner && !over && (
+        <p key={banner.id} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
+          {banner.text}
+        </p>
+      )}
+      {over && (
+        <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Game over">
+          <strong data-tone={winner === 'us' ? 'good' : 'bad'}>{winner === 'us' ? `You and ${mate} win` : `${them} win`}</strong>
+          <span className="campus-hoops-final-score">
+            {score.us} – {score.them}
+          </span>
+          <div className="campus-race-buttons">
+            <button type="button" className="mac-button default" onClick={onRematch}>
+              Rematch
+            </button>
+            <button type="button" className="mac-button" onClick={onLeave}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+      {!over &&
+        (touch ? (
+          // on a phone, a short line that fades, and only the first few times
+          <TouchHint key={keys} text={keys} />
+        ) : (
+          <p className="campus-hoops-keys" aria-hidden>
+            {keys}
+          </p>
+        ))}
+    </>
+  );
+}
