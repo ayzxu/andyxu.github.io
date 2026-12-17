@@ -45,7 +45,7 @@ export type SfxKind =
       how hard), and off the backboard */
   | 'hoopsBounce'
   | 'board'
-  /** a pass caught, a ball slapped away in a steal */
+  /** a pass caught (a frisbee or a ball on the lawns too), a ball slapped away in a steal */
   | 'catch'
   | 'steal'
   /** a tennis ball's bounce: a quick, high pock (power: how hard) */
@@ -69,7 +69,26 @@ export type SfxKind =
   /** the ref's whistle: a ball out of bounds */
   | 'whistle'
   /** Kit's guide: a move done, a bright little two-note ding */
-  | 'chime';
+  | 'chime'
+  /** Tartan Topple on the track: the starter's gun, a foot slapping the
+      track, a knee or an elbow knocking it, the body hitting it (power:
+      how hard), a fall's crumple and yelp, the stands groaning, and the
+      fanfare over the line */
+  | 'topGun'
+  | 'topSlap'
+  | 'topKnock'
+  | 'topThud'
+  | 'topFall'
+  | 'topGroan'
+  | 'topFinish'
+  /** the lawn games: a hand on a volleyball (power: 0.3 a soft set or
+      bump … 1.5 a spike), a ball landing on the grass, a spikeball off the
+      net's springy middle, off its hard rim, and the hand slapping it down */
+  | 'volley'
+  | 'turf'
+  | 'netPop'
+  | 'rimClack'
+  | 'slap';
 
 export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number };
 

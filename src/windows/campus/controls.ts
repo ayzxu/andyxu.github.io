@@ -18,7 +18,11 @@ export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC'
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
+  'KeyT', 'KeyL',
 ] as const;
+
+/** By the stadium's track: run Tartan Topple, and leave it */
+export const TOPPLE_KEY = 'KeyT';
 
 /** How a key's code reads on the page */
 export const keyLabel = (code: string) =>
@@ -33,7 +37,7 @@ export const keyLabel = (code: string) =>
           : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'hoops' | 'tennis' | 'kick' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -53,9 +57,10 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['G'], what: 'Garage' },
       { keys: ['P'], what: 'Photo mode' },
       { keys: ['M'], what: 'Sound off or on' },
-      { keys: ['B'], what: 'By a court: play 2-on-2 or tennis' },
+      { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
       { keys: ['C'], what: 'By the chess table: play chess' },
+      { keys: ['T'], what: 'On the stadium’s track: run Tartan Topple' },
     ],
   },
   {
@@ -109,6 +114,33 @@ const KEYBOARD: ControlSection[] = [
     ],
   },
   {
+    id: 'volley',
+    title: 'Grass volleyball',
+    rows: [
+      { keys: ['W', 'A', 'S', 'D'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['F'], what: 'Bump it (a click does too). In the air: spike' },
+      { keys: ['Q'], what: 'Set it (or a right click). In the air at the net: block' },
+      { keys: ['Space'], what: 'Jump, then F to spike or Q to block' },
+      { keys: ['W', 'A', 'S', 'D'], what: 'Held as you spike or serve: aim it' },
+      { keys: ['F'], what: 'Serve: once to toss, again at the top' },
+      { keys: ['Shift'], what: 'Sprint' },
+      { keys: ['B'], what: 'Leave the game' },
+    ],
+  },
+  {
+    id: 'spike',
+    title: 'Spikeball',
+    rows: [
+      { keys: ['W', 'A', 'S', 'D'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['F'], what: 'Pop it up to your partner (a click does too). On the third touch, smash it onto the net' },
+      { keys: ['Q'], what: 'Smash it onto the net now (or a right click)' },
+      { keys: ['F'], what: 'Serve: once to toss, again as it falls' },
+      { keys: ['Space'], what: 'Jump' },
+      { keys: ['Shift'], what: 'Sprint' },
+      { keys: ['B'], what: 'Leave the game' },
+    ],
+  },
+  {
     id: 'kick',
     title: 'Field goal',
     rows: [
@@ -116,6 +148,17 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['W', 'S'], what: 'Move the ball in or back' },
       { keys: ['Space'], what: 'Start the meter, then set the power (a click does too)' },
       { keys: ['K'], what: 'Done kicking' },
+    ],
+  },
+  {
+    id: 'topple',
+    title: 'Tartan Topple',
+    rows: [
+      { keys: ['A', 'S'], what: 'Thighs: A swings the right one forward and the left back, S the other way' },
+      { keys: ['K', 'L'], what: 'Knees: K bends the right and straightens the left, L the other way' },
+      { keys: ['A', 'K'], what: 'Hold two at once, or none: let go and the joints go floppy' },
+      { keys: ['R'], what: 'Back to the start line (Space too, once you’ve fallen)' },
+      { keys: ['T'], what: 'Leave the track' },
     ],
   },
   {
@@ -162,6 +205,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Ride'], what: 'Get on your ride' },
       { keys: ['Take car'], what: 'Take the car you’re standing by' },
       { keys: ['Jetpack'], what: 'Jetpack on or off, then Jump / fly and Glide' },
+      { keys: ['Run Topple'], what: 'On the stadium’s track: Tartan Topple, a sprint where you work each leg' },
     ],
   },
   {
@@ -197,6 +241,38 @@ const TOUCH: ControlSection[] = [
       { keys: ['Hit', 'Slice'], what: 'Both together: a flat drive, or with Power full a comet' },
       { keys: ['Cancel'], what: 'Drop a charging shot so you can run again' },
       { keys: ['Hit'], what: 'Serve: once to toss, again when the meter fills at the top' },
+    ],
+  },
+  {
+    id: 'topple',
+    title: 'Tartan Topple',
+    rows: [
+      { keys: ['Thigh A', 'Thigh S'], what: 'Left thumb: swing the thighs, one forward as the other goes back' },
+      { keys: ['Knee K', 'Knee L'], what: 'Right thumb: bend one knee as the other straightens' },
+      { keys: ['Again'], what: 'Back to the start line' },
+      { keys: ['Leave'], what: 'Off the track' },
+    ],
+  },
+  {
+    id: 'volley',
+    title: 'Grass volleyball',
+    rows: [
+      { keys: ['Stick'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['Hit'], what: 'Bump it. In the air: spike' },
+      { keys: ['Set'], what: 'Set it. In the air at the net: block' },
+      { keys: ['Jump'], what: 'Jump, then Hit to spike or Set to block' },
+      { keys: ['Stick'], what: 'Held as you spike or serve: aim it' },
+      { keys: ['Hit'], what: 'Serve: once to toss, again at the top' },
+    ],
+  },
+  {
+    id: 'spike',
+    title: 'Spikeball',
+    rows: [
+      { keys: ['Stick'], what: 'Run to the ring on the grass: that’s where the ball comes down' },
+      { keys: ['Hit'], what: 'Pop it up to your partner. On the third touch, smash it onto the net' },
+      { keys: ['Smash'], what: 'Smash it onto the net now' },
+      { keys: ['Hit'], what: 'Serve: once to toss, again as it falls' },
     ],
   },
   {

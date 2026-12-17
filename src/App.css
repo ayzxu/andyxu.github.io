@@ -4977,6 +4977,46 @@
   }
 }
 
+/* volleyball and spikeball have two names a side: on a phone each side's
+   names take two lines (and the middle wraps too) rather than being cut off
+   or pushing the bar off the screen */
+@media (max-width: 560px) {
+  .campus-volley,
+  .campus-spike {
+    max-width: calc(100% - 20px);
+  }
+
+  .campus-volley .campus-hoops-team,
+  .campus-spike .campus-hoops-team {
+    gap: 6px;
+  }
+
+  .campus-volley .campus-hoops-names,
+  .campus-spike .campus-hoops-names {
+    max-width: 7ch;
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    line-height: 1.15;
+  }
+
+  .campus-volley .campus-hoops-mid,
+  .campus-spike .campus-hoops-mid {
+    max-width: 8ch;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.15;
+  }
+
+  /* (the bar's taller with its names on two lines: the prompt goes below it) */
+  .campus-lawn-clear {
+    top: 158px;
+    max-width: calc(100% - 24px);
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 /* turbo (and tennis power) under the score; red hot; the big calls */
 .campus-hoops-turbo {
   --fuel: 1;
@@ -5657,5 +5697,86 @@
   .is-touch .campus-kick-panel {
     bottom: var(--touch-bottom);
     max-width: calc(100% - 300px);
+  }
+}
+
+/* Tartan Topple on a phone: four big pads held like keys, the thighs under
+   the left thumb and the knees under the right. Upright, Again and Leave sit
+   in a row above them, out of the thumbs' way; on its side, between them.
+   The run's card sits where the buggy race's does, under the place's name. */
+.is-touch .campus-topple-pads {
+  left: var(--touch-left);
+  right: var(--touch-right);
+  bottom: var(--touch-bottom);
+  justify-content: space-between;
+  align-items: flex-end;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.is-touch .campus-topple-side {
+  display: flex;
+  gap: 10px;
+}
+
+.is-touch .campus-topple-mid {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  display: flex;
+  gap: 10px;
+  transform: translateX(-50%);
+}
+
+.is-touch .campus-topple-pads .campus-topple-side .mac-button {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  border-radius: 18px;
+  font-size: 16px;
+  line-height: 1.05;
+  text-align: center;
+  white-space: normal;
+  -webkit-touch-callout: none;
+}
+
+.is-touch .campus-topple-pads .campus-topple-side .mac-button:active {
+  background: #000000;
+  color: #ffffff;
+}
+
+.is-touch .campus-topple-pads .campus-topple-mid .mac-button {
+  min-width: 76px;
+  min-height: 0;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 16px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.is-touch .campus-topple .campus-race-time {
+  white-space: nowrap;
+}
+
+@media (max-height: 500px) {
+  .is-touch .campus-topple-mid {
+    position: static;
+    align-self: center;
+    transform: none;
+  }
+
+  .is-touch .campus-topple-pads .campus-topple-side .mac-button {
+    width: 68px;
+    height: 68px;
+    font-size: 15px;
+  }
+
+  .is-touch .campus-topple.is-ready .campus-race-time {
+    font-size: 22px;
   }
 }

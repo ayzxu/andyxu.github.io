@@ -29,7 +29,15 @@ export type ArenaPose =
   | 'shove'
   | 'stagger'
   | 'release'
-  | 'hang';
+  | 'hang'
+  /** volleyball and spikeball (lawn games): a forearm pass, an overhead
+      set, a spike (the hitting arm cocked, then whipped through), a
+      one-handed slap down onto a spikeball net, and a dive */
+  | 'bump'
+  | 'set'
+  | 'spike'
+  | 'slap'
+  | 'dive';
 
 /** Hanging off the rim: how far the hands are over the feet */
 export const HANG_REACH = 2.12;
