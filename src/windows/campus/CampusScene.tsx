@@ -115,6 +115,7 @@ import { NightSky } from './NightSky';
 import { CampusLife } from './CampusLife';
 import { LawnProps } from './LawnProps';
 import { SKY_NOW } from './skyNow';
+import { WalkingToTheSky } from './WalkingToTheSky';
 
 const FLY_CENTRE = { x: -150, z: 40 };
 
@@ -1222,37 +1223,6 @@ function Fence({ paint }: { paint: FencePaint }) {
           castShadow
           receiveShadow
         />
-      ))}
-    </>
-  );
-}
-
-/** Jonathan Borofsky's sculpture: figures walking up a 30 m pole into the sky */
-function WalkingToTheSky({ x, z }: { x: number; z: number }) {
-  const g = groundAt(x, z);
-  const lean = 0.34; // radians from vertical, leaning north-east
-  const dir = new THREE.Vector3(Math.sin(lean) * 0.7, Math.cos(lean), -Math.sin(lean) * 0.7).normalize();
-  const len = 30;
-  const centre = new THREE.Vector3(x, g, z).addScaledVector(dir, len / 2);
-  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-  const figures = [0.18, 0.32, 0.46, 0.6, 0.74, 0.88].map((t) => new THREE.Vector3(x, g, z).addScaledVector(dir, len * t));
-  return (
-    <>
-      <mesh position={centre} quaternion={quat} castShadow>
-        <cylinderGeometry args={[0.28, 0.42, len, 12]} />
-        <meshStandardMaterial color="#c9ccd0" metalness={0.9} roughness={0.25} />
-      </mesh>
-      {figures.map((f, i) => (
-        <mesh key={i} position={[f.x, f.y + 1.1, f.z]} castShadow>
-          <capsuleGeometry args={[0.2, 1.3, 4, 8]} />
-          <meshStandardMaterial color="#3c4046" roughness={0.6} />
-        </mesh>
-      ))}
-      {[-2.5, -1.2, 1.4, 2.6].map((dx, i) => (
-        <mesh key={`base${i}`} position={[x + dx, groundAt(x + dx, z + 1.5) + 0.85, z + 1.5 - i * 0.6]} castShadow>
-          <capsuleGeometry args={[0.2, 1.3, 4, 8]} />
-          <meshStandardMaterial color="#3c4046" roughness={0.6} />
-        </mesh>
       ))}
     </>
   );
