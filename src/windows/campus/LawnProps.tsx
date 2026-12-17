@@ -1,0 +1,307 @@
+/* LawnProps — what the lawn games stand on: the grass volleyball court's
+   net between its two poles, the guy ropes and the rope lines pegged round
+   it, the spikeball set (a yellow rim on its legs, the black net in it), and,
+   while you play, the ring on the grass where the ball's coming down: in
+   your colour when it's yours, your partner's or theirs when it isn't, and
+   tightening as the ball drops. lawn.ts says where; volleyGame.ts and
+   spikeballGame.ts say where the ball's going. A few plain meshes, set out
+   once; only the two rings move. */
+
+import { useEffect, useMemo, useRef } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import { SPIKE, VOLLEY, lawnCourts, volleyNetAt, type LawnCourt } from './lawn';
+import { pitchWorld } from './pitches';
+import { spike } from './spikeballGame';
+import { volley } from './volleyGame';
+import { groundAt } from './world';
+
+/** The ring's colour by who's to play it */
+const WHO = { you: '#ffd23a', mate: '#3d7bd8', them: '#e8253b' } as const;
+
+/** A net's mesh, drawn on a small canvas: dark cord in squares, the gaps clear */
+function netTexture(cells: number, cord: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.strokeStyle = cord;
+  g.lineWidth = 6;
+  g.strokeRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(cells, cells);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** A thin strip lying on the grass from a to b (in the patch's frame),
+    following the ground in steps of about a metre */
+function strip(p: LawnCourt, a: [number, number], b: [number, number], width: number, lift = 0.025): THREE.BufferGeometry {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const n = Math.max(1, Math.ceil(len));
+  // across the strip, in the patch's frame
+  const au = -(b[1] - a[1]) / len;
+  const av = (b[0] - a[0]) / len;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const k = i / n;
+    const u = a[0] + (b[0] - a[0]) * k;
+    const v = a[1] + (b[1] - a[1]) * k;
+    for (const s of [-1, 1]) {
+      const [x, z] = pitchWorld(p, u + (au * width * s) / 2, v + (av * width * s) / 2);
+      pos.push(x, groundAt(x, z) + lift, z);
+    }
+    if (i > 0) {
+      const o = (i - 1) * 2;
+      idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** A line in the air from one world point to another: a thin cylinder */
+function rope(a: THREE.Vector3, b: THREE.Vector3, r: number): THREE.BufferGeometry {
+  const len = a.distanceTo(b);
+  const g = new THREE.CylinderGeometry(r, r, len, 5, 1, true);
+  g.translate(0, len / 2, 0);
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  g.applyQuaternion(q);
+  g.translate(a.x, a.y, a.z);
+  return g;
+}
+
+function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  // (all non-indexed with just positions and normals, so they join)
+  const flat = parts.map((g) => {
+    const n = g.index ? g.toNonIndexed() : g;
+    if (n !== g) g.dispose();
+    for (const k of Object.keys(n.attributes)) if (k !== 'position' && k !== 'normal') n.deleteAttribute(k);
+    return n;
+  });
+  let count = 0;
+  for (const g of flat) count += g.getAttribute('position').count;
+  const pos = new Float32Array(count * 3);
+  const nor = new Float32Array(count * 3);
+  let o = 0;
+  for (const g of flat) {
+    pos.set(g.getAttribute('position').array as Float32Array, o * 3);
+    nor.set(g.getAttribute('normal').array as Float32Array, o * 3);
+    o += g.getAttribute('position').count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return out;
+}
+
+/** The volleyball court: its poles, the net between them, the ropes holding
+    them up, and the lines round the court */
+function volleyKit(c: LawnCourt) {
+  const span = VOLLEY.hv + VOLLEY.poleOut;
+  const poles: THREE.BufferGeometry[] = [];
+  const ropes: THREE.BufferGeometry[] = [];
+  const top = (v: number) => {
+    const [x, z] = pitchWorld(c, 0, v);
+    return new THREE.Vector3(x, groundAt(x, z), z);
+  };
+  for (const s of [-1, 1]) {
+    const foot = top(s * span);
+    const pole = new THREE.CylinderGeometry(0.045, 0.05, VOLLEY.net + 0.12, 10);
+    pole.translate(foot.x, foot.y + (VOLLEY.net + 0.12) / 2, foot.z);
+    poles.push(pole);
+    // a guy rope out to a peg, either side of the net's line
+    for (const u of [-1.2, 1.2]) {
+      const [px, pz] = pitchWorld(c, u, s * (span + 1.6));
+      const peg = new THREE.Vector3(px, groundAt(px, pz) + 0.05, pz);
+      ropes.push(rope(peg, foot.clone().setY(foot.y + VOLLEY.net + 0.05), 0.008));
+      const pegGeo = new THREE.ConeGeometry(0.03, 0.12, 6);
+      pegGeo.rotateX(Math.PI);
+      pegGeo.translate(px, peg.y + 0.02, pz);
+      poles.push(pegGeo);
+    }
+  }
+  // the net: a sheet from the tape down a metre, sagging a touch in the middle
+  const steps = 12;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const v = -span + (2 * span * i) / steps;
+    const [x, z] = pitchWorld(c, 0, v);
+    const y = groundAt(x, z);
+    const h = volleyNetAt(v);
+    pos.push(x, y + h, z, x, y + h - VOLLEY.netDepth, z);
+    uv.push(i / steps, 1, i / steps, 0);
+    if (i > 0) {
+      const o = (i - 1) * 2;
+      idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+    }
+  }
+  const net = new THREE.BufferGeometry();
+  net.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  net.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  net.setIndex(idx);
+  net.computeVertexNormals();
+  // the white tape along the top
+  const tape: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < steps; i++) {
+    const v0 = -span + (2 * span * i) / steps;
+    const v1 = -span + (2 * span * (i + 1)) / steps;
+    const [x0, z0] = pitchWorld(c, 0, v0);
+    const [x1, z1] = pitchWorld(c, 0, v1);
+    tape.push(rope(new THREE.Vector3(x0, groundAt(x0, z0) + volleyNetAt(v0) - 0.03, z0), new THREE.Vector3(x1, groundAt(x1, z1) + volleyNetAt(v1) - 0.03, z1), 0.03));
+  }
+  // the lines: rope pegged round the court (and the centre line under the net)
+  const { hu, hv } = VOLLEY;
+  const lines = [
+    strip(c, [-hu, -hv], [hu, -hv], 0.05),
+    strip(c, [-hu, hv], [hu, hv], 0.05),
+    strip(c, [-hu, -hv], [-hu, hv], 0.05),
+    strip(c, [hu, -hv], [hu, hv], 0.05),
+  ];
+  const corners: THREE.BufferGeometry[] = [];
+  for (const [u, v] of [[-hu, -hv], [hu, -hv], [-hu, hv], [hu, hv]] as [number, number][]) {
+    const [x, z] = pitchWorld(c, u, v);
+    const peg = new THREE.CylinderGeometry(0.06, 0.06, 0.03, 10);
+    peg.translate(x, groundAt(x, z) + 0.03, z);
+    corners.push(peg);
+  }
+  return { poles: merge(poles), ropes: merge([...ropes]), tape: merge(tape), net, lines: merge([...lines, ...corners]) };
+}
+
+/** The spikeball set: the rim on five legs and the round net in it */
+function spikeKit(c: LawnCourt) {
+  const y = groundAt(c.x, c.z);
+  const rim = new THREE.TorusGeometry(SPIKE.rim, 0.025, 8, 40);
+  rim.rotateX(Math.PI / 2);
+  rim.translate(c.x, y + SPIKE.high, c.z);
+  const legs: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2;
+    const lx = c.x + Math.cos(a) * (SPIKE.rim - 0.04);
+    const lz = c.z + Math.sin(a) * (SPIKE.rim - 0.04);
+    const ly = groundAt(lx, lz);
+    const leg = new THREE.CylinderGeometry(0.018, 0.022, y + SPIKE.high - ly, 6);
+    leg.translate(lx, (y + SPIKE.high + ly) / 2, lz);
+    legs.push(leg);
+  }
+  const net = new THREE.CircleGeometry(SPIKE.rim - 0.01, 32);
+  net.rotateX(-Math.PI / 2);
+  net.translate(c.x, y + SPIKE.high - 0.01, c.z);
+  // the no-serve circle round it: a faint ring on the grass
+  const zone = new THREE.RingGeometry(SPIKE.noServe - 0.03, SPIKE.noServe + 0.03, 64);
+  zone.rotateX(-Math.PI / 2);
+  zone.translate(c.x, y + 0.03, c.z);
+  return { rim: merge([rim, ...legs]), net, zone };
+}
+
+export function LawnProps() {
+  const courts = useMemo(() => lawnCourts(), []);
+  const kit = useMemo(() => {
+    const v = courts.volley ? volleyKit(courts.volley) : null;
+    const s = courts.spike ? spikeKit(courts.spike) : null;
+    const mats = {
+      pole: new THREE.MeshStandardMaterial({ color: '#d8dade', roughness: 0.4, metalness: 0.6 }),
+      rope: new THREE.MeshStandardMaterial({ color: '#f2efe6', roughness: 0.9 }),
+      tape: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }),
+      net: new THREE.MeshStandardMaterial({ map: netTexture(Math.round(VOLLEY.netDepth * 10), '#1d1f24'), color: '#ffffff', roughness: 0.9, alphaTest: 0.5, transparent: false, side: THREE.DoubleSide }),
+      line: new THREE.MeshStandardMaterial({ color: '#ffd84a', roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      rim: new THREE.MeshStandardMaterial({ color: '#f5d10a', roughness: 0.5 }),
+      tramp: new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.7 }),
+      zone: new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.35, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    };
+    // (the net's texture repeats along its length, a square every 10 cm)
+    if (v) {
+      const span = 2 * (VOLLEY.hv + VOLLEY.poleOut);
+      mats.net.map!.repeat.set(Math.round(span * 10), Math.round(VOLLEY.netDepth * 10));
+    }
+    return { v, s, mats };
+  }, [courts]);
+  useEffect(
+    () => () => {
+      for (const g of [kit.v && Object.values(kit.v), kit.s && Object.values(kit.s)].flat()) if (g) (g as THREE.BufferGeometry).dispose();
+      for (const m of Object.values(kit.mats)) {
+        (m as THREE.MeshStandardMaterial).map?.dispose();
+        m.dispose();
+      }
+    },
+    [kit],
+  );
+
+  // the two landing rings (volleyball's, spikeball's), flat on the grass
+  const ringGeo = useMemo(() => {
+    const g = new THREE.RingGeometry(0.86, 1, 48);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  }, []);
+  const ringMats = useMemo(
+    () => [0, 1].map(() => new THREE.MeshBasicMaterial({ color: WHO.you, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })),
+    [],
+  );
+  useEffect(
+    () => () => {
+      ringGeo.dispose();
+      for (const m of ringMats) m.dispose();
+    },
+    [ringGeo, ringMats],
+  );
+  const rings = useRef<(THREE.Mesh | null)[]>([null, null]);
+  useFrame(() => {
+    const games = [volley, spike];
+    for (let i = 0; i < 2; i++) {
+      const m = rings.current[i];
+      if (!m) continue;
+      const g = games[i];
+      const cue = g.on ? g.cue : null;
+      m.visible = !!cue;
+      if (!cue) continue;
+      // a wide ring when the ball's just gone up, closing to its size as it lands
+      const k = Math.min(1, cue.T > 0 ? cue.t / cue.T : 1);
+      const r = (i === 0 ? 0.55 : 0.4) * (1 + 1.4 * (1 - k));
+      m.position.set(cue.x, cue.y + 0.04, cue.z);
+      m.scale.set(r, 1, r);
+      ringMats[i].color.set(WHO[cue.who]);
+      ringMats[i].opacity = cue.who === 'you' ? 0.9 : 0.5;
+    }
+  });
+
+  return (
+    <>
+      {kit.v && (
+        <group>
+          <mesh geometry={kit.v.poles} material={kit.mats.pole} castShadow />
+          <mesh geometry={kit.v.ropes} material={kit.mats.rope} />
+          <mesh geometry={kit.v.tape} material={kit.mats.tape} castShadow />
+          <mesh geometry={kit.v.net} material={kit.mats.net} />
+          <mesh geometry={kit.v.lines} material={kit.mats.line} receiveShadow />
+        </group>
+      )}
+      {kit.s && (
+        <group>
+          <mesh geometry={kit.s.rim} material={kit.mats.rim} castShadow />
+          <mesh geometry={kit.s.net} material={kit.mats.tramp} receiveShadow />
+          <mesh geometry={kit.s.zone} material={kit.mats.zone} />
+        </group>
+      )}
+      {[0, 1].map((i) => (
+        <mesh
+          key={i}
+          ref={(m) => {
+            rings.current[i] = m;
+          }}
+          geometry={ringGeo}
+          material={ringMats[i]}
+          visible={false}
+          renderOrder={2}
+        />
+      ))}
+    </>
+  );
+}

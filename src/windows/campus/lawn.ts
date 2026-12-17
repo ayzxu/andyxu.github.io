@@ -156,3 +156,7 @@ export function lawnCourts(): { volley: LawnCourt | null; spike: LawnCourt | nul
 
 /** Volleyball's net's height at a point across it (it sags a touch in the middle) */
 export const volleyNetAt = (v: number) => VOLLEY.net - 0.04 * Math.max(0, 1 - Math.abs(v) / (VOLLEY.hv + VOLLEY.poleOut));
+
+/** The lawn games' second button, pressed this frame: Q, a right click or the
+    touch Set / Smash button (CampusWindow sets it, Ballgames passes it on) */
+export const lawnInput = { alt: false };

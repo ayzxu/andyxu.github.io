@@ -20,13 +20,16 @@ import { balls, hoopNear, launch, makeBall, scored, shotAt, stepBalls, type Ball
 import { stepGames } from './fieldPlay';
 import { arena } from './arena';
 import { stepTennis, tennis, tennisCourtNear, tennisInput, tennisKeep } from './tennisGame';
+import { lawnInput } from './lawn';
+import { spike, spikeKeep, spikeNear, stepSpike } from './spikeballGame';
+import { stepVolley, volley, volleyKeep, volleyNear } from './volleyGame';
 import { courtNear, endMatch, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
 import type { PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim, stepOf } from './sim';
 
 /** By a court you could start a game on: which kind */
-export type NearCourt = 'hoops' | 'tennis' | null;
+export type NearCourt = 'hoops' | 'tennis' | 'volley' | 'spike' | null;
 
 /** Your ball, while you have one */
 const yourBall: { ball: Ball | null; phase: number } = { ball: null, phase: 0 };
@@ -273,7 +276,18 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     }
     const press = !!game && s.throwAsk && walking;
     if (game) s.throwAsk = false;
-    const near: NearCourt = !walking || match.on || tennis.on ? null : courtNear(s.x, s.z) ? 'hoops' : tennisCourtNear(s.x, s.z) ? 'tennis' : null;
+    const near: NearCourt =
+      !walking || match.on || tennis.on || volley.on || spike.on
+        ? null
+        : courtNear(s.x, s.z)
+          ? 'hoops'
+          : tennisCourtNear(s.x, s.z)
+            ? 'tennis'
+            : volleyNear(s.x, s.z)
+              ? 'volley'
+              : spikeNear(s.x, s.z)
+                ? 'spike'
+                : null;
     if (near !== nearCourt.current) onNearCourt?.((nearCourt.current = near));
 
     /* tennis: put where the next point starts, F and Q the shots, the keys the aim */
@@ -323,6 +337,61 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         }
         s.x = keep[0];
         s.z = keep[1];
+      }
+    }
+
+    /* the lawn games: grass volleyball on the Cut and spikeball beside it play
+       on without you; joined, F (a click, the Hit button) is the main touch,
+       Q (a right click, Set or Smash) the second, and Space jumps as ever */
+    {
+      const lawnOn = (volley.on || spike.on) && walking;
+      const st = volley.on ? volley : spike.on ? spike : null;
+      if (st && lawnOn && st.placeYou) {
+        const at = st.placeYou;
+        st.placeYou = null;
+        if (Math.hypot(at.x - s.x, at.z - s.z) > 1.5) arena.cut = true;
+        Object.assign(s, { x: at.x, z: at.z, vx: 0, vz: 0, speed: 0 });
+        s.y = floorAt(at.x, at.z, s.y + 1).y;
+      }
+      const k = (code: string) => (s.keys.has(code) ? 1 : 0);
+      const floor = floorAt(s.x, s.z, s.y + 0.3).y;
+      const you = {
+        x: s.x,
+        y: s.y,
+        z: s.z,
+        vx: s.vx,
+        vz: s.vz,
+        up: walking ? Math.max(0, s.y - floor) : 0,
+        airborne: walking && s.airborne,
+        facing: s.facing,
+        hit: lawnOn && s.throwAsk,
+        alt: lawnOn && lawnInput.alt,
+        hitHeld: lawnOn && (s.keys.has('KeyF') || s.keys.has('Mouse0')),
+        aimX: lawnOn ? Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)) : 0,
+        aimY: lawnOn ? Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)) : 0,
+      };
+      // (the one you're in gets your presses; the other plays on by itself)
+      stepVolley(dt, volley.on ? you : { ...you, hit: false, alt: false, hitHeld: false });
+      stepSpike(dt, spike.on ? you : { ...you, hit: false, alt: false, hitHeld: false });
+      lawnInput.alt = false;
+      if (st && lawnOn) {
+        s.throwAsk = false;
+        // drawn gently toward the ring that's yours
+        s.x += st.pull.vx * dt;
+        s.z += st.pull.vz * dt;
+        const keep = volley.on ? volleyKeep(s.x, s.z) : spikeKeep(s.x, s.z);
+        if (keep) {
+          const dx = keep[0] - s.x;
+          const dz = keep[1] - s.z;
+          const d = Math.hypot(dx, dz);
+          const into = d > 1e-6 ? (s.vx * dx + s.vz * dz) / d : 0;
+          if (into < 0) {
+            s.vx -= (into * dx) / d;
+            s.vz -= (into * dz) / d;
+          }
+          s.x = keep[0];
+          s.z = keep[1];
+        }
       }
     }
 
