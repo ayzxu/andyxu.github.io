@@ -19,6 +19,7 @@ import { HOOPS } from './venues';
 import { balls, hoopNear, launch, makeBall, scored, shotAt, stepBalls, type Ball, type BallKind } from './ballPhysics';
 import { stepGames } from './fieldPlay';
 import { arena } from './arena';
+import { placeHeldBall } from './dribble';
 import { stepTennis, tennis, tennisCourtNear, tennisInput, tennisKeep } from './tennisGame';
 import { courtNear, endMatch, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
 import type { PlayerState } from './runner';
@@ -366,9 +367,12 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
       }
     }
 
-    /* the ball in your hands: over your head going up for a shot or a dunk,
-       dribbled as you go, held at the chest when you stop */
-    if (mine && (arena.pose === 'ballUp' || arena.pose === 'dunk')) {
+    /* the ball in your hands: in a game, where your hands are (dribble.ts);
+       otherwise over your head going up for a shot, dribbled as you go,
+       held at the chest when you stop */
+    if (mine && arena.on && mine === game) {
+      placeHeldBall(mine, { x: s.x, y: s.y, z: s.z, vx: s.vx, vz: s.vz, facing: s.facing, airborne: s.airborne }, dt);
+    } else if (mine && (arena.pose === 'ballUp' || arena.pose === 'dunk')) {
       const fx = -Math.sin(s.facing);
       const fz = -Math.cos(s.facing);
       mine.x = s.x + fx * 0.12;

@@ -30,7 +30,19 @@
    A dunk goes up in slow motion: as the dunker (you or one of them) rises
    to the rim the whole world slows to under a third of real time, everyone on
    the court alike, and the camera pushes in on the rim; it stays slow as
-   the ball's hammered through, then picks back up. */
+   the ball's hammered through, then picks back up.
+
+   Dunks come in styles (dunks.ts): a power slam, a tomahawk, a reverse,
+   rock the cradle, a windmill, a 360, between the legs, a front flip. Each
+   dunker has a package of them (yours you pick, theirs are dealt), and the
+   one that goes down suits the take-off. After it they may hang on the
+   rim a moment (you do if you're still holding F/Shoot) and drop.
+
+   The ball's bounced in one hand, the other out to keep the defender off:
+   whoever has it switches hands, a crossover, to keep it away from the
+   nearest defender, and a swipe from the ball side is likelier to strip it
+   than one reaching across. A shove (turbo and F) always lands, but a
+   holder braced for it can ride it out and keep the ball. */
 
 import { Act, knockPerson, people, SHIRTS, type Person } from './crowdSim';
 import { floorAt, PITCHES } from './world';
@@ -38,7 +50,9 @@ import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
 import { balls, ballClock, launch, makeBall, shotAt, type Ball } from './ballPhysics';
 import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo } from './fieldPlay';
-import { arena, leaveArena, setPose } from './arena';
+import { arena, HANG_REACH, leaveArena, POSE_FOR, setPose, settlePose } from './arena';
+import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type PackageId } from './dunks';
+import { crossOver } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
 
@@ -59,6 +73,11 @@ const SKIP_AFTER = 0.3;
 /** a made basket's scene: when it cuts to the scorer, and when it's over */
 export const CELEBRATE_CUT = 0.45;
 export const CELEBRATE = 2.9;
+/** an ordinary basket's (a two that's not a dunk): over sooner */
+export const CELEBRATE_SHORT = 1.9;
+/** hanging off the rim: at least, and at most (holding on), game seconds */
+const HANG_MIN = 0.35;
+const HANG_MAX = 1.8;
 /** a dunk at the rim: the world at this much of real time, and for how
     long (game time) after the ball's hammered down it stays that slow */
 export const SLOWMO = 0.3;
@@ -114,14 +133,28 @@ type Match = {
   clear: boolean;
   /** the holder's been in bounds with it (only then can they carry it out) */
   wasIn: boolean;
-  shot: { by: Who; side: Side; dist: number; counts: boolean; dunk: boolean } | null;
+  shot: { by: Who; side: Side; dist: number; counts: boolean; dunk: boolean; style?: DunkId } | null;
   /** an NPC's shot gathering, or going up for a dunk */
   windup: { w: Person; t: number; layup: boolean } | null;
-  slam: { w: Person; t: number } | null;
+  slam: { w: Person; t: number; style: DunkId } | null;
   /** your jump shot: in the air with it, how long */
   jumper: { t: number } | null;
-  /** your dunk under way: when the ball goes down */
-  dunking: { t: number; at: number; dist: number } | null;
+  /** your dunk under way: when the ball goes down, and how */
+  dunking: { t: number; at: number; dist: number; style: DunkId } | null;
+  /** your dunk package; theirs, one each; the last dunk each threw down */
+  pkg: PackageId;
+  pkgs: Map<Person, PackageId>;
+  lastDunk: Map<Who, DunkId>;
+  /** one of them hanging off the rim after a dunk: where, how long */
+  hang: { w: Person; t: number; T: number; x: number; z: number } | null;
+  /** you hanging off the rim: how long so far, and whether you're holding
+      on (F held) or it's just for a moment */
+  youHang: { t: number; held: boolean } | null;
+  /** which way you were facing a moment ago (a sharp cut crosses it over) */
+  turnFrom: number;
+  turnT: number;
+  /** a moment before you'll cross over again */
+  crossCool: number;
   /** how good a release your jump shot's at, 0 … 1 (1: the top of the jump) */
   charge: number;
   /** your turbo, 0 … 1 */
@@ -149,7 +182,7 @@ type Match = {
   /** a made basket's scene: who scored, which way the camera swings round
       (and they spin), whether it's cut to them yet, how many jumps so far,
       and whether their teammate's hopped with them */
-  celebrate: { who: Who; swing: 1 | -1; cut: boolean; jumps: number; pal: boolean } | null;
+  celebrate: { who: Who; swing: 1 | -1; cut: boolean; jumps: number; pal: boolean; big: boolean } | null;
   /** the ball's vertical speed last frame (a bounce flips it) */
   lastVy: number;
   banner: { text: string; tone: 'good' | 'bad' | 'info' | 'big'; id: number } | null;
@@ -178,6 +211,14 @@ export const match: Match = {
   slam: null,
   jumper: null,
   dunking: null,
+  pkg: loadPackage(),
+  pkgs: new Map(),
+  lastDunk: new Map(),
+  hang: null,
+  youHang: null,
+  turnFrom: 0,
+  turnT: 0,
+  crossCool: 0,
   charge: 0,
   turbo: 1,
   seenScore: -10,
@@ -200,6 +241,29 @@ export const match: Match = {
   winner: null,
   version: 0,
 };
+
+/* --- Your dunk package (kept between visits) ------------------------------------------ */
+
+const PKG_KEY = 'campus-dunk-package';
+function loadPackage(): PackageId {
+  try {
+    const v = globalThis.localStorage?.getItem(PKG_KEY);
+    if (v && PACKAGES.some((p) => p.id === v)) return v as PackageId;
+  } catch {
+    /* (no storage: the default) */
+  }
+  return 'flyer';
+}
+/** On to the next package (the HUD's button) */
+export function cyclePackage() {
+  match.pkg = nextPackage(match.pkg);
+  try {
+    globalThis.localStorage?.setItem(PKG_KEY, match.pkg);
+  } catch {
+    /* (not kept) */
+  }
+  changed();
+}
 
 /** Q pressed, from the keys or a button: a pass, or a call for it */
 export const matchInput = { pass: false };
@@ -411,6 +475,16 @@ export function startMatch(h: Hoop) {
   match.streak = new Map();
   match.hot = null;
   match.seenScore = ball.scoredT;
+  // a dunk package each for them
+  const pk = () => PACKAGES[Math.floor(Math.random() * PACKAGES.length)].id;
+  match.pkgs = new Map([
+    [mate, pk()],
+    [opp[0], pk()],
+    [opp[1], pk()],
+  ]);
+  match.lastDunk = new Map();
+  match.hang = null;
+  match.youHang = null;
   match.marks = new Map<Person, Who>([
     [mate, opp[1]],
     [opp[0], 'you'],
@@ -462,6 +536,8 @@ export function endMatch() {
   match.placeYou = null;
   match.out = null;
   match.celebrate = null;
+  match.hang = null;
+  match.youHang = null;
   changed();
 }
 
@@ -483,6 +559,7 @@ function enter(phase: Phase) {
   match.t = 0;
   match.flight = null;
   match.windup = null;
+  if (match.slam) match.slam.w.spinRate = 0;
   match.slam = null;
   match.jumper = null;
   match.dunking = null;
@@ -490,9 +567,14 @@ function enter(phase: Phase) {
   match.charge = 0;
   match.held = 0;
   match.lastVy = 0;
-  arena.flight = null;
+  // (hanging off the rim, you stay up there till you drop)
+  if (!arena.flight?.hang) {
+    arena.flight = null;
+    setPose('none');
+    match.youHang = null;
+  }
   arena.face = null;
-  setPose('none');
+  arena.cross = -1;
   if (phase !== 'out') match.out = null;
   match.celebrate = null;
   if (phase === 'check' || phase === 'intro') {
@@ -664,6 +746,8 @@ export function stepMatch(dt: number, you: YouInput) {
     if (match.phase === 'live' || match.phase === 'out') enter('check');
   }
   stepSlowmo(dt);
+  stepHangs(dt, you);
+  settlePose();
   if (match.phase === 'out') placeOutCamera();
   else if (match.celebrate && match.t >= CELEBRATE_CUT) placeCelebrateCamera(you);
   else placeCamera(you);
@@ -695,7 +779,7 @@ export function stepMatch(dt: number, you: YouInput) {
       stepLoiter(dt, you);
       if (c) stepCelebrate(you);
       const skip = !!c?.cut && match.t > CELEBRATE_CUT + SKIP_AFTER && (you.press || you.pass || !!you.skip);
-      if (match.t > (c ? CELEBRATE : 1.9) || skip) {
+      if (match.t > (c ? (c.big ? CELEBRATE : CELEBRATE_SHORT) : 1.9) || skip) {
         // from the scorer, cut straight back to the court
         if (c?.cut) arena.cut = true;
         if (match.winner) {
@@ -711,6 +795,7 @@ export function stepMatch(dt: number, you: YouInput) {
     case 'over':
       stepLoiter(dt, you);
       for (const w of players()) {
+        if (hanging(w)) continue;
         if (sideOf(w) === match.winner && w.play!.move !== 'cheer' && Math.random() < dt * 0.6 && free(w)) {
           setMove(w, 'cheer');
           w.vy = 2.8;
@@ -729,6 +814,7 @@ function stepCheck(dt: number, you: YouInput) {
   const checker: Who = off === 'us' ? 'you' : match.opp[0];
   const sp = spots();
   for (const w of players()) {
+    if (hanging(w)) continue;
     const p = w.play!;
     let at: [number, number];
     if (w === checker) at = top;
@@ -774,6 +860,7 @@ function stepLoiter(dt: number, you: YouInput) {
   const pal = star ? teammateOf(star) : null;
   const [sx, sz] = star ? posOf(star, you) : [you.x, you.z];
   for (const w of players()) {
+    if (hanging(w)) continue;
     const p = w.play!;
     const at = match.spots.get(w) ?? toWorld(rand(1.5, 5), rand(-3, 3));
     match.spots.set(w, at);
@@ -822,9 +909,7 @@ function stepLive(dt: number, you: YouInput) {
     d.t += dt;
     if (d.t >= d.at) {
       match.dunking = null;
-      slamDown('you', you);
-      setPose('dunk');
-      arena.poseT = 0.6;
+      slamDown('you', you, d.style);
     }
     stepNpcs(dt, you);
     return;
@@ -879,12 +964,13 @@ function stepLive(dt: number, you: YouInput) {
       return;
     } else {
       arena.face = null;
-      setPose('none');
+      if (!posing()) setPose('dribble');
+      stepCrossover(dt, you);
     }
   } else {
     match.charge = 0;
     if (match.jumper) match.jumper = null;
-    if (arena.pose === 'ballUp') setPose('none');
+    if (arena.pose === 'ballUp' || arena.pose === 'dribble') setPose('none');
     arena.face = null;
     if (you.pass && match.poss === 'us') {
       // (out of bounds, they won't throw it to you there)
@@ -901,11 +987,14 @@ function stepLive(dt: number, you: YouInput) {
       match.fHeld = you.shoot;
       if (you.turbo && match.turbo > 0.1) shoveFrom(you);
       else {
+        setPose('swipe');
         const holder = match.holder;
         if (holder && sideOf(holder) === 'them' && !match.windup && !match.slam) {
           const [hx, hz] = posOf(holder, you);
           const d = Math.hypot(hx - you.x, hz - you.z);
-          if (d < 1.6 && Math.random() < 0.45 * (1.7 - d)) {
+          // at the ball from the side it's on: a good chance; reaching
+          // across them for it, not much
+          if (d < 1.6 && Math.random() < 0.3 * (1.7 - d) * reachOdds(holder, you.x, you.z, you)) {
             stolen(holder, 'you', you);
             return;
           } else if (d < 2.6) say('Reach', 'info');
@@ -987,6 +1076,7 @@ function stepOut(dt: number, you: YouInput) {
   const b = match.ball!;
   const h = match.hoop!;
   for (const w of players()) {
+    if (hanging(w)) continue;
     const p = w.play!;
     p.tx = w.home[0];
     p.tz = w.home[1];
@@ -1018,13 +1108,37 @@ function fence(w: Person) {
 /** knocked about (not just up in the air) */
 const knocked = (w: Person) => w.react !== Act.None || w.fall > 0;
 const yawTo2 = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(-(tx - fx), -(tz - fz));
+const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** which hand (1 right, −1 left) a point's on, for someone facing (fx, fz) */
+const handSide = (x: number, z: number, fx: number, fz: number, ox: number, oz: number): 1 | -1 => ((ox - x) * -fz + (oz - z) * fx >= 0 ? 1 : -1);
+/** a pose that plays out once (a pass, a catch, a swipe…) still going */
+const posing = () => POSE_FOR[arena.pose] !== undefined;
+/** an NPC's one-off move (a swipe, a shove, a pass) still going */
+const busy = (w: Person) => {
+  const p = w.play!;
+  return p.move === 'block' || p.move === 'cheer' || ((p.move === 'swipe' || p.move === 'shove' || p.move === 'pass') && p.t < 0.5);
+};
+/** how hard it is to get the ball off someone: at it from the side it's on
+    (easy), from the other (hard), or mid-crossover (it's out in front) */
+function reachOdds(holder: Who, fromX: number, fromZ: number, you: YouInput): number {
+  if (holder === 'you') {
+    const fx = -Math.sin(you.facing);
+    const fz = -Math.cos(you.facing);
+    if (arena.cross >= 0) return 1.8;
+    return handSide(you.x, you.z, fx, fz, fromX, fromZ) === arena.hand ? 1.5 : 0.45;
+  }
+  const p = holder.play!;
+  if ((p.cross ?? -1) >= 0) return 1.8;
+  const yaw = holder.yaw + holder.spin;
+  return handSide(holder.x, holder.z, Math.sin(yaw), Math.cos(yaw), fromX, fromZ) === (p.hand ?? 1) ? 1.5 : 0.45;
+}
 
 function stepNpcs(dt: number, you: YouInput) {
   if (match.windup) stepWindup(dt, you);
   if (match.slam) stepSlam(dt, you);
   for (const w of players()) {
-    if (w === match.windup?.w || w === match.slam?.w) continue;
-    if (w === match.holder) stepHolder(w, you);
+    if (w === match.windup?.w || w === match.slam?.w || hanging(w)) continue;
+    if (w === match.holder) stepHolder(w, dt, you);
     else stepOffBall(w, dt, you);
     steer(w, dt);
     fence(w);
@@ -1053,7 +1167,7 @@ function jumpShot(you: YouInput) {
   let error = (0.06 + dist * 0.02) * (perfect ? 0.5 : 0.9 + (1 - top) * 1.8) + contest * 1.3;
   if (match.hot === 'you') error *= 0.35;
   match.charge = 0;
-  setPose('none');
+  setPose('release');
   arena.face = null;
   release('you', x, y, z, error, 0.98, dist, you, false);
   if (match.flight?.kind === 'shot') say(perfect ? 'Perfect release' : top > 0.6 ? 'Good look' : 'Off the timing', perfect ? 'good' : 'info');
@@ -1068,7 +1182,14 @@ function startDunk(you: YouInput, dist: number) {
   const x1 = h.x + (ax / al) * 0.45;
   const z1 = h.z + (az / al) * 0.45;
   const far = dist > DUNK;
-  const T = 0.55 + dist * 0.085;
+  // which dunk: from your package, one you can do from here
+  const [la, lb] = toLocal(you.x, you.z);
+  const style = pickDunk(match.pkg, { far, baseline: la < 1.1 || Math.abs(lb) > la * 1.6, hot: match.hot === 'you', last: match.lastDunk.get('you') });
+  const d = DUNKS[style];
+  match.lastDunk.set('you', style);
+  arena.dunk = style;
+  // (a spin or a somersault takes a little longer up there)
+  const T = 0.55 + dist * 0.085 + (d.spin >= 1 || d.flip ? 0.12 : 0);
   arena.flight = {
     x0: you.x,
     y0: you.y,
@@ -1076,14 +1197,14 @@ function startDunk(you: YouInput, dist: number) {
     x1,
     y1: h.y - 1.85,
     z1,
-    peak: far ? 1.8 + dist * 0.12 : 0.9,
+    peak: (far ? 1.8 + dist * 0.12 : 0.9) + d.lift,
     t: 0,
     T,
-    spin: far ? pick([1, -1, 0, 2]) : pick([0, 0, 1]),
-    flip: far && dist > 5.5 && Math.random() < 0.45 ? 1 : 0,
+    spin: d.spin * (Math.random() < 0.5 ? 1 : -1),
+    flip: d.flip,
     face: yawTo2(you.x, you.z, h.x, h.z),
   };
-  match.dunking = { t: 0, at: T * 0.9, dist };
+  match.dunking = { t: 0, at: T * 0.9, dist, style };
   setPose('dunk');
   arena.poseT = 0;
   sfx('jump', you.x, you.y, you.z, 1.4);
@@ -1091,7 +1212,7 @@ function startDunk(you: YouInput, dist: number) {
 }
 
 /** The ball hammered down through the middle of the rim */
-function slamDown(by: Who, you: YouInput) {
+function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   const h = match.hoop!;
   const b = match.ball!;
   // a defender up at the rim can swat it
@@ -1112,6 +1233,7 @@ function slamDown(by: Who, you: YouInput) {
       arena.shake = 0.8;
       sfx('rim', h.x, h.y, h.z, 1.5);
       say('REJECTED!', sideOf(g) === 'us' ? 'big' : 'bad');
+      if (by === 'you') setPose('none');
       return;
     }
   }
@@ -1124,30 +1246,147 @@ function slamDown(by: Who, you: YouInput) {
   match.holder = null;
   match.held = 0;
   match.flight = { kind: 'shot', t: 0, from: by };
-  match.shot = { by, side, dist: 0, counts: !match.clear, dunk: true };
+  match.shot = { by, side, dist: 0, counts: !match.clear, dunk: true, style };
   arena.shake = by === 'you' ? 1.3 : 0.6;
   sfx('rim', h.x, h.y, h.z, 1.6);
   sfx('doink', h.x, h.y, h.z, 0.5);
+  // and hang on the rim after it? You: if F's still down (or now and then
+  // anyway); them, by how the dunk goes
+  if (by === 'you') {
+    const f = arena.flight;
+    const held = you.shoot;
+    if (f && !f.hang && (held || Math.random() < DUNKS[style].hang * 0.4)) {
+      // hands on the front of the rim, toward where you came from
+      const ax = f.x0 - h.x;
+      const az = f.z0 - h.z;
+      const al = Math.hypot(ax, az) || 1;
+      const hx = h.x + (ax / al) * 0.38;
+      const hz = h.z + (az / al) * 0.38;
+      const y = h.y - HANG_REACH;
+      arena.flight = { x0: hx, y0: y, z0: hz, x1: hx, y1: y, z1: hz, peak: 0, t: 0, T: held ? HANG_MAX : rand(0.7, 1.1), spin: 0, flip: 0, face: f.face, turned: (f.turned ?? 0) + f.spin, hang: true };
+      match.youHang = { t: 0, held };
+      setPose('hang');
+      arena.shake = 1.5;
+      sfx('rim', h.x, h.y, h.z, 1.2);
+    } else {
+      setPose('dunk');
+      arena.poseT = 0.6;
+    }
+  } else if (Math.random() < DUNKS[style].hang) {
+    const ax = by.home[0] - h.x;
+    const az = by.home[1] - h.z;
+    const al = Math.hypot(ax, az) || 1;
+    match.hang = { w: by, t: 0, T: rand(0.6, 1.2), x: h.x + (ax / al) * 0.4, z: h.z + (az / al) * 0.4 };
+    by.spinRate = 0;
+    setMove(by, 'hang');
+  }
 }
+
+/** Hanging off the rim after a dunk: you till F lets go (or your grip
+    goes), them for a moment; then down */
+function stepHangs(dt: number, you: YouInput) {
+  const h = match.hoop!;
+  const yh = match.youHang;
+  if (yh) {
+    const f = arena.flight;
+    if (!f?.hang) {
+      // dropped
+      match.youHang = null;
+      if (arena.pose === 'hang') setPose('none');
+    } else {
+      yh.t += dt;
+      if (yh.held && !you.shoot && yh.t > HANG_MIN) f.T = Math.min(f.T, f.t);
+    }
+  }
+  const nh = match.hang;
+  if (nh) {
+    const w = nh.w;
+    nh.t += dt;
+    if (nh.t >= nh.T || w.fall > 0 || !match.on) {
+      match.hang = null;
+      w.vy = -0.5;
+      w.hop = Math.max(w.hop, 0.01);
+      setMove(w, 'none');
+    } else {
+      // held up there by the hands, at the front of the rim
+      w.home[0] = nh.x;
+      w.home[1] = nh.z;
+      w.home[2] = yawTo(nh.x, nh.z, h.x, h.z);
+      // (eased down onto the grip from the slam)
+      const at = Math.max(0.01, h.y - HANG_REACH * w.look.size - w.y);
+      w.hop += (at - w.hop) * Math.min(1, dt * 14);
+      w.vy = 0;
+      w.spinRate = 0;
+      setMove(w, 'hang');
+    }
+  }
+}
+/** Well behind, a side plays a little sharper (and a little closer to the
+    ball): 1 level or ahead, up to 1.6 eight or more down */
+function catchUp(side: Side): number {
+  const behind = side === 'us' ? match.score.them - match.score.us : match.score.us - match.score.them;
+  return 1 + Math.max(0, Math.min(1, (behind - 3) / 5)) * 0.6;
+}
+
+/** one of them up on the rim (left alone till they drop) */
+const hanging = (w: Person) => match.hang?.w === w;
 
 /* --- Holding it (NPCs) --------------------------------------------------------------------- */
 
-function dribble(w: Person) {
+/** A crossover's length, hand to hand (one low bounce) */
+const CROSS_T = 0.3;
+
+function dribble(w: Person, dt: number, you: YouInput) {
   const b = match.ball!;
   const p = w.play!;
   setMove(w, 'dribble');
   b.held = w;
+  p.hand ??= 1;
+  p.cross ??= -1;
+  const yaw = w.yaw + w.spin;
+  const fx = Math.sin(yaw);
+  const fz = Math.cos(yaw);
+  // the ball kept on the side away from whoever's on them: a crossover
+  // to switch, now and then
+  if (p.cross < 0 && p.t > 0.35) {
+    const [foe, foeD] = nearestFoe(sideOf(w), w.x, w.z, you);
+    if (foe && foeD < 2.4) {
+      const [ox, oz] = posOf(foe, you);
+      if (handSide(w.x, w.z, fx, fz, ox, oz) === p.hand && Math.random() < dt * 2.2) p.cross = 0;
+    }
+  }
+  const floorY = (x: number, z: number) => floorAt(x, z, w.y + 0.5).y;
+  if (p.cross >= 0) {
+    // one low bounce in front, from the old hand to the new
+    const before = p.cross;
+    p.cross += dt / CROSS_T;
+    const u = Math.min(1, p.cross);
+    const from = hands(w, 0.48, 0, 0.18 * p.hand);
+    const to = hands(w, 0.48, 0, -0.18 * p.hand);
+    const x = from[0] + (to[0] - from[0]) * u;
+    const z = from[2] + (to[2] - from[2]) * u;
+    holdAt(b, [x, floorY(x, z) + b.r + 0.62 * Math.abs(Math.cos(Math.PI * u)), z]);
+    p.bounce = Math.abs(Math.cos(Math.PI * u));
+    if (before < 0.5 && p.cross >= 0.5) sfx('hoopsBounce', b.x, b.y, b.z, 0.5);
+    if (p.cross >= 1) {
+      p.hand = p.hand === 1 ? -1 : 1;
+      p.cross = -1;
+      // (back up in the new hand, at the top of the bounce)
+      p.t = Math.PI / 2 / 7.5;
+    }
+    return;
+  }
   const k = Math.abs(Math.sin(p.t * 7.5));
-  const at = hands(w, 0.48, 0, 0.18);
-  const floor = floorAt(at[0], at[2], w.y + 0.5).y;
-  holdAt(b, [at[0], floor + b.r + k * 0.78, at[2]]);
+  p.bounce = k;
+  const at = hands(w, 0.48, 0, 0.18 * p.hand);
+  holdAt(b, [at[0], floorY(at[0], at[2]) + b.r + k * 0.78, at[2]]);
   if (k < 0.08 && p.t > 0.1 && Math.abs(Math.sin((p.t - 1 / 60) * 7.5)) >= 0.08) sfx('hoopsBounce', b.x, b.y, b.z, 0.45);
 }
 
-function stepHolder(w: Person, you: YouInput) {
+function stepHolder(w: Person, dt: number, you: YouInput) {
   const h = match.hoop!;
   const p = w.play!;
-  dribble(w);
+  dribble(w, dt, you);
   const inside = inBounds(w.x, w.z, 0.4);
   if (inside) match.wasIn = true;
   else if (match.wasIn) {
@@ -1287,16 +1526,55 @@ function stepWindup(dt: number, you: YouInput) {
   const skill = w === match.mate ? 0.9 : 1;
   let error = wu.layup ? 0.05 + contest * 0.6 : (0.06 + dist * 0.019 + contest) * skill;
   if (match.hot === w) error *= 0.35;
+  error /= catchUp(side);
   release(w, b.x, b.y, b.z, error, wu.layup ? 1.1 : rand(0.9, 1.0), dist, you, false);
 }
 
+/** An NPC's dunk: from leaving the floor to the ball going down */
+const NPC_SLAM = 0.5;
+
 /** Up for a dunk: off the floor at the rim, the ball over the head, then down */
 function npcDunk(w: Person) {
-  match.slam = { w, t: 0 };
-  setMove(w, 'block');
-  w.vy = 7.2;
+  const h = match.hoop!;
+  const d = hoopDist(w.x, w.z);
+  const [la, lb] = toLocal(w.x, w.z);
+  const pkg = match.pkgs.get(w) ?? 'power';
+  const style = pickDunk(pkg, { far: d > 2.6, baseline: la < 1.1 || Math.abs(lb) > la * 1.6, hot: match.hot === w, last: match.lastDunk.get(w), npc: true });
+  match.lastDunk.set(w, style);
+  match.slam = { w, t: 0, style };
+  w.play!.style = style;
+  setMove(w, 'dunk');
+  // up so their hands are just over the rim as it goes down (a little
+  // higher for the showier ones)
+  const need = Math.max(0.6, h.y + 0.35 - w.y - 2.08 * w.look.size) + DUNKS[style].lift * 0.4;
+  w.vy = (need + 0.5 * 9.81 * NPC_SLAM * NPC_SLAM) / NPC_SLAM;
   w.hop = 0.01;
+  // a 360 all the way round on the way up, a reverse half round
+  const spin = DUNKS[style].spin;
+  if (spin) w.spinRate = (Math.random() < 0.5 ? 1 : -1) * ((spin * Math.PI * 2) / 0.5);
+  w.home[2] = yawTo(w.x, w.z, h.x, h.z);
   sfx('jump', w.x, w.y, w.z, 1.2);
+}
+
+/** Where an NPC dunker's ball is k of the way through the dunk: in the
+    hand (or both) the dunk's arms put it in */
+function slamBall(w: Person, style: DunkId, k: number): [number, number, number] {
+  const a = armsAt(style, k);
+  const size = w.look.size;
+  const at = (i: 0 | 1): [number, number, number] => {
+    const arm = a.arms[i];
+    const reach = 0.66 - Math.abs(arm.bend) * 0.12;
+    const fwd = -Math.sin(arm.rx) * Math.cos(arm.rz) * reach;
+    const up = -Math.cos(arm.rx) * Math.cos(arm.rz) * reach;
+    const out = Math.sin(arm.rz) * reach + 0.2;
+    return hands(w, fwd + 0.08, 1.42 + up + 0.1 + w.hop / size, i === 0 ? -out : out);
+  };
+  if (a.ball === 'both') {
+    const l = at(0);
+    const r = at(1);
+    return [(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2];
+  }
+  return at(a.ball === 'left' ? 0 : 1);
 }
 
 function stepSlam(dt: number, you: YouInput) {
@@ -1316,11 +1594,13 @@ function stepSlam(dt: number, you: YouInput) {
   w.home[1] += (tz - w.home[1]) * k;
   w.home[2] = yawTo(w.x, w.z, h.x, h.z);
   b.held = w;
-  holdAt(b, hands(w, 0.2, 2.25 + w.hop));
-  if (sl.t > 0.52 || (sl.t > 0.2 && w.vy < 0.6)) {
+  // (the dunk's arms over the way up: the slam lands at 0.9 of them)
+  holdAt(b, slamBall(w, sl.style, Math.min(0.9, (sl.t / NPC_SLAM) * 0.9)));
+  if (sl.t > NPC_SLAM || (sl.t > 0.2 && w.hop <= 0)) {
     match.slam = null;
-    slamDown(w, you);
-    setMove(w, 'shoot');
+    w.spinRate = 0;
+    slamDown(w, you, sl.style);
+    if (!hanging(w)) setMove(w, 'shoot');
   }
 }
 
@@ -1391,6 +1671,8 @@ function passTo(from: Who, to: Who, x: number, y: number, z: number, tx: number,
   match.holder = null;
   match.held = 0;
   match.flight = { kind: 'pass', t: 0, to, from, oop };
+  if (from === 'you') setPose(oop ? 'lob' : 'pass');
+  else setMove(from, 'pass');
   sfx('throw', x, y, z, 0.5);
   if (oop) say('Alley—', 'info');
   else changed();
@@ -1420,7 +1702,8 @@ function tryCatch(you: YouInput): boolean {
   // (stood out of bounds you'd only knock it out: you leave it, as they do;
   // up in the air from in bounds, you can save it)
   if (you.up > 0.1 || inBounds(you.x, you.z, 0.3)) consider('you', you.x, you.z, you.y, oop && f.to === 'you' ? 4 : 2.6);
-  for (const w of players()) if ((free(w) || w.hop > 0) && inBounds(w.x, w.z, 0.2)) consider(w, w.x, w.z, w.y + w.hop, oop && f.to === w ? 4 : 2.6);
+  // (someone sent flying by a shove can't grab it on the way)
+  for (const w of players()) if ((free(w) || (w.hop > 0 && !knocked(w))) && inBounds(w.x, w.z, 0.2)) consider(w, w.x, w.z, w.y + w.hop, oop && f.to === w ? 4 : 2.6);
   if (!best) return false;
   catchBy(best, you);
   return true;
@@ -1442,6 +1725,8 @@ function catchBy(w: Who, you: YouInput) {
   b.by = w;
   if (w === 'you') {
     b.held = 'you';
+    arena.cross = -1;
+    if (!arena.flight) setPose('catch');
     sfx('catch', you.x, you.y + 1, you.z, 0.8);
   } else {
     b.held = w;
@@ -1493,8 +1778,10 @@ function stolen(from: Who, by: Who, you: YouInput) {
     holdAt(b, hands(from, 0.5, 0.8));
   } else {
     match.jumper = null;
-    setPose('none');
+    arena.cross = -1;
+    setPose('stagger');
   }
+  if (by !== 'you') setMove(by, 'swipe');
   launch(b, ((bx - fx) / l) * 2.5, 1.2, ((bz - fz) / l) * 2.5, by);
   match.holder = null;
   match.flight = { kind: 'loose', t: 0 };
@@ -1514,15 +1801,49 @@ function shoveFrom(you: YouInput) {
       best = w;
     }
   }
-  match.turbo = Math.max(0, match.turbo - 0.2);
+  match.turbo = Math.max(0, match.turbo - 0.3);
+  setPose('shove');
   if (!best) return;
   const dx = best.x - you.x;
   const dz = best.z - you.z;
   const l = Math.hypot(dx, dz) || 1;
+  // someone with the ball's braced for it: now and then they ride it out
+  if (match.holder === best && Math.random() < 0.38) {
+    // (a nudge, not a knock: knocked, they'd lose it)
+    best.vx += (dx / l) * 2.2;
+    best.vz += (dz / l) * 2.2;
+    arena.shake = 0.3;
+    say(pick(['Kept it!', 'Rode it out', 'Too strong']), 'info');
+    return;
+  }
   knockPerson(best, (dx / l) * 8, (dz / l) * 8, true);
   arena.shake = 0.6;
   if (match.holder === best) fumble(best, 3);
   say(pick(['Shoved!', 'Down they go', 'Bodied!']), 'good');
+}
+
+/** You with the ball: it goes to the hand away from the nearest of them,
+    and a sharp cut takes it across with you */
+function stepCrossover(dt: number, you: YouInput) {
+  match.crossCool -= dt;
+  match.turnT += dt;
+  let cut = false;
+  if (match.turnT > 0.25) {
+    cut = Math.abs(wrapA(you.facing - match.turnFrom)) > 1.1 && Math.hypot(you.vx, you.vz) > 2;
+    match.turnFrom = you.facing;
+    match.turnT = 0;
+  }
+  if (arena.cross >= 0 || match.crossCool > 0 || you.up > 0.05) return;
+  let away = false;
+  const [foe, foeD] = nearestFoe('us', you.x, you.z, you);
+  if (foe && foeD < 2.4) {
+    const [ox, oz] = posOf(foe, you);
+    away = handSide(you.x, you.z, -Math.sin(you.facing), -Math.cos(you.facing), ox, oz) === arena.hand;
+  }
+  if (away || cut) {
+    crossOver(you.x, you.z);
+    match.crossCool = 0.6;
+  }
 }
 
 function turnover(why: string) {
@@ -1585,8 +1906,14 @@ function scoredOn(b: Ball) {
   if (won) match.winner = side;
   enter('scored');
   match.poss = side === 'us' ? 'them' : 'us';
-  match.celebrate = { who: by ?? (side === 'us' ? 'you' : match.opp[0]), swing: Math.random() < 0.5 ? 1 : -1, cut: false, jumps: 0, pal: false };
-  const call = shot?.dunk ? pick(['SLAM!', 'THROWN DOWN!', 'RIM ROCKED!', 'HAMMERED HOME!']) : points === 3 ? pick(['From way out!', 'Splash! +3', 'Deep three!']) : pick(['Swish!', 'Bucket!', 'Count it!']);
+  // the full scene for a dunk, a three, a streak or the game; a quick one otherwise
+  const big = !!shot?.dunk || points === 3 || won || match.hot === by;
+  match.celebrate = { who: by ?? (side === 'us' ? 'you' : match.opp[0]), swing: Math.random() < 0.5 ? 1 : -1, cut: false, jumps: 0, pal: false, big };
+  const call = shot?.dunk
+    ? pick(shot.style ? DUNKS[shot.style].calls : ['SLAM!', 'THROWN DOWN!', 'RIM ROCKED!', 'HAMMERED HOME!'])
+    : points === 3
+      ? pick(['From way out!', 'Splash! +3', 'Deep three!'])
+      : pick(['Swish!', 'Bucket!', 'Count it!']);
   const who = name && !shot?.dunk ? `${name}: ` : '';
   say(won ? `Game! ${call}` : heat || `${who}${call}`, side === 'us' ? 'big' : 'bad');
 }
@@ -1668,7 +1995,7 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
       p.tz = land[1];
       p.speed = 6.5;
       p.face = yawTo(w.x, w.z, b.x, b.z);
-      if (p.move !== 'block' && p.move !== 'cheer') setMove(w, 'none');
+      if (!busy(w)) setMove(w, 'none');
       // up for a board that's high
       if (Math.hypot(w.x - b.x, w.z - b.z) < 1.2 && b.y - w.y > 2.2 && b.vy < 0 && free(w)) {
         w.vy = 4.5;
@@ -1684,7 +2011,7 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
       p.tz = at[1];
       p.speed = 5;
       p.face = yawTo(w.x, w.z, b.x, b.z);
-      if (p.move !== 'block' && p.move !== 'cheer') setMove(w, 'none');
+      if (!busy(w)) setMove(w, 'none');
       return;
     }
   }
@@ -1704,7 +2031,7 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
     p.tz = at[1];
     p.speed = 5.2;
     p.face = yawTo(w.x, w.z, b.x, b.z);
-    if (p.move !== 'block' && p.move !== 'cheer') setMove(w, p.pace > 0.6 ? 'none' : 'ready');
+    if (!busy(w)) setMove(w, p.pace > 0.6 ? 'none' : 'ready');
   } else {
     const mark = match.marks.get(w) ?? 'you';
     const onBall = mark === match.holder;
@@ -1714,17 +2041,19 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
     p.speed = onBall ? 6.4 : 5.8;
     const [mx, mz] = posOf(mark, you);
     p.face = yawTo(w.x, w.z, mx, mz);
-    if (p.move !== 'block' && p.move !== 'cheer') setMove(w, onBall && p.pace < 2 ? 'defend' : 'none');
+    if (!busy(w)) setMove(w, onBall && p.pace < 2 ? 'defend' : 'none');
     // you up for a shot or a dunk in front of them: they go up too
     if (mark === 'you' && (match.jumper || match.dunking) && free(w) && Math.hypot(mx - w.x, mz - w.z) < 1.6 && Math.random() < dt * 1.2) {
       setMove(w, 'block');
       w.vy = 5;
       w.hop = 0.01;
     }
-    if (onBall && match.holder && !match.windup && !match.slam && free(w)) {
+    // (nobody strips you on your way up to the rim)
+    if (onBall && match.holder && !match.windup && !match.slam && !match.dunking && free(w)) {
       const d = Math.hypot(mx - w.x, mz - w.z);
       const standing = mark === 'you' ? Math.hypot(you.vx, you.vz) < 1 : true;
-      const rate = (mark === 'you' ? 0.012 : 0.025) * (standing ? 1.5 : 1);
+      // (easier at it from the side the ball's on)
+      const rate = (mark === 'you' ? 0.035 : 0.025) * (standing ? 1.5 : 1) * reachOdds(match.holder, w.x, w.z, you) * catchUp(sideOf(w));
       if (d < 1.15 && Math.random() < dt * rate) {
         // now and then not a swipe but a shove, as rough as you play
         if (mark === 'you' && Math.random() < 0.25) {
@@ -1734,9 +2063,10 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
           match.shoved = { vx: (dx / l) * 7, vz: (dz / l) * 7 };
           arena.shake = 0.7;
           stolen('you', w, you);
+          setMove(w, 'shove');
           say('Shoved off it!', 'bad');
         } else stolen(mark, w, you);
-      }
+      } else if (d < 1.4 && !busy(w) && Math.random() < dt * 0.35) setMove(w, 'swipe');
     }
   }
 }

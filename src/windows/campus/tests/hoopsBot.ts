@@ -138,6 +138,8 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   }
   // you on the move (or carried through a dunk)
   const f = arena.flight;
+  // (the scene's clock for your arms, as CampusScene keeps it)
+  arena.poseT += dt;
   if (f) {
     f.t += dt;
     const [x, y, z, k] = flightAt(f, f.t);
@@ -145,6 +147,7 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
     if (k >= 1) {
       arena.flight = null;
       s.vy = -0.5;
+      s.facing = f.face + ((f.turned ?? 0) + f.spin) * Math.PI * 2;
     }
   } else {
     const dx = tx - s.x;

@@ -1,0 +1,154 @@
+/* dribble — the ball in your hands in the 2-on-2, put where your hands
+   are. The scene poses your arms (runner.ts poseArena) and says where the
+   palms ended up (arena.hands); this puts the ball there: between them
+   held in both, on top of one held in one (a tomahawk, a windmill), or
+   bounced along under one, the hand riding with the ball at the top of
+   each bounce. A crossover takes it low across in front from one hand to
+   the other in a single bounce. Before the scene has drawn you (and in the
+   tests, with no scene) it falls back to the old fixed spots. */
+
+import { arena } from './arena';
+import { armsAt } from './dunks';
+import { floorAt } from './world';
+import { sfx } from './sfx';
+import type { Ball } from './ballPhysics';
+
+export type Holder = { x: number; y: number; z: number; vx: number; vz: number; facing: number; airborne: boolean };
+
+/** The dribble's own clock: the bounce's phase, and where a crossover's
+    from-hand was (from you) */
+export const dribbleState = { phase: Math.PI / 2, from: [0, 0, 0] as [number, number, number] };
+
+/** One bounce of a crossover, seconds */
+const CROSS = 0.3;
+
+/** Where the ball is held in the hands for a pose: in both, in one, or
+    bounced (null) */
+export function gripOf(): 'both' | 'left' | 'right' | null {
+  switch (arena.pose) {
+    case 'ballUp':
+    case 'hold':
+    case 'catch':
+    case 'lob':
+    case 'pass':
+      return 'both';
+    case 'dunk': {
+      const f = arena.flight;
+      return armsAt(arena.dunk, f && !f.hang ? f.t / f.T : 1).ball;
+    }
+    default:
+      return null;
+  }
+}
+
+/** Start a crossover to the other hand, for you at (x, z) */
+export function crossOver(x: number, z: number) {
+  if (arena.cross >= 0) return;
+  const h = arena.hands[arena.hand === 1 ? 1 : 0];
+  // (kept from where you are, so it goes with you)
+  dribbleState.from = [h[0] - x, h[1], h[2] - z];
+  arena.hand = arena.hand === 1 ? -1 : 1;
+  arena.cross = 0;
+}
+
+export function placeHeldBall(b: Ball, s: Holder, dt: number) {
+  const fx = -Math.sin(s.facing);
+  const fz = -Math.cos(s.facing);
+  const fresh = performance.now() - arena.handsAt < 250;
+  const grip = gripOf();
+  const [hl, hr] = arena.hands;
+  b.vx = s.vx;
+  b.vz = s.vz;
+  b.vy = 0;
+  if (grip) {
+    if (!fresh) {
+      // (no hands drawn yet) over the head going up, at the chest otherwise
+      const up = arena.pose === 'ballUp' || arena.pose === 'dunk';
+      b.x = s.x + fx * (up ? 0.12 : 0.38);
+      b.z = s.z + fz * (up ? 0.12 : 0.38);
+      b.y = s.y + (up ? 2.32 : 1.12);
+      return;
+    }
+    if (grip === 'both') {
+      // between the palms, a little out in front of them
+      b.x = (hl[0] + hr[0]) / 2 + fx * 0.06;
+      b.y = (hl[1] + hr[1]) / 2;
+      b.z = (hl[2] + hr[2]) / 2 + fz * 0.06;
+    } else {
+      // palmed: sat on the hand, the way the fingers point
+      const h = grip === 'left' ? hl : hr;
+      b.x = h[0] + fx * 0.04;
+      b.y = h[1] + b.r * 0.55;
+      b.z = h[2] + fz * 0.04;
+    }
+    return;
+  }
+
+  /* bounced along, in step with how fast you go */
+  const sp = Math.hypot(s.vx, s.vz);
+  if (!fresh) {
+    if (sp > 0.6 && !s.airborne) {
+      const before = Math.sin(dribbleState.phase);
+      dribbleState.phase += dt * (5 + sp * 0.45);
+      const k = Math.abs(Math.sin(dribbleState.phase));
+      const x = s.x + fx * 0.55 - fz * 0.22;
+      const z = s.z + fz * 0.55 + fx * 0.22;
+      b.x = x;
+      b.z = z;
+      b.y = floorAt(x, z, s.y + 0.5).y + b.r + k * 0.85;
+      if (Math.sign(before) !== Math.sign(Math.sin(dribbleState.phase))) sfx('hoopsBounce', x, b.y, z, 0.45);
+    } else {
+      b.x = s.x + fx * 0.38;
+      b.z = s.z + fz * 0.38;
+      b.y = s.y + 1.12;
+    }
+    return;
+  }
+  const floorY = (x: number, z: number) => floorAt(x, z, s.y + 0.5).y;
+  if (s.airborne) {
+    // up in the air with it (a jump, a stumble): held to the hip
+    const h = arena.hand === 1 ? hr : hl;
+    b.x = h[0];
+    b.y = h[1];
+    b.z = h[2];
+    return;
+  }
+  if (arena.cross >= 0) {
+    // low across in front, one bounce, hand to hand
+    const was = arena.cross;
+    arena.cross = Math.min(1, arena.cross + dt / CROSS);
+    const u = arena.cross;
+    const to = arena.hand === 1 ? hr : hl;
+    const from = dribbleState.from;
+    const x = s.x + from[0] + (to[0] - s.x - from[0]) * u;
+    const z = s.z + from[2] + (to[2] - s.z - from[2]) * u;
+    const top = Math.min(from[1], to[1]) - b.r;
+    const fl = floorY(x, z) + b.r;
+    b.x = x;
+    b.z = z;
+    b.y = fl + Math.abs(Math.cos(Math.PI * u)) * Math.max(0, top - fl);
+    arena.bounce = Math.abs(Math.cos(Math.PI * u));
+    if (was < 0.5 && u >= 0.5) sfx('hoopsBounce', x, b.y, z, 0.5);
+    if (u >= 1) {
+      arena.cross = -1;
+      dribbleState.phase = Math.PI / 2;
+    }
+    return;
+  }
+  const before = Math.sin(dribbleState.phase);
+  // a quick low pound standing still, a longer one on the run
+  dribbleState.phase += dt * (sp > 0.6 ? 5 + sp * 0.45 : 6.2);
+  const k = Math.abs(Math.sin(dribbleState.phase));
+  arena.bounce = k;
+  const h = arena.hand === 1 ? hr : hl;
+  // under the hand, carried forward a touch on the run so it's out in front
+  const lead = Math.min(0.18, sp * 0.025);
+  const x = h[0] + fx * lead;
+  const z = h[2] + fz * lead;
+  const fl = floorY(x, z) + b.r;
+  const top = h[1] - b.r * 0.9;
+  b.x = x;
+  b.z = z;
+  b.y = fl + k * Math.max(0, top - fl);
+  if (Math.sign(before) !== Math.sign(Math.sin(dribbleState.phase))) sfx('hoopsBounce', x, b.y, z, 0.45);
+}

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { launch } from '../ballPhysics';
-import { CELEBRATE, CELEBRATE_CUT, endMatch, match, type Who } from '../hoopsGame';
+import { CELEBRATE, CELEBRATE_CUT, CELEBRATE_SHORT, endMatch, match, type Who } from '../hoopsGame';
 import { arena } from '../arena';
 import { DT, restoreRandom, startBotGame, stepBot, type Bot } from './hoopsBot';
 
@@ -15,7 +15,7 @@ function live(court: number, seed: number): Bot {
 }
 
 /** a shot by `by` dropping clean through the rim, and stepped till it's in */
-function drop(bot: Bot, by: Who, counts = true) {
+function drop(bot: Bot, by: Who, counts = true, dist = 4) {
   const h = match.hoop!;
   const b = match.ball!;
   match.holder = null;
@@ -23,7 +23,7 @@ function drop(bot: Bot, by: Who, counts = true) {
   arena.flight = null;
   match.flight = { kind: 'shot', t: 0.5 };
   const side = by === 'you' || by === match.mate ? 'us' : 'them';
-  match.shot = { by, side, dist: 4, counts, dunk: false };
+  match.shot = { by, side, dist, counts, dunk: false };
   b.held = null;
   b.x = h.x;
   b.z = h.z;
@@ -37,7 +37,8 @@ describe('2-on-2: a made basket', () => {
   it('cuts to you after a moment, you leap and spin, and it ends back at the check', () => {
     for (let court = 0; court < 3; court++) {
       const bot = live(court, 40 + court);
-      drop(bot, 'you');
+      // (a three: the whole scene)
+      drop(bot, 'you', true, 8);
       const c = match.celebrate!;
       expect(c.who).toBe('you');
       // a beat watching it drop: the court camera, no bars yet
@@ -82,6 +83,26 @@ describe('2-on-2: a made basket', () => {
       expect(match.celebrate).toBeNull();
       endMatch();
     }
+  });
+
+  it('an ordinary two gets a shorter scene, still with the leap', () => {
+    const bot = live(0, 91);
+    drop(bot, 'you');
+    expect(match.celebrate!.big).toBe(false);
+    let jumped = false;
+    let ended = -1;
+    for (let t = DT; t < CELEBRATE + 1; t += DT) {
+      stepBot(bot);
+      if (match.phase !== 'scored') {
+        ended = t;
+        break;
+      }
+      if (arena.flight) jumped = true;
+    }
+    expect(jumped).toBe(true);
+    expect(ended).toBeGreaterThan(CELEBRATE_SHORT - 0.05);
+    expect(ended).toBeLessThan(CELEBRATE_SHORT + 0.05);
+    endMatch();
   });
 
   it('cuts to them when they score, and they hop about', () => {

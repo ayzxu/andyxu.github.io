@@ -64,7 +64,7 @@ import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from '
 import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
 import { Guide } from './Guide';
-import { arena, flightAt } from './arena';
+import { arena, flightAt, HANG_REACH } from './arena';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
 import { ChessTable } from './ChessTable';
@@ -1358,15 +1358,34 @@ function Runner({
     // a game on a court: the racket, the arms, and a dunk's spin and flip
     rig.racket.visible = arena.on && arena.racket;
     if (arena.on && s.mode === 'walk') {
-      poseArena(rig, arena.pose, arena.poseT);
       const f = arena.flight;
+      poseArena(rig, arena.pose, arena.poseT, { dunk: arena.dunk, k: f && !f.hang ? f.t / f.T : 1, hand: arena.hand, bounce: arena.bounce, cross: arena.cross });
       if (f) {
         const k = Math.min(1, f.t / f.T);
-        const turn = THREE.MathUtils.smootherstep(k, 0.05, 0.8);
-        rig.root.rotation.set(f.flip * Math.PI * 2 * turn, s.facing + Math.PI + f.spin * Math.PI * 2 * turn, 0, 'YXZ');
-        hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
-        rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
+        const turn = f.hang ? 0 : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
+        const yaw = s.facing + Math.PI + ((f.turned ?? 0) + f.spin * turn) * Math.PI * 2;
+        if (f.hang) {
+          // hanging by the hands from the rim, swinging under them
+          const sw = 0.3 * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9);
+          rig.root.rotation.set(sw, yaw, 0, 'YXZ');
+          hipsAt.set(0, HANG_REACH, 0).applyEuler(rig.root.rotation);
+          rig.root.position.set(s.x - hipsAt.x, s.y + HANG_REACH - hipsAt.y, s.z - hipsAt.z);
+        } else {
+          rig.root.rotation.set(f.flip * Math.PI * 2 * turn, yaw, 0, 'YXZ');
+          hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
+          rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
+        }
       }
+      // where your hands are now: the ball you're holding goes there
+      rig.root.updateMatrixWorld(true);
+      for (let i = 0; i < 2; i++) {
+        rig.hands[i].getWorldPosition(hipsAt);
+        const h = arena.hands[i];
+        h[0] = hipsAt.x;
+        h[1] = hipsAt.y;
+        h[2] = hipsAt.z;
+      }
+      arena.handsAt = performance.now();
     }
     const fast = g.on ? THREE.MathUtils.smoothstep(g.speed, 8, 30) : 0;
     const vapour = g.on ? g.open * (0.4 + 0.6 * fast) : 0;
@@ -1721,6 +1740,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // carried through the air on a game's script (a dunk)
       const f = arena.flight;
       f.t += dt;
+      arena.poseT += dt;
       const [x, y, z, k] = flightAt(f, f.t);
       Object.assign(s, { x, y, z, vx: 0, vz: 0, vy: 0, speed: 0, airborne: true, turnRate: 0 });
       s.facing += wrap(f.face - s.facing) * Math.min(1, dt * 12);
@@ -1729,6 +1749,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       if (k >= 1) {
         arena.flight = null;
         s.vy = -0.5;
+        // (a reverse lands you facing the way it turned you)
+        s.facing = f.face + ((f.turned ?? 0) + f.spin) * Math.PI * 2;
       }
       arenaCamera(camera, real, reducedMotion);
       kick = 0;

@@ -5,7 +5,37 @@
    arms. The Walker and the Runner (CampusScene.tsx) read it each frame.
    No THREE here beyond plain numbers, so the games stay testable. */
 
-export type ArenaPose = 'none' | 'ballUp' | 'dunk' | 'cheer' | 'forehand' | 'backhand' | 'serve' | 'toss' | 'charge';
+import type { DunkId } from './dunks';
+
+export type ArenaPose =
+  | 'none'
+  | 'ballUp'
+  | 'dunk'
+  | 'cheer'
+  | 'forehand'
+  | 'backhand'
+  | 'serve'
+  | 'toss'
+  | 'charge'
+  // the 2-on-2: the ball bounced along, held in both hands, a chest pass or
+  // a lob, a catch, a swipe at theirs, a two-handed shove, knocked back by
+  // one, a jumper's follow-through, and hanging off the rim after a dunk
+  | 'dribble'
+  | 'hold'
+  | 'pass'
+  | 'lob'
+  | 'catch'
+  | 'swipe'
+  | 'shove'
+  | 'stagger'
+  | 'release'
+  | 'hang';
+
+/** Hanging off the rim: how far the hands are over the feet */
+export const HANG_REACH = 2.12;
+
+/** Poses that play once and are over after this long (seconds) */
+export const POSE_FOR: Partial<Record<ArenaPose, number>> = { pass: 0.42, lob: 0.5, catch: 0.3, swipe: 0.42, shove: 0.5, stagger: 0.75, release: 0.6 };
 
 export type ArenaFlight = {
   x0: number;
@@ -24,6 +54,10 @@ export type ArenaFlight = {
   flip: number;
   /** which way to face on the way */
   face: number;
+  /** turns already made (a hang after a reverse: still back to the rim) */
+  turned?: number;
+  /** hanging off the rim, by the hands: the body swings under them */
+  hang?: boolean;
 };
 
 export const arena = {
@@ -51,6 +85,21 @@ export const arena = {
   face: null as number | null,
   /** a racket in your hand */
   racket: false,
+  /** the dunk going down (how the arms go) */
+  dunk: 'power' as DunkId,
+  /** the hand the ball's bounced with (1 right, −1 left); the ball's height
+      in the bounce, 0 on the floor … 1 in the hand; and a crossover under
+      way, 0 … 1 (−1 none), from the other hand to this one */
+  hand: 1 as 1 | -1,
+  bounce: 1,
+  cross: -1,
+  /** where your hands are (left, right), as the scene last drew them, and
+      when (the game's clock): the ball held goes where they are */
+  hands: [
+    [0, 0, 0],
+    [0, 0, 0],
+  ] as [number, number, number][],
+  handsAt: -1,
 };
 
 /** Hand you back to the ordinary camera and legs */
@@ -63,6 +112,15 @@ export function leaveArena() {
   arena.face = null;
   arena.racket = false;
   arena.cut = false;
+  arena.cross = -1;
+  arena.hand = 1;
+  arena.handsAt = -1;
+}
+
+/** A pose that plays once, over: back to none (the scene's clock keeps poseT) */
+export function settlePose() {
+  const d = POSE_FOR[arena.pose];
+  if (d !== undefined && arena.poseT > d) setPose('none');
 }
 
 export function setPose(p: ArenaPose) {

@@ -84,10 +84,11 @@ const KEYBOARD: ControlSection[] = [
     title: '2-on-2',
     rows: [
       { keys: ['F'], what: 'Hold for a jumper, let go at the top' },
-      { keys: ['Shift', 'F'], what: 'Near the rim: dunk. On defence: shove' },
+      { keys: ['Shift', 'F'], what: 'Near the rim: dunk (keep F down to hang on the rim). On defence: shove' },
       { keys: ['F'], what: 'On defence: swipe' },
       { keys: ['Q'], what: 'Pass, or call for the ball' },
       { keys: ['Shift'], what: 'Turbo' },
+      { keys: ['Dunks'], what: 'Before a check: click to change your dunk package' },
       { keys: ['Space'], what: 'Jump to block' },
       { keys: ['F', 'Q', 'Space'], what: 'Ball out of bounds or a basket: skip the replay' },
       { keys: ['B'], what: 'Leave the game' },
@@ -178,7 +179,8 @@ const TOUCH: ControlSection[] = [
     rows: [
       { keys: ['Stick'], what: 'Run. Push it all the way for turbo' },
       { keys: ['Shoot'], what: 'Hold for a jumper, let go at the top. On defence: swipe' },
-      { keys: ['Turbo', 'Shoot'], what: 'Near the rim: dunk. On defence: shove' },
+      { keys: ['Turbo', 'Shoot'], what: 'Near the rim: dunk (keep Shoot down to hang on the rim). On defence: shove' },
+      { keys: ['Dunks'], what: 'Before a check: tap to change your dunk package' },
       { keys: ['Pass'], what: 'Pass, or call for the ball' },
       { keys: ['Jump'], what: 'Jump to block' },
       { keys: ['Shoot', 'Pass'], what: 'Ball out of bounds or a basket: skip the replay' },
