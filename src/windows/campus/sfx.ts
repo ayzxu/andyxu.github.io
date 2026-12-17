@@ -52,7 +52,17 @@ export type SfxKind =
   /** the ref's whistle: a ball out of bounds */
   | 'whistle'
   /** Kit's guide: a move done, a bright little two-note ding */
-  | 'chime';
+  | 'chime'
+  /** the lawn games: a hand on a volleyball (power: 0.3 a soft set or
+      bump … 1.5 a spike), a ball landing on the grass, a spikeball off the
+      net's springy middle, off its hard rim, and the hand slapping it down */
+  | 'volley'
+  | 'turf'
+  | 'netPop'
+  | 'rimClack'
+  | 'slap'
+  /** a frisbee or a ball caught: a soft clap of the hands */
+  | 'catch';
 
 export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number };
 

@@ -116,7 +116,7 @@ function surfaceAt(x: number, y: number, z: number): Surface {
 /* --- The soundscape ----------------------------------------------------------------- */
 
 /** How close each sound is heard at full strength, metres (bigger things carry) */
-const NEAR: Partial<Record<SfxKind, number>> = { chime: 12, step: 3, jump: 3, land: 3, throw: 3, bump: 3, treeHit: 6, treeLand: 8, lampHit: 6, lampLand: 6, fenceHit: 6, crash: 5, carHit: 5, horn: 4, bounce: 4, kick: 3, rim: 5, racket: 5, swish: 6 };
+const NEAR: Partial<Record<SfxKind, number>> = { chime: 12, step: 3, jump: 3, land: 3, throw: 3, bump: 3, treeHit: 6, treeLand: 8, lampHit: 6, lampLand: 6, fenceHit: 6, crash: 5, carHit: 5, horn: 4, bounce: 4, kick: 3, rim: 5, racket: 5, swish: 6, volley: 6, turf: 4, netPop: 6, rimClack: 5, slap: 5, catch: 3 };
 /** And how loud, against the rest of the mix */
 const MIX: Partial<Record<SfxKind, number>> = { step: 2, jump: 1.6, throw: 2, snowHit: 1.5, treeLand: 0.75, hop: 2.5, turbo: 3, boost: 2.5, horn: 0.5 };
 
@@ -755,6 +755,55 @@ class Soundscape {
       case 'buzzer':
         [196, 247].forEach((f) => sy.tone(o, t, { type: 'square', f, gain: 0.05, attack: 0.01, decay: 0.9 }));
         length = 1.2;
+        break;
+      case 'volley': {
+        // a hand or forearms on a volleyball: a hollow pop off the panels,
+        // and a sharp slap of skin on it the harder it's hit (a spike's a crack)
+        const g = clamp(k, 0.2, 1.6);
+        sy.thud(o, t, 0.12 + 0.12 * g, 170 - 30 * Math.min(1, g), 0.07 + 0.03 * g);
+        sy.burst(o, t, { type: 'bandpass', f: 1200 + 900 * g, q: 1.3, gain: 0.08 + 0.16 * g, decay: 0.025 + 0.02 * g });
+        if (g > 1.1) sy.burst(o, t, { type: 'highpass', f: 3200, gain: 0.1 * (g - 1), decay: 0.03 });
+        length = 0.35;
+        break;
+      }
+      case 'turf': {
+        // a ball dropping onto grass: a soft dull thump and a brush of blades
+        const g = clamp(k, 0.15, 1.5);
+        sy.thud(o, t, 0.16 * g, 85 + r() * 15, 0.09);
+        sy.burst(o, t, { type: 'bandpass', f: 2600, q: 0.7, gain: 0.025 * g, decay: 0.06 });
+        length = 0.3;
+        break;
+      }
+      case 'netPop': {
+        // off the trampoline of a spikeball net: a springy low boing as the
+        // net gives, the rattle of its cords, and the pop of the ball
+        const g = clamp(k, 0.3, 1.5);
+        sy.tone(o, t, { type: 'sine', f: 120, f2: 70, gain: 0.16 * g, attack: 0.005, decay: 0.16 });
+        sy.tone(o, t, { type: 'triangle', f: 260 + r() * 30, f2: 180, gain: 0.05 * g, decay: 0.12 });
+        sy.burst(o, t + 0.01, { type: 'bandpass', f: 1700, q: 3, gain: 0.07 * g, decay: 0.09 });
+        sy.burst(o, t, { type: 'bandpass', f: 900, q: 1.5, gain: 0.1 * g, decay: 0.03 });
+        length = 0.4;
+        break;
+      }
+      case 'rimClack':
+        // off the hard plastic rim: a click and a short knock
+        sy.burst(o, t, { type: 'bandpass', f: 2800, q: 4, gain: 0.22 * clamp(k, 0.3, 1.4), decay: 0.02 });
+        sy.clang(o, t, 410 + r() * 40, 0.06, 0.12);
+        length = 0.3;
+        break;
+      case 'slap': {
+        // an open hand on the little ball: a sharp smack
+        const g = clamp(k, 0.3, 1.5);
+        sy.burst(o, t, { type: 'bandpass', f: 1800 + 600 * g, q: 1.4, gain: 0.14 + 0.12 * g, decay: 0.03 });
+        sy.thud(o, t, 0.07 * g, 220, 0.04);
+        length = 0.25;
+        break;
+      }
+      case 'catch':
+        // hands closing on a disc or a ball
+        sy.burst(o, t, { type: 'bandpass', f: 1500, q: 1.2, gain: 0.12 * clamp(k, 0.3, 1.3), decay: 0.035 });
+        sy.thud(o, t, 0.05, 260, 0.04);
+        length = 0.25;
         break;
       case 'chime':
         // a move done in the guide: two bell notes up a fifth, soft

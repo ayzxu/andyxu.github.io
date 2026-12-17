@@ -16,7 +16,8 @@ import { BOARD, HOOPS, RIM, type Hoop } from './venues';
 import { SNOW } from './materials';
 import { sfx } from './sfx';
 
-export type BallKind = 'basket' | 'soccer' | 'tennis';
+/** volley: a volleyball; spike: a spikeball (roundnet) ball, small and soft */
+export type BallKind = 'basket' | 'soccer' | 'tennis' | 'volley' | 'spike';
 
 export type Ball = {
   kind: BallKind;
@@ -52,12 +53,12 @@ export type Ball = {
   free: boolean;
 };
 
-export const SIZE: Record<BallKind, number> = { basket: 0.12, soccer: 0.11, tennis: 0.034 };
+export const SIZE: Record<BallKind, number> = { basket: 0.12, soccer: 0.11, tennis: 0.034, volley: 0.105, spike: 0.05 };
 /** how much of a bounce comes back, how fast rolling dies away (per second,
     and m/s² on top), and how much the air slows it */
-const BOUNCE: Record<BallKind, number> = { basket: 0.78, soccer: 0.58, tennis: 0.72 };
-const ROLL: Record<BallKind, [number, number]> = { basket: [0.35, 0.3], soccer: [0.45, 0.4], tennis: [0.5, 0.35] };
-const DRAG: Record<BallKind, number> = { basket: 0.02, soccer: 0.03, tennis: 0.12 };
+const BOUNCE: Record<BallKind, number> = { basket: 0.78, soccer: 0.58, tennis: 0.72, volley: 0.55, spike: 0.5 };
+const ROLL: Record<BallKind, [number, number]> = { basket: [0.35, 0.3], soccer: [0.45, 0.4], tennis: [0.5, 0.35], volley: [0.6, 0.5], spike: [0.8, 0.6] };
+const DRAG: Record<BallKind, number> = { basket: 0.02, soccer: 0.03, tennis: 0.12, volley: 0.05, spike: 0.09 };
 const GRAVITY = 9.81;
 
 /** Every ball there is */

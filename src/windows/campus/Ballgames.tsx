@@ -120,6 +120,44 @@ function ballTexture(kind: BallKind): THREE.CanvasTexture {
       }
       if (Math.abs(la) > 1.4) g.fillRect(0, la > 0 ? 0 : H - 9, W, 9);
     }
+  } else if (kind === 'volley') {
+    // white, with bands of blue and yellow panels curving round it
+    g.fillStyle = '#f7f6ef';
+    g.fillRect(0, 0, W, H);
+    const bands = ['#2d5bb8', '#f4c430', '#f7f6ef'];
+    for (let b = 0; b < 6; b++) {
+      g.fillStyle = bands[b % 3];
+      g.beginPath();
+      for (let x = 0; x <= W; x += 4) {
+        const y = (b / 6) * H + Math.sin((x / W) * Math.PI * 2 + b) * 9;
+        if (x) g.lineTo(x, y);
+        else g.moveTo(x, y);
+      }
+      for (let x = W; x >= 0; x -= 4) g.lineTo(x, ((b + 1) / 6) * H + Math.sin((x / W) * Math.PI * 2 + b + 1) * 9);
+      g.closePath();
+      g.fill();
+    }
+    g.strokeStyle = 'rgba(40,40,50,0.35)';
+    g.lineWidth = 1.5;
+    for (let b = 1; b < 6; b++) {
+      g.beginPath();
+      for (let x = 0; x <= W; x += 4) {
+        const y = (b / 6) * H + Math.sin((x / W) * Math.PI * 2 + b) * 9;
+        if (x) g.lineTo(x, y);
+        else g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+  } else if (kind === 'spike') {
+    // bright yellow, soft, with little dimples
+    g.fillStyle = '#ffd81f';
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(160,120,0,0.25)' : 'rgba(255,255,200,0.3)';
+      g.beginPath();
+      g.arc(Math.random() * W, Math.random() * H, 1.6, 0, Math.PI * 2);
+      g.fill();
+    }
   } else {
     g.fillStyle = '#d4e33c';
     g.fillRect(0, 0, W, H);
@@ -163,7 +201,7 @@ function labelTexture(text: string): THREE.CanvasTexture {
 
 /* --- You and the balls ------------------------------------------------------------------- */
 
-const KINDS: BallKind[] = ['basket', 'soccer', 'tennis'];
+const KINDS: BallKind[] = ['basket', 'soccer', 'tennis', 'volley', 'spike'];
 const MAX = 16;
 
 export function Ballgames({ player, onNearCourt }: { player: React.RefObject<PlayerState>; onNearCourt?: (near: NearCourt) => void }) {
@@ -174,7 +212,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     const disposables: { dispose(): void }[] = [geo];
     for (const k of KINDS) {
       const map = ballTexture(k);
-      const mat = new THREE.MeshStandardMaterial({ map, roughness: k === 'basket' ? 0.75 : k === 'tennis' ? 0.95 : 0.5 });
+      const mat = new THREE.MeshStandardMaterial({ map, roughness: k === 'basket' ? 0.75 : k === 'tennis' ? 0.95 : k === 'spike' ? 0.8 : 0.5 });
       const m = new THREE.InstancedMesh(geo, mat, MAX);
       m.castShadow = true;
       m.receiveShadow = true;
@@ -205,7 +243,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
   );
 
   const nearCourt = useRef<NearCourt>(null);
-  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), p: new THREE.Vector3(), s: new THREE.Vector3(), n: { basket: 0, soccer: 0, tennis: 0 } as Record<BallKind, number> }), []);
+  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), p: new THREE.Vector3(), s: new THREE.Vector3(), n: { basket: 0, soccer: 0, tennis: 0, volley: 0, spike: 0 } as Record<BallKind, number> }), []);
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -481,7 +519,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
 
     /* draw them */
     const n = tmp.n;
-    n.basket = n.soccer = n.tennis = 0;
+    n.basket = n.soccer = n.tennis = n.volley = n.spike = 0;
     for (const b of balls) {
       const m = parts.meshes[b.kind];
       const i = n[b.kind]++;

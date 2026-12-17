@@ -14,7 +14,26 @@ import { HOOPS, type Hoop } from './venues';
 import { ballClock, balls, launch, makeBall, returnHome, shotAt, type Ball } from './ballPhysics';
 import { sfx } from './sfx';
 
-export type Move = 'none' | 'ready' | 'dribble' | 'hold' | 'shoot' | 'swing' | 'serve' | 'kick' | 'defend' | 'block' | 'cheer';
+export type Move =
+  | 'none'
+  | 'ready'
+  | 'dribble'
+  | 'hold'
+  | 'shoot'
+  | 'swing'
+  | 'serve'
+  | 'kick'
+  | 'defend'
+  | 'block'
+  | 'cheer'
+  /** the lawn games (volleyball, spikeball): a forearm pass, an overhead
+      set, a jumping spike, a one-handed slap down at a spikeball net, an
+      underhand serve's swing */
+  | 'bump'
+  | 'set'
+  | 'spike'
+  | 'slap'
+  | 'underhand';
 
 /** What a player's doing, on top of what crowd.ts knows */
 export type Play = {
@@ -934,6 +953,62 @@ export function sportPose(w: Person, out: PoseLike) {
         knees(t < 0.6 ? 0.5 * toss : 0.1, 0.05, 0.2);
         if (t > 0.7 && t < 1.0) out.lift += 0.12 * Math.sin(Math.PI * ((t - 0.7) / 0.3));
       }
+      break;
+    }
+    case 'bump': {
+      const k = ease(t / 0.12) * (1 - ease((t - 0.45) / 0.25));
+      knees(0.7 * k + 0.2, 0.25 * k);
+      set(out.armL, -0.2 - 0.85 * k, 0.1 - 0.38 * k, -0.3 + 0.25 * k, 0);
+      set(out.armR, -0.2 - 0.85 * k, -0.1 + 0.38 * k, -0.3 + 0.25 * k, 0);
+      out.nod = -0.25 * k;
+      break;
+    }
+    case 'set': {
+      const k = ease(t / 0.12) * (1 - ease((t - 0.5) / 0.25));
+      const push = ease((t - 0.08) / 0.17);
+      knees(0.35 * (1 - push), 0.05);
+      set(out.armL, -0.3 - (2.05 + 0.6 * push) * k, 0.1 + 0.2 * k, -0.3 - (1.2 - 1.3 * push) * k, 0);
+      set(out.armR, -0.3 - (2.05 + 0.6 * push) * k, -0.1 - 0.2 * k, -0.3 - (1.2 - 1.3 * push) * k, 0);
+      out.nod = -0.45 * k;
+      break;
+    }
+    case 'spike': {
+      // a jump (crowd.ts doesn't fly people, so the lift is the jump), the
+      // hitting arm drawn back and whipped through
+      const up = Math.max(0, Math.sin(Math.PI * Math.min(1, t / 0.7)));
+      out.lift += 0.75 * up;
+      const draw = ease(t / 0.25);
+      const hit = ease((t - 0.32) / 0.1);
+      set(out.armR, -0.3 - (2.6 - 1.9 * hit) * draw, -0.2 - 0.35 * draw, -0.3 - (1.6 - 1.7 * hit) * draw, 0);
+      set(out.armL, -0.3 - (2.3 - 2.0 * hit) * draw, 0.25, -0.3, 0);
+      out.turn = 0.45 * draw * (1 - hit) - 0.3 * hit;
+      out.nod = -0.35 * draw * (1 - hit);
+      for (const [l, s] of [
+        [out.legL, 1],
+        [out.legR, -1],
+      ] as const) {
+        l.rx = -0.25 * up;
+        l.rz = s * 0.08;
+        l.bend = 0.5 * up;
+        l.end = 0.2;
+      }
+      break;
+    }
+    case 'slap': {
+      const k = ease(t / 0.09);
+      const back = 1 - ease((t - 0.35) / 0.25);
+      knees(0.85, 0.45);
+      set(out.armR, -0.3 - (1.9 - 1.45 * k) * back, -0.2 - 0.15 * back, -0.3 - (0.9 - 0.85 * k) * back, 0);
+      set(out.armL, -0.3 - 0.5 * back, 0.45 * back, -0.6, 0);
+      out.nod = 0.2 * back;
+      break;
+    }
+    case 'underhand': {
+      // the ball held low in the left hand, the right swung through from behind
+      const k = ease(t / 0.35);
+      knees(0.35, 0.18, 0.18);
+      set(out.armL, -0.9 + 0.3 * k, 0.15, -0.4, 0);
+      set(out.armR, 0.7 - 1.9 * k, -0.15, -0.2, 0);
       break;
     }
     case 'kick': {
