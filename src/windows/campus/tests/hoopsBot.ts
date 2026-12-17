@@ -10,6 +10,7 @@ import { hoopsKeep, inApron, match, startMatch, stepMatch, toWorld, type YouInpu
 import { HOOPS, type Hoop } from '../venues';
 import { floorAt } from '../world';
 import { arena, flightAt } from '../arena';
+import { sim } from '../sim';
 
 export const DT = 1 / 60;
 
@@ -59,6 +60,8 @@ export function startBotGame(court = 0, seed = 1): Bot {
 /** One frame of you, then the game, the balls and the crowd */
 export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   const { s, h, rand } = bot;
+  // (a frame of real time: in a dunk's slow motion, less of the game's)
+  const dt = DT * sim.rate;
   const b = match.ball!;
   const floor = floorAt(s.x, s.z, s.y + 0.3).y;
   const grounded = s.y <= floor + 1e-3 && s.vy <= 0;
@@ -71,7 +74,7 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   const dist = (x: number, z: number) => Math.hypot(x - h.x, z - h.z);
   if (match.phase === 'live' && !arena.flight) {
     if (match.holder === 'you') {
-      bot.holding += DT;
+      bot.holding += dt;
       if (!bot.plan) {
         const r = rand();
         bot.plan = r < 0.35 ? 'drive' : r < 0.8 ? 'jumper' : 'pass';
@@ -117,12 +120,12 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
         const [x, z] = toWorld(5.5, -2.5);
         tx = x;
         tz = z;
-        if (rand() < DT * 0.5) pass = true;
+        if (rand() < dt * 0.5) pass = true;
       } else {
         const w = match.holder;
         tx = w.x + (h.x - w.x) * 0.15;
         tz = w.z + (h.z - w.z) * 0.15;
-        if (Math.hypot(w.x - s.x, w.z - s.z) < 1.5 && rand() < DT * 1.5) {
+        if (Math.hypot(w.x - s.x, w.z - s.z) < 1.5 && rand() < dt * 1.5) {
           press = true;
           turbo = rand() < 0.3;
         }
@@ -136,7 +139,7 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   // you on the move (or carried through a dunk)
   const f = arena.flight;
   if (f) {
-    f.t += DT;
+    f.t += dt;
     const [x, y, z, k] = flightAt(f, f.t);
     Object.assign(s, { x, y, z, vx: 0, vz: 0, vy: 0 });
     if (k >= 1) {
@@ -151,15 +154,15 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
     const want = d > 0.3 ? Math.min(top, d * 4) : 0;
     const wx = d > 1e-6 ? (dx / d) * want : 0;
     const wz = d > 1e-6 ? (dz / d) * want : 0;
-    const k = Math.min(1, DT * 10);
+    const k = Math.min(1, dt * 10);
     s.vx += (wx - s.vx) * k;
     s.vz += (wz - s.vz) * k;
     if (d > 0.3) s.facing = Math.atan2(-dx, -dz);
     if (match.jumper && match.jumper.t === 0 && grounded) s.vy = arena.jump;
-    s.x += s.vx * DT;
-    s.z += s.vz * DT;
-    s.vy -= 20 * DT;
-    s.y += s.vy * DT;
+    s.x += s.vx * dt;
+    s.z += s.vz * dt;
+    s.vy -= 20 * dt;
+    s.y += s.vy * dt;
     const fl = floorAt(s.x, s.z, s.y + 0.3).y;
     if (s.y < fl) {
       s.y = fl;
@@ -180,9 +183,9 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   if (keep) [s.x, s.z] = keep;
   const fl = floorAt(s.x, s.z, s.y + 0.3).y;
   const you: YouInput = { x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz, facing: s.facing, up: s.y - fl, shoot, press, pass, turbo, ...extra };
-  stepGames(DT, { x: s.x, z: s.z, holding: null });
-  stepMatch(DT, you);
-  stepBalls(DT, s.x, s.z);
-  stepCrowd(DT, s, () => true);
+  stepGames(dt, { x: s.x, z: s.z, holding: null });
+  stepMatch(dt, you);
+  stepBalls(dt, s.x, s.z);
+  stepCrowd(dt, s, () => true);
   return you;
 }
