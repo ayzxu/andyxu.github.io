@@ -50,6 +50,11 @@ import { courtNear, endMatch, match, matchInput, rematch, startMatch, subscribeM
 import { HoopsHud } from './HoopsHud';
 import { endTennis, rematchTennis, startTennis, subscribeTennis, tennis, tennisCourtNear, tennisInput } from './tennisGame';
 import { TennisHud } from './TennisHud';
+import { lawnInput } from './lawn';
+import { endSpike, rematchSpike, spike, spikeNear, startSpike, subscribeSpike } from './spikeballGame';
+import { SpikeHud } from './SpikeHud';
+import { endVolley, rematchVolley, startVolley, subscribeVolley, volley, volleyNear } from './volleyGame';
+import { VolleyHud } from './VolleyHud';
 import type { NearCourt } from './Ballgames';
 import { formatTime, leaveTrial, sectionAt, startTrial, trial, type Phase } from './trialState';
 import { HASHES, MAX_YARDS, MIN_YARDS, VERDICT_LABEL, isGood, kick, leaveKick, pressKick, setKick, startKick, windFelt, type Hash, type KickPhase } from './kicking';
@@ -385,6 +390,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const playingTennis = useSyncExternalStore(subscribeTennis, () => tennis.on);
   const toppling = useSyncExternalStore(subscribeTopple, () => topple.on);
   const [nearTrack, setNearTrack] = useState(false);
+  const playingVolley = useSyncExternalStore(subscribeVolley, () => volley.on);
+  const playingSpike = useSyncExternalStore(subscribeSpike, () => spike.on);
+  /** on the grass, in the volleyball or the spikeball */
+  const onLawn = playingVolley || playingSpike;
   const [kicking, setKicking] = useState<KickPhase>('off');
   /** re-render the kick's panel when its state changes */
   const [, setKickSeen] = useState(0);
@@ -645,6 +654,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** The Ride button: always your own ride, even beside a car */
   const toggleOwnRide = () => {
     const s = player.current;
+    // (not mid-match on the grass: you're one of the four)
+    if (onLawn && s.mode === 'walk') return;
     if (kick.phase !== 'off') endFieldGoal();
     if (s.mode === 'ride') {
       getOff(s);
@@ -669,6 +680,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   };
 
   const toggleJet = () => {
+    if (onLawn) return;
     if (kick.phase !== 'off') endFieldGoal();
     const j = player.current.jet;
     j.equipped = !j.equipped;
@@ -704,6 +716,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (kick.phase !== 'off') endFieldGoal();
     endMatch();
     endTennis();
+    endVolley();
+    endSpike();
     s.jet.equipped = false;
     s.glide.on = false;
     setJetOn(false);
@@ -738,6 +752,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     const t = h ? null : tennisCourtNear(s.x, s.z);
     if (h) startMatch(h);
     else if (t) startTennis(t, s.x, s.z);
+    else if (volleyNear(s.x, s.z)) startVolley(s.x, s.z);
+    else if (spikeNear(s.x, s.z)) startSpike(s.x, s.z);
     setPanel(null);
     setTourAt(null);
     focusView();
@@ -745,9 +761,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const leaveHoops = () => {
     endMatch();
     endTennis();
+    endVolley();
+    endSpike();
     focusView();
   };
-  const inGame = hooping || playingTennis;
+  const inGame = hooping || playingTennis || onLawn;
 
   /* --- The buggy race ---------------------------------------------------------- */
   const startRace = () => {
@@ -757,6 +775,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (kick.phase !== 'off') endFieldGoal();
     endMatch();
     endTennis();
+    endVolley();
+    endSpike();
     leaveTopple();
     s.jet.equipped = false;
     setJetOn(false);
@@ -871,7 +891,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   // a panel open, photo mode or the chess table: she waits
   useEffect(() => pauseGuide(!!panel || shooting || seated), [panel, shooting, seated]);
   // off to a race, a game, the flyover or the tour: you've moved on
-  const busy = race !== 'off' || hooping || playingTennis || kicking !== 'off' || toppling || mode === 'fly' || tourAt !== null;
+  const busy = race !== 'off' || hooping || playingTennis || onLawn || kicking !== 'off' || toppling || mode === 'fly' || tourAt !== null;
   useEffect(() => {
     if (busy) endGuide();
   }, [busy]);
@@ -1077,6 +1097,22 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           return;
       }
     }
+    if ((volley.on || spike.on) && s.mode === 'walk') {
+      // volleyball and spikeball: F (or a click) plays it, Q (or a right
+      // click) the other touch, Space jumps; no ride or jetpack mid-match
+      switch (e.code) {
+        case 'KeyF':
+          if (!e.repeat) s.throwAsk = true;
+          s.keys.add('KeyF');
+          return;
+        case 'KeyQ':
+          if (!e.repeat) lawnInput.alt = true;
+          return;
+        case 'KeyE':
+        case 'KeyJ':
+          return;
+      }
+    }
     switch (e.code) {
       case 'KeyK':
         if (!e.repeat && nearField) startFieldGoal();
@@ -1088,7 +1124,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         if (!e.repeat && nearChess && mode === 'walk') playChess();
         return;
       case 'KeyB':
-        if (!e.repeat && (match.on || tennis.on)) leaveHoops();
+        if (!e.repeat && (match.on || tennis.on || volley.on || spike.on)) leaveHoops();
         else if (!e.repeat && nearCourt && mode === 'walk') startHoops();
         return;
       case 'KeyQ':
@@ -1157,6 +1193,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           s.keys.add('Mouse0');
         }
       } else if (e.button === 2 && tennis.on) tennisInput.q = true;
+      else if (e.button === 2 && (volley.on || spike.on)) lawnInput.alt = true;
       return;
     }
     if ((e.target as HTMLElement).tagName !== 'CANVAS') return;
@@ -1245,7 +1282,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             locked ? '' : 'Click to look around',
             nearCar && race === 'off' && !inGame ? 'E take the car' : '',
             jetOn && !inGame ? 'Shift in the air to glide' : '',
-            inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B ${nearCourt === 'tennis' ? 'play tennis' : 'play 2-on-2'}` : '',
+            inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}` : '',
             nearField && kicking === 'off' && race === 'off' && !inGame ? 'K kick a field goal' : '',
             nearTrack && !toppling && race === 'off' && !inGame ? `${keyLabel(TOPPLE_KEY)} run Tartan Topple` : '',
             nearChess && !inGame ? 'C play chess' : '',
@@ -1267,7 +1304,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             ? 'hoops'
             : playingTennis
               ? 'tennis'
-              : mode === 'ride'
+              : playingVolley
+                ? 'volley'
+                : playingSpike
+                  ? 'spike'
+                  : mode === 'ride'
                 ? 'ride'
                 : jetOn && !touch
                   ? 'jet'
@@ -1314,19 +1355,19 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       Take car
     </button>
   );
-  const rideButton = mode !== 'fly' && (
+  const rideButton = mode !== 'fly' && !(onLawn && mode === 'walk') && (
     <button type="button" className={`mac-button${mode === 'walk' ? wants('Ride') : ''}`} onClick={toggleOwnRide}>
       {mode === 'ride' ? (inCar ? 'Get out' : 'Get off') : 'Ride'}
     </button>
   );
-  const jetButton = mode === 'walk' && (
+  const jetButton = mode === 'walk' && !onLawn && (
     <button type="button" className={`mac-button${wants('Jetpack')}`} aria-pressed={jetOn} onClick={toggleJet}>
       {jetOn && !touch ? 'Jetpack on' : 'Jetpack'}
     </button>
   );
   const gameButton = mode === 'walk' && race === 'off' && (nearCourt || inGame) && (
     <button type="button" className="mac-button" aria-pressed={inGame} onClick={inGame ? leaveHoops : startHoops}>
-      {inGame ? 'Leave game' : nearCourt === 'tennis' ? 'Play tennis' : 'Play 2-on-2'}
+      {inGame ? 'Leave game' : nearCourt ? `Play ${COURT_NAME[nearCourt]}` : ''}
     </button>
   );
   const chessButton = mode === 'walk' && nearChess && (
@@ -1456,8 +1497,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       onBlur={onBlur}
       onPointerDown={onPointerDown}
       onContextMenu={(e) => {
-        // (a right click slices in tennis: no menu over the court)
-        if (tennis.on) e.preventDefault();
+        // (a right click slices in tennis, and sets or smashes on the grass:
+        // no menu over the court)
+        if (tennis.on || volley.on || spike.on) e.preventDefault();
       }}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => {
@@ -2081,6 +2123,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
         {hooping && !shooting && <HoopsHud touch={touch} onRematch={rematch} onLeave={leaveHoops} />}
         {playingTennis && !shooting && <TennisHud touch={touch} onRematch={rematchTennis} onLeave={leaveHoops} />}
+        {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={rematchVolley} onLeave={leaveHoops} />}
+        {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={rematchSpike} onLeave={leaveHoops} />}
 
         {mode === 'walk' && jetOn && !shooting && (
           <div
@@ -2204,6 +2248,28 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                       Cancel
                     </button>
                   </>
+                ) : onLawn ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('KeyF', () => (player.current.throwAsk = true))}>
+                      Hit
+                    </button>
+                    <button
+                      type="button"
+                      className="mac-button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        lawnInput.alt = true;
+                      }}
+                    >
+                      {playingVolley ? 'Set' : 'Smash'}
+                    </button>
+                    <button type="button" className={`mac-button${wants('Jump')}`} {...holdKey('Space', () => (player.current.jump = true))}>
+                      Jump
+                    </button>
+                    <button type="button" className="mac-button" {...holdKey('ShiftLeft')}>
+                      Sprint
+                    </button>
+                  </>
                 ) : hooping ? (
                   <>
                     <button type="button" className="mac-button campus-pad-main" {...holdKey('KeyF', () => (player.current.throwAsk = true))}>
@@ -2286,3 +2352,6 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </div>
   );
 }
+
+/** what B (or the button) starts by each court */
+const COURT_NAME: Record<NonNullable<NearCourt>, string> = { hoops: '2-on-2', tennis: 'tennis', volley: 'volleyball', spike: 'spikeball' };

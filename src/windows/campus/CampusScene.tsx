@@ -115,6 +115,8 @@ import {
 } from './graphics';
 import { ModernEffects, OneBitEffects } from './Effects';
 import { NightSky } from './NightSky';
+import { CampusLife } from './CampusLife';
+import { LawnProps } from './LawnProps';
 import { SKY_NOW } from './skyNow';
 import { WalkingToTheSky } from './WalkingToTheSky';
 
@@ -257,6 +259,8 @@ export default function CampusScene({
       <Guide player={player} garage={garage} touch={touch} modern={modern} />
       <Ballgames player={player} onNearCourt={onNearCourt} />
       <CourtFx player={player} />
+      <LawnProps />
+      <CampusLife player={player} />
       <Snowballs player={player} />
       <Trial />
       <FieldGoal />
