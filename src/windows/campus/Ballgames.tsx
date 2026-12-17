@@ -344,7 +344,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
           b.held = 'you';
           b.by = 'you';
           mine = yourBall.ball = b;
-          sfx('bounce', b.x, b.y, b.z, 0.4);
+          sfx('catch', b.x, b.y, b.z, 0.6);
           continue;
         }
         // a kick: along the way you're going, off the side you hit it
@@ -386,7 +386,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         mine.x = x;
         mine.z = z;
         mine.y = floorAt(x, z, s.y + 0.5).y + mine.r + k * 0.85;
-        if (Math.sign(before) !== Math.sign(Math.sin(yourBall.phase))) sfx('bounce', x, mine.y, z, 0.45);
+        if (Math.sign(before) !== Math.sign(Math.sin(yourBall.phase))) sfx('hoopsBounce', x, mine.y, z, 0.45);
       } else {
         mine.x = s.x + fx * 0.38;
         mine.z = s.z + fz * 0.38;

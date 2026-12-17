@@ -702,7 +702,7 @@ function stepCheck(dt: number, you: YouInput) {
   b.by = checker;
   b.held = checker;
   if (checker !== 'you') setMove(checker, 'dribble');
-  sfx('bounce', b.x, b.y, b.z, 0.4);
+  sfx('catch', b.x, b.y, b.z, 0.7);
   match.clear = false;
   say(off === 'us' ? 'Your ball' : 'Their ball', 'info');
 }
@@ -1082,7 +1082,7 @@ function dribble(w: Person) {
   const at = hands(w, 0.48, 0, 0.18);
   const floor = floorAt(at[0], at[2], w.y + 0.5).y;
   holdAt(b, [at[0], floor + b.r + k * 0.78, at[2]]);
-  if (k < 0.08 && p.t > 0.1 && Math.abs(Math.sin((p.t - 1 / 60) * 7.5)) >= 0.08) sfx('bounce', b.x, b.y, b.z, 0.45);
+  if (k < 0.08 && p.t > 0.1 && Math.abs(Math.sin((p.t - 1 / 60) * 7.5)) >= 0.08) sfx('hoopsBounce', b.x, b.y, b.z, 0.45);
 }
 
 function stepHolder(w: Person, you: YouInput) {
@@ -1301,7 +1301,7 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
       match.flight = { kind: 'loose', t: 0 };
       match.shot = null;
       arena.shake = 0.5;
-      sfx('bounce', x, y, z, 1.4);
+      sfx('steal', x, y, z, 1.4);
       sfx('cheer', x, y, z, 0.9);
       cheerBench(h.court, 0.5);
       say(pick(['SWAT!', 'Get that outta here!', 'Not in here!']), sideOf(bl.w) === 'us' ? 'big' : 'bad');
@@ -1383,10 +1383,11 @@ function catchBy(w: Who, you: YouInput) {
   b.by = w;
   if (w === 'you') {
     b.held = 'you';
-    sfx('bounce', you.x, you.y + 1, you.z, 0.4);
+    sfx('catch', you.x, you.y + 1, you.z, 0.8);
   } else {
     b.held = w;
     setMove(w, 'dribble');
+    sfx('catch', b.x, b.y, b.z, 0.6);
   }
   if (side !== match.poss) {
     match.poss = side;
@@ -1438,7 +1439,7 @@ function stolen(from: Who, by: Who, you: YouInput) {
   launch(b, ((bx - fx) / l) * 2.5, 1.2, ((bz - fz) / l) * 2.5, by);
   match.holder = null;
   match.flight = { kind: 'loose', t: 0 };
-  sfx('bounce', b.x, b.y, b.z, 0.8);
+  sfx('steal', b.x, b.y, b.z, 1);
   const name = nameOf(from);
   say(by === 'you' ? 'Stripped!' : from === 'you' ? 'Picked your pocket' : by === match.mate ? `${match.names.mate} with the steal` : `${name} got stripped`, sideOf(by) === 'us' ? 'good' : 'bad');
 }
