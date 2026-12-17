@@ -910,6 +910,56 @@ export function poseArena(rig: Rig, pose: string, t: number) {
       rig.spine.rotation.x += 0.25 * k;
       break;
     }
+    case 'bump': {
+      // both forearms out together, a platform, and a lift from the legs
+      const k = smooth(0, 0.12, t) * (1 - smooth(0.45, 0.7, t));
+      set(L, mix(-0.2, -1.05, k), mix(0.1, -0.28, k), mix(-0.3, -0.05, k));
+      set(R, mix(-0.2, -1.05, k), mix(-0.1, 0.28, k), mix(-0.3, -0.05, k));
+      rig.spine.rotation.x += 0.22 * k;
+      rig.neck.rotation.x = -0.25 * k;
+      break;
+    }
+    case 'set': {
+      // hands up over the forehead, then pushed up through the ball
+      const k = smooth(0, 0.12, t) * (1 - smooth(0.5, 0.75, t));
+      const push = smooth(0.08, 0.25, t);
+      set(L, mix(-0.3, mix(-2.35, -2.95, push), k), mix(0.1, 0.3, k), mix(-0.3, mix(-1.5, -0.2, push), k));
+      set(R, mix(-0.3, mix(-2.35, -2.95, push), k), mix(-0.1, -0.3, k), mix(-0.3, mix(-1.5, -0.2, push), k));
+      rig.neck.rotation.x = -0.45 * k;
+      break;
+    }
+    case 'spike': {
+      // the bow and arrow: hitting arm drawn back high, the other reaching,
+      // then the arm whipped through and down
+      const draw = smooth(0, 0.14, t);
+      const hit = smooth(0.14, 0.26, t);
+      const back = 1 - smooth(0.5, 0.8, t);
+      set(R, mix(-0.3, mix(-2.9, -1.0, hit), draw * back), mix(-0.2, mix(-0.55, -0.15, hit), draw), mix(-0.3, mix(-1.9, -0.1, hit), draw * back));
+      set(L, mix(-0.3, mix(-2.6, -0.6, hit), draw * back), mix(0.2, 0.3, draw), -0.3);
+      rig.spine.rotation.x += mix(-0.25, 0.35, hit) * draw * back;
+      rig.spine.rotation.y += mix(0.45, -0.3, hit) * draw * back;
+      rig.neck.rotation.x = -0.4 * draw * (1 - hit);
+      break;
+    }
+    case 'slap': {
+      // spikeball: one open hand from about the shoulder, down onto the ball
+      const k = smooth(0, 0.09, t);
+      const back = 1 - smooth(0.35, 0.6, t);
+      set(R, mix(-0.3, mix(-2.2, -0.75, k), back), mix(-0.2, -0.35, back), mix(-0.3, mix(-1.2, -0.15, k), back));
+      set(L, mix(-0.3, -0.8, back), 0.45 * back, -0.6);
+      rig.spine.rotation.x += 0.3 * k * back;
+      rig.neck.rotation.x = 0.2 * k * back;
+      break;
+    }
+    case 'dive': {
+      // stretched out, both arms reaching
+      const k = smooth(0, 0.15, t) * (1 - smooth(0.7, 1.0, t));
+      set(L, mix(-0.3, -2.7, k), 0.25, -0.1);
+      set(R, mix(-0.3, -2.7, k), -0.25, -0.1);
+      rig.spine.rotation.x += 0.5 * k;
+      rig.neck.rotation.x = -0.6 * k;
+      break;
+    }
   }
 }
 

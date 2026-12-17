@@ -25,6 +25,7 @@ import * as THREE from 'three';
 import { findPreview } from '../../lib/itunesPreview';
 import { FALLBACK_TRACKS, loadTopTracks, type TopTrack } from '../../lib/topTracks';
 import { deskMusic } from '../../lib/nowPlaying';
+import { holdPlayback } from './audioSession';
 import { HEAR, buskGain, buskSpots, playing, songAt, sourceOf } from './busking';
 
 /** The music against the campus's other sounds */
@@ -35,11 +36,6 @@ const KEEP = 2;
 const RETRY = 4;
 /** Where a page can't turn an element down (iPhones): heard from this loud on */
 const AUDIBLE = 0.15;
-
-/** Safari's audio session (16.4+): 'playback' plays through the silent switch */
-type AudioSession = { type: string };
-const audioSession = (): AudioSession | null =>
-  (typeof navigator !== 'undefined' && (navigator as unknown as { audioSession?: AudioSession }).audioSession) || null;
 
 type Lane = {
   /** songs moved on since this spot's first */
@@ -84,8 +80,6 @@ export class BuskMusic {
   private blessed = false;
   /** a silent sound has gone through Web Audio inside a tap (older iPhones) */
   private primed = false;
-  /** what this has set the page's audio session to, if anything */
-  private session: string | null = null;
   /** when the context was last asked to carry on after something paused it */
   private nudged = -Infinity;
   private v = new THREE.Vector3();
@@ -221,18 +215,10 @@ export class BuskMusic {
     this.say(!quiet && this.lanes.some((l) => this.sounding(l) && l.level > 0) ? 'playback' : 'auto');
   }
 
-  /** Tell the page's audio session whether music is playing (and only
-      change it once this has, so a page that set its own is left alone) */
+  /** Tell the page's audio session whether music is playing (shared with
+      the games, which want the same while you're in one) */
   private say(type: 'playback' | 'auto') {
-    if (type === (this.session ?? 'auto')) return;
-    const s = audioSession();
-    if (!s) return;
-    try {
-      s.type = type;
-      this.session = type;
-    } catch {
-      /* not allowed here */
-    }
+    holdPlayback('buskers', type === 'playback');
   }
 
   /** What's heard loudest here, for the HUD: "title · artist", or null */

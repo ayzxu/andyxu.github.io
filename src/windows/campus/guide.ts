@@ -79,8 +79,8 @@ export const STEPS: GuideStep[] = [
   },
   {
     id: 'bye',
-    say: 'That’s it, the campus is yours. H shows every key.',
-    sayTouch: 'That’s it, the campus is yours. The ? button shows every control.',
+    say: 'The campus is yours. Try spikeball and volleyball on the Cut. H shows every key.',
+    sayTouch: 'The campus is yours. Try spikeball and volleyball on the Cut. ? has every control.',
     keys: ['H'],
     touch: ['?'],
   },

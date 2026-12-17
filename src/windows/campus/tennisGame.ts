@@ -837,6 +837,7 @@ const outside = (f: Flight) => f.u < court.box.u0 || f.u > court.box.u1 || f.v <
 /** A live ball that's reached the fence (into it, or over it) before anyone
     played it: out if it hadn't bounced, a winner if it had */
 function fenced(f: Flight) {
+  if (f.bounces === 0) lineCall(f.serve);
   if (f.serve && f.bounces === 0) fault('Long');
   else if (f.bounces === 0) pointTo(f.by === 'you' ? 'them' : 'you', 'Out');
   else pointTo(f.by, f.serve ? 'Ace!' : pick(['Winner!', 'Clean winner', 'Too good']));
@@ -865,7 +866,7 @@ function stepFlight(dt: number, dead = false) {
       f.vu *= -0.08;
       f.vv *= 0.3;
       f.vh = Math.min(f.vh, 0);
-      sfx('bounce', b.x, b.y, b.z, 0.4);
+      sfx('net', b.x, b.y, b.z, Math.min(1.4, Math.hypot(f.vu, f.vv) / 18 + 0.3));
       if (!dead && net === court.nets[0]) {
         if (f.serve) fault('Net');
         else pointTo(f.by === 'you' ? 'them' : 'you', 'Into the net');
@@ -877,7 +878,7 @@ function stepFlight(dt: number, dead = false) {
     }
     if (offFence(f, u0, v0)) {
       const [x, z] = toWorld(f.u, f.v);
-      sfx('bounce', x, court.floor + f.h, z, 0.5);
+      sfx('tennisBounce', x, court.floor + f.h, z, 0.5);
       if (!dead && tennis.phase === 'rally') fenced(f);
       dead = true;
     }
@@ -921,7 +922,7 @@ function bounce(f: Flight, dead: boolean) {
   f.vu *= keep * 0.82;
   f.vv *= keep * 0.82;
   if (f.vh < 0.6) f.vh = 0;
-  sfx('bounce', b.x, b.y, b.z, Math.min(1, Math.abs(f.vu) / 25 + 0.2));
+  sfx('tennisBounce', b.x, b.y, b.z, Math.min(1, Math.abs(f.vu) / 25 + 0.2));
   if (dead || tennis.phase !== 'rally') return;
   f.bounces++;
   const theirSide = f.by === 'you' ? 1 : -1;
@@ -930,10 +931,16 @@ function bounce(f: Flight, dead: boolean) {
     const inWidth = Math.abs(f.v) <= HALF_W + R;
     if (f.serve) {
       const inBox = f.u * theirSide > 0 && f.u * theirSide <= SERVICE + R && f.v * f.box >= -R && Math.abs(f.v) <= HALF_W + R;
-      if (!inBox) fault('Fault');
+      if (!inBox) {
+        lineCall(true);
+        fault('Fault');
+      }
       return;
     }
-    if (!(inLength && inWidth)) pointTo(f.by === 'you' ? 'them' : 'you', 'Out');
+    if (!(inLength && inWidth)) {
+      lineCall(false);
+      pointTo(f.by === 'you' ? 'them' : 'you', 'Out');
+    }
     return;
   }
   // twice on the same side: the hitter's point
@@ -941,6 +948,12 @@ function bounce(f: Flight, dead: boolean) {
 }
 
 const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+
+/** The line judge, from the side of the court: "Out!" (or "Fault!" on a serve) */
+function lineCall(serve: boolean) {
+  const [x, z] = toWorld(0, HALF_W + 1.5);
+  sfx('lineCall', x, court.floor + 1.6, z, serve ? 2 : 1);
+}
 
 function fault(what: string) {
   const by = tennis.flight?.by ?? tennis.server;
@@ -1185,6 +1198,7 @@ function pointTo(who: Side, why: string) {
   tennis.pending = null;
   tennis.landing = null;
   setPose('none');
+  sfx('point', tennis.ball!.x, tennis.ball!.y, tennis.ball!.z, who === 'you' ? 1 : 0);
   if (who === 'you') {
     sfx('cheer', tennis.ball!.x, tennis.ball!.y, tennis.ball!.z, 0.6);
     cheerBench(court.c!, 0.5);

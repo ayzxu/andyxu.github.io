@@ -20,13 +20,16 @@ import { balls, hoopNear, launch, makeBall, scored, shotAt, stepBalls, type Ball
 import { stepGames } from './fieldPlay';
 import { arena } from './arena';
 import { stepTennis, tennis, tennisCourtNear, tennisInput, tennisKeep } from './tennisGame';
+import { lawnInput } from './lawn';
+import { spike, spikeKeep, spikeNear, stepSpike, type LawnYou } from './spikeballGame';
+import { stepVolley, volley, volleyKeep, volleyNear } from './volleyGame';
 import { courtNear, endMatch, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
 import type { PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim, stepOf } from './sim';
 
 /** By a court you could start a game on: which kind */
-export type NearCourt = 'hoops' | 'tennis' | null;
+export type NearCourt = 'hoops' | 'tennis' | 'volley' | 'spike' | null;
 
 /** Your ball, while you have one */
 const yourBall: { ball: Ball | null; phase: number } = { ball: null, phase: 0 };
@@ -120,6 +123,44 @@ function ballTexture(kind: BallKind): THREE.CanvasTexture {
       }
       if (Math.abs(la) > 1.4) g.fillRect(0, la > 0 ? 0 : H - 9, W, 9);
     }
+  } else if (kind === 'volley') {
+    // white, with bands of blue and yellow panels curving round it
+    g.fillStyle = '#f7f6ef';
+    g.fillRect(0, 0, W, H);
+    const bands = ['#2d5bb8', '#f4c430', '#f7f6ef'];
+    for (let b = 0; b < 6; b++) {
+      g.fillStyle = bands[b % 3];
+      g.beginPath();
+      for (let x = 0; x <= W; x += 4) {
+        const y = (b / 6) * H + Math.sin((x / W) * Math.PI * 2 + b) * 9;
+        if (x) g.lineTo(x, y);
+        else g.moveTo(x, y);
+      }
+      for (let x = W; x >= 0; x -= 4) g.lineTo(x, ((b + 1) / 6) * H + Math.sin((x / W) * Math.PI * 2 + b + 1) * 9);
+      g.closePath();
+      g.fill();
+    }
+    g.strokeStyle = 'rgba(40,40,50,0.35)';
+    g.lineWidth = 1.5;
+    for (let b = 1; b < 6; b++) {
+      g.beginPath();
+      for (let x = 0; x <= W; x += 4) {
+        const y = (b / 6) * H + Math.sin((x / W) * Math.PI * 2 + b) * 9;
+        if (x) g.lineTo(x, y);
+        else g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+  } else if (kind === 'spike') {
+    // bright yellow, soft, with little dimples
+    g.fillStyle = '#ffd81f';
+    g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(160,120,0,0.25)' : 'rgba(255,255,200,0.3)';
+      g.beginPath();
+      g.arc(Math.random() * W, Math.random() * H, 1.6, 0, Math.PI * 2);
+      g.fill();
+    }
   } else {
     g.fillStyle = '#d4e33c';
     g.fillRect(0, 0, W, H);
@@ -163,7 +204,12 @@ function labelTexture(text: string): THREE.CanvasTexture {
 
 /* --- You and the balls ------------------------------------------------------------------- */
 
-const KINDS: BallKind[] = ['basket', 'soccer', 'tennis'];
+/** You, as the lawn games see you each frame (kept, not made anew), and you
+    as the game you're not in sees you (no presses) */
+const LAWN_YOU: LawnYou = { x: 0, y: 0, z: 0, vx: 0, vz: 0, up: 0, airborne: false, facing: 0, hit: false, alt: false, hitHeld: false, aimX: 0, aimY: 0 };
+const LAWN_BY: LawnYou = { ...LAWN_YOU };
+
+const KINDS: BallKind[] = ['basket', 'soccer', 'tennis', 'volley', 'spike'];
 const MAX = 16;
 
 export function Ballgames({ player, onNearCourt }: { player: React.RefObject<PlayerState>; onNearCourt?: (near: NearCourt) => void }) {
@@ -174,7 +220,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     const disposables: { dispose(): void }[] = [geo];
     for (const k of KINDS) {
       const map = ballTexture(k);
-      const mat = new THREE.MeshStandardMaterial({ map, roughness: k === 'basket' ? 0.75 : k === 'tennis' ? 0.95 : 0.5 });
+      const mat = new THREE.MeshStandardMaterial({ map, roughness: k === 'basket' ? 0.75 : k === 'tennis' ? 0.95 : k === 'spike' ? 0.8 : 0.5 });
       const m = new THREE.InstancedMesh(geo, mat, MAX);
       m.castShadow = true;
       m.receiveShadow = true;
@@ -205,7 +251,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
   );
 
   const nearCourt = useRef<NearCourt>(null);
-  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), p: new THREE.Vector3(), s: new THREE.Vector3(), n: { basket: 0, soccer: 0, tennis: 0 } as Record<BallKind, number> }), []);
+  const tmp = useMemo(() => ({ m: new THREE.Matrix4(), p: new THREE.Vector3(), s: new THREE.Vector3(), n: { basket: 0, soccer: 0, tennis: 0, volley: 0, spike: 0 } as Record<BallKind, number> }), []);
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -235,7 +281,18 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     }
     const press = !!game && s.throwAsk && walking;
     if (game) s.throwAsk = false;
-    const near: NearCourt = !walking || match.on || tennis.on ? null : courtNear(s.x, s.z) ? 'hoops' : tennisCourtNear(s.x, s.z) ? 'tennis' : null;
+    const near: NearCourt =
+      !walking || match.on || tennis.on || volley.on || spike.on
+        ? null
+        : courtNear(s.x, s.z)
+          ? 'hoops'
+          : tennisCourtNear(s.x, s.z)
+            ? 'tennis'
+            : volleyNear(s.x, s.z)
+              ? 'volley'
+              : spikeNear(s.x, s.z)
+                ? 'spike'
+                : null;
     if (near !== nearCourt.current) onNearCourt?.((nearCourt.current = near));
 
     /* tennis: put where the next point starts, F and Q the shots, the keys the aim */
@@ -285,6 +342,63 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         }
         s.x = keep[0];
         s.z = keep[1];
+      }
+    }
+
+    /* the lawn games: grass volleyball on the Cut and spikeball beside it play
+       on without you; joined, F (a click, the Hit button) is the main touch,
+       Q (a right click, Set or Smash) the second, and Space jumps as ever */
+    {
+      const lawnOn = (volley.on || spike.on) && walking;
+      const st = volley.on ? volley : spike.on ? spike : null;
+      if (st && lawnOn && st.placeYou) {
+        const at = st.placeYou;
+        st.placeYou = null;
+        if (Math.hypot(at.x - s.x, at.z - s.z) > 1.5) arena.cut = true;
+        Object.assign(s, { x: at.x, z: at.z, vx: 0, vz: 0, speed: 0 });
+        s.y = floorAt(at.x, at.z, s.y + 1).y;
+      }
+      const k = (code: string) => (s.keys.has(code) ? 1 : 0);
+      const floor = floorAt(s.x, s.z, s.y + 0.3).y;
+      const you = LAWN_YOU;
+      you.x = s.x;
+      you.y = s.y;
+      you.z = s.z;
+      you.vx = s.vx;
+      you.vz = s.vz;
+      you.up = walking ? Math.max(0, s.y - floor) : 0;
+      you.airborne = walking && s.airborne;
+      you.facing = s.facing;
+      you.hit = lawnOn && s.throwAsk;
+      you.alt = lawnOn && lawnInput.alt;
+      you.hitHeld = lawnOn && (s.keys.has('KeyF') || s.keys.has('Mouse0'));
+      you.aimX = lawnOn ? Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)) : 0;
+      you.aimY = lawnOn ? Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)) : 0;
+      // (the one you're in gets your presses; the other plays on by itself,
+      // seeing you only as someone standing there)
+      const by = Object.assign(LAWN_BY, you);
+      by.hit = by.alt = by.hitHeld = false;
+      stepVolley(dt, volley.on ? you : by);
+      stepSpike(dt, spike.on ? you : by);
+      lawnInput.alt = false;
+      if (st && lawnOn) {
+        s.throwAsk = false;
+        // drawn gently toward the ring that's yours
+        s.x += st.pull.vx * dt;
+        s.z += st.pull.vz * dt;
+        const keep = volley.on ? volleyKeep(s.x, s.z) : spikeKeep(s.x, s.z);
+        if (keep) {
+          const dx = keep[0] - s.x;
+          const dz = keep[1] - s.z;
+          const d = Math.hypot(dx, dz);
+          const into = d > 1e-6 ? (s.vx * dx + s.vz * dz) / d : 0;
+          if (into < 0) {
+            s.vx -= (into * dx) / d;
+            s.vz -= (into * dz) / d;
+          }
+          s.x = keep[0];
+          s.z = keep[1];
+        }
       }
     }
 
@@ -344,7 +458,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
           b.held = 'you';
           b.by = 'you';
           mine = yourBall.ball = b;
-          sfx('bounce', b.x, b.y, b.z, 0.4);
+          sfx('catch', b.x, b.y, b.z, 0.6);
           continue;
         }
         // a kick: along the way you're going, off the side you hit it
@@ -386,7 +500,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         mine.x = x;
         mine.z = z;
         mine.y = floorAt(x, z, s.y + 0.5).y + mine.r + k * 0.85;
-        if (Math.sign(before) !== Math.sign(Math.sin(yourBall.phase))) sfx('bounce', x, mine.y, z, 0.45);
+        if (Math.sign(before) !== Math.sign(Math.sin(yourBall.phase))) sfx('hoopsBounce', x, mine.y, z, 0.45);
       } else {
         mine.x = s.x + fx * 0.38;
         mine.z = s.z + fz * 0.38;
@@ -481,7 +595,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
 
     /* draw them */
     const n = tmp.n;
-    n.basket = n.soccer = n.tennis = 0;
+    n.basket = n.soccer = n.tennis = n.volley = n.spike = 0;
     for (const b of balls) {
       const m = parts.meshes[b.kind];
       const i = n[b.kind]++;
