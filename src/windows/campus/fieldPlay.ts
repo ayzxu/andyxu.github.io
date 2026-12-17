@@ -33,7 +33,28 @@ export type Move =
   | 'set'
   | 'spike'
   | 'slap'
-  | 'underhand';
+  | 'underhand'
+  /** people out on the grass (campusLife.ts): a backhand frisbee throw, a
+      football's overhand spiral, hands out to catch, bending down to pick
+      something up, a footbag kicked up off the inside of the left or right
+      foot, a cornhole bag's underhand toss, yoga holds (arms up, a forward
+      fold, a warrior lunge, tree, a seated forward stretch), and sitting on
+      the grass: just sitting, typing on a laptop, reading a book */
+  | 'throwDisc'
+  | 'spiral'
+  | 'catch'
+  | 'pickup'
+  | 'footbagL'
+  | 'footbagR'
+  | 'bagToss'
+  | 'yogaUp'
+  | 'yogaFold'
+  | 'yogaWarrior'
+  | 'yogaTree'
+  | 'yogaSeat'
+  | 'sit'
+  | 'type'
+  | 'read';
 
 /** What a player's doing, on top of what crowd.ts knows */
 export type Play = {
@@ -1011,6 +1032,24 @@ export function sportPose(w: Person, out: PoseLike) {
       set(out.armR, 0.7 - 1.9 * k, -0.15, -0.2, 0);
       break;
     }
+    /* people out on the grass (campusLife.ts) */
+    case 'throwDisc':
+    case 'spiral':
+    case 'catch':
+    case 'pickup':
+    case 'footbagL':
+    case 'footbagR':
+    case 'bagToss':
+    case 'yogaUp':
+    case 'yogaFold':
+    case 'yogaWarrior':
+    case 'yogaTree':
+    case 'yogaSeat':
+    case 'sit':
+    case 'type':
+    case 'read':
+      lifePose(w, out, knees);
+      break;
     case 'kick': {
       // the right foot back, then through the ball
       const back = ease(t / 0.15);
@@ -1029,3 +1068,350 @@ export function sportPose(w: Person, out: PoseLike) {
     }
   }
 }
+
+/* --- Out on the grass (campusLife.ts): throwing a frisbee or a football,
+   catching, picking things up, a footbag, cornhole, yoga, and sitting on the
+   grass reading or on a laptop ------------------------------------------------------------ */
+
+/** When in a move the thing leaves the hand (seconds): a frisbee, a
+    football, a cornhole bag; when a bend reaches the ground and is up
+    again; when a footbag meets the foot */
+export const LIFE_T = { disc: 0.34, spiral: 0.44, toss: 0.5, grab: 0.45, picked: 0.95, footbag: 0.2, sitDown: 0.9 };
+/** How long each yoga pose is held (easing in and out of it at the ends) */
+export const YOGA_HOLD = 8;
+/** A body's hips stood up (the simple figure's; the real figures are within
+    a few centimetres) */
+const HIPS = 0.935;
+const LEG = 0.87;
+
+/** How far into a yoga pose (0 … 1): in over the first second or so, out
+    over the last */
+const holdK = (t: number) => ease(t / 1.3) * (1 - ease((t - (YOGA_HOLD - 1.3)) / 1.3));
+/** How deep a bend to the ground is (0 … 1) */
+const bendK = (t: number) => ease(t / 0.4) * (1 - ease((t - 0.55) / 0.35));
+/** The lean of the forward fold, a bend to the ground and the seated stretch */
+const FOLD = 2.0;
+const STOOP = 0.85;
+const STRETCH = 0.9;
+
+/**
+ * How far back (metres, for a 1.75 m body) to stand someone doing a move so
+ * that their feet stay put: a body leans about its feet (Crowd.tsx), so a
+ * deep bend at the hips would carry the feet forward with it. For the
+ * seated stretch, also where on the mat they sit.
+ */
+export function poseBack(w: Person): number {
+  const p = w.play;
+  if (!p) return 0;
+  switch (p.move) {
+    case 'pickup':
+      return HIPS * Math.sin(STOOP * bendK(p.t));
+    case 'yogaFold':
+      return HIPS * Math.sin(FOLD * holdK(p.t));
+    case 'yogaSeat': {
+      const k = holdK(p.t);
+      return HIPS * Math.sin(STRETCH * k) + 0.45 * k;
+    }
+    default:
+      return 0;
+  }
+}
+
+/** Standing at rest, as Crowd.tsx starts everyone: what a sit-down starts from */
+const STAND = { legL: [0, 0.03, 0.06, 0], legR: [0, -0.03, 0.06, 0], armL: [0.04, 0.08, -0.15, 0], armR: [0.04, -0.08, -0.15, 0] } as const;
+
+/** An arm's angles: rx, rz, bend, end */
+type Arm = readonly [number, number, number, number];
+const REST_L: Arm = [0.04, 0.08, -0.15, 0];
+const REST_R: Arm = [0.04, -0.08, -0.15, 0];
+/** The right hand across at the left hip; out to the right at chest height;
+    on round and down (a backhand) */
+const DISC_WIND: Arm = [-0.48, 0.66, -0.08, 0];
+const DISC_OUT: Arm = [-0.96, -0.73, -0.02, 0.02];
+const DISC_FOLLOW: Arm = [-0.7, -1.25, -0.1, 0];
+/** The right hand cocked by the ear, the elbow out; up and forward; down
+    across the body (a spiral); the left arm pointing at the catcher, then
+    tucked in */
+const SPIRAL_COCK: Arm = [-0.73, -1.7, -2.74, -1.06];
+const SPIRAL_OUT: Arm = [-1.97, -0.1, -0.63, 0.01];
+const SPIRAL_FOLLOW: Arm = [-1.0, 0.25, -0.2, 0];
+const POINT_L: Arm = [-1.6, 0.2, -0.04, -0.06];
+const TUCK_L: Arm = [-0.4, 0.2, -1.4, 0];
+
+/** An arm between two sets of angles */
+function tween(l: Limb, a: Arm, b: Arm, k: number) {
+  l.rx = a[0] + (b[0] - a[0]) * k;
+  l.rz = a[1] + (b[1] - a[1]) * k;
+  l.bend = a[2] + (b[2] - a[2]) * k;
+  l.end = a[3] + (b[3] - a[3]) * k;
+}
+
+/** From standing at rest (k = 0) to the pose in `out` (k = 1): on the way
+    down the hips are held up a little, so the feet don't sink through the
+    grass while the legs swing out */
+function fromStanding(out: PoseLike, k: number) {
+  for (const key of ['legL', 'legR', 'armL', 'armR'] as const) {
+    const l = out[key];
+    const [rx, rz, bend, end] = STAND[key];
+    l.rx = rx + (l.rx - rx) * k;
+    l.rz = rz + (l.rz - rz) * k;
+    l.bend = bend + (l.bend - bend) * k;
+    l.end = end + (l.end - end) * k;
+  }
+  out.lean *= k;
+  out.lift = out.lift * k + 0.12 * Math.sin(Math.PI * k);
+  out.nod *= k;
+}
+
+/** Legs, feet flat on the ground for a body leaning `lean` */
+const flat = (l: Limb, lean: number) => (l.end = -(l.rx + l.bend + lean));
+
+function lifePose(w: Person, out: PoseLike, knees: (bend: number, lean: number, wide?: number) => void) {
+  const p = w.play!;
+  const t = p.t;
+  const seed = w.seed * 50;
+  // sitting: Crowd.tsx sat them on the ground (its lift puts the hips 0.15 m
+  // up at its lean), so how high their hips are stood up can be read back
+  const hips = w.kind === 'sit' ? (0.15 - out.lift) / Math.cos(out.lean) : HIPS;
+  const sat = (lean: number) => 0.15 - hips * Math.cos(lean);
+  switch (p.move) {
+    case 'throwDisc': {
+      // a backhand: the disc drawn across to the left hip, whipped out flat
+      // to the right, the arm following through, then let fall (the arm's
+      // angles at each point found by busking.ts's reach)
+      knees(0.35, 0.08, 0.22);
+      const r = out.armR;
+      tween(r, REST_R, DISC_WIND, ease(t / 0.28));
+      if (t > 0.26) tween(r, DISC_WIND, DISC_OUT, ease((t - 0.26) / 0.12));
+      if (t > 0.38) tween(r, DISC_OUT, DISC_FOLLOW, ease((t - 0.38) / 0.22));
+      if (t > 0.7) tween(r, DISC_FOLLOW, REST_R, ease((t - 0.7) / 0.35));
+      const bal = ease(t / 0.3) * (1 - ease((t - 0.7) / 0.35));
+      set(out.armL, 0.04 - 0.54 * bal, 0.08 + 0.42 * bal, -0.15 - 0.45 * bal, 0);
+      out.nod = -0.1;
+      break;
+    }
+    case 'spiral': {
+      // overhand: the ball cocked back by the ear, the other arm pointing at
+      // the catcher, then the arm comes over and through, across the body
+      const r = out.armR;
+      tween(r, REST_R, SPIRAL_COCK, ease(t / 0.36));
+      if (t > 0.36) tween(r, SPIRAL_COCK, SPIRAL_OUT, ease((t - 0.36) / 0.12));
+      if (t > 0.48) tween(r, SPIRAL_OUT, SPIRAL_FOLLOW, ease((t - 0.48) / 0.25));
+      if (t > 0.75) tween(r, SPIRAL_FOLLOW, REST_R, ease((t - 0.75) / 0.35));
+      const l = out.armL;
+      tween(l, REST_L, POINT_L, ease(t / 0.36));
+      if (t > 0.36) tween(l, POINT_L, TUCK_L, ease((t - 0.36) / 0.14));
+      if (t > 0.75) tween(l, TUCK_L, REST_L, ease((t - 0.75) / 0.35));
+      const go = ease((t - 0.36) / 0.12) * (1 - ease((t - 0.75) / 0.35));
+      knees(0.25 * (1 - go * 0.5), 0.05 + 0.12 * go, 0.2);
+      out.nod = -0.1;
+      break;
+    }
+    case 'catch': {
+      // hands out together in front of the chest
+      const k = ease(t / 0.25);
+      knees(0.3 * k, 0.1 * k, 0.18);
+      set(out.armL, 0.04 - 1.4 * k, 0.08 + 0.04 * k, -0.15 - 0.5 * k, -0.3 * k);
+      set(out.armR, 0.04 - 1.4 * k, -0.08 - 0.04 * k, -0.15 - 0.5 * k, 0.3 * k);
+      out.nod = -0.1 * k;
+      break;
+    }
+    case 'pickup': {
+      // a squat and a bend at the hips, a hand down to the grass (poseBack
+      // keeps the feet where they were)
+      const k = bendK(t);
+      const a = 1.2 * k;
+      const lean = STOOP * k;
+      for (const [l, s] of [
+        [out.legL, 1],
+        [out.legR, -1],
+      ] as const) {
+        l.rx = -a - lean;
+        l.rz = s * 0.14 * k + s * 0.03;
+        l.bend = 2 * a + 0.06 * (1 - k);
+        flat(l, lean);
+      }
+      out.lean = lean;
+      out.lift = LEG * (Math.cos(a) - 1) + HIPS * (1 - Math.cos(lean));
+      set(out.armR, 0.04 - (0.3 + lean) * k, -0.08 - 0.05 * k, -0.15 + 0.05 * k, 0);
+      set(out.armL, 0.04 - (0.9 + lean) * k, 0.08 + 0.1 * k, -0.15 - 0.6 * k, 0);
+      out.nod = 0.3 * k;
+      out.turn *= 1 - k;
+      break;
+    }
+    case 'footbagL':
+    case 'footbagR': {
+      // the knee up and turned out, the inside of the foot up under the bag,
+      // arms out to balance, eyes on it
+      const k = ease(t / LIFE_T.footbag) * (1 - ease((t - 0.3) / 0.25));
+      const right = p.move === 'footbagR';
+      const kick = right ? out.legR : out.legL;
+      const stand = right ? out.legL : out.legR;
+      const s = right ? -1 : 1;
+      set(kick, -0.9 * k, s * (0.03 + 0.18 * k), 0.06 + 1.44 * k, 0.35 * k);
+      set(stand, 0, -s * 0.03, 0.12, 0);
+      flat(stand, 0);
+      set(out.armL, -0.3 * k, 0.08 + 0.62 * k, -0.15 - 0.25 * k, 0);
+      set(out.armR, -0.3 * k, -0.08 - 0.62 * k, -0.15 - 0.25 * k, 0);
+      out.lean = -0.04 * k;
+      out.lift = -0.02 * k;
+      out.nod = 0.15 + 0.3 * k;
+      out.turn *= 0.3;
+      break;
+    }
+    case 'bagToss': {
+      // underhand: the arm swung back like a pendulum, then through and up,
+      // stepping into it with the other foot
+      const back = ease(t / 0.35);
+      const through = ease((t - 0.35) / 0.2);
+      const rest = 1 - ease((t - 0.9) / 0.4);
+      const step = ease(t / 0.4) * rest;
+      set(out.legL, -0.32 * step, 0.05, 0.12, 0);
+      set(out.legR, 0.22 * step, -0.05, 0.08, 0);
+      flat(out.legL, 0.06 * step);
+      flat(out.legR, 0.06 * step);
+      out.lean = 0.06 * step;
+      out.lift = -0.03 * step;
+      set(out.armR, 0.04 + (0.86 * back - 2.1 * through) * rest, -0.08 - 0.06 * rest, -0.15 - 0.1 * rest, 0);
+      set(out.armL, 0.04 - 0.6 * step, 0.08 + 0.15 * step, -0.15 - 0.4 * step, 0);
+      out.nod = 0.05;
+      break;
+    }
+    case 'yogaUp': {
+      // reaching up, a little arch back, looking up
+      const k = holdK(t);
+      set(out.legL, 0, 0.03, 0.02, 0);
+      set(out.legR, 0, -0.03, 0.02, 0);
+      set(out.armL, 0.04 - 3.0 * k, 0.08 + 0.12 * k, -0.15 + 0.1 * k, 0);
+      set(out.armR, 0.04 - 3.0 * k, -0.08 - 0.12 * k, -0.15 + 0.1 * k, 0);
+      out.lean = -0.1 * k;
+      flat(out.legL, out.lean);
+      flat(out.legR, out.lean);
+      out.nod = -0.3 * k;
+      out.turn *= 1 - k;
+      out.lift = 0;
+      break;
+    }
+    case 'yogaFold': {
+      // folded right over straight legs, the hands hanging to the toes
+      // (poseBack keeps the feet on the mat)
+      const k = holdK(t);
+      const lean = FOLD * k;
+      for (const [l, s] of [
+        [out.legL, 1],
+        [out.legR, -1],
+      ] as const) {
+        l.rx = -lean - 0.06 * k;
+        l.rz = s * 0.05;
+        l.bend = 0.12 * k;
+        flat(l, lean);
+      }
+      out.lean = lean;
+      out.lift = HIPS * (1 - Math.cos(lean)) - 0.01 * k;
+      set(out.armL, 0.04 - (0.1 + lean) * k, 0.08 + 0.04 * k, -0.15 + 0.08 * k, 0);
+      set(out.armR, 0.04 - (0.1 + lean) * k, -0.08 - 0.04 * k, -0.15 + 0.08 * k, 0);
+      out.nod = 0.25 * k;
+      out.turn *= 1 - k;
+      break;
+    }
+    case 'yogaWarrior': {
+      // a lunge, the front knee over the ankle, arms out level to the sides
+      const k = holdK(t);
+      set(out.legL, -0.85 * k, 0.06, 0.06 + 0.84 * k, 0);
+      set(out.legR, 0.55 * k, -0.06, 0.06 - 0.06 * k, 0);
+      flat(out.legL, 0);
+      flat(out.legR, 0);
+      out.lean = 0;
+      out.lift = -0.15 * k;
+      set(out.armL, 0.04 - 0.04 * k, 0.08 + 1.47 * k, -0.15 + 0.12 * k, 0);
+      set(out.armR, 0.04 - 0.04 * k, -0.08 - 1.47 * k, -0.15 + 0.12 * k, 0);
+      out.nod = -0.05 * k;
+      out.turn *= 1 - k;
+      break;
+    }
+    case 'yogaTree': {
+      // balancing on one leg, the other knee raised, hands together overhead,
+      // swaying a touch (a tree's foot against the standing knee needs the
+      // hip to turn out, which the figures' hips don't)
+      const k = holdK(t);
+      set(out.legL, 0, 0.03, 0.02, 0);
+      flat(out.legL, 0);
+      set(out.legR, -1.4 * k, -0.03 - 0.28 * k, 0.06 + 1.5 * k, 0.25 * k);
+      set(out.armL, 0.04 - 2.9 * k, 0.08 - 0.22 * k, -0.15 - 0.3 * k, 0);
+      set(out.armR, 0.04 - 2.9 * k, -0.08 + 0.22 * k, -0.15 - 0.3 * k, 0);
+      out.lean = 0.025 * k * Math.sin(t * 1.3 + seed);
+      out.lift = 0;
+      out.nod = -0.05 * k;
+      out.turn *= 1 - k;
+      break;
+    }
+    case 'yogaSeat': {
+      // sat on the mat, legs straight out, folded forward over them reaching
+      // for the toes (from standing, down, and back up again)
+      if (w.kind !== 'sit') break;
+      const k = holdK(t);
+      set(out.legL, -1.55 - STRETCH, 0.06, 0.02, 0);
+      set(out.legR, -1.55 - STRETCH, -0.06, 0.02, 0);
+      flat(out.legL, STRETCH);
+      flat(out.legR, STRETCH);
+      set(out.armL, -1.1 - STRETCH, 0.1, -0.05, 0);
+      set(out.armR, -1.1 - STRETCH, -0.1, -0.05, 0);
+      out.lean = STRETCH;
+      out.lift = sat(STRETCH);
+      out.nod = 0.15;
+      out.turn = 0;
+      fromStanding(out, k);
+      break;
+    }
+    case 'sit':
+      // Crowd.tsx's own way of sitting, sat down into
+      if (w.kind === 'sit') fromStanding(out, ease(t / LIFE_T.sitDown));
+      break;
+    case 'type': {
+      // legs out, the laptop on them, typing in bursts, now and then looking
+      // up to think
+      if (w.kind !== 'sit') break;
+      const lean = 0.1;
+      set(out.legL, -1.62 - lean, 0.1, 0.25, 0);
+      set(out.legR, -1.6 - lean, -0.1, 0.2, 0);
+      flat(out.legL, lean);
+      flat(out.legR, lean);
+      out.lean = lean;
+      out.lift = sat(lean);
+      const typing = Math.sin(t * 0.37 + seed) > -0.55;
+      const a = typing ? Math.sin(t * 17 + seed) : 0;
+      const b = typing ? Math.sin(t * 19.5 + seed * 1.3) : 0;
+      set(out.armL, -0.5, 0.14, -0.95 + 0.07 * a, -0.25);
+      set(out.armR, -0.5, -0.14, -0.95 + 0.07 * b, 0.25);
+      out.nod = typing ? 0.42 : 0.1;
+      out.turn = typing ? 0 : 0.35 * Math.sin(seed);
+      fromStanding(out, ease(t / LIFE_T.sitDown));
+      break;
+    }
+    case 'read': {
+      // knees up, the book open on them, a page turned now and then
+      if (w.kind !== 'sit') break;
+      const lean = 0.1;
+      set(out.legL, -2.32 - lean, 0.1, 2.05, 0);
+      set(out.legR, -2.28 - lean, -0.1, 2.0, 0);
+      flat(out.legL, lean);
+      flat(out.legR, lean);
+      out.lean = lean;
+      out.lift = sat(lean);
+      const page = pageTurn(t);
+      set(out.armL, -0.75, 0.2, -1.55, -0.55);
+      set(out.armR, -0.75 - 0.15 * page, -0.2 + 0.45 * page, -1.55, 0.55 - 0.6 * page);
+      out.nod = 0.5;
+      out.turn = 0;
+      fromStanding(out, ease(t / LIFE_T.sitDown));
+      break;
+    }
+  }
+}
+
+/** How often a reader turns a page, and how far through turning one they are (0 … 1 … 0) */
+export const PAGE_EVERY = 14;
+export const pageTurn = (t: number) => {
+  const ph = t % PAGE_EVERY;
+  return ph < 0.9 ? Math.sin((Math.PI * ph) / 0.9) : 0;
+};
