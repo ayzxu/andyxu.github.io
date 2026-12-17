@@ -8,13 +8,17 @@
    until the first one inside the campus window. Hidden or muted, the audio
    is suspended and costs nothing. */
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Synth, level, param, type Voice } from './audio';
-import { sfxQueue, type SfxEvent, type SfxKind } from './sfx';
+import { sfxQueue, squeakFor, type SfxEvent, type SfxKind } from './sfx';
 import { cars, BUS, type Car } from './trafficSim';
 import { jack } from './carjack';
+import { match } from './hoopsGame';
+import { tennis } from './tennisGame';
+import { holdPlayback } from './audioSession';
+import { getSfxVolume, isSfxMuted, subscribeSfx } from '../../lib/sounds';
 import { groundAt, groundMask, standAt } from './world';
 import { specFor, type Garage, type Spec } from './vehicle';
 import type { Lighting } from './graphics';
@@ -28,10 +32,18 @@ type SoundProps = {
   volume: number;
 };
 
-export function Sound({ player, garage, light, volume }: SoundProps) {
+/** The site's own sound switch (Control Center on a phone, the menu bar on
+    a computer): off, the campus's sounds are off too */
+const siteSilent = () => isSfxMuted() || getSfxVolume() === 0;
+
+export function Sound({ player, garage, light, volume: campusVolume }: SoundProps) {
   const { camera, gl } = useThree();
+  const silent = useSyncExternalStore(subscribeSfx, siteSilent, siteSilent);
+  const volume = silent ? 0 : campusVolume;
   const scape = useRef<Soundscape | null>(null);
   const vol = useRef(volume);
+  /** in a game with the sound on: heard through an iPhone's silent switch */
+  const playing = useRef(false);
   const spec = useMemo(() => specFor(garage), [garage]);
 
   /* start on the first click or key in the campus window; stop when hidden */
@@ -63,6 +75,8 @@ export function Sound({ player, garage, light, volume }: SoundProps) {
       area.removeEventListener('keydown', start);
       area.removeEventListener('touchend', start);
       document.removeEventListener('visibilitychange', onVisible);
+      holdPlayback('games', false);
+      playing.current = false;
       void scape.current?.synth.ctx.close();
       scape.current = null;
       sfxQueue.length = 0;
@@ -81,11 +95,18 @@ export function Sound({ player, garage, light, volume }: SoundProps) {
   useFrame((_, delta) => {
     const s = scape.current;
     const p = player.current;
+    // a game's sounds are part of playing it: an iPhone on silent still plays
+    // them (as it does a video), only while you're in one and it's audible
+    const game = !!s && (match.on || tennis.on) && vol.current > 0 && !document.hidden;
+    if (game !== playing.current) {
+      playing.current = game;
+      holdPlayback('games', game);
+    }
     if (!s || !p || s.synth.ctx.state !== 'running') {
       sfxQueue.length = 0;
       return;
     }
-    s.frame(Math.min(delta, 0.1), camera, p, jack.spec ?? spec, light.current?.night ?? 0);
+    s.frame(Math.min(delta, 0.1), camera, p, jack.spec ?? spec, light.current?.night ?? 0, match.on || tennis.on);
   });
 
   return null;
@@ -116,7 +137,55 @@ function surfaceAt(x: number, y: number, z: number): Surface {
 /* --- The soundscape ----------------------------------------------------------------- */
 
 /** How close each sound is heard at full strength, metres (bigger things carry) */
-const NEAR: Partial<Record<SfxKind, number>> = { chime: 12, step: 3, jump: 3, land: 3, throw: 3, bump: 3, treeHit: 6, treeLand: 8, lampHit: 6, lampLand: 6, fenceHit: 6, crash: 5, carHit: 5, horn: 4, bounce: 4, kick: 3, rim: 5, racket: 5, swish: 6 };
+const NEAR: Partial<Record<SfxKind, number>> = {
+  chime: 12,
+  step: 3,
+  jump: 3,
+  land: 3,
+  throw: 3,
+  bump: 3,
+  treeHit: 6,
+  treeLand: 8,
+  lampHit: 6,
+  lampLand: 6,
+  fenceHit: 6,
+  crash: 5,
+  carHit: 5,
+  horn: 4,
+  bounce: 4,
+  kick: 3,
+  // the games are watched from a camera well back from the play, so their
+  // sounds carry across a court
+  rim: 8,
+  board: 8,
+  swish: 9,
+  hoopsBounce: 6,
+  catch: 6,
+  steal: 7,
+  squeak: 6,
+  racket: 9,
+  tennisBounce: 8,
+  net: 9,
+  lineCall: 30,
+  point: 40,
+  whistle: 20,
+  buzzer: 25,
+  cheer: 16,
+  // Tartan Topple, watched side on from a few metres
+  topGun: 14,
+  topFinish: 14,
+  topGroan: 20,
+  topFall: 8,
+  topSlap: 6,
+  topKnock: 6,
+  topThud: 7,
+  // the lawn games
+  volley: 8,
+  turf: 5,
+  netPop: 7,
+  rimClack: 6,
+  slap: 6,
+};
 /** And how loud, against the rest of the mix */
 const MIX: Partial<Record<SfxKind, number>> = { step: 2, jump: 1.6, throw: 2, snowHit: 1.5, treeLand: 0.75, hop: 2.5, turbo: 3, boost: 2.5, horn: 0.5 };
 
@@ -395,7 +464,7 @@ class Soundscape {
 
   /* --- Every frame -------------------------------------------------------------------- */
 
-  frame(dt: number, camera: THREE.Camera, s: PlayerState, spec: Spec, night: number) {
+  frame(dt: number, camera: THREE.Camera, s: PlayerState, spec: Spec, night: number, game = false) {
     const t = this.synth.now;
 
     /* the listener is the camera */
@@ -453,6 +522,42 @@ class Soundscape {
     }
 
     this.updateTraffic(dt, t);
+    this.updateSneakers(dt, s, game);
+  }
+
+  /* --- Sneakers on a court: a squeak when you cut hard or stop dead ------------------- */
+
+  private feet = { x: 0, z: 0, vx: 0, vz: 0, lagX: 0, lagZ: 0, wait: 0, on: false };
+
+  private updateSneakers(dt: number, s: PlayerState, game: boolean) {
+    const f = this.feet;
+    const down = game && s.mode !== 'ride' && !s.airborne;
+    if (!f.on || !down) {
+      Object.assign(f, { x: s.x, z: s.z, vx: 0, vz: 0, lagX: 0, lagZ: 0, on: down });
+      return;
+    }
+    // how you're moving, now and a moment ago; very different at speed: a cut
+    const vx = (s.x - f.x) / Math.max(dt, 1e-3);
+    const vz = (s.z - f.z) / Math.max(dt, 1e-3);
+    f.x = s.x;
+    f.z = s.z;
+    if (Math.hypot(vx, vz) > 20) return; // a teleport, not a step
+    const now = Math.min(1, dt * 22);
+    f.vx += (vx - f.vx) * now;
+    f.vz += (vz - f.vz) * now;
+    const lag = Math.min(1, dt * 5);
+    f.lagX += (f.vx - f.lagX) * lag;
+    f.lagZ += (f.vz - f.lagZ) * lag;
+    f.wait -= dt;
+    const was = Math.hypot(f.lagX, f.lagZ);
+    const turn = squeakFor(f.lagX, f.lagZ, f.vx, f.vz);
+    if (turn > 0 && f.wait <= 0) {
+      f.wait = 0.45;
+      this.play({ kind: 'squeak', x: s.x, y: s.y + 0.05, z: s.z, power: turn });
+      // (so one cut is one squeak)
+      f.lagX = f.vx;
+      f.lagZ = f.vz;
+    } else if (was < 0.5) f.wait = Math.min(f.wait, 0);
   }
 
   private updateEngine(dt: number, t: number, s: PlayerState, spec: Spec, riding: boolean) {
@@ -725,20 +830,109 @@ class Soundscape {
         length = 0.3;
         break;
       }
+      case 'hoopsBounce': {
+        // a basketball on a court: a deep thump with the ball's hollow ring
+        const g = clamp(k, 0.15, 1.5);
+        const pitch = 0.95 + r() * 0.1;
+        sy.thud(o, t, 0.26 * g, 112 * pitch, 0.09);
+        sy.tone(o, t, { type: 'triangle', f: 235 * pitch, f2: 205 * pitch, gain: 0.06 * g, decay: 0.13 });
+        sy.tone(o, t, { type: 'sine', f: 540 * pitch, f2: 490 * pitch, gain: 0.035 * g, decay: 0.08 });
+        sy.burst(o, t, { type: 'bandpass', f: 1700, q: 1.4, gain: 0.09 * g, decay: 0.018 });
+        length = 0.3;
+        break;
+      }
+      case 'tennisBounce': {
+        // a tennis ball: a quick, high pock
+        const g = clamp(k, 0.15, 1.3);
+        sy.burst(o, t, { type: 'bandpass', f: 2300 + r() * 300, q: 2, gain: 0.28 * g, decay: 0.02 });
+        sy.tone(o, t, { type: 'sine', f: 880 + r() * 60, f2: 650, gain: 0.09 * g, decay: 0.04 });
+        sy.thud(o, t, 0.1 * g, 210, 0.04);
+        length = 0.2;
+        break;
+      }
+      case 'board': {
+        // off the backboard: a flat thwack, and the frame humming behind it
+        const g = clamp(k, 0.2, 1.4);
+        sy.burst(o, t, { type: 'bandpass', f: 950, q: 0.9, gain: 0.26 * g, decay: 0.05 });
+        sy.thud(o, t, 0.22 * g, 135, 0.1);
+        sy.clang(o, t + 0.005, 205 + r() * 20, 0.05 * g, 0.3);
+        length = 0.6;
+        break;
+      }
+      case 'catch':
+        // the ball smacked into two hands
+        sy.burst(o, t, { type: 'bandpass', f: 1250, q: 1, gain: 0.24 * clamp(k, 0.3, 1.2), decay: 0.03 });
+        sy.thud(o, t, 0.14 * clamp(k, 0.3, 1.2), 165, 0.05);
+        length = 0.2;
+        break;
+      case 'steal': {
+        // a hand slapping it away, and the ball hitting the floor after
+        const g = clamp(k, 0.4, 1.5) * 0.45;
+        sy.burst(o, t, { type: 'highpass', f: 1600, gain: 0.09 * g, decay: 0.022 });
+        sy.burst(o, t, { type: 'bandpass', f: 800, q: 1.2, gain: 0.06 * g, decay: 0.04 });
+        sy.thud(o, t + 0.14, 0.14 * g, 112, 0.09);
+        sy.tone(o, t + 0.14, { type: 'triangle', f: 230, f2: 205, gain: 0.05 * g, decay: 0.12 });
+        length = 0.5;
+        break;
+      }
+      case 'squeak': {
+        // rubber on a hard court: a quick chirp that wavers up
+        const g = clamp(k, 0.3, 1.3);
+        const f = 1500 + r() * 900;
+        sy.tone(o, t, { type: 'sawtooth', f, f2: f * (1.15 + r() * 0.25), glide: 0.07, gain: 0.075 * g, attack: 0.01, decay: 0.08 + r() * 0.05, filter: 4200 });
+        sy.burst(o, t, { type: 'bandpass', f: f * 2, q: 8, gain: 0.07 * g, attack: 0.01, decay: 0.06 });
+        length = 0.25;
+        break;
+      }
+      case 'net': {
+        // into the net: a soft thump, and the mesh and its cord rattling
+        const g = clamp(k, 0.3, 1.4);
+        sy.burst(o, t, { type: 'lowpass', f: 650, gain: 0.3 * g, decay: 0.12, brown: true });
+        sy.thud(o, t, 0.15 * g, 95, 0.1);
+        sy.crackle(o, t, 7, 0.16, 1100, 3200, 0.08 * g, 3);
+        length = 0.4;
+        break;
+      }
+      case 'lineCall':
+        // the line judge, short and sharp
+        sy.shout(o, t, 0.085, 210 + r() * 25, k >= 2 ? 'fault' : 'out');
+        length = 0.6;
+        break;
+      case 'point':
+        // a point over: up two notes for yours, down for theirs
+        (k > 0.5 ? [659, 988] : [494, 370]).forEach((f, i) =>
+          sy.tone(o, t + 0.05 + i * 0.11, { type: 'triangle', f, gain: 0.035, attack: 0.005, decay: 0.28 }),
+        );
+        length = 0.6;
+        break;
       case 'kick':
         sy.thud(o, t, 0.3 * clamp(k, 0.2, 1.5), 120, 0.08);
         sy.burst(o, t, { type: 'bandpass', f: 1400, q: 1, gain: 0.12 * clamp(k, 0.2, 1.5), decay: 0.04 });
         length = 0.3;
         break;
-      case 'rim':
-        sy.clang(o, t, 520 + r() * 60, 0.16 * clamp(k, 0.2, 1.5), 0.45);
-        length = 0.7;
+      case 'rim': {
+        // the iron: a clank, and a little rattle as it settles
+        const g = clamp(k, 0.2, 1.5);
+        sy.clang(o, t, 520 + r() * 60, 0.16 * g, 0.45);
+        sy.thud(o, t, 0.06 * g, 190, 0.04);
+        if (g > 0.5) sy.clang(o, t + 0.07 + r() * 0.04, 560 + r() * 60, 0.04 * g, 0.2);
+        length = 0.8;
         break;
-      case 'racket':
-        sy.burst(o, t, { type: 'bandpass', f: 1900, q: 2.5, gain: 0.3 * clamp(k, 0.3, 1.3), decay: 0.035 });
-        sy.thud(o, t, 0.1, 240, 0.04);
-        length = 0.25;
+      }
+      case 'racket': {
+        // the strings: a pock with a ping in it; a charged shot (power past
+        // 1.4) lands a heavier thwack and rips away with a whoosh, a comet
+        // (past 2) crackling too
+        const g = clamp(k, 0.3, 2.4);
+        const hard = clamp((g - 1.4) / 0.8, 0, 1);
+        sy.burst(o, t, { type: 'bandpass', f: 2000 - hard * 500, q: 2.5, gain: 0.28 * Math.min(1.3, g), decay: 0.03 + hard * 0.02 });
+        sy.tone(o, t, { type: 'triangle', f: 1150 + r() * 80, f2: 960, gain: 0.045, decay: 0.06 });
+        sy.thud(o, t, 0.1 + 0.2 * hard, 240 - hard * 100, 0.04 + 0.05 * hard);
+        if (hard > 0) sy.burst(o, t + 0.01, { type: 'bandpass', f: 500, f2: 2600, q: 1.1, gain: 0.13 * hard, attack: 0.04, decay: 0.28 });
+        if (g > 2) sy.crackle(o, t, 8, 0.2, 3000, 9000, 0.05, 5);
+        length = 0.5;
         break;
+      }
       case 'swish':
         // through the net, and a little chime for the basket
         sy.burst(o, t, { type: 'highpass', f: 2600, f2: 1400, gain: 0.22, attack: 0.02, decay: 0.28 });
@@ -756,6 +950,49 @@ class Soundscape {
         [196, 247].forEach((f) => sy.tone(o, t, { type: 'square', f, gain: 0.05, attack: 0.01, decay: 0.9 }));
         length = 1.2;
         break;
+      case 'volley': {
+        // a hand or forearms on a volleyball: a hollow pop off the panels,
+        // and a sharp slap of skin on it the harder it's hit (a spike's a crack)
+        const g = clamp(k, 0.2, 1.6);
+        sy.thud(o, t, 0.12 + 0.12 * g, 170 - 30 * Math.min(1, g), 0.07 + 0.03 * g);
+        sy.burst(o, t, { type: 'bandpass', f: 1200 + 900 * g, q: 1.3, gain: 0.08 + 0.16 * g, decay: 0.025 + 0.02 * g });
+        if (g > 1.1) sy.burst(o, t, { type: 'highpass', f: 3200, gain: 0.1 * (g - 1), decay: 0.03 });
+        length = 0.35;
+        break;
+      }
+      case 'turf': {
+        // a ball dropping onto grass: a soft dull thump and a brush of blades
+        const g = clamp(k, 0.15, 1.5);
+        sy.thud(o, t, 0.16 * g, 85 + r() * 15, 0.09);
+        sy.burst(o, t, { type: 'bandpass', f: 2600, q: 0.7, gain: 0.025 * g, decay: 0.06 });
+        length = 0.3;
+        break;
+      }
+      case 'netPop': {
+        // off the trampoline of a spikeball net: a springy low boing as the
+        // net gives, the rattle of its cords, and the pop of the ball
+        const g = clamp(k, 0.3, 1.5);
+        sy.tone(o, t, { type: 'sine', f: 120, f2: 70, gain: 0.16 * g, attack: 0.005, decay: 0.16 });
+        sy.tone(o, t, { type: 'triangle', f: 260 + r() * 30, f2: 180, gain: 0.05 * g, decay: 0.12 });
+        sy.burst(o, t + 0.01, { type: 'bandpass', f: 1700, q: 3, gain: 0.07 * g, decay: 0.09 });
+        sy.burst(o, t, { type: 'bandpass', f: 900, q: 1.5, gain: 0.1 * g, decay: 0.03 });
+        length = 0.4;
+        break;
+      }
+      case 'rimClack':
+        // off the hard plastic rim: a click and a short knock
+        sy.burst(o, t, { type: 'bandpass', f: 2800, q: 4, gain: 0.22 * clamp(k, 0.3, 1.4), decay: 0.02 });
+        sy.clang(o, t, 410 + r() * 40, 0.06, 0.12);
+        length = 0.3;
+        break;
+      case 'slap': {
+        // an open hand on the little ball: a sharp smack
+        const g = clamp(k, 0.3, 1.5);
+        sy.burst(o, t, { type: 'bandpass', f: 1800 + 600 * g, q: 1.4, gain: 0.14 + 0.12 * g, decay: 0.03 });
+        sy.thud(o, t, 0.07 * g, 220, 0.04);
+        length = 0.25;
+        break;
+      }
       case 'chime':
         // a move done in the guide: two bell notes up a fifth, soft
         [784, 1175].forEach((f, i) => {
@@ -799,6 +1036,56 @@ class Soundscape {
         length = 0.8;
         break;
       }
+      case 'topGun':
+        // the starter's pistol: a sharp crack and its echo off the stands
+        sy.burst(o, t, { type: 'highpass', f: 900, gain: 0.5, decay: 0.05 });
+        sy.thud(o, t, 0.3, 140, 0.08);
+        sy.burst(o, t + 0.16, { type: 'bandpass', f: 1500, q: 0.6, gain: 0.12, attack: 0.01, decay: 0.35 });
+        length = 0.7;
+        break;
+      case 'topSlap': {
+        // a bare-ish foot on the rubber: a flat smack, pitched by how hard
+        const g = clamp(k, 0.3, 2.5);
+        sy.burst(o, t, { type: 'bandpass', f: 1600 + r() * 500, q: 1.4, gain: 0.09 * g, decay: 0.035 });
+        sy.thud(o, t, 0.07 * g, 120 + r() * 30, 0.05);
+        length = 0.2;
+        break;
+      }
+      case 'topKnock': {
+        const g = clamp(k, 0.3, 2.5);
+        sy.thud(o, t, 0.12 * g, 160 + r() * 60, 0.06);
+        sy.burst(o, t, { type: 'bandpass', f: 900, q: 2, gain: 0.05 * g, decay: 0.04 });
+        length = 0.2;
+        break;
+      }
+      case 'topThud': {
+        const g = clamp(k, 0.4, 2.5);
+        sy.thud(o, t, 0.22 * g, 80, 0.18);
+        sy.burst(o, t, { type: 'lowpass', f: 700, gain: 0.1 * g, decay: 0.1 });
+        length = 0.4;
+        break;
+      }
+      case 'topFall':
+        // down: a cartoon slide whistle falling, an oof, and a flump
+        sy.tone(o, t, { type: 'sine', f: 1500, f2: 260, glide: 0.55, gain: 0.05, attack: 0.02, decay: 0.6 });
+        sy.oof(o, t + 0.12, 0.09, 150 + r() * 40);
+        sy.thud(o, t + 0.5, 0.25, 70, 0.22);
+        length = 1;
+        break;
+      case 'topGroan':
+        // the stands: a falling "ohhh"
+        sy.burst(o, t, { type: 'bandpass', f: 700, f2: 420, q: 1.2, gain: 0.12, attack: 0.12, decay: 1.1 });
+        sy.burst(o, t + 0.05, { type: 'bandpass', f: 1100, f2: 650, q: 2.5, gain: 0.05, attack: 0.1, decay: 0.9 });
+        length = 1.4;
+        break;
+      case 'topFinish':
+        // over the line: a bright little four-note brass fanfare
+        [523, 659, 784, 1047].forEach((f, i) => {
+          sy.tone(o, t + i * 0.12, { type: 'sawtooth', f, gain: 0.035, attack: 0.01, decay: i === 3 ? 0.7 : 0.14, filter: 2400 });
+          sy.tone(o, t + i * 0.12, { type: 'square', f: f / 2, gain: 0.012, attack: 0.01, decay: i === 3 ? 0.6 : 0.12, filter: 1200 });
+        });
+        length = 1.4;
+        break;
     }
     this.release(o, length);
   }

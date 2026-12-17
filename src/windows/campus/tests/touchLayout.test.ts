@@ -1,0 +1,71 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { HINT_SHOWS, resetHints, takeHint } from '../hints';
+
+const css = readFileSync(fileURLToPath(new URL('../../../App.css', import.meta.url)), 'utf8');
+const touchCss = css.slice(css.indexOf('/* --- The campus on a touch screen'));
+
+/** the pad's slots, from App.css: [right, bottom, size] in px */
+const slots = () => {
+  const main = /\.is-touch \.campus-pad > \.campus-pad-main \{[^}]*?width: (\d+)px/.exec(touchCss)!;
+  const small = /\.is-touch \.campus-pad > \.mac-button \{[^}]*?width: (\d+)px/.exec(touchCss)!;
+  const box = /\.is-touch \.campus-pad \{[^}]*?width: (\d+)px/.exec(touchCss)!;
+  const out: [number, number, number][] = [[0, 0, Number(main[1])]];
+  for (const m of touchCss.matchAll(/\.is-touch \.campus-pad > :nth-child\((\d)\) \{\s*right: (\d+)px;\s*bottom: (\d+)px;/g)) {
+    expect(Number(m[1])).toBe(out.length + 1);
+    out.push([Number(m[2]), Number(m[3]), Number(small[1])]);
+  }
+  return { out, box: Number(box[1]) };
+};
+
+describe('the campus on a touch screen', () => {
+  it('has a slot on the pad for the most buttons it shows (walking, jetpack on, by a car: six)', () => {
+    expect(slots().out.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('keeps the pad’s round buttons apart and inside the pad', () => {
+    const { out, box } = slots();
+    for (const [r, b, d] of out) {
+      expect(r + d).toBeLessThanOrEqual(box);
+      expect(b + d).toBeLessThanOrEqual(box);
+    }
+    for (let i = 0; i < out.length; i++)
+      for (let j = i + 1; j < out.length; j++) {
+        const [r1, b1, d1] = out[i];
+        const [r2, b2, d2] = out[j];
+        const gap = Math.hypot(r1 + d1 / 2 - (r2 + d2 / 2), b1 + d1 / 2 - (b2 + d2 / 2)) - (d1 + d2) / 2;
+        expect(gap, `slots ${i + 1} and ${j + 1}`).toBeGreaterThanOrEqual(6);
+      }
+  });
+
+  it('leaves the computer layout alone: every rule in the touch section is for touch only', () => {
+    const body = touchCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    // top-level selectors, and the ones inside @media blocks
+    const selectors = [...body.matchAll(/(?:^|\})\s*([^{}@]+?)\s*\{/g)].map((m) => m[1].trim());
+    expect(selectors.length).toBeGreaterThan(20);
+    for (const sel of selectors) {
+      // (commas inside :is() don't split; keyframe stops aren't selectors)
+      for (const part of sel.split(/,(?![^(]*\))/).map((p) => p.trim())) {
+        if (/^\d+%$/.test(part)) continue;
+        expect(part, sel).toMatch(/^(\.campus-content\.is-touch|\.is-touch |\.campus-menu|\.campus-touch-hint|\.campus-photo-more)/);
+      }
+    }
+  });
+});
+
+describe('help lines on a phone', () => {
+  beforeEach(() => resetHints());
+
+  it('show a few times a visit, then stop', () => {
+    const shown = Array.from({ length: 5 }, () => takeHint('Tap Hit to toss'));
+    expect(shown.filter(Boolean).length).toBe(HINT_SHOWS);
+    expect(shown.slice(0, HINT_SHOWS).every(Boolean)).toBe(true);
+  });
+
+  it('count each line on its own', () => {
+    for (let i = 0; i < HINT_SHOWS; i++) takeHint('a');
+    expect(takeHint('a')).toBe(false);
+    expect(takeHint('b')).toBe(true);
+  });
+});

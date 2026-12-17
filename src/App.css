@@ -4940,6 +4940,46 @@
   }
 }
 
+/* volleyball and spikeball have two names a side: on a phone each side's
+   names take two lines (and the middle wraps too) rather than being cut off
+   or pushing the bar off the screen */
+@media (max-width: 560px) {
+  .campus-volley,
+  .campus-spike {
+    max-width: calc(100% - 20px);
+  }
+
+  .campus-volley .campus-hoops-team,
+  .campus-spike .campus-hoops-team {
+    gap: 6px;
+  }
+
+  .campus-volley .campus-hoops-names,
+  .campus-spike .campus-hoops-names {
+    max-width: 7ch;
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    line-height: 1.15;
+  }
+
+  .campus-volley .campus-hoops-mid,
+  .campus-spike .campus-hoops-mid {
+    max-width: 8ch;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.15;
+  }
+
+  /* (the bar's taller with its names on two lines: the prompt goes below it) */
+  .campus-lawn-clear {
+    top: 158px;
+    max-width: calc(100% - 24px);
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 /* turbo (and tennis power) under the score; red hot; the big calls */
 .campus-hoops-turbo {
   --fuel: 1;
@@ -5308,5 +5348,398 @@
   .campus-guide-pulse {
     outline: 3px solid #f2b134;
     outline-offset: 3px;
+  }
+}
+
+/* --- The campus on a touch screen (CampusWindow: .is-touch) ------------------
+   The view stays clear, like a phone game: the place's name small at the top
+   left, one short row of round buttons at the top right (what's here now,
+   the menu, the controls, full screen), the stick by the left thumb and the
+   pad by the right. Everything else waits in the menu. */
+
+.campus-content.is-touch {
+  --touch-top: 8px;
+  --touch-left: max(10px, env(safe-area-inset-left));
+  --touch-right: max(10px, env(safe-area-inset-right));
+  --touch-bottom: max(14px, env(safe-area-inset-bottom));
+}
+
+.is-touch .campus-place {
+  top: var(--touch-top);
+  left: var(--touch-left);
+  max-width: calc(100% - 190px);
+  padding: 3px 6px;
+  font-size: 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* the credit, small, under the place's name (the bottom is the thumbs') */
+.is-touch .campus-credit {
+  top: calc(var(--touch-top) + 26px);
+  bottom: auto;
+  left: var(--touch-left);
+  right: auto;
+  max-width: calc(100% - 190px);
+  padding: 0 4px;
+  border-width: 1px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.8;
+}
+
+.is-touch .campus-side {
+  top: var(--touch-top);
+  left: var(--touch-left);
+  right: var(--touch-right);
+  bottom: var(--touch-bottom);
+  max-width: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.is-touch .campus-actions {
+  align-self: flex-end;
+  max-width: 100%;
+  gap: 6px;
+}
+
+.is-touch .campus-touch-bar .mac-button {
+  min-height: 0;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.is-touch .campus-touch-bar .campus-icon-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-width: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* the menu: the rest of the actions, two to a row */
+.campus-menu {
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: min(300px, 100%);
+}
+
+.campus-menu .mac-button {
+  width: 100%;
+  min-width: 0;
+}
+
+.campus-menu .campus-goto {
+  grid-column: 1 / -1;
+}
+
+.campus-menu .campus-goto select {
+  width: 100%;
+}
+
+.is-touch .campus-panel {
+  width: min(340px, 100%);
+  max-width: 100%;
+}
+
+.is-touch .campus-stick {
+  left: var(--touch-left);
+  bottom: var(--touch-bottom);
+  width: 92px;
+  height: 92px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.is-touch .campus-stick-knob {
+  width: 40px;
+  height: 40px;
+}
+
+/* the pad: the main button big in the corner, up to five round ones around
+   it, nearest first */
+.is-touch .campus-pad {
+  left: auto;
+  right: var(--touch-right);
+  bottom: var(--touch-bottom);
+  display: block;
+  width: 196px;
+  height: 196px;
+  pointer-events: none;
+}
+
+.is-touch .campus-pad > .mac-button {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px;
+  border-radius: 50%;
+  font-size: 15px;
+  line-height: 0.95;
+  text-align: center;
+  white-space: normal;
+  pointer-events: auto;
+  -webkit-touch-callout: none;
+}
+
+.is-touch .campus-pad > .campus-pad-main {
+  right: 0;
+  bottom: 0;
+  width: 74px;
+  height: 74px;
+  font-size: 19px;
+}
+
+.is-touch .campus-pad > :nth-child(2) {
+  right: 84px;
+  bottom: 4px;
+}
+
+.is-touch .campus-pad > :nth-child(3) {
+  right: 4px;
+  bottom: 84px;
+}
+
+.is-touch .campus-pad > :nth-child(4) {
+  right: 68px;
+  bottom: 68px;
+}
+
+.is-touch .campus-pad > :nth-child(5) {
+  right: 146px;
+  bottom: 4px;
+}
+
+.is-touch .campus-pad > :nth-child(6) {
+  right: 4px;
+  bottom: 146px;
+}
+
+.is-touch .campus-pad > [aria-pressed="true"] {
+  background: #000000;
+  color: #ffffff;
+}
+
+/* help over the view: above the pad, short, and it fades */
+.campus-touch-hint {
+  animation: campus-touch-hint 7s ease-in both;
+}
+
+.is-touch .campus-hoops-keys[data-touch="true"] {
+  bottom: calc(var(--touch-bottom) + 206px);
+  left: 50%;
+  max-width: min(320px, calc(100% - 24px));
+  transform: translateX(-50%);
+  font-size: 12px;
+  text-align: center;
+}
+
+@keyframes campus-touch-hint {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-touch-hint {
+    animation-timing-function: steps(1, end);
+  }
+}
+
+/* the HUD's meters and scores: clear of the top row */
+.is-touch .campus-hoops,
+.is-touch .campus-guide {
+  top: calc(var(--touch-top) + 50px);
+}
+
+.is-touch .campus-guide {
+  bottom: auto;
+  width: min(360px, calc(100% - 20px));
+  padding: 6px 10px 8px;
+  gap: 4px;
+}
+
+.is-touch .campus-guide-say {
+  font-size: 17px;
+}
+
+/* the speed and the fuel: at the top right, under the round buttons (the
+   bottom right is the pad's) */
+.is-touch :is(.campus-speedo, .campus-fuel) {
+  top: calc(var(--touch-top) + 44px);
+  bottom: auto;
+  right: var(--touch-right);
+}
+
+.is-touch .campus-hop-jet {
+  top: calc(var(--touch-top) + 80px);
+}
+
+.is-touch .campus-speedo {
+  min-width: 0;
+  padding: 4px 10px;
+}
+
+.is-touch .campus-speed {
+  font-size: 16px;
+}
+
+/* the buggy race's time: under the place's name, clear of the speed */
+.is-touch .campus-race {
+  top: calc(var(--touch-top) + 50px);
+  bottom: auto;
+  left: var(--touch-left);
+  max-width: min(260px, calc(100% - 150px));
+  transform: none;
+}
+
+/* the field goal's buttons: above the thumbs (on its side, between them) */
+.is-touch .campus-kick-panel {
+  bottom: calc(var(--touch-bottom) + 204px);
+  max-width: calc(100% - 20px);
+}
+
+/* photo mode: the buttons along the top, the rest folded away */
+.is-touch .campus-photo {
+  top: var(--touch-top);
+  bottom: auto;
+  max-height: calc(100% - var(--touch-top) - 130px);
+}
+
+.campus-photo-more > summary {
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.campus-photo-more[open] > summary {
+  margin-bottom: 8px;
+}
+
+/* what there is to do here (Play tennis…), under the round buttons */
+.is-touch .campus-touch-here .mac-button {
+  min-height: 0;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* a phone on its side: the view is short, so the pad and stick shrink */
+@media (max-height: 500px) {
+  .is-touch .campus-stick {
+    width: 80px;
+    height: 80px;
+  }
+
+  .is-touch .campus-pad {
+    transform: scale(0.86);
+    transform-origin: 100% 100%;
+  }
+
+  .is-touch .campus-hoops-keys[data-touch="true"] {
+    bottom: calc(var(--touch-bottom) + 4px);
+  }
+
+  .is-touch .campus-kick-panel {
+    bottom: var(--touch-bottom);
+    max-width: calc(100% - 300px);
+  }
+}
+
+/* Tartan Topple on a phone: four big pads held like keys, the thighs under
+   the left thumb and the knees under the right. Upright, Again and Leave sit
+   in a row above them, out of the thumbs' way; on its side, between them.
+   The run's card sits where the buggy race's does, under the place's name. */
+.is-touch .campus-topple-pads {
+  left: var(--touch-left);
+  right: var(--touch-right);
+  bottom: var(--touch-bottom);
+  justify-content: space-between;
+  align-items: flex-end;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.is-touch .campus-topple-side {
+  display: flex;
+  gap: 10px;
+}
+
+.is-touch .campus-topple-mid {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  display: flex;
+  gap: 10px;
+  transform: translateX(-50%);
+}
+
+.is-touch .campus-topple-pads .campus-topple-side .mac-button {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  border-radius: 18px;
+  font-size: 16px;
+  line-height: 1.05;
+  text-align: center;
+  white-space: normal;
+  -webkit-touch-callout: none;
+}
+
+.is-touch .campus-topple-pads .campus-topple-side .mac-button:active {
+  background: #000000;
+  color: #ffffff;
+}
+
+.is-touch .campus-topple-pads .campus-topple-mid .mac-button {
+  min-width: 76px;
+  min-height: 0;
+  height: 36px;
+  padding: 0 14px;
+  font-size: 16px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.is-touch .campus-topple .campus-race-time {
+  white-space: nowrap;
+}
+
+@media (max-height: 500px) {
+  .is-touch .campus-topple-mid {
+    position: static;
+    align-self: center;
+    transform: none;
+  }
+
+  .is-touch .campus-topple-pads .campus-topple-side .mac-button {
+    width: 68px;
+    height: 68px;
+    font-size: 15px;
+  }
+
+  .is-touch .campus-topple.is-ready .campus-race-time {
+    font-size: 22px;
   }
 }

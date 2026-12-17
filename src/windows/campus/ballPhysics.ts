@@ -16,7 +16,8 @@ import { BOARD, HOOPS, RIM, type Hoop } from './venues';
 import { SNOW } from './materials';
 import { sfx } from './sfx';
 
-export type BallKind = 'basket' | 'soccer' | 'tennis';
+/** volley: a volleyball; spike: a spikeball (roundnet) ball, small and soft */
+export type BallKind = 'basket' | 'soccer' | 'tennis' | 'volley' | 'spike';
 
 export type Ball = {
   kind: BallKind;
@@ -52,12 +53,12 @@ export type Ball = {
   free: boolean;
 };
 
-export const SIZE: Record<BallKind, number> = { basket: 0.12, soccer: 0.11, tennis: 0.034 };
+export const SIZE: Record<BallKind, number> = { basket: 0.12, soccer: 0.11, tennis: 0.034, volley: 0.105, spike: 0.05 };
 /** how much of a bounce comes back, how fast rolling dies away (per second,
     and m/s² on top), and how much the air slows it */
-const BOUNCE: Record<BallKind, number> = { basket: 0.78, soccer: 0.58, tennis: 0.72 };
-const ROLL: Record<BallKind, [number, number]> = { basket: [0.35, 0.3], soccer: [0.45, 0.4], tennis: [0.5, 0.35] };
-const DRAG: Record<BallKind, number> = { basket: 0.02, soccer: 0.03, tennis: 0.12 };
+const BOUNCE: Record<BallKind, number> = { basket: 0.78, soccer: 0.58, tennis: 0.72, volley: 0.55, spike: 0.5 };
+const ROLL: Record<BallKind, [number, number]> = { basket: [0.35, 0.3], soccer: [0.45, 0.4], tennis: [0.5, 0.35], volley: [0.6, 0.5], spike: [0.8, 0.6] };
+const DRAG: Record<BallKind, number> = { basket: 0.02, soccer: 0.03, tennis: 0.12, volley: 0.05, spike: 0.09 };
 const GRAVITY = 9.81;
 
 /** Every ball there is */
@@ -226,7 +227,7 @@ function hoopHits(b: Ball, h: Hoop, prevY: number) {
       b.x += h.nx * s * (b.r + 0.02 - Math.abs(d));
       b.z += h.nz * s * (b.r + 0.02 - Math.abs(d));
       const hit = bounceOff(b, h.nx * s, 0, h.nz * s, 0.6);
-      if (hit > 1) sfx('rim', b.x, b.y, b.z, Math.min(1, hit / 10));
+      if (hit > 1) sfx('board', b.x, b.y, b.z, Math.min(1.4, hit / 7));
     }
   }
   // down through the ring: a basket
@@ -320,7 +321,14 @@ export function stepBalls(dt: number, px: number, pz: number) {
           const hit = -b.vy;
           b.vy = hit * e;
           if (b.vy < 0.5) b.vy = 0;
-          if (hit > 1.1) sfx('bounce', b.x, b.y, b.z, Math.min(1.5, hit / (b.kind === 'tennis' ? 12 : 6)) * (b.kind === 'soccer' ? 0.5 : 1));
+          if (hit > 1.1)
+            sfx(
+              b.kind === 'basket' ? 'hoopsBounce' : b.kind === 'tennis' ? 'tennisBounce' : 'bounce',
+              b.x,
+              b.y,
+              b.z,
+              Math.min(1.5, hit / (b.kind === 'tennis' ? 12 : 6)) * (b.kind === 'soccer' ? 0.5 : 1),
+            );
         }
         grounded = b.vy === 0;
         if (grounded) {

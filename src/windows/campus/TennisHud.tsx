@@ -6,6 +6,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { GAMES, pointsText, subscribeTennis, tennis, tennisVersion } from './tennisGame';
+import { TouchHint } from './TouchHint';
 
 type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
 
@@ -41,6 +42,14 @@ export function TennisHud({ touch, onRematch, onLeave }: Props) {
 
   if (!tennis.on) return null;
   const { games, banner, phase, name, server } = tennis;
+  const serving = phase === 'serve' && server === 'you';
+  const keys = touch
+    ? serving
+      ? 'Tap Hit to toss, then again when the meter fills'
+      : 'Slice with the stick back: drop shot · Hit+Slice: flat'
+    : serving
+      ? 'Space to toss, Space again when the meter fills · A/D move along the line, then aim'
+      : 'Space hit · Q slice (with S: drop shot) · E lob · Space+Q flat · hold a direction to aim · charging slows you, Shift to cancel';
   return (
     <>
       <div className="campus-hoops campus-tennis" role="status" aria-label={`Tennis: you ${games.you} games, ${name} ${games.them}, ${pointsText()}`}>
@@ -84,17 +93,15 @@ export function TennisHud({ touch, onRematch, onLeave }: Props) {
           </div>
         </div>
       )}
-      {phase !== 'over' && (
-        <p className="campus-hoops-keys" data-touch={touch} aria-hidden>
-          {phase === 'serve' && server === 'you'
-            ? touch
-              ? 'Hit to toss, Hit again when the meter fills · the stick aims'
-              : 'Space to toss, Space again when the meter fills · A/D move along the line, then aim'
-            : touch
-              ? 'Hit · Slice (stick back: drop shot) · Lob · Hit+Slice: flat · charging slows you, Cancel to run'
-              : 'Space hit · Q slice (with S: drop shot) · E lob · Space+Q flat · hold a direction to aim · charging slows you, Shift to cancel'}
-        </p>
-      )}
+      {phase !== 'over' &&
+        (touch ? (
+          // on a phone, a short line that fades, and only the first few times
+          <TouchHint key={keys} text={keys} />
+        ) : (
+          <p className="campus-hoops-keys" aria-hidden>
+            {keys}
+          </p>
+        ))}
     </>
   );
 }
