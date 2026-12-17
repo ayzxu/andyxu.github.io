@@ -649,6 +649,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** The Ride button: always your own ride, even beside a car */
   const toggleOwnRide = () => {
     const s = player.current;
+    // (not mid-match on the grass: you're one of the four)
+    if (onLawn && s.mode === 'walk') return;
     if (kick.phase !== 'off') endFieldGoal();
     if (s.mode === 'ride') {
       getOff(s);
@@ -673,6 +675,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   };
 
   const toggleJet = () => {
+    if (onLawn) return;
     if (kick.phase !== 'off') endFieldGoal();
     const j = player.current.jet;
     j.equipped = !j.equipped;
@@ -1274,12 +1277,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       Take car
     </button>
   );
-  const rideButton = mode !== 'fly' && (
+  const rideButton = mode !== 'fly' && !(onLawn && mode === 'walk') && (
     <button type="button" className={`mac-button${mode === 'walk' ? wants('Ride') : ''}`} onClick={toggleOwnRide}>
       {mode === 'ride' ? (inCar ? 'Get out' : 'Get off') : 'Ride'}
     </button>
   );
-  const jetButton = mode === 'walk' && (
+  const jetButton = mode === 'walk' && !onLawn && (
     <button type="button" className={`mac-button${wants('Jetpack')}`} aria-pressed={jetOn} onClick={toggleJet}>
       {jetOn && !touch ? 'Jetpack on' : 'Jetpack'}
     </button>

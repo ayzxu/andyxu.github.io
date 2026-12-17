@@ -766,11 +766,13 @@ export function stepVolley(dt: number, you: LawnYou) {
   }
 }
 
+/** How long each move runs before the ready stance again */
+const MOVE_DONE: Partial<Record<Move, number>> = { bump: 0.7, set: 0.7, spike: 0.95, block: 1.0, serve: 1.2, underhand: 1.0, cheer: 1.4 };
+
 /** An NPC's move runs its course, then back to the ready stance */
 function settle(w: Person) {
   const p = w.play!;
-  const done: Partial<Record<Move, number>> = { bump: 0.7, set: 0.7, spike: 0.95, block: 1.0, serve: 1.2, underhand: 1.0, cheer: 1.4 };
-  const T = done[p.move];
+  const T = MOVE_DONE[p.move];
   if (T !== undefined && p.t > T) setMove(w, 'ready');
   if (p.move === 'none' && p.pace < 0.3) setMove(w, 'ready');
 }

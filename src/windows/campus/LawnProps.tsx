@@ -59,7 +59,8 @@ function strip(p: LawnCourt, a: [number, number], b: [number, number], width: nu
     }
     if (i > 0) {
       const o = (i - 1) * 2;
-      idx.push(o, o + 2, o + 1, o + 1, o + 2, o + 3);
+      // (wound to face up)
+      idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -204,7 +205,10 @@ function spikeKit(c: LawnCourt) {
   // the no-serve circle round it: a faint ring on the grass
   const zone = new THREE.RingGeometry(SPIKE.noServe - 0.03, SPIKE.noServe + 0.03, 64);
   zone.rotateX(-Math.PI / 2);
-  zone.translate(c.x, y + 0.03, c.z);
+  zone.translate(c.x, 0, c.z);
+  // (each point on the ground under it, so a slope doesn't bury half of it)
+  const zp = zone.getAttribute('position');
+  for (let i = 0; i < zp.count; i++) zp.setY(i, groundAt(zp.getX(i), zp.getZ(i)) + 0.03);
   return { rim: merge([rim, ...legs]), net, zone };
 }
 
@@ -271,7 +275,10 @@ export function LawnProps() {
       // a wide ring when the ball's just gone up, closing to its size as it lands
       const k = Math.min(1, cue.T > 0 ? cue.t / cue.T : 1);
       const r = (i === 0 ? 0.55 : 0.4) * (1 + 1.4 * (1 - k));
-      m.position.set(cue.x, cue.y + 0.04, cue.z);
+      // (flat, so lifted to the highest ground under its edge)
+      const e = r * 0.95;
+      const top = Math.max(cue.y, groundAt(cue.x + e, cue.z), groundAt(cue.x - e, cue.z), groundAt(cue.x, cue.z + e), groundAt(cue.x, cue.z - e));
+      m.position.set(cue.x, top + 0.04, cue.z);
       m.scale.set(r, 1, r);
       ringMats[i].color.set(WHO[cue.who]);
       ringMats[i].opacity = cue.who === 'you' ? 0.9 : 0.5;

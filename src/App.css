@@ -4970,6 +4970,14 @@
     text-align: center;
     line-height: 1.15;
   }
+
+  /* (the bar's taller with its names on two lines: the prompt goes below it) */
+  .campus-lawn-clear {
+    top: 158px;
+    max-width: calc(100% - 24px);
+    white-space: normal;
+    text-align: center;
+  }
 }
 
 /* turbo (and tennis power) under the score; red hot; the big calls */

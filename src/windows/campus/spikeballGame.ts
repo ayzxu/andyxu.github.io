@@ -1497,6 +1497,9 @@ function placeCamera(dt: number, you: { x: number; z: number; y: number; up: num
   arena.yaw = Math.atan2(nx, nz);
 }
 
+/** which sides spread out this frame (kept, not made anew each frame) */
+const SPREAD = [false, false];
+
 /** The line of what to press now, and the pull toward your ring */
 function hints(you: LawnYou) {
   let p = '';
@@ -1568,7 +1571,8 @@ function stepPeople(dt: number) {
   // a side that hasn't got the next touch spreads out across from where
   // the attack will come from: the side whose smash is on its way in, from
   // where it's going; the other, from where it'll be played
-  const spread = [0, 1].map((team) => !serveIn && team !== planTeam && (team !== g.side || coming));
+  const spread = SPREAD;
+  for (let team = 0; team < 2; team++) spread[team] = !serveIn && team !== planTeam && (team !== g.side || coming);
   for (let team = 0; team < 2; team++) {
     if (!spread[team]) continue;
     const ref = team === g.side ? Math.atan2(f.vz, f.vx) : plan ? Math.atan2(plan.z - g.cz, plan.x - g.cx) : Math.atan2(f.z - g.cz, f.x - g.cx);

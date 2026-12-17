@@ -21,7 +21,7 @@ import { stepGames } from './fieldPlay';
 import { arena } from './arena';
 import { stepTennis, tennis, tennisCourtNear, tennisInput, tennisKeep } from './tennisGame';
 import { lawnInput } from './lawn';
-import { spike, spikeKeep, spikeNear, stepSpike } from './spikeballGame';
+import { spike, spikeKeep, spikeNear, stepSpike, type LawnYou } from './spikeballGame';
 import { stepVolley, volley, volleyKeep, volleyNear } from './volleyGame';
 import { courtNear, endMatch, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
 import type { PlayerState } from './runner';
@@ -204,6 +204,11 @@ function labelTexture(text: string): THREE.CanvasTexture {
 
 /* --- You and the balls ------------------------------------------------------------------- */
 
+/** You, as the lawn games see you each frame (kept, not made anew), and you
+    as the game you're not in sees you (no presses) */
+const LAWN_YOU: LawnYou = { x: 0, y: 0, z: 0, vx: 0, vz: 0, up: 0, airborne: false, facing: 0, hit: false, alt: false, hitHeld: false, aimX: 0, aimY: 0 };
+const LAWN_BY: LawnYou = { ...LAWN_YOU };
+
 const KINDS: BallKind[] = ['basket', 'soccer', 'tennis', 'volley', 'spike'];
 const MAX = 16;
 
@@ -355,24 +360,26 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
       }
       const k = (code: string) => (s.keys.has(code) ? 1 : 0);
       const floor = floorAt(s.x, s.z, s.y + 0.3).y;
-      const you = {
-        x: s.x,
-        y: s.y,
-        z: s.z,
-        vx: s.vx,
-        vz: s.vz,
-        up: walking ? Math.max(0, s.y - floor) : 0,
-        airborne: walking && s.airborne,
-        facing: s.facing,
-        hit: lawnOn && s.throwAsk,
-        alt: lawnOn && lawnInput.alt,
-        hitHeld: lawnOn && (s.keys.has('KeyF') || s.keys.has('Mouse0')),
-        aimX: lawnOn ? Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)) : 0,
-        aimY: lawnOn ? Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)) : 0,
-      };
-      // (the one you're in gets your presses; the other plays on by itself)
-      stepVolley(dt, volley.on ? you : { ...you, hit: false, alt: false, hitHeld: false });
-      stepSpike(dt, spike.on ? you : { ...you, hit: false, alt: false, hitHeld: false });
+      const you = LAWN_YOU;
+      you.x = s.x;
+      you.y = s.y;
+      you.z = s.z;
+      you.vx = s.vx;
+      you.vz = s.vz;
+      you.up = walking ? Math.max(0, s.y - floor) : 0;
+      you.airborne = walking && s.airborne;
+      you.facing = s.facing;
+      you.hit = lawnOn && s.throwAsk;
+      you.alt = lawnOn && lawnInput.alt;
+      you.hitHeld = lawnOn && (s.keys.has('KeyF') || s.keys.has('Mouse0'));
+      you.aimX = lawnOn ? Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)) : 0;
+      you.aimY = lawnOn ? Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)) : 0;
+      // (the one you're in gets your presses; the other plays on by itself,
+      // seeing you only as someone standing there)
+      const by = Object.assign(LAWN_BY, you);
+      by.hit = by.alt = by.hitHeld = false;
+      stepVolley(dt, volley.on ? you : by);
+      stepSpike(dt, spike.on ? you : by);
       lawnInput.alt = false;
       if (st && lawnOn) {
         s.throwAsk = false;

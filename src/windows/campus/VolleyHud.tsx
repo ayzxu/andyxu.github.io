@@ -46,7 +46,7 @@ export function VolleyHud({ touch, onRematch, onLeave }: Props) {
           {banner.text}
         </p>
       )}
-      {now && phase !== 'over' && <p className="campus-hoops-clear">{now}</p>}
+      {now && phase !== 'over' && <p className="campus-hoops-clear campus-lawn-clear">{now}</p>}
       {phase === 'over' && (
         <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Match over">
           <strong data-tone={winner === 'us' ? 'good' : 'bad'}>{winner === 'us' ? `You and ${mate} win` : `${them} win`}</strong>

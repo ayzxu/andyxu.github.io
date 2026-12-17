@@ -39,11 +39,12 @@ export function SpikeHud({ touch, onRematch, onLeave }: Props) {
     mid = serving === 'you' ? 'your serve' : serving === 'mate' ? `${mate} serves` : 'their serve';
     midLabel = mid;
   }
-  const keys =
-    (touch ? spike.touchPrompt : spike.prompt) ||
-    (touch
-      ? 'Hit pops it to your partner. Smash hits it onto the net now.'
-      : 'F pop it to your mate (smashes on the third) · Q smash now · Space jump · WASD move, Shift sprint · B leave');
+  // what to press right now (stays up while it's true), and the keys (on a
+  // phone a line that fades after the first few times)
+  const now = touch ? spike.touchPrompt : spike.prompt;
+  const keys = touch
+    ? 'Hit pops it to your partner. Smash hits it onto the net now.'
+    : 'F pop it to your mate (smashes on the third) · Q smash now · Space jump · WASD move, Shift sprint · B leave';
   return (
     <>
       <div
@@ -68,6 +69,7 @@ export function SpikeHud({ touch, onRematch, onLeave }: Props) {
           {banner.text}
         </p>
       )}
+      {now && !over && <p className="campus-hoops-clear campus-lawn-clear">{now}</p>}
       {over && (
         <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Game over">
           <strong data-tone={winner === 'us' ? 'good' : 'bad'}>{winner === 'us' ? `You and ${mate} win` : `${them} win`}</strong>
