@@ -1,0 +1,77 @@
+/* VolleyHud — grass doubles over the view: the score (you and your partner
+   against the two across the net, first to 11), who's serving, how many of
+   your side's three touches are used (dots), what just happened, the one
+   thing to press right now (`prompt`, or the phone's `touchPrompt`), a line
+   on the buttons, and at the end who won with a rematch. Reads
+   volleyGame.ts; built like TennisHud.tsx, with the same classes. */
+
+import { useSyncExternalStore } from 'react';
+import { subscribeVolley, volley, volleyVersion } from './volleyGame';
+import { TouchHint } from './TouchHint';
+
+type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
+
+export function VolleyHud({ touch, onRematch, onLeave }: Props) {
+  useSyncExternalStore(subscribeVolley, volleyVersion);
+  if (!volley.on) return null;
+  const { score, banner, phase, serving, touches, to, mate, them, winner } = volley;
+  const point = (n: number, m: number) => n >= to - 1 && n > m;
+  const now = touch ? volley.touchPrompt : volley.prompt;
+  const keys = touch
+    ? 'Hit: pass, or spike in the air · Set: set, or block in the air · Jump · the stick aims'
+    : 'F pass (in the air: spike) · Q set (in the air: block) · Space jump · WASD aims a spike or serve';
+  const serveLine = serving === 'you' ? 'your serve' : serving === 'mate' ? `${mate} serves` : 'their serve';
+  return (
+    <>
+      <div className="campus-hoops campus-volley" role="status" aria-label={`Grass doubles: you and ${mate} ${score.us}, ${them} ${score.them}, first to ${to}, ${serveLine}`}>
+        <div className="campus-hoops-team" data-side="us" data-ball={serving !== 'them' && phase !== 'over'}>
+          <span className="campus-hoops-names">You &amp; {mate}</span>
+          <b data-point={point(score.us, score.them)}>{score.us}</b>
+        </div>
+        <div className="campus-hoops-mid">
+          <small>{phase === 'over' ? `to ${to}` : serveLine}</small>
+          {phase === 'rally' && (
+            <small aria-label={`${touches} of 3 touches used`} style={{ letterSpacing: '0.2em' }}>
+              {[0, 1, 2].map((i) => (i < touches ? '●' : '○')).join('')}
+            </small>
+          )}
+        </div>
+        <div className="campus-hoops-team" data-side="them" data-ball={serving === 'them' && phase !== 'over'}>
+          <b data-point={point(score.them, score.us)}>{score.them}</b>
+          <span className="campus-hoops-names">{them}</span>
+        </div>
+      </div>
+      {banner && phase !== 'over' && (
+        <p key={banner.id} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
+          {banner.text}
+        </p>
+      )}
+      {now && phase !== 'over' && <p className="campus-hoops-clear">{now}</p>}
+      {phase === 'over' && (
+        <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Match over">
+          <strong data-tone={winner === 'us' ? 'good' : 'bad'}>{winner === 'us' ? `You and ${mate} win` : `${them} win`}</strong>
+          <span className="campus-hoops-final-score">
+            {score.us} – {score.them}
+          </span>
+          <div className="campus-race-buttons">
+            <button type="button" className="mac-button default" onClick={onRematch}>
+              Rematch
+            </button>
+            <button type="button" className="mac-button" onClick={onLeave}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+      {phase !== 'over' &&
+        (touch ? (
+          // on a phone, a short line that fades, and only the first few times
+          <TouchHint key={keys} text={keys} />
+        ) : (
+          <p className="campus-hoops-keys" aria-hidden>
+            {keys}
+          </p>
+        ))}
+    </>
+  );
+}
