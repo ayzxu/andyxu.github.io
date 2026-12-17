@@ -4940,6 +4940,38 @@
   }
 }
 
+/* volleyball and spikeball have two names a side: on a phone each side's
+   names take two lines (and the middle wraps too) rather than being cut off
+   or pushing the bar off the screen */
+@media (max-width: 560px) {
+  .campus-volley,
+  .campus-spike {
+    max-width: calc(100% - 20px);
+  }
+
+  .campus-volley .campus-hoops-team,
+  .campus-spike .campus-hoops-team {
+    gap: 6px;
+  }
+
+  .campus-volley .campus-hoops-names,
+  .campus-spike .campus-hoops-names {
+    max-width: 7ch;
+    overflow: visible;
+    white-space: normal;
+    text-overflow: clip;
+    line-height: 1.15;
+  }
+
+  .campus-volley .campus-hoops-mid,
+  .campus-spike .campus-hoops-mid {
+    max-width: 8ch;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.15;
+  }
+}
+
 /* turbo (and tennis power) under the score; red hot; the big calls */
 .campus-hoops-turbo {
   --fuel: 1;

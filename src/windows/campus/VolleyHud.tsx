@@ -18,7 +18,7 @@ export function VolleyHud({ touch, onRematch, onLeave }: Props) {
   const point = (n: number, m: number) => n >= to - 1 && n > m;
   const now = touch ? volley.touchPrompt : volley.prompt;
   const keys = touch
-    ? 'Hit: pass, or spike in the air · Set: set, or block in the air · Jump · the stick aims'
+    ? 'Hit passes, or spikes in the air. Set sets, or blocks at the net.'
     : 'F pass (in the air: spike) · Q set (in the air: block) · Space jump · WASD aims a spike or serve';
   const serveLine = serving === 'you' ? 'your serve' : serving === 'mate' ? `${mate} serves` : 'their serve';
   return (

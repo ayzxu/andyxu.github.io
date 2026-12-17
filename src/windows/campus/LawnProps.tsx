@@ -19,14 +19,18 @@ import { groundAt } from './world';
 /** The ring's colour by who's to play it */
 const WHO = { you: '#ffd23a', mate: '#3d7bd8', them: '#e8253b' } as const;
 
-/** A net's mesh, drawn on a small canvas: dark cord in squares, the gaps clear */
+/** A net's mesh, drawn on a small canvas: dark cord in squares and the gaps
+    nearly clear, so from across the court (where the squares blur together)
+    it reads as a dark see-through band */
 function netTexture(cells: number, cord: string): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = 32;
   const g = c.getContext('2d')!;
+  g.fillStyle = 'rgba(20, 22, 26, 0.12)';
+  g.fillRect(0, 0, 32, 32);
   g.strokeStyle = cord;
-  g.lineWidth = 6;
-  g.strokeRect(0, 0, 64, 64);
+  g.lineWidth = 5;
+  g.strokeRect(0, 0, 32, 32);
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(cells, cells);
@@ -157,6 +161,8 @@ function volleyKit(c: LawnCourt) {
     const [x0, z0] = pitchWorld(c, 0, v0);
     const [x1, z1] = pitchWorld(c, 0, v1);
     tape.push(rope(new THREE.Vector3(x0, groundAt(x0, z0) + volleyNetAt(v0) - 0.03, z0), new THREE.Vector3(x1, groundAt(x1, z1) + volleyNetAt(v1) - 0.03, z1), 0.03));
+    // and a cord along the bottom
+    tape.push(rope(new THREE.Vector3(x0, groundAt(x0, z0) + volleyNetAt(v0) - VOLLEY.netDepth, z0), new THREE.Vector3(x1, groundAt(x1, z1) + volleyNetAt(v1) - VOLLEY.netDepth, z1), 0.008));
   }
   // the lines: rope pegged round the court (and the centre line under the net)
   const { hu, hv } = VOLLEY;
@@ -211,7 +217,7 @@ export function LawnProps() {
       pole: new THREE.MeshStandardMaterial({ color: '#d8dade', roughness: 0.4, metalness: 0.6 }),
       rope: new THREE.MeshStandardMaterial({ color: '#f2efe6', roughness: 0.9 }),
       tape: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }),
-      net: new THREE.MeshStandardMaterial({ map: netTexture(Math.round(VOLLEY.netDepth * 10), '#1d1f24'), color: '#ffffff', roughness: 0.9, alphaTest: 0.5, transparent: false, side: THREE.DoubleSide }),
+      net: new THREE.MeshStandardMaterial({ map: netTexture(Math.round(VOLLEY.netDepth * 10), '#1d1f24'), color: '#ffffff', roughness: 0.9, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
       line: new THREE.MeshStandardMaterial({ color: '#ffd84a', roughness: 0.85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
       rim: new THREE.MeshStandardMaterial({ color: '#f5d10a', roughness: 0.5 }),
       tramp: new THREE.MeshStandardMaterial({ color: '#16171a', roughness: 0.7 }),

@@ -42,7 +42,7 @@ export function SpikeHud({ touch, onRematch, onLeave }: Props) {
   const keys =
     (touch ? spike.touchPrompt : spike.prompt) ||
     (touch
-      ? 'Hit: pop or smash · second button: smash now'
+      ? 'Hit pops it to your partner. Smash hits it onto the net now.'
       : 'F pop it to your mate (smashes on the third) · Q smash now · Space jump · WASD move, Shift sprint · B leave');
   return (
     <>

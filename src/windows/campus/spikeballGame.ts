@@ -156,7 +156,8 @@ const JOIN = SPIKE.room + 8;
     0 and 1 side by side, 2 and 3 across; each serves to the one opposite */
 const BASE = [-0.75 * Math.PI, 0.75 * Math.PI, 0.25 * Math.PI, -0.25 * Math.PI];
 /** the camera: how high, how far back from you */
-export const CAM = { high: 3.2, back: 4.5, fov: 54, fovTall: 66 };
+/** the camera: up and back from you, and a little to your right, so you look over your shoulder at the net (straight behind, you'd hide it) */
+export const CAM = { high: 3.8, back: 4.5, side: 1.1, fov: 54, fovTall: 66 };
 
 const NAMES = ['Ines', 'Bram', 'Yuki', 'Tomas', 'Freya', 'Arjun', 'Leila', 'Otto', 'Mira', 'Caspar', 'Noor', 'Felix', 'Sana', 'Jonah', 'Priya', 'Dev'];
 /** the two sides' shirts: yours (the near pair when you join), theirs */
@@ -1458,8 +1459,8 @@ function placeCamera(dt: number, you: { x: number; z: number; y: number; up: num
   const nx = Math.cos(g.camA);
   const nz = Math.sin(g.camA);
   const c = arena.cam;
-  c.x = you.x + nx * CAM.back;
-  c.z = you.z + nz * CAM.back;
+  c.x = you.x + nx * CAM.back - nz * CAM.side;
+  c.z = you.z + nz * CAM.back + nx * CAM.side;
   c.y = you.y - you.up + CAM.high;
   // between the net and the ball, mostly the net
   const b = spike.ball;
