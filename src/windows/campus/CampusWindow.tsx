@@ -1113,6 +1113,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           return;
       }
     }
+    // the 2-on-2: E dunks (held, you hang on the rim after); no ride mid-game
+    if (match.on && s.mode === 'walk' && e.code === 'KeyE') {
+      if (!e.repeat) matchInput.dunk = true;
+      s.keys.add('KeyE');
+      return;
+    }
     switch (e.code) {
       case 'KeyK':
         if (!e.repeat && nearField) startFieldGoal();
@@ -2294,6 +2300,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     </button>
                     <button type="button" className={`mac-button${wants('Jump')}`} {...holdKey('Space', () => (player.current.jump = true))}>
                       Jump
+                    </button>
+                    <button type="button" className="mac-button" {...holdKey('KeyE', () => (matchInput.dunk = true))}>
+                      Dunk
                     </button>
                     <button type="button" className="mac-button" {...holdKey('ShiftLeft')}>
                       Turbo

@@ -25,6 +25,8 @@ import { BUSK_ROOM, buskPose, joinBuskers } from './busking';
 import { joinLife, LIFE_ROOM } from './campusLife';
 import { joinSpike } from './spikeballGame';
 import { joinVolley } from './volleyGame';
+import { stepHoopers } from './hoopers';
+import { finishPose, type Arms } from './npcMotion';
 
 /** room for the lawn games' players: four on the volleyball court, four round the spikeball net */
 const LAWN_ROOM = 8;
@@ -371,6 +373,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
       sphere: new THREE.Sphere(new THREE.Vector3(), 1.3),
       fwd: new THREE.Vector3(),
       pose: { legL: limb(), legR: limb(), armL: limb(), armR: limb(), nod: 0, turn: 0, lean: 0, lift: 0 } as Pose,
+      arms: { sx: 0, sy: 0, sz: 0, upper: 0, fore: 0 } as Arms,
       hairN: [0, 0, 0, 0],
     }),
     [],
@@ -389,6 +392,8 @@ export function Crowd({ player, walkers, near, still }: Props) {
       return dx * tmp.fwd.x + dz * tmp.fwd.z < -8 || Math.hypot(dx, dz) > 240;
     };
     if (dt > 0) stepCrowd(dt, s, unseen);
+    // the basketball players: turns, nudges, landings, the ball in hand (npcMotion.ts)
+    stepHoopers(dt);
 
     tmp.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     tmp.frustum.setFromProjectionMatrix(tmp.pv);
@@ -424,12 +429,37 @@ export function Crowd({ player, walkers, near, still }: Props) {
       poseOf(w, t, pose, sk ? sk.hip[1] : HIP[1]);
       // the figures are made at their own heights, so vary them less
       const size = sk ? 1 + (L.size - 1) * 0.6 : L.size;
+      // a basketball player's last touches: blended from what was shown,
+      // hands on the ball, drawn where their nudge has glided to
+      let gx = 0;
+      let gz = 0;
+      if (w.play) {
+        const a = tmp.arms;
+        if (sk) {
+          a.sx = sk.shoulder[0];
+          a.sy = sk.shoulder[1];
+          a.sz = sk.shoulder[2];
+          a.upper = sk.upper;
+          a.fore = sk.fore;
+        } else {
+          a.sx = SHOULDER[0] * (0.85 + 0.15 * L.girth);
+          a.sy = SHOULDER[1];
+          a.sz = 0;
+          a.upper = UPPER;
+          a.fore = FORE;
+        }
+        const mo = finishPose(w, pose, dt, size, a);
+        if (mo) {
+          gx = mo.ox;
+          gz = mo.oz;
+        }
+      }
       // knocked over: tipped about the feet onto the back (or front), lying
       // a body's depth off the ground
       const f = w.fall * w.fall * (3 - 2 * w.fall);
       tmp.e.set(pose.lean - f * w.fallBack * (Math.PI / 2), w.yaw + w.spin, 0, 'YXZ');
       tmp.q.setFromEuler(tmp.e);
-      tmp.base.compose(tmp.v.set(w.x, w.y + w.hop + (pose.lift * (1 - f) + 0.12 * f) * size, w.z), tmp.q, tmp.sc.setScalar(size));
+      tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + 0.12 * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
       if (w.busk) {
         // for the instrument in their hands (Buskers.tsx)
         w.busk.frame.copy(tmp.base);

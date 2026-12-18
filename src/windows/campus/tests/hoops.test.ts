@@ -95,7 +95,12 @@ describe('2-on-2', () => {
       expect(arena.flight).toBeNull();
       expect(match.jumper).not.toBeNull();
       match.jumper = null;
+      // Shift and F is a jumper too now: the dunk has its own key
       stepMatch(DT, base);
+      expect(arena.flight).toBeNull();
+      expect(match.jumper).not.toBeNull();
+      match.jumper = null;
+      stepMatch(DT, { ...base, shoot: false, press: false, dunk: true, dunkPress: true });
       expect(arena.flight).not.toBeNull();
       const before = match.score.us;
       for (let t = 0; t < 3 && match.phase === 'live'; t += DT) {

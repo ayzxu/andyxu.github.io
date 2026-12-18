@@ -560,10 +560,13 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         shoot: walking && (s.keys.has('KeyF') || s.keys.has('Mouse0')),
         press,
         pass: walking && matchInput.pass,
+        dunk: walking && s.keys.has('KeyE'),
+        dunkPress: walking && matchInput.dunk,
         turbo: s.keys.has('ShiftLeft') || s.keys.has('ShiftRight') || Math.hypot(s.joy.x, s.joy.y) > 0.94,
         skip: walking && skipNow && !skipWas,
       });
       matchInput.pass = false;
+      matchInput.dunk = false;
       // a jump shot: up you go
       if (match.jumper && match.jumper.t === 0 && !s.airborne) s.jump = true;
       // shoved off the ball

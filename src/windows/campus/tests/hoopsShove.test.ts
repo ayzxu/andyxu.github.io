@@ -59,10 +59,10 @@ describe('a shove never fires a shot', () => {
   it.each(cases)('court %i, seed %i, from %f m: no shot while F stays down', (court, seed, from) => {
     const bot = setUp(court, seed, from);
     // Shift+F: the shove
-    stepBot(bot, { press: true, shoot: true, turbo: true });
+    stepBot(bot, { press: true, shoot: true, turbo: true, dunk: false, dunkPress: false });
     // F (and Shift) held on, the key repeating as keys do, chasing the ball
     for (let i = 1; i < 120 && match.phase === 'live'; i++) {
-      const extra: Partial<YouInput> = { press: i % 2 === 0, shoot: true, turbo: true };
+      const extra: Partial<YouInput> = { press: i % 2 === 0, shoot: true, turbo: true, dunk: false, dunkPress: false };
       stepBot(bot, extra);
       expect(shooting()).toBe(false);
     }
@@ -72,9 +72,9 @@ describe('a shove never fires a shot', () => {
     let caught = 0;
     for (const [court, seed, from] of cases) {
       const bot = setUp(court, seed, from);
-      stepBot(bot, { press: true, shoot: true, turbo: true });
+      stepBot(bot, { press: true, shoot: true, turbo: true, dunk: false, dunkPress: false });
       for (let i = 1; i < 120 && match.phase === 'live'; i++) {
-        stepBot(bot, { press: i % 2 === 0, shoot: true, turbo: true });
+        stepBot(bot, { press: i % 2 === 0, shoot: true, turbo: true, dunk: false, dunkPress: false });
         if (match.holder === 'you') {
           caught++;
           break;
@@ -88,7 +88,7 @@ describe('a shove never fires a shot', () => {
     let tried = 0;
     for (const [court, seed, from] of cases) {
       const bot = setUp(court, seed, from);
-      stepBot(bot, { press: true, shoot: true, turbo: true });
+      stepBot(bot, { press: true, shoot: true, turbo: true, dunk: false, dunkPress: false });
       let i = 1;
       for (; i < 120 && match.phase === 'live' && match.holder !== 'you'; i++) stepBot(bot, { press: false, shoot: true, turbo: false });
       if (match.holder !== 'you' || match.phase !== 'live') continue;
@@ -110,11 +110,11 @@ describe('a shove never fires a shot', () => {
       const [yx, yz] = toWorld(7, 0);
       Object.assign(bot.s, { x: yx, z: yz });
       put(w, ...toWorld(6.6, 0));
-      stepBot(bot, { press: true, shoot: true, turbo: false });
+      stepBot(bot, { press: true, shoot: true, turbo: false, dunk: false, dunkPress: false });
       if (match.holder === w) continue;
       let mine = false;
       for (let i = 1; i < 90 && match.phase === 'live'; i++) {
-        stepBot(bot, { press: i % 2 === 0, shoot: true, turbo: false });
+        stepBot(bot, { press: i % 2 === 0, shoot: true, turbo: false, dunk: false, dunkPress: false });
         if (match.holder === 'you') mine = true;
         expect(shooting()).toBe(false);
       }
@@ -127,7 +127,7 @@ describe('a shove never fires a shot', () => {
 describe('F let go between plays', () => {
   it('a shove, F let go while the game is stopped, then a fresh press with the ball: you shoot', () => {
     const bot = setUp(1, 3, 6.5);
-    stepBot(bot, { press: true, shoot: true, turbo: true });
+    stepBot(bot, { press: true, shoot: true, turbo: true, dunk: false, dunkPress: false });
     // the game stopped a moment (a check, say), F let go there
     match.phase = 'check';
     stepBot(bot, { press: false, shoot: false });

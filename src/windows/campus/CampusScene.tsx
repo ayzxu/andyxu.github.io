@@ -54,6 +54,7 @@ import { Sound } from './Sound';
 import { sfx } from './sfx';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
+import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
 import { animateRunner, buildRunner, fitRig, poseFigure, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans } from './humans';
@@ -65,6 +66,7 @@ import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
 import { Guide } from './Guide';
 import { arena, flightAt, HANG_REACH } from './arena';
+import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
 import { ChessTable } from './ChessTable';
@@ -1271,6 +1273,9 @@ function Runner({
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
   const anim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
+  // in a game: easing from one pose into the next, landings in the knees
+  const flow = useMemo(() => makeFlow(), []);
+  const flowIn = useMemo<FlowIn>(() => ({ pose: 'none', poseT: 0, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: 0 }), []);
   // footprints in the snow, and the clock they fade by
   const prints = useMemo(() => new SkidMarks({ colour: SNOW_MARK, lit: true, count: 600 }), []);
   useEffect(() => () => prints.dispose(), [prints]);
@@ -1351,7 +1356,9 @@ function Runner({
     rig.body.position.z = 0;
     const feet = s.y;
     const before = anim.current.phase;
-    animateRunner(rig, anim.current, s.mode === 'walk' ? s.speed : 0, s.airborne, s.turnRate, dt, (x, z) => standAt(x, z, feet).y);
+    // (in a game, the stride eased between speeds: see poseFlow)
+    const gait = s.mode !== 'walk' ? 0 : arena.on ? gaitSpeed(flow, s.speed, dt) : s.speed;
+    animateRunner(rig, anim.current, gait, s.airborne, s.turnRate, dt, (x, z) => standAt(x, z, feet).y);
     poseThrow(rig, s.throwT);
     // gliding: laid out flat along the flight, banked into turns, turned
     // about the hips rather than the feet
@@ -1370,7 +1377,25 @@ function Runner({
     rig.racket.visible = arena.on && arena.racket;
     if (arena.on && s.mode === 'walk') {
       const f = arena.flight;
-      poseArena(rig, arena.pose, arena.poseT, { dunk: arena.dunk, k: f && !f.hang ? f.t / f.T : 1, hand: arena.hand, bounce: arena.bounce, cross: arena.cross });
+      poseArena(rig, arena.pose, arena.poseT, {
+        dunk: arena.dunk,
+        k: f && !f.hang ? f.t / f.T : 1,
+        hand: arena.hand,
+        bounce: arena.bounce,
+        cross: arena.cross,
+        speed: s.speed,
+        air: anim.current.air,
+      });
+      // (eased in from the pose before, rather than snapped to)
+      flowIn.pose = arena.pose;
+      flowIn.poseT = arena.poseT;
+      flowIn.hand = arena.hand;
+      flowIn.cross = arena.cross;
+      flowIn.bounce = arena.bounce;
+      flowIn.airborne = s.airborne;
+      flowIn.y = s.y;
+      flowIn.dt = dt;
+      flowPose(rig, flow, flowIn);
       if (f) {
         const k = Math.min(1, f.t / f.T);
         const turn = f.hang ? 0 : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
@@ -1387,6 +1412,8 @@ function Runner({
           rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
         }
       }
+      // (up off the floor, onto the rim, off it again: from where you were)
+      flowRoot(rig, flow, f, dt);
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);
       for (let i = 0; i < 2; i++) {
@@ -1397,7 +1424,7 @@ function Runner({
         h[2] = hipsAt.z;
       }
       arena.handsAt = performance.now();
-    }
+    } else if (flow.live) resetFlow(flow);
     const fast = g.on ? THREE.MathUtils.smoothstep(g.speed, 8, 30) : 0;
     const vapour = g.on ? g.open * (0.4 + 0.6 * fast) : 0;
     if (vapour > 0 || trails[0].mesh.visible || trails[1].mesh.visible) rig.root.updateMatrixWorld(true);
@@ -1543,24 +1570,23 @@ function rideInput(s: PlayerState): RideInput {
   return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift') };
 }
 
-/** A game's broadcast camera: eased to where it asks, with any jolt on top */
+/** A game's broadcast camera: on springs after where it asks (courtCam.ts),
+    kept out of the floor and the walls, with any jolt on top */
 const arenaLook = new THREE.Vector3();
+const arenaFollow = makeFollow();
+const arenaFloor = (x: number, z: number) => floorAt(x, z).y;
+let arenaLast = -1;
 function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
-  const c = arena.cam;
   arena.aspect = (camera as THREE.PerspectiveCamera).aspect;
-  const k = Math.min(1, dt * 4.5);
-  camera.position.x += (c.x - camera.position.x) * k;
-  camera.position.y += (c.y - camera.position.y) * k;
-  camera.position.z += (c.z - camera.position.z) * k;
-  arenaLook.x += (c.lx - arenaLook.x) * Math.min(1, dt * 6);
-  arenaLook.y += (c.ly - arenaLook.y) * Math.min(1, dt * 6);
-  arenaLook.z += (c.lz - arenaLook.z) * Math.min(1, dt * 6);
-  // (the first frame in a game: straight there)
-  if (arena.cut || arenaLook.distanceToSquared(camera.position) < 1 || Math.hypot(c.x - camera.position.x, c.z - camera.position.z) > 60) {
-    arena.cut = false;
-    camera.position.set(c.x, c.y, c.z);
-    arenaLook.set(c.lx, c.ly, c.lz);
-  }
+  // (the first frame of a game, or back after a while away: straight there)
+  const now = performance.now();
+  const fresh = arenaLast < 0 || now - arenaLast > 250;
+  arenaLast = now;
+  follow(arenaFollow, arena.cam, dt, arena.cut || fresh, solidAt, arenaFloor);
+  arena.cut = false;
+  const [x, y, z] = arenaFollow.p;
+  camera.position.set(x, y, z);
+  arenaLook.set(...arenaFollow.l);
   camera.lookAt(arenaLook);
   if (arena.shake > 0.001) {
     const j = still ? 0 : arena.shake;

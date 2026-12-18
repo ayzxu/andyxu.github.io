@@ -854,7 +854,16 @@ export function poseGlider(rig: Rig, open: number, boost: number, time: number) 
 /** What a game's pose needs besides its name: a dunk's style and how far
     through the take-off it is; the dribbling hand, the ball's height in the
     bounce and a crossover's progress (−1 none) */
-export type ArenaPoseOpts = { dunk?: DunkId; k?: number; hand?: 1 | -1; bounce?: number; cross?: number };
+export type ArenaPoseOpts = {
+  dunk?: DunkId;
+  k?: number;
+  hand?: 1 | -1;
+  bounce?: number;
+  cross?: number;
+  /** how fast you're going over the ground (m/s), and how far off it (0 … 1) */
+  speed?: number;
+  air?: number;
+};
 
 /**
  * A game's pose for the arms, over whatever the legs are doing: a ball
@@ -877,6 +886,19 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
   };
   // (rz outward-positive for either arm)
   const put = (i: number, a: Arm) => set(i, a.rx, i === L ? a.rz : -a.rz, a.bend);
+  // a leg eased a share w of the way to a hip, knee and ankle angle
+  const leg = (i: number, hip: number, knee: number, ankle: number, w: number) => {
+    if (w <= 0) return;
+    rig.hip[i].rotation.x = mix(rig.hip[i].rotation.x, hip, w);
+    rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, knee, w);
+    rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, ankle, w);
+  };
+  const air = o.air ?? 0;
+  // up for a jumper: the legs straighten under you as you rise, toes pointed
+  const jumperLegs = (ext: number) => {
+    leg(L, mix(-0.55, -0.1, ext), mix(0.95, 0.16, ext), mix(-0.25, 0.5, ext), air);
+    leg(R, mix(-0.45, -0.02, ext), mix(0.85, 0.24, ext), mix(-0.25, 0.55, ext), air);
+  };
   const legs = (tuck: number, apart: number) => {
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? 1 : -1;
@@ -885,26 +907,47 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     }
   };
   switch (pose) {
-    case 'ballUp':
-      set(L, -2.75, 0.25, -0.9);
-      set(R, -2.75, -0.25, -0.9);
-      rig.neck.rotation.x = -0.3;
+    case 'ballUp': {
+      // the gather: the ball pulled in to the chest in both hands as the
+      // legs drive, then up to the set point over the head, the shooting
+      // elbow under it and the guide hand on the side
+      const up = smooth(0.02, 0.2, t);
+      set(L, mix(-1.0, -2.7, up), mix(-0.38, 0.25, up), mix(-1.3, -0.9, up));
+      set(R, mix(-1.0, -2.75, up), mix(0.38, -0.12, up), mix(-1.3, -0.95, up));
+      rig.spine.rotation.x += mix(0.12, -0.04, up);
+      rig.neck.rotation.x = -0.3 * up;
+      jumperLegs(smooth(0, 0.16, t));
       break;
+    }
     case 'release': {
-      // the follow-through: the shooting arm up, the wrist snapped through,
-      // the guide hand coming away
-      const k = smooth(0, 0.08, t);
-      const off = smooth(0.35, 0.6, t);
-      set(R, mix(-2.75, -2.95, k) * (1 - off) + -0.2 * off, -0.1, mix(-0.9, -0.05, k) * (1 - off) + -0.3 * off);
-      set(L, mix(-2.75, -2.3, k) * (1 - off) + -0.2 * off, mix(0.25, 0.55, k), -0.5);
+      // the follow-through: the shooting arm pushed up and out at the rim,
+      // the elbow straightening and the hand snapping over (the arm dips a
+      // touch forward with it), held there; the guide hand peeling off to
+      // the side; then both down
+      const k = smooth(0, 0.07, t);
+      const snap = smooth(0.05, 0.14, t);
+      const off = smooth(0.34, 0.6, t);
+      set(R, mix(mix(-2.75, -2.62, k) + 0.1 * snap, -0.25, off), -0.1, mix(mix(-0.95, -0.05, k), -0.35, off));
+      set(L, mix(mix(-2.7, -2.35, k), -0.2, off), mix(mix(0.25, 0.6, k), 0.15, off), mix(-0.9, -0.5, k));
       rig.neck.rotation.x = -0.3 * (1 - off);
+      jumperLegs(1);
       break;
     }
     case 'dunk': {
-      const d = armsAt(o.dunk ?? 'power', o.k ?? 1);
+      const k = o.k ?? 1;
+      const d = armsAt(o.dunk ?? 'power', k);
       put(L, d.arms[0]);
       put(R, d.arms[1]);
-      legs(d.tuck, d.legsApart);
+      // off the left foot: the right knee drives up, the left leg pushes
+      // off long behind, toes last off the floor; then the dunk's own tuck
+      const drive = 1 - smooth(0.1, 0.45, k);
+      leg(R, -1.3, 1.75, 0.2, drive);
+      leg(L, 0.22, 0.2, 0.65, drive);
+      // (the tuck's for the air: once down on the floor again, the legs
+      // are the legs' own)
+      const up = k < 1 ? 1 : air;
+      legs(d.tuck * up, d.legsApart * up);
+      rig.spine.rotation.x += 0.12 * drive;
       rig.neck.rotation.x = -0.25;
       break;
     }
@@ -929,17 +972,25 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       const ball = h === 1 ? R : L;
       const guard = h === 1 ? L : R;
       const c = o.cross ?? -1;
+      // (on the run: the ball pushed out ahead, the off arm up, a bar
+      // against whoever's on you)
+      const fast = smooth(2.5, 7, o.speed ?? 0);
       if (c >= 0) {
         // a crossover (the ball on its way to this hand from the other):
         // the old hand pushes it low across in front, the new one meets it
         const u = smooth(0, 1, c);
         put(guard, { rx: mix(-0.6, -0.85, u), rz: mix(0.18, -0.25, u), bend: mix(-1.0, -0.6, u) });
         put(ball, { rx: mix(-0.8, -0.6, u), rz: mix(-0.25, 0.18, u), bend: mix(-0.6, -1.0, u) });
+        // the shoulders dip and swing with it, low
+        rig.spine.rotation.z += h * 0.1 * Math.sin(Math.PI * u);
       } else {
-        put(ball, { rx: -0.3 - 0.3 * k, rz: 0.18, bend: -0.45 - 0.55 * k });
-        put(guard, { rx: -0.95, rz: 0.4, bend: -0.75 });
+        put(ball, { rx: -0.3 - 0.3 * k - 0.25 * fast, rz: 0.18, bend: -0.45 - 0.55 * k + 0.1 * fast });
+        put(guard, { rx: mix(-0.95, -1.3, fast), rz: mix(0.4, 0.55, fast), bend: mix(-0.75, -1.15, fast) });
+        // leaning over to the ball's side a touch, down with each bounce
+        rig.spine.rotation.z -= h * 0.05;
       }
-      rig.spine.rotation.x += 0.16;
+      rig.spine.rotation.x += 0.14 + 0.06 * (1 - k);
+      rig.neck.rotation.x -= 0.08;
       break;
     }
     case 'hold':
@@ -953,6 +1004,9 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(L, mix(-1.0, -1.5, out), mix(-0.38, -0.05, out), mix(-1.3, -0.05, out));
       set(R, mix(-1.0, -1.5, out), mix(0.38, 0.05, out), mix(-1.3, -0.05, out));
       rig.spine.rotation.x += 0.12 * out;
+      // stepping into it
+      leg(L, -0.4, 0.35, 0.05, out * 0.7);
+      rig.body.position.z += 0.06 * out;
       break;
     }
     case 'lob': {
@@ -978,6 +1032,10 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(L, -0.7, 0.6, -0.8);
       rig.spine.rotation.x += 0.28 * k * (1 - back);
       rig.spine.rotation.y += mix(0.4, -0.45, k) * (1 - back);
+      // a jab step in at it
+      const jab = smooth(0, 0.12, t) * (1 - smooth(0.25, 0.42, t));
+      leg(R, -0.5, 0.45, 0.05, jab);
+      rig.body.position.z += 0.08 * jab;
       break;
     }
     case 'shove': {
@@ -989,6 +1047,13 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(R, mix(-0.4, -1.05, cock) * (1 - out) + -1.45 * out, mix(-0.1, 0.2, cock), e);
       rig.spine.rotation.x += 0.35 * out - 0.1 * cock * (1 - out);
       rig.neck.rotation.x = -0.15 * out;
+      // the hips behind it: a step in with the left, the right leg driving
+      // long behind, the body thrown forward over the front foot
+      const step = smooth(0.03, 0.17, t) * (1 - smooth(0.3, 0.5, t));
+      leg(L, -0.6, 0.55, 0.05, step);
+      leg(R, 0.38, 0.12, 0.2, step);
+      rig.pelvis.rotation.y += 0.18 * step;
+      rig.body.position.z += 0.15 * out;
       break;
     }
     case 'stagger': {
@@ -999,6 +1064,12 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(R, mix(-0.2, -1.6, k) - wob, mix(-0.1, -1.3, k), -0.5);
       rig.spine.rotation.x -= 0.4 * k;
       rig.neck.rotation.x = 0.25 * k;
+      // a step back to catch yourself: the right foot goes back and takes
+      // the weight, the left comes off the floor a little in front
+      const back = smooth(0.02, 0.2, t) * (1 - smooth(0.45, 0.75, t));
+      leg(R, 0.42, 0.4, -0.2, back);
+      leg(L, -0.3, 0.2, 0.1, back);
+      rig.body.position.z -= 0.14 * back;
       break;
     }
     case 'cheer': {
