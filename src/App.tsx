@@ -224,15 +224,7 @@ export default function App() {
     const paint = (f: IntroFrame, lay: StartupLayout) => {
       const stage = stageRef.current;
       if (stage) {
-        // Diving, the machine swaps its will-change layer, which Chrome
-        // rasters once at the rest zoom and then only stretches (blurry, beige
-        // smears at 8×), for a 3D-transformed one, which it re-rasters as
-        // the zoom climbs. It stays a layer of its own either way. (Pulling
-        // back, it's painted without a layer, as before.)
-        const diving =
-          f.camera.lift > 0 && (mode === 'cold' || mode === 'warm' || mode === 'orbit-in');
-        stage.toggleAttribute('data-diving', diving);
-        stage.style.transform = stageTransform(f.camera, lay) + (diving ? ' translateZ(0)' : '');
+        stage.style.transform = stageTransform(f.camera, lay);
         stage.style.opacity = String(f.stageOpacity);
         stage.style.setProperty('--screen-light', f.light.toFixed(3));
       }
