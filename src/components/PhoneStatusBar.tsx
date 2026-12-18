@@ -108,15 +108,21 @@ function ControlCenter({ onClose, onOpenWindow, onShutDown, onOrbit, onReplayTou
     [],
   );
 
-  // Escape closes it; focus goes in, so the keyboard and screen readers land there
+  // Escape closes it; focus goes in (once, on open), so the keyboard and
+  // screen readers land there. onClose is read through a ref: it's a new
+  // function every render, and re-running this would steal focus back.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
   useEffect(() => {
     panelRef.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   const changeVolume = (value: number) => {
     setSfxVolume(value);

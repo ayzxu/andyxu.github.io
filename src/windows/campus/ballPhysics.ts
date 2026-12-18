@@ -314,7 +314,9 @@ export function stepBalls(dt: number, px: number, pz: number) {
       }
       for (const o of hoops) hoopHits(b, o, prevY);
       // the floor (or a stand's tier, or a roof) under it
-      const floor = standAt(b.x, b.z, b.y - b.r - 0.65).y;
+      // (from the higher of where it was and where it is: a fast drop would
+      // otherwise look below a roof or a tier it went through in one step)
+      const floor = standAt(b.x, b.z, Math.max(b.y, prevY) - b.r - 0.65).y;
       if (b.y - b.r <= floor) {
         b.y = floor + b.r;
         if (b.vy < 0) {

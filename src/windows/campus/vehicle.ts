@@ -186,9 +186,9 @@ export function loadGarage(): Garage {
   try {
     const g = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Record<keyof Garage, unknown>>;
     return {
-      body: typeof g.body === 'string' && g.body in BODY_LABEL ? (g.body as Body) : DEFAULT_GARAGE.body,
-      wheels: typeof g.wheels === 'string' && g.wheels in WHEEL_LABEL ? (g.wheels as Wheels) : DEFAULT_GARAGE.wheels,
-      paint: typeof g.paint === 'string' && g.paint in PAINTS ? (g.paint as Paint) : DEFAULT_GARAGE.paint,
+      body: typeof g.body === 'string' && Object.prototype.hasOwnProperty.call(BODY_LABEL, g.body) ? (g.body as Body) : DEFAULT_GARAGE.body,
+      wheels: typeof g.wheels === 'string' && Object.prototype.hasOwnProperty.call(WHEEL_LABEL, g.wheels) ? (g.wheels as Wheels) : DEFAULT_GARAGE.wheels,
+      paint: typeof g.paint === 'string' && Object.prototype.hasOwnProperty.call(PAINTS, g.paint) ? (g.paint as Paint) : DEFAULT_GARAGE.paint,
     };
   } catch {
     return DEFAULT_GARAGE;

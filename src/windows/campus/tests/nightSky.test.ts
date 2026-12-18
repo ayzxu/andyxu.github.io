@@ -119,5 +119,8 @@ describe('asking NASA', () => {
     );
     const { loadSkyAsteroids: offline } = await import('../skyAsteroids');
     expect(await offline()).toEqual([]);
+    // (a failed fetch isn't kept for the visit: back online, the next open asks again)
+    vi.stubGlobal('fetch', fetch);
+    expect((await offline()).map((a) => a.name)).toEqual(['2026 X1']);
   });
 });

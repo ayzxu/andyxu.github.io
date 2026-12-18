@@ -120,6 +120,10 @@ describe('standings', () => {
     expect([1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd']);
     expect(formatTime(83.456)).toBe('1:23.46');
     expect(formatTime(9.5)).toBe('0:09.50');
+    // (rounded before the minutes split off: never 0:60.00)
+    expect(formatTime(59.996)).toBe('1:00.00');
+    expect(formatTime(9.996)).toBe('0:10.00');
+    expect(formatTime(-1)).toBe('0:00.00');
   });
 });
 

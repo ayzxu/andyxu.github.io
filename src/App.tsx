@@ -109,7 +109,11 @@ function prefersReducedMotion(): boolean {
 
 function initialPhase(): Phase {
   if (normalizedPath() === ORBIT_PATH) return 'orbit';
-  if (DESKTOP_PATHS.includes(normalizedPath())) return 'desktop';
+  // deep links (any path that opens a window, e.g. /paint, /projects/<slug>)
+  // start on the desktop; '/' plays the intro
+  if (DESKTOP_PATHS.includes(normalizedPath()) || windowForRoute(normalizedPath())) {
+    return 'desktop';
+  }
   return prefersReducedMotion() ? 'desktop' : 'intro';
 }
 

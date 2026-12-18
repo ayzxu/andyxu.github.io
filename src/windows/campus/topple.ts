@@ -1,13 +1,17 @@
 /* topple — Tartan Topple, a sprint down the stadium's track where you run
    the runner's legs yourself, two joints at a time. A and S swing the
-   thighs (one forward as the other goes back), K and L the knees (one
-   bends as the other straightens). Nothing else helps: the runner is a
-   ragdoll of twelve stiff pieces pinned at loose, over-bendy joints. A key
-   drives its joints slowly, against the weight of everything hung off
-   them; let go and they lock where they are, until the load gets too much
-   and they give. The head or the shoulders touching the track is a fall;
-   the clock starts on your first key, and the 100 m ends at the track's
-   real finish line.
+   thighs (one forward as the other goes back) and the arms with them;
+   K and L bend one knee as they straighten the other, and let that leg's
+   hip swing wider. Nothing else helps: the runner is a ragdoll of stiff
+   pieces with a big head, heavy grippy feet on free ankles, one-way knees
+   and arms set in a stiff L. A key turns its joints at a steady speed
+   with strong motors; let go and they lock where they are. Gravity is
+   light, so it all happens in slow motion. The head, the shoulders or a
+   hand touching the track is a fall; the clock starts on your first key,
+   and the 100 m ends at the track's real finish line.
+
+   The sizes, weights, joint ranges, motor speeds and strengths follow a
+   published Box2D remake of this kind of game, scaled to metres.
 
    The physics is a small 2D position-based rigid-body solver (side on: x
    along the lane, y up), in many small steps: pins, angle limits, joint
@@ -51,6 +55,9 @@ type Joint = {
   ref: number;
   lo: number;
   hi: number;
+  /** the range it's built with (lo and hi can open up from it) */
+  lo0: number;
+  hi0: number;
   /** the motor: the speed a key drives it at (0: holding), the most torque
       it has (N·m), and how stiff it is (N·m a radian) */
   speed: number;
@@ -78,47 +85,55 @@ export const enum P {
 /** Which pieces are on the near side (to the camera) */
 export const NEAR_SIDE = new Set<number>([P.ThighR, P.CalfR, P.FootR, P.ArmR, P.ForeR]);
 
-/** Sizes (m) and masses (kg): a runner about 1.8 m tall, 71 kg */
+/** The body, drawn up in "units" a 55th of the runner's 1.8 m height, the
+    way boxy ragdolls like this are usually laid out: a slim torso, a big
+    head, thin calves, and heavy, grippy feet. Masses scaled to 71 kg. */
+const U = 1.8 / 55;
+const KG = 71 / 659.3;
 const SHAPE: { name: string; h: number; r: number; m: number; mu: number }[] = [
-  { name: 'torso', h: 0.28, r: 0.13, m: 31, mu: 0.6 },
-  { name: 'head', h: 0.03, r: 0.115, m: 5, mu: 0.6 },
-  { name: 'thighR', h: 0.22, r: 0.075, m: 8.5, mu: 0.9 },
-  { name: 'calfR', h: 0.22, r: 0.055, m: 4, mu: 0.9 },
-  { name: 'footR', h: 0.1, r: 0.04, m: 1.2, mu: 1.1 },
-  { name: 'thighL', h: 0.22, r: 0.075, m: 8.5, mu: 0.9 },
-  { name: 'calfL', h: 0.22, r: 0.055, m: 4, mu: 0.9 },
-  { name: 'footL', h: 0.1, r: 0.04, m: 1.2, mu: 1.1 },
-  { name: 'armR', h: 0.14, r: 0.045, m: 2.3, mu: 0.6 },
-  { name: 'foreR', h: 0.15, r: 0.04, m: 1.7, mu: 0.6 },
-  { name: 'armL', h: 0.14, r: 0.045, m: 2.3, mu: 0.6 },
-  { name: 'foreL', h: 0.15, r: 0.04, m: 1.7, mu: 0.6 },
+  { name: 'torso', h: 9 * U, r: 3 * U, m: 144 * KG, mu: 0.45 },
+  { name: 'head', h: 0.3 * U, r: 5 * U, m: 78.5 * KG, mu: 0.45 },
+  { name: 'thighR', h: 8 * U, r: 2 * U, m: 80 * KG, mu: 0.45 },
+  { name: 'calfR', h: 9 * U, r: 1 * U, m: 40 * KG, mu: 0.45 },
+  { name: 'footR', h: 2.7 * U, r: 1.3 * U, m: 48 * KG, mu: 2.2 },
+  { name: 'thighL', h: 8 * U, r: 2 * U, m: 80 * KG, mu: 0.45 },
+  { name: 'calfL', h: 9 * U, r: 1 * U, m: 40 * KG, mu: 0.45 },
+  { name: 'footL', h: 2.7 * U, r: 1.3 * U, m: 48 * KG, mu: 2.2 },
+  { name: 'armR', h: 6 * U, r: 1 * U, m: 28 * KG, mu: 0.45 },
+  { name: 'foreR', h: 6.2 * U, r: 0.8 * U, m: 22.4 * KG, mu: 0.45 },
+  { name: 'armL', h: 6 * U, r: 1 * U, m: 28 * KG, mu: 0.45 },
+  { name: 'foreL', h: 6.2 * U, r: 0.8 * U, m: 22.4 * KG, mu: 0.45 },
 ];
 
-/** The motors. Slow on purpose: a key swings a leg over half a second or
-    so, and the swing carries on with its own weight. */
+/** Gravity, light on purpose: everything falls in slow motion against
+    motors that turn at a steady 2.5 rad/s, so a key is in charge of its
+    joints and a fall takes long enough to watch. (50 units/s².) */
+const G = 50 * U;
+/** The whole body's weight times its height: the motors' torques are
+    shares of it, so they hold up whatever size the runner's drawn at */
+const W = 71 * G * 1.8;
+
+/** The motors. Strong: a held key turns its joints at its speed whatever
+    hangs off them, and a let-go key locks them; only a big load (the
+    whole body landing on a bent knee) makes one give. */
 export const TUNE = {
-  /** hips: driven speed (rad/s), the most torque (N·m), stiffness (N·m/rad) */
-  hipSpeed: 3,
-  hipTorque: 420,
-  hipStiff: 4000,
-  kneeSpeed: 3.5,
-  kneeTorque: 320,
-  kneeStiff: 3000,
-  /** the arms swing against the thighs, weakly */
-  shoulderSpeed: 3,
-  shoulderTorque: 30,
-  shoulderStiff: 300,
-  /** ankles, neck and elbows: springs back to where they started */
-  ankleTorque: 60,
-  ankleStiff: 150,
-  neckTorque: 30,
-  neckStiff: 200,
-  elbowTorque: 8,
-  elbowStiff: 40,
+  /** hips and knees: driven speed (rad/s), the most torque (N·m) */
+  hipSpeed: 2.5,
+  hipTorque: 0.83 * W,
+  kneeSpeed: 2.5,
+  kneeTorque: 0.41 * W,
+  /** the arms swing against the thighs, and stay swung */
+  shoulderSpeed: 2,
+  shoulderTorque: 0.14 * W,
+  /** the neck: a weak spring holding the head up */
+  neckTorque: 0.05 * W,
+  neckStiff: 0.07 * W,
+  /** how far the hip of a bending knee's leg may swing further, either way */
+  hipWiden: 0.5,
   /** how quickly a joint's swing dies away on its own (1/s) */
-  damp: 6,
+  damp: 2,
   /** how far ahead of the joint a driven target may run (rad) */
-  lead: 0.25,
+  lead: 0.15,
 };
 
 const HALF_PI = Math.PI / 2;
@@ -130,7 +145,7 @@ const wrapAngle = (a: number) => {
 };
 
 function joint(a: P, b: P, la: number, lb: number, ref: number, lo: number, hi: number, torque: number, stiff: number): Joint {
-  return { a, b, la, lb, ref, lo, hi, speed: 0, torque, stiff, target: 0 };
+  return { a, b, la, lb, ref, lo, hi, lo0: lo, hi0: hi, speed: 0, torque, stiff, target: 0 };
 }
 
 /** The joints, by name, so the controls can find them */
@@ -148,8 +163,10 @@ export const enum J {
   ElbowL,
 }
 
-/** The joints and how far they bend. Wider than a person's, on purpose:
-    the hips split, the knees bend a little the wrong way, the ankles flap. */
+/** How far the hips swing, back and forward */
+const HIP_LO = -1.0;
+const HIP_HI = 1.1;
+
 function makeJoints(): Joint[] {
   const T = SHAPE[P.Torso];
   const th = SHAPE[P.ThighR].h;
@@ -157,20 +174,22 @@ function makeJoints(): Joint[] {
   const ft = SHAPE[P.FootR].h;
   const ar = SHAPE[P.ArmR].h;
   const fo = SHAPE[P.ForeR].h;
+  const STIFF = 1e7;
   const legs = (thigh: P, calf: P, foot: P) => [
     // hip: the thigh hangs opposite the torso; forward is positive
-    joint(P.Torso, thigh, -T.h - 0.04, -th, -Math.PI, -1.3, 2.2, TUNE.hipTorque, TUNE.hipStiff),
-    // knee: bends back (negative), and a little past straight
-    joint(thigh, calf, th, -ca, 0, -2.7, 0.35, TUNE.kneeTorque, TUNE.kneeStiff),
-    // ankle: the foot at right angles to the calf, floppy
-    joint(calf, foot, ca + 0.01, -ft + 0.05, HALF_PI, -0.6, 0.7, TUNE.ankleTorque, TUNE.ankleStiff),
+    joint(P.Torso, thigh, -T.h - T.r * 0.5, -th, -Math.PI, HIP_LO, HIP_HI, TUNE.hipTorque, STIFF),
+    // knee: bends back (negative) only
+    joint(thigh, calf, th, -ca, 0, -1.7, 0, TUNE.kneeTorque, STIFF),
+    // ankle: free, a little either way of square
+    joint(calf, foot, ca + 0.01, -ft + 0.04, HALF_PI, -0.5, 0.5, 0, 0),
   ];
   const arm = (upper: P, fore: P) => [
-    joint(P.Torso, upper, T.h - 0.02, -ar, -Math.PI, -1.6, 3.0, TUNE.shoulderTorque, TUNE.shoulderStiff),
-    joint(upper, fore, ar, -fo, 0, 0, 2.5, TUNE.elbowTorque, TUNE.elbowStiff),
+    joint(P.Torso, upper, T.h * 0.75, -ar, -Math.PI, -1.0, 1.0, TUNE.shoulderTorque, STIFF),
+    // the elbow doesn't bend: the arm is one stiff L
+    joint(upper, fore, ar, -fo, HALF_PI, 0, 0, 0, 0),
   ];
   return [
-    joint(P.Torso, P.Head, T.h + 0.02, -0.15, 0, -0.55, 0.55, TUNE.neckTorque, TUNE.neckStiff),
+    joint(P.Torso, P.Head, T.h + T.r * 0.6, -SHAPE[P.Head].r * 0.7, 0, -0.25, 0.25, TUNE.neckTorque, TUNE.neckStiff),
     ...legs(P.ThighR, P.CalfR, P.FootR),
     ...legs(P.ThighL, P.CalfL, P.FootL),
     ...arm(P.ArmR, P.ForeR),
@@ -213,7 +232,6 @@ export const RACE = 100;
 /** Steps a second, and small steps a step */
 const HZ = 120;
 const SUB = 10;
-const G = 9.81;
 
 export type Keys = { a: boolean; s: boolean; k: boolean; l: boolean };
 
@@ -235,6 +253,8 @@ export type Runner = {
   carry: number;
   /** where the torso started */
   x0: number;
+  /** which hip swings wider: 1 the right, -1 the left, 0 neither yet */
+  wide: number;
 };
 
 export function newRunner(): Runner {
@@ -244,19 +264,17 @@ export function newRunner(): Runner {
     return { name: s.name, x: 0, y: 0, a: 0, vx: 0, vy: 0, w: 0, im: 1 / s.m, ii: 1 / I, h: s.h, r: s.r, mu: s.mu, px: 0, py: 0, pa: 0 };
   });
   const joints = makeJoints();
-  const r: Runner = { bodies, joints, phase: 'ready', time: 0, fell: null, touching: bodies.map(() => false), hits: [], carry: 0, x0: 0 };
+  const r: Runner = { bodies, joints, phase: 'ready', time: 0, fell: null, touching: bodies.map(() => false), hits: [], carry: 0, x0: 0, wide: 0 };
   // standing, in a runner's set: the right leg a little forward
-  pose(bodies, joints, { x: 0, y: 0, a: HALF_PI }, {
-    [J.HipR]: 0.22,
-    [J.KneeR]: -0.12,
-    [J.HipL]: -0.18,
-    [J.KneeL]: -0.08,
-    [J.AnkleR]: 0.12,
-    [J.AnkleL]: -0.06,
-    [J.ShoulderR]: -0.25,
-    [J.ShoulderL]: 0.3,
-    [J.ElbowR]: 0.5,
-    [J.ElbowL]: 0.6,
+  pose(bodies, joints, { x: 0, y: 0, a: HALF_PI - 0.2 }, {
+    [J.HipR]: 0.5,
+    [J.KneeR]: 0,
+    [J.AnkleR]: -0.3,
+    [J.HipL]: 0.1,
+    [J.KneeL]: -0.3,
+    [J.AnkleL]: 0.4,
+    [J.ShoulderR]: -0.5,
+    [J.ShoulderL]: 0.5,
   } as Partial<Record<J, number>>);
   // stood on the track: the lowest point at y = 0
   let low = Infinity;
@@ -278,16 +296,36 @@ export const distance = (r: Runner) => r.bodies[P.Torso].x - r.x0;
     other way. K: right knee bends, left straightens; L: the other way.
     The arms swing against the thighs. Both of a pair, or neither: they
     hold where they are. */
+/** Which hip has the wider swing (its knee bent last) */
+const wideHip = (r: Runner) => (r.wide > 0 ? J.HipR : r.wide < 0 ? J.HipL : -1);
+
 function drive(r: Runner, k: Keys) {
   const j = r.joints;
   const thigh = (k.a ? 1 : 0) - (k.s ? 1 : 0);
   const knee = (k.k ? 1 : 0) - (k.l ? 1 : 0);
   j[J.HipR].speed = thigh * TUNE.hipSpeed;
   j[J.HipL].speed = -thigh * TUNE.hipSpeed;
-  j[J.ShoulderR].speed = -thigh * TUNE.shoulderSpeed;
-  j[J.ShoulderL].speed = thigh * TUNE.shoulderSpeed;
+  // the arms only change when the thighs do, and stay swung after
+  if (thigh) {
+    j[J.ShoulderR].speed = -thigh * TUNE.shoulderSpeed;
+    j[J.ShoulderL].speed = thigh * TUNE.shoulderSpeed;
+  }
   j[J.KneeR].speed = -knee * TUNE.kneeSpeed;
   j[J.KneeL].speed = knee * TUNE.kneeSpeed;
+  // the leg whose knee is bending gets more swing at the hip, until the
+  // other knee bends
+  if (knee) {
+    r.wide = knee;
+    const wide = knee > 0 ? J.HipR : J.HipL;
+    const narrow = knee > 0 ? J.HipL : J.HipR;
+    j[wide].lo = HIP_LO - TUNE.hipWiden;
+    j[wide].hi = HIP_HI + TUNE.hipWiden;
+    // (the other closes back in only as the leg comes inside it: snapping
+    // it shut would fling the runner)
+    const a = jointAngle(r, narrow);
+    j[narrow].lo = Math.min(HIP_LO, Math.max(j[narrow].lo, a));
+    j[narrow].hi = Math.max(HIP_HI, Math.min(j[narrow].hi, a));
+  }
 }
 
 const anyKey = (k: Keys) => k.a || k.s || k.k || k.l;
@@ -320,11 +358,15 @@ export function stepRunner(r: Runner, keys: Keys, dt: number) {
 /** Fell (head or shoulders on the track), or over the line */
 function judge(r: Runner) {
   if (r.phase !== 'run') return;
-  const head = r.bodies[P.Head];
-  const t = r.bodies[P.Torso];
-  const [, , , neckY] = ends(t);
-  if (head.y - head.r < 0.004) r.fell = 'head';
-  else if (neckY - t.r < 0.004) r.fell = 'shoulders';
+  const B = r.bodies;
+  const low = (i: P) => {
+    const [, y0, , y1] = ends(B[i]);
+    return Math.min(y0, y1) - B[i].r;
+  };
+  const [, , , neckY] = ends(B[P.Torso]);
+  if (low(P.Head) < 0.004) r.fell = 'head';
+  else if (neckY - B[P.Torso].r < 0.004) r.fell = 'shoulders';
+  else if (Math.min(low(P.ForeR), low(P.ForeL), low(P.ArmR), low(P.ArmL)) < 0.004) r.fell = 'hands';
   if (r.fell) r.phase = 'down';
   else if (distance(r) >= RACE) r.phase = 'won';
 }
@@ -360,9 +402,9 @@ function substep(r: Runner, h: number, on: boolean[], hard: number[]) {
       j.target = Math.max(rel - TUNE.lead, Math.min(rel + TUNE.lead, j.target));
       j.target = Math.max(j.lo, Math.min(j.hi, j.target));
     }
-    {
+    if (j.torque > 0 || limp) {
       const torque = limp ? 2 : j.torque;
-      const alpha = 1 / (j.stiff * h * h);
+      const alpha = 1 / (Math.max(j.stiff, 1) * h * h);
       let l = -(rel - j.target) / (wsum + alpha);
       const max = torque * h * h;
       if (Math.abs(l) > max) {
@@ -375,6 +417,9 @@ function substep(r: Runner, h: number, on: boolean[], hard: number[]) {
       C.a += C.ii * l;
       rel += wsum * l;
     }
+    // a range opened up closes again behind the joint as it comes back in
+    if (j.hi > j.hi0 && rel < j.hi && j !== r.joints[wideHip(r)]) j.hi = Math.max(j.hi0, rel);
+    if (j.lo < j.lo0 && rel > j.lo && j !== r.joints[wideHip(r)]) j.lo = Math.min(j.lo0, rel);
     // the limits, hard
     const c = rel < j.lo ? rel - j.lo : rel > j.hi ? rel - j.hi : 0;
     if (c) {

@@ -147,9 +147,9 @@ function load(): CampusGraphics {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Record<keyof CampusGraphics, unknown>>;
     return {
-      quality: typeof saved.quality === 'string' && saved.quality in QUALITY ? (saved.quality as Quality) : base.quality,
-      time: typeof saved.time === 'string' && saved.time in TIME_LABEL ? (saved.time as TimeOfDay) : base.time,
-      season: typeof saved.season === 'string' && saved.season in SEASON_LABEL ? (saved.season as SeasonSetting) : base.season,
+      quality: typeof saved.quality === 'string' && Object.prototype.hasOwnProperty.call(QUALITY, saved.quality) ? (saved.quality as Quality) : base.quality,
+      time: typeof saved.time === 'string' && Object.prototype.hasOwnProperty.call(TIME_LABEL, saved.time) ? (saved.time as TimeOfDay) : base.time,
+      season: typeof saved.season === 'string' && Object.prototype.hasOwnProperty.call(SEASON_LABEL, saved.season) ? (saved.season as SeasonSetting) : base.season,
       view: saved.view === 'eyes' || saved.view === 'behind' ? saved.view : base.view,
       fov: clampTo(saved.fov, FOV_RANGE[0], FOV_RANGE[1], base.fov),
       fovEffects: clampTo(saved.fovEffects, 0, 1, base.fovEffects),

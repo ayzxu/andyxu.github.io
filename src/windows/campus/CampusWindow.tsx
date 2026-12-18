@@ -25,6 +25,7 @@ import CampusScene, { type HudEls } from './CampusScene';
 import { initialPlayer, parkBeside, type Mode, type PlayerState } from './runner';
 import { dismount, mount, syncRider } from './drive';
 import { carToTake, jack, leaveCar, resetJack, takeCar } from './carjack';
+import { foldWings } from './glide';
 import { CHESS_SEAT, CHESS_TABLE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
 import { TOUR, TOUR_CHESS } from './tour';
@@ -385,6 +386,20 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const [nearCar, setNearCar] = useState(false);
   const [inCar, setInCar] = useState(false);
   useEffect(() => () => resetJack(), []);
+  // the games keep their state in their modules: closing the campus ends
+  // whatever was on, so it isn't still running when the campus opens again
+  useEffect(
+    () => () => {
+      endMatch();
+      endTennis();
+      endVolley();
+      endSpike();
+      leaveTopple();
+      if (kick.phase !== 'off') leaveKick();
+      if (trial.phase !== 'off') leaveTrial();
+    },
+    [],
+  );
   const [nearCourt, setNearCourt] = useState<NearCourt>(null);
   const hooping = useSyncExternalStore(subscribeMatch, () => match.on);
   const playingTennis = useSyncExternalStore(subscribeTennis, () => tennis.on);
@@ -811,6 +826,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (!l) return;
     if (kick.phase !== 'off') endFieldGoal();
     leaveTopple();
+    // (a game or a race doesn't follow you across campus)
+    leaveHoops();
+    if (trial.phase !== 'off') endRace();
     // the chess table: a step behind your seat, facing it, in reach of a game
     const v =
       name === CHESS && CHESS_TABLE
@@ -829,6 +847,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     const s = player.current;
     // (a car you took stays on its road: you go on foot)
     if (jack.car) getOff(s);
+    // (wings folded: you land there on foot)
+    foldWings(s.glide);
     const riding = s.mode === 'ride';
     Object.assign(s, {
       x: v.x,
@@ -1119,6 +1139,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       s.keys.add('KeyE');
       return;
     }
+    // (and no jetpack mid-game either)
+    if (match.on && s.mode === 'walk' && e.code === 'KeyJ') return;
     switch (e.code) {
       case 'KeyK':
         if (!e.repeat && nearField) startFieldGoal();
@@ -1258,17 +1280,30 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     player.current.joy = { x: 0, y: 0 };
     setKnob({ x: 0, y: 0 });
   };
-  /** A button held down, as a key */
-  const holdKey = (code: string, also?: () => void) => ({
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      player.current.keys.add(code);
-      also?.();
-    },
-    onPointerUp: () => player.current.keys.delete(code),
-    onPointerCancel: () => player.current.keys.delete(code),
-    onPointerLeave: () => player.current.keys.delete(code),
-  });
+  /** A button held down, as a key. The pad's buttons are the same DOM nodes
+      from one layout to the next, so a finger lets go of the key it pressed
+      (kept by pointer), not whatever key the button stands for by then. */
+  const heldBy = useRef(new Map<number, string>());
+  const holdKey = (code: string, also?: () => void) => {
+    const release = (e: React.PointerEvent) => {
+      const held = heldBy.current.get(e.pointerId);
+      if (held === undefined) return;
+      heldBy.current.delete(e.pointerId);
+      player.current.keys.delete(held);
+    };
+    return {
+      onPointerDown: (e: React.PointerEvent) => {
+        e.preventDefault();
+        heldBy.current.set(e.pointerId, code);
+        player.current.keys.add(code);
+        also?.();
+      },
+      onPointerUp: release,
+      onPointerCancel: release,
+      onPointerLeave: release,
+      onLostPointerCapture: release,
+    };
+  };
 
   const modern = theme === 'modern';
   const q = QUALITY[graphics.quality];

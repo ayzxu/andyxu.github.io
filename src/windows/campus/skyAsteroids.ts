@@ -79,6 +79,8 @@ export function loadSkyAsteroids(): Promise<SkyAsteroid[]> {
         feed = await fetchNeoFeed();
         writeFeed(feed);
       } catch {
+        // (not kept: the next open asks again)
+        loading = null;
         return [];
       }
     }
@@ -90,10 +92,13 @@ export function loadSkyAsteroids(): Promise<SkyAsteroid[]> {
         if (orbit) orbits.set(id, orbit);
       },
     );
-    return closest.flatMap((o) => {
+    const found = closest.flatMap((o) => {
       const orbit = orbits.get(o.id);
       return orbit ? [{ id: o.id, name: o.name, hazardous: o.hazardous, diameterM: o.diameterM, el: toKepler(orbit) }] : [];
     });
+    // (none of the orbits came: the next open asks again)
+    if (!found.length) loading = null;
+    return found;
   })();
   return loading;
 }

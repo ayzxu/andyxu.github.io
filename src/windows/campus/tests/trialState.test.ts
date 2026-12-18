@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COURSE, FINISH, GATES, LENGTH, SECTIONS, START, pointAt, sectionAt } from '../trialState';
+import { COURSE, FINISH, GATES, LENGTH, SECTIONS, START, formatTime, pointAt, sectionAt } from '../trialState';
 
 describe('the buggy course', () => {
   it('runs about 1442 m', () => {
@@ -35,5 +35,16 @@ describe('the buggy course', () => {
     const p = pointAt(100);
     const c = COURSE[50];
     expect(Math.hypot(p.x - c.x, p.z - c.z)).toBeLessThan(0.01);
+  });
+});
+
+describe('the race clock', () => {
+  it('rounds before it splits off the minutes', () => {
+    expect(formatTime(59.996)).toBe('1:00.00');
+    expect(formatTime(119.999)).toBe('2:00.00');
+    expect(formatTime(9.996)).toBe('0:10.00');
+    expect(formatTime(83.456)).toBe('1:23.46');
+    expect(formatTime(0)).toBe('0:00.00');
+    expect(formatTime(-0.4)).toBe('0:00.00');
   });
 });
