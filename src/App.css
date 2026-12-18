@@ -5720,7 +5720,8 @@
   height: 32px;
   padding: 0 12px;
   font-size: 16px;
-  line-height: 1;
+  /* (1.25, not 1: at 1 the y and p of "Play volleyball" were cut off) */
+  line-height: 1.25;
 }
 
 /* a phone on its side: the view is short, so the pad and stick shrink */
