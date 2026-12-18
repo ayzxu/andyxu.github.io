@@ -40,7 +40,9 @@ import {
 } from '../lib/orbitScene';
 
 export type OrbitHandle = {
-  paint: (f: IntroFrame, layout: StartupLayout, ambient: number) => void;
+  /** `skipped` (0–1) is how far a skip has dissolved everything in orbit:
+      sped up, the swirl would whip past in a strobe of dithered streaks. */
+  paint: (f: IntroFrame, layout: StartupLayout, ambient: number, skipped?: number) => void;
 };
 
 type OrbitProps = {
@@ -191,7 +193,7 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
   }, [active, onReturn]);
 
   useImperativeHandle(ref, () => ({
-    paint(f, lay, ambient) {
+    paint(f, lay, ambient, skipped = 0) {
       const v = view.current;
       const dt = v.last < 0 ? 0 : ambient - v.last;
       v.last = ambient;
@@ -279,8 +281,8 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
       const trailDots = Float32Array.from(trail);
       for (const r of renderers.current) {
         r.draw(cam, viewRotation(v.yaw, tipped), IDENTITY, draws, trailDots, {
-          appear: f.orbit.appear,
-          tracks: f.orbit.tracks,
+          appear: f.orbit.appear * (1 - skipped),
+          tracks: f.orbit.tracks * (1 - skipped),
           bright,
           focal: Math.max(lay.vw, lay.vh) * 0.78 * zoomed,
           reach: lay.orbit.outer,
