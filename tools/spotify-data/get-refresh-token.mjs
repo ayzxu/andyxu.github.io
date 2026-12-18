@@ -73,6 +73,16 @@ function openBrowser(url) {
   });
 }
 
+/** Escape text for an HTML page (the callback's `error` param is attacker-
+    controllable: anyone can send the browser to this local URL). */
+function escapeHtml(text) {
+  return String(text).replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+}
+
 async function exchangeCodeForTokens(code) {
   const basic = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64');
   const res = await fetch('https://accounts.spotify.com/api/token', {
@@ -106,9 +116,9 @@ const server = createServer(async (req, res) => {
   const error = reqUrl.searchParams.get('error');
 
   const finish = (message) => {
-    res.writeHead(200, { 'Content-Type': 'text/html' }).end(
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(
       `<html><body style="font-family:system-ui;padding:2rem">
-         <h2>${message}</h2><p>You can close this tab and return to the terminal.</p>
+         <h2>${escapeHtml(message)}</h2><p>You can close this tab and return to the terminal.</p>
        </body></html>`,
     );
   };
@@ -144,7 +154,8 @@ const server = createServer(async (req, res) => {
   process.exit(0);
 });
 
-server.listen(PORT, () => {
+// Loopback only, so nothing else on the network can hit the callback.
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`\nListening on ${REDIRECT_URI}`);
   console.log('Opening Spotify authorization in your browser...');
   console.log(`If it doesn't open, paste this URL manually:\n\n${authUrl}\n`);

@@ -175,12 +175,46 @@ const ORBIT_CACHE_PREFIX = 'neo-orbit-v1:';
 /** Refresh cached elements monthly in case JPL updates the solution. */
 const ORBIT_CACHE_TTL_MS = 30 * 24 * 3600 * 1000;
 
+function orbitCacheExpired(raw: string): boolean {
+  try {
+    const { t } = JSON.parse(raw) as { t: number };
+    return !(Date.now() - t <= ORBIT_CACHE_TTL_MS);
+  } catch {
+    return true;
+  }
+}
+
+let orbitCacheSwept = false;
+
+/** Once per session, drop expired or unreadable orbit entries so the cache
+    doesn't grow forever with asteroids that are never looked up again. */
+function sweepOrbitCache(): void {
+  if (orbitCacheSwept) return;
+  orbitCacheSwept = true;
+  try {
+    const stale: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(ORBIT_CACHE_PREFIX)) continue;
+      const raw = localStorage.getItem(key);
+      if (raw === null || orbitCacheExpired(raw)) stale.push(key);
+    }
+    stale.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    /* storage unavailable — nothing to sweep */
+  }
+}
+
 function readOrbitCache(id: string): NeoOrbit | null {
+  sweepOrbitCache();
   try {
     const raw = localStorage.getItem(ORBIT_CACHE_PREFIX + id);
     if (!raw) return null;
     const { t, orbit } = JSON.parse(raw) as { t: number; orbit: NeoOrbit };
-    if (Date.now() - t > ORBIT_CACHE_TTL_MS) return null;
+    if (Date.now() - t > ORBIT_CACHE_TTL_MS) {
+      localStorage.removeItem(ORBIT_CACHE_PREFIX + id);
+      return null;
+    }
     return orbit;
   } catch {
     return null;

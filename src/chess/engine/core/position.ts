@@ -100,7 +100,8 @@ const Z_CASTLE_HI = Int32Array.from({ length: 16 }, rnd);
 const Z_EP_LO = Int32Array.from({ length: 8 }, rnd);
 const Z_EP_HI = Int32Array.from({ length: 8 }, rnd);
 
-const MAX_HISTORY = 1024;
+/** Undo-stack depth: game plies plus search plies (long games run past 1024) */
+const MAX_HISTORY = 4096;
 
 export class Position {
   board = new Int8Array(128);

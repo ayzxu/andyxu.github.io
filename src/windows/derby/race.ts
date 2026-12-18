@@ -132,8 +132,10 @@ export function ordinal(n: number): string {
 
 /** A time as m:ss.cc */
 export function formatTime(t: number): string {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
+  // round to hundredths first, so 59.996 reads 1:00.00 and not 0:60.00
+  const cs = Math.round(Math.max(0, t) * 100);
+  const m = Math.floor(cs / 6000);
+  const s = (cs - m * 6000) / 100;
   return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
 }
 

@@ -20,6 +20,32 @@ function format(n: number): string {
   return s;
 }
 
+/* Module scope so the buttons keep their identity (and focus) across renders */
+function Key({
+  label,
+  onPress,
+  wide,
+  active,
+}: {
+  label: string;
+  onPress: () => void;
+  wide?: boolean;
+  active?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={`calc-key${wide ? ' wide' : ''}${active ? ' active' : ''}`}
+      // Keep focus on the wrapper so the keyboard always works; otherwise a
+      // clicked key becomes the focus target and Enter/Space re-fire it.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onPress}
+    >
+      {label}
+    </button>
+  );
+}
+
 export default function CalculatorWindow() {
   const rootRef = useRef<HTMLDivElement>(null);
   const [display, setDisplay] = useState('0');
@@ -60,6 +86,11 @@ export default function CalculatorWindow() {
 
   const chooseOp = (next: Op) => {
     const current = Number(display);
+    // an operator after "Error" starts over rather than computing with NaN
+    if (!Number.isFinite(current)) {
+      clearAll();
+      return;
+    }
     if (acc !== null && op !== null && !fresh) {
       const result = apply(acc, current, op);
       setAcc(result);
@@ -91,42 +122,23 @@ export default function CalculatorWindow() {
   const percent = () => setDisplay(format(Number(display) / 100));
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // leave Cmd/Ctrl/Alt shortcuts (copy, zoom, …) to the browser
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key;
+    // Enter on a focused key button presses that button (native click)
+    const onWrapper = e.target === e.currentTarget;
     if (/^[0-9]$/.test(k)) inputDigit(k);
     else if (k === '.') inputDigit('.');
     else if (k === '+' || k === '-' || k === '*' || k === '/') chooseOp(k);
-    else if (k === 'Enter' || k === '=') equals();
+    else if ((k === 'Enter' && onWrapper) || k === '=') equals();
     else if (k === 'Escape' || k.toLowerCase() === 'c') clearAll();
     else if (k === '%') percent();
     else if (k === 'Backspace') {
-      if (!fresh && display.length > 1) setDisplay(display.slice(0, -1));
-      else setDisplay('0');
+      const next = !fresh && display.length > 1 ? display.slice(0, -1) : '0';
+      setDisplay(next === '-' || next === '-0' ? '0' : next);
     } else return;
     e.preventDefault();
   };
-
-  const Key = ({
-    label,
-    onPress,
-    wide,
-    active,
-  }: {
-    label: string;
-    onPress: () => void;
-    wide?: boolean;
-    active?: boolean;
-  }) => (
-    <button
-      type="button"
-      className={`calc-key${wide ? ' wide' : ''}${active ? ' active' : ''}`}
-      // Keep focus on the wrapper so the keyboard always works; otherwise a
-      // clicked key becomes the focus target and Enter/Space re-fire it.
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onPress}
-    >
-      {label}
-    </button>
-  );
 
   return (
     <div

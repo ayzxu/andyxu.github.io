@@ -25,7 +25,11 @@
 
    If credentials are missing, this script logs a notice and exits 0 WITHOUT
    touching the existing JSON — so a deploy never fails just because secrets
-   aren't wired up yet.
+   aren't wired up yet. If the refresh itself fails (or returns no tracks), it
+   prints a ::warning:: and keeps the list that is live on the site right now
+   (the published top-tracks.json), so a hiccup never rolls the site back to
+   the older committed copy; only if that can't be fetched does the committed
+   file ship. It always exits 0.
 
    Usage:
      node tools/spotify-data/fetch-top-tracks.mjs
@@ -38,6 +42,9 @@ import { dirname, resolve } from 'node:path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(__dirname, '../../public/data');
 const OUT_FILE = resolve(OUT_DIR, 'top-tracks.json');
+/** The copy that is live on the site now: the fallback when a refresh fails. */
+const PUBLISHED_URL = 'https://andyxu.dev/data/top-tracks.json';
+const FETCH_TIMEOUT_MS = 15000;
 
 /* ---- tiny arg parser ---------------------------------------------------- */
 function getArg(flag, fallback) {
@@ -75,6 +82,7 @@ async function getAccessToken() {
       grant_type: 'refresh_token',
       refresh_token: REFRESH_TOKEN,
     }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
@@ -92,6 +100,7 @@ async function getTopTracks(accessToken) {
     `?limit=${LIMIT}&time_range=${TIME_RANGE}`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => '');
@@ -113,6 +122,63 @@ async function getTopTracks(accessToken) {
   }));
 }
 
+const isStr = (v) => typeof v === 'string';
+
+/** The published payload, trimmed to the known fields, or null unless it has
+    the shape this script writes (and src/lib/topTracks.ts reads): an object
+    whose `tracks` is a non-empty array of records with a non-empty string
+    title and string artist/album/time (url optional). */
+function validPublished(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const { tracks } = data;
+  if (!Array.isArray(tracks) || tracks.length === 0 || tracks.length > 50) {
+    return null;
+  }
+  const clean = [];
+  for (const t of tracks) {
+    if (!t || typeof t !== 'object') return null;
+    if (!isStr(t.title) || !t.title.trim()) return null;
+    if (!isStr(t.artist) || !isStr(t.album) || !isStr(t.time)) return null;
+    if (t.url !== undefined && !isStr(t.url)) return null;
+    clean.push({
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      time: t.time,
+      url: isStr(t.url) ? t.url : '',
+    });
+  }
+  return {
+    updatedAt: isStr(data.updatedAt) ? data.updatedAt : '',
+    timeRange: isStr(data.timeRange) ? data.timeRange : TIME_RANGE,
+    tracks: clean,
+  };
+}
+
+/** After a failed refresh: keep the list that is live now by copying the
+    published JSON over the committed one. Never throws; on any problem the
+    committed file is left as it is. */
+async function keepPublished(reason) {
+  console.log(`::warning::Spotify top tracks not refreshed (${reason}).`);
+  try {
+    const res = await fetch(PUBLISHED_URL, {
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const payload = validPublished(JSON.parse(await res.text()));
+    if (!payload) throw new Error('unexpected shape');
+    if (!existsSync(OUT_DIR)) mkdirSync(OUT_DIR, { recursive: true });
+    writeFileSync(OUT_FILE, `${JSON.stringify(payload, null, 2)}\n`);
+    console.log(
+      `[spotify] Kept the published list (${payload.tracks.length} tracks) -> ${OUT_FILE}`,
+    );
+  } catch (err) {
+    console.log(
+      `::warning::Couldn't fetch the published top tracks (${err?.message ?? err}); shipping the committed public/data/top-tracks.json.`,
+    );
+  }
+}
+
 async function main() {
   if (!CLIENT_ID || !CLIENT_SECRET || !REFRESH_TOKEN) {
     console.warn(
@@ -129,7 +195,7 @@ async function main() {
   if (tracks.length === 0) {
     // Don't clobber a good file with an empty list (e.g. a transient API
     // hiccup or a brand-new account with no listening history yet).
-    console.warn('[spotify] API returned 0 tracks — leaving existing JSON intact.');
+    await keepPublished('the API returned 0 tracks');
     process.exit(0);
   }
 
@@ -146,10 +212,10 @@ async function main() {
   );
 }
 
-main().catch((err) => {
-  // A failed refresh should not break the whole deploy — log loudly and exit 0
-  // so the build proceeds with the last-good committed JSON.
-  console.error(`[spotify] ${err.message}`);
-  console.error('[spotify] Keeping existing JSON; continuing build.');
+main().catch(async (err) => {
+  // A failed refresh should not break the whole deploy — warn loudly, keep the
+  // live list if it can be fetched, and exit 0 so the build proceeds.
+  console.error(`[spotify] ${err?.message ?? err}`);
+  await keepPublished(err?.name === 'TimeoutError' ? 'timed out' : 'request failed');
   process.exit(0);
 });

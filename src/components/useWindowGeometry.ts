@@ -59,12 +59,14 @@ export function useWindowGeometry(
     dir: 'se' as ResizeDir,
   });
 
-  // Re-clamp to a changed viewport / max — but never while interacting.
+  // Re-clamp to a changed viewport / max — but never while interacting. Not
+  // re-run when a drag/resize merely ends: that would shrink a zoomed window
+  // (bigger than maxSize) on every title-bar click.
   useEffect(() => {
     if (dragging || resizing) return;
     setSize((s) => clampSize(s, min, maxSize));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- w/h fields only
-  }, [maxSize.w, maxSize.h, min.w, min.h, dragging, resizing]);
+  }, [maxSize.w, maxSize.h, min.w, min.h]);
 
   useEffect(() => {
     if (dragging || resizing) return;
@@ -75,6 +77,7 @@ export function useWindowGeometry(
   /* --- Move (title-bar drag) ------------------------------------------- */
   const onDragStart = useCallback(
     (e: React.PointerEvent) => {
+      if (e.button !== 0) return; // primary button / touch / pen only
       dragOffset.current = { x: e.clientX - pos.x, y: e.clientY - pos.y };
       setDragging(true);
     },
@@ -101,9 +104,11 @@ export function useWindowGeometry(
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       document.body.classList.remove('no-select');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- w/h fields only
@@ -112,6 +117,7 @@ export function useWindowGeometry(
   /* --- Resize (edges + corners) ---------------------------------------- */
   const onResizeStart = useCallback(
     (dir: ResizeDir) => (e: React.PointerEvent) => {
+      if (e.button !== 0) return; // primary button / touch / pen only
       resizeStart.current = {
         mouseX: e.clientX,
         mouseY: e.clientY,
@@ -162,9 +168,11 @@ export function useWindowGeometry(
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       document.body.classList.remove('no-select');
     };
   }, [resizing, min.w, min.h, maxSize.w, maxSize.h, viewport.w, viewport.h]);

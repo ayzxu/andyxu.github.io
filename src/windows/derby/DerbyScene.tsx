@@ -419,6 +419,8 @@ function SoundRig({ race, audio, volume }: { race: DerbyRace; audio: React.RefOb
         audio.current.volume(vol.current);
       }
       if (vol.current > 0 && !document.hidden) void audio.current.synth.ctx.resume();
+      // (a context made while muted or hidden starts out running: hold it)
+      else void audio.current.synth.ctx.suspend();
     };
     const onVisible = () => {
       const a = audio.current;

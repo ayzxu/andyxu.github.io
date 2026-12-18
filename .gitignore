@@ -12,6 +12,12 @@ dist
 dist-ssr
 *.local
 
+# Secrets: env files (the example stays tracked) and private keys
+.env
+.env.*
+!.env.example
+*.pem
+
 # Chess data pipeline cache (downloaded games; regenerate locally)
 tools/chess-data/cache
 
