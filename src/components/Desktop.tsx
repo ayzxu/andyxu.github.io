@@ -166,6 +166,9 @@ type DesktopProps = {
   request: OpenRequest | null;
   onOrbit: () => void;
   onShutDown: () => void;
+  /** Called once the first photo has loaded and decoded, so the startup film
+      can wait for it before it uncovers the desktop */
+  onPictureReady?: () => void;
 };
 
 const DESKTOP_ICONS: {
@@ -256,6 +259,7 @@ export default function Desktop({
   request,
   onOrbit,
   onShutDown,
+  onPictureReady,
 }: DesktopProps) {
   const navigate = useNavigate();
   const viewport = useViewport();
@@ -318,6 +322,27 @@ export default function Desktop({
     return () => clearInterval(t);
   }, [pinnedBg]);
   const bgIndex = pinnedBg ?? shuffleIndex;
+
+  /* The startup film uncovers the desktop as the camera dives in. The photo
+     it will show is fetched as the desktop mounts and decoded here, off the
+     page, so it's ready to draw by then; the film waits for this if it has
+     to (see App). A photo that fails to load still says it's done. */
+  const firstBg = useRef(DESKTOP_BACKGROUNDS[bgIndex].src);
+  const pictureReady = useRef(onPictureReady);
+  pictureReady.current = onPictureReady;
+  useEffect(() => {
+    let gone = false;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = firstBg.current;
+    const done = () => {
+      if (!gone) pictureReady.current?.();
+    };
+    img.decode().then(done, done);
+    return () => {
+      gone = true;
+    };
+  }, []);
 
   const [openWins, setOpenWins] = useState<OpenWin[]>(() =>
     buildInitialWindows(initialWindow),
@@ -618,6 +643,7 @@ export default function Desktop({
               {
                 '--desktop-bg': near ? `url(${bg.src})` : 'none',
                 '--desktop-bg-focus': bg.focus,
+                '--desktop-bg-tint': bg.tint,
                 opacity: i === bgIndex ? 1 : 0,
               } as React.CSSProperties
             }

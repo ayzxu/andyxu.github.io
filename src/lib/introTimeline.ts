@@ -55,7 +55,9 @@ const DIVE = [3100, 6100] as const;
     into it */
 const DESK = [4830, 5080] as const;
 /** The desktop starts painting (still covered) a beat before it's revealed */
-const DESK_PAINT = DESK[0] - 400;
+export const DESK_PAINT = DESK[0] - 400;
+/** The moment the boot screen starts to give way to the desktop */
+export const REVEAL_AT = DESK[0];
 /** Power climbs the cable for this long before the tube switches on */
 const PULSE_MS = 700;
 /** Where a hand-started boot picks the film up: a beat, then the pulse */
@@ -94,6 +96,24 @@ const RISE_IN = 18;
     everything in orbit (natural logs) */
 const PUSH_FROM = -0.07;
 const PUSH_TO = 0.06;
+
+/* --- Holding the reveal ------------------------------------------------------
+   The film can't uncover a desktop that hasn't got its picture yet: the
+   screen behind it would show through dark for a moment (on a slow network,
+   or while a big photo decodes). Until App says it's ready, the clock glides
+   to a stop just short of the reveal: each frame may cover only a share of
+   the time left, so the camera eases to a near standstill on the boot screen
+   rather than halting, and picks up again from there once it's ready. */
+const HOLD_EASE_MS = 260;
+
+/** How far the film clock may advance this frame (`step`, ms of film) while
+    the desktop isn't ready to be shown, `dt` being the frame's real ms */
+export function heldStep(t: number, step: number, dt: number): number {
+  const room = REVEAL_AT - t;
+  // Already uncovering it: never freeze halfway through the fade
+  if (room <= 0) return step;
+  return Math.max(0, Math.min(step, room * (1 - Math.exp(-dt / HOLD_EASE_MS))));
+}
 
 /* --- Easing ---------------------------------------------------------------- */
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
