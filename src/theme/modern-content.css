@@ -1008,7 +1008,7 @@
 
 /* Narrow windows and phones: the board takes the full width */
 @container (max-width: 560px) {
-  :root[data-theme="modern"] :is(.chess-andy, .chess-game-board, .chess-status) {
+  :root[data-theme="modern"] :is(.chess-andy, .chess-game-board, .chess-nav, .chess-status) {
     width: 100%;
   }
 }
@@ -1035,6 +1035,27 @@
 
 :root[data-theme="modern"] .chess-side {
   gap: 12px;
+}
+
+:root[data-theme="modern"] .chess-nav {
+  margin-top: 10px;
+}
+
+:root[data-theme="modern"] .chess-nav-hint {
+  font-family: var(--m-font);
+  font-size: var(--m-text-footnote);
+  color: var(--m-label-2);
+  opacity: 1;
+}
+
+:root[data-theme="modern"] .chess-status .mac-button {
+  margin-left: auto;
+}
+
+:root[data-theme="modern"] button.chess-move-san.current {
+  background: var(--m-accent-text);
+  color: #ffffff;
+  border-radius: 4px;
 }
 
 :root[data-theme="modern"] .chess-controls {
