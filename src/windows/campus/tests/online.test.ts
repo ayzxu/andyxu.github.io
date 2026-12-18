@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CampusOnline, DELAY, roomAddress, stateOf } from '../online';
-import { cleanState, FLAG, readFromRoom, readFromVisitor, ROOMS, S, STATE_LENGTH, type State } from '../onlineProtocol';
+import { cleanState, FLAG, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS, S, STATE_LENGTH, type State } from '../onlineProtocol';
 
 const still = (x = 0, z = 0, flags: number = FLAG.shown): State => {
   const s = new Array(STATE_LENGTH).fill(0);
@@ -78,13 +78,13 @@ class FakeSocket {
   say(m: unknown) {
     this.onmessage?.({ data: JSON.stringify(m) });
   }
-  drop() {
+  drop(code = 1006) {
     this.readyState = 3;
-    this.onclose?.({});
+    this.onclose?.({ code });
   }
 }
 
-function setup(firstRoom = 0) {
+function setup(firstRoom = 0, random = () => 0.5) {
   let t = 100;
   const sockets: FakeSocket[] = [];
   const waits: { f: () => void; s: number }[] = [];
@@ -102,6 +102,7 @@ function setup(firstRoom = 0) {
       return () => waits.splice(waits.indexOf(w), 1);
     },
     firstRoom,
+    random,
   });
   return {
     online,
@@ -252,6 +253,68 @@ describe('online play', () => {
     r.sockets[2].say({ t: 'hi', id: 1, look: 0, peers: [] });
     r.sockets[2].drop();
     expect(r.waits[0].s).toBe(1);
+  });
+
+  it('spreads out its waits, so a dropped room is not rushed all at once', () => {
+    const low = setup(0, () => 0);
+    low.online.start();
+    low.sockets[0].drop();
+    expect(low.waits[0].s).toBe(0.5);
+    const high = setup(0, () => 0.999);
+    high.online.start();
+    high.sockets[0].drop();
+    expect(high.waits[0].s).toBeCloseTo(1.5, 2);
+  });
+
+  it('keeps no more others than a room holds', () => {
+    const r = setup();
+    r.online.start();
+    const ws = r.sockets[0];
+    ws.open();
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
+    for (let i = 0; i < ROOM_SIZE + 50; i++) ws.say({ t: i % 2 ? 'join' : 's', id: 1000 + i, look: 0, s: still() });
+    expect(r.online.count).toBe(ROOM_SIZE);
+    // those already in are still heard
+    ws.say({ t: 's', id: 1000, s: still(3, 3) });
+    expect(r.online.peers.get(1000)!.states.length).toBe(2);
+    // and someone leaving makes room
+    ws.say({ t: 'bye', id: 1000 });
+    ws.say({ t: 'join', id: 5, look: 1 });
+    expect(r.online.peers.has(5)).toBe(true);
+  });
+
+  it('let go for going quiet, comes back when it next has something to send', () => {
+    const r = setup();
+    r.online.start();
+    r.sockets[0].open();
+    r.sockets[0].say({ t: 'hi', id: 1, look: 0, peers: [] });
+    r.sockets[0].drop(IDLE_CLOSE);
+    expect(r.waits.length).toBe(0);
+    expect(r.sockets.length).toBe(1);
+    r.online.offer(still());
+    expect(r.sockets.length).toBe(2);
+    r.sockets[1].open();
+    r.sockets[1].say({ t: 'hi', id: 2, look: 0, peers: [] });
+    expect(r.online.status).toBe('on');
+    // stopped while let go: nothing comes back
+    r.sockets[1].drop(IDLE_CLOSE);
+    r.online.stop();
+    r.online.offer(still());
+    expect(r.sockets.length).toBe(2);
+  });
+
+  it('never sends a state the room would turn away', () => {
+    const r = setup();
+    r.online.start();
+    const ws = r.sockets[0];
+    ws.open();
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
+    const bad = still();
+    bad[S.open] = NaN;
+    r.online.offer(bad);
+    expect(ws.sent.length).toBe(0);
+    r.online.offer(still());
+    expect(ws.sent.length).toBe(1);
   });
 
   it('stops for good when stopped', () => {
