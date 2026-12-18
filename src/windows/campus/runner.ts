@@ -25,6 +25,8 @@ import { Joint, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, HANG_ARMS, type Arm, type DunkId } from './dunks';
+import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
+import { blendTime } from './poseFlow';
 
 export type Mode = 'walk' | 'fly' | 'ride';
 
@@ -625,6 +627,11 @@ export function animateRunner(
   a.time += dt;
   a.air += ((airborne ? 1 : 0) - a.air) * Math.min(1, dt * (airborne ? 9 : 14));
   const move = smooth(0.08, 1.1, speed);
+  // (for poseArena, which comes after: a new frame, how much in the air, how much moving)
+  const st = blendOf(rig);
+  st.frame++;
+  st.air = a.air;
+  st.move = move;
   const run = smooth(2.4, 5.2, speed);
   const sprint = smooth(7.5, 11.5, speed);
   const cadence = speed < 0.05 ? 0 : Math.min(2.15, 0.85 + 0.12 * speed);
@@ -851,6 +858,93 @@ export function poseGlider(rig: Rig, open: number, boost: number, time: number) 
   rig.body.position.y *= 1 - open;
 }
 
+/* --- One pose into the next ----------------------------------------------------- */
+
+/** What's blended: each shoulder (x, y, z), elbow, hip (x, z), knee and
+    ankle; the spine (x, y, z), the neck (x, y), the pelvis's turn; and how
+    much the legs' crouch may lower the body (the lawn games' poses) */
+const JOINTS = 23;
+
+type RigBlend = {
+  /** animateRunner's frames, and the last one poseArena posed */
+  frame: number;
+  posed: number;
+  /** from animateRunner: how much in the air, how much moving */
+  air: number;
+  move: number;
+  /** the pose last posed, and when in it; when the fade began, if fading,
+      and how long it takes (0: not yet known) */
+  pose: string;
+  t: number;
+  t0: number;
+  dur: number;
+  fading: boolean;
+  from: Float32Array;
+  last: Float32Array;
+  now: Float32Array;
+  /** the runner's own hips and knees this frame, before the pose */
+  legs: Float32Array;
+  lawn: Float32Array;
+  /** how far the crouch lowered the body last frame; and, on a change of
+      pose, how far it was lowered as the change came (flowPose eases the
+      joints over, not the body's height, so that's eased here) */
+  drop: number;
+  dropFrom: number;
+  changed: boolean;
+};
+const blends = new WeakMap<Rig, RigBlend>();
+
+function blendOf(rig: Rig): RigBlend {
+  let b = blends.get(rig);
+  if (!b) {
+    const f = () => new Float32Array(JOINTS);
+    b = { frame: 0, posed: -10, air: 0, move: 0, pose: '', t: 0, t0: 0, dur: 0, fading: false, from: f(), last: f(), now: f(), legs: new Float32Array(4), lawn: new Float32Array(CHANNELS), drop: 0, dropFrom: 0, changed: false };
+    blends.set(rig, b);
+  }
+  return b;
+}
+
+function grab(rig: Rig, out: Float32Array, ground: number) {
+  let j = 0;
+  for (let i = 0; i < 2; i++) {
+    const s = rig.shoulder[i].rotation;
+    out[j++] = s.x;
+    out[j++] = s.y;
+    out[j++] = s.z;
+    out[j++] = rig.elbow[i].rotation.x;
+    out[j++] = rig.hip[i].rotation.x;
+    out[j++] = rig.hip[i].rotation.z;
+    out[j++] = rig.knee[i].rotation.x;
+    out[j++] = rig.ankle[i].rotation.x;
+  }
+  out[j++] = rig.spine.rotation.x;
+  out[j++] = rig.spine.rotation.y;
+  out[j++] = rig.spine.rotation.z;
+  out[j++] = rig.neck.rotation.x;
+  out[j++] = rig.neck.rotation.y;
+  out[j++] = rig.pelvis.rotation.y;
+  out[j] = ground;
+}
+
+function place(rig: Rig, v: Float32Array) {
+  let j = 0;
+  for (let i = 0; i < 2; i++) {
+    rig.shoulder[i].rotation.set(v[j], v[j + 1], v[j + 2]);
+    j += 3;
+    rig.elbow[i].rotation.x = v[j++];
+    rig.hip[i].rotation.x = v[j++];
+    rig.hip[i].rotation.z = v[j++];
+    rig.knee[i].rotation.x = v[j++];
+    rig.ankle[i].rotation.x = v[j++];
+  }
+  rig.spine.rotation.set(v[j], v[j + 1], v[j + 2]);
+  rig.neck.rotation.x = v[j + 3];
+  rig.neck.rotation.y = v[j + 4];
+  rig.pelvis.rotation.y = v[j + 5];
+}
+
+const standing = (h0: number, k0: number, h1: number, k1: number) => Math.max(reach(h0, k0), reach(h1, k1));
+
 /** What a game's pose needs besides its name: a dunk's style and how far
     through the take-off it is; the dribbling hand, the ball's height in the
     bounce and a crossover's progress (−1 none) */
@@ -878,6 +972,31 @@ export type ArenaPoseOpts = {
 export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = {}) {
   const L = 0;
   const R = 1;
+  const st = blendOf(rig);
+  // a new pose (or the same one again from the top) fades in from the last
+  // frame's, if there was one just now
+  if (pose !== st.pose || t < st.t - 1e-4) {
+    // (a change of pose is eased by flowPose, which runs right after this
+    // for every pose on a court; it doesn't see the same pose begun again,
+    // say a bump straight after a bump, so that one fades here. Hanging off
+    // a rim, the body's hung from the hands where they grip it, so the arms
+    // are there at once)
+    const just = st.posed === st.frame - 1;
+    st.fading = just && pose === st.pose && pose !== 'hang';
+    st.changed = just && pose !== st.pose;
+    st.dropFrom = just ? st.drop : 0;
+    if (st.fading) st.from.set(st.last);
+    st.t0 = t;
+    st.dur = 0;
+    st.pose = pose;
+  }
+  st.t = t;
+  st.posed = st.frame;
+  for (let i = 0; i < 2; i++) {
+    st.legs[i * 2] = rig.hip[i].rotation.x;
+    st.legs[i * 2 + 1] = rig.knee[i].rotation.x;
+  }
+  let ground = 0;
   const sh = rig.shoulder;
   const el = rig.elbow;
   const set = (i: number, x: number, z: number, e: number) => {
@@ -905,6 +1024,31 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       rig.hip[i].rotation.set(mix(rig.hip[i].rotation.x, -1.45 + (i ? 0.25 : 0), tuck), 0, side * mix(0.02, 0.4, apart));
       rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, 2.1, tuck);
     }
+  };
+  /** a lawn game's frame (lawnMoves.ts): the arms (mixed with the run's by
+      `arms`, 0 … 1), the body, and the legs: a crouch over whatever they're
+      doing on the ground, tucked under in the air */
+  const lawn = (f: Float32Array, arms = 1) => {
+    const a = st.air;
+    const r = rig.shoulder[R].rotation;
+    const l = rig.shoulder[L].rotation;
+    set(R, mix(r.x, f[Ch.RRx], arms), mix(r.z, -f[Ch.RRz], arms), mix(el[R].rotation.x, f[Ch.RBend], arms));
+    set(L, mix(l.x, f[Ch.LRx], arms), mix(l.z, f[Ch.LRz], arms), mix(el[L].rotation.x, f[Ch.LBend], arms));
+    rig.spine.rotation.x += f[Ch.Lean];
+    rig.spine.rotation.y += f[Ch.Twist];
+    rig.neck.rotation.x = mix(rig.neck.rotation.x, f[Ch.Nod], arms);
+    const c = f[Ch.Crouch] * (1 - a);
+    const k = f[Ch.Tuck] * a;
+    for (let i = 0; i < 2; i++) {
+      const hip = rig.hip[i].rotation;
+      const dh = -0.75 * c;
+      const dk = Math.min(2.4 - rig.knee[i].rotation.x, 1.4 * c);
+      hip.x = mix(hip.x + dh, i === L ? -0.4 : -0.1, k);
+      hip.z += (i === L ? 1 : -1) * 0.08 * c;
+      rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x + dk, 1.45, k);
+      rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x - dh - dk, 0.45, k);
+    }
+    ground = 1;
   };
   switch (pose) {
     case 'ballUp': {
@@ -1112,57 +1256,52 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       rig.spine.rotation.x += 0.25 * k;
       break;
     }
-    case 'bump': {
-      // both forearms out together, a platform, and a lift from the legs
-      const k = smooth(0, 0.12, t) * (1 - smooth(0.45, 0.7, t));
-      set(L, mix(-0.2, -1.05, k), mix(0.1, -0.28, k), mix(-0.3, -0.05, k));
-      set(R, mix(-0.2, -1.05, k), mix(-0.1, 0.28, k), mix(-0.3, -0.05, k));
-      rig.spine.rotation.x += 0.22 * k;
-      rig.neck.rotation.x = -0.25 * k;
+    case 'ready':
+      readyFrame(t, st.lawn);
+      lawn(st.lawn, 1 - 0.7 * st.move);
       break;
+    case 'bump':
+    case 'set':
+    case 'spike':
+    case 'slap':
+    case 'dive':
+      lawnFrame(pose as LawnMove, t, st.lawn);
+      lawn(st.lawn);
+      break;
+  }
+
+  // the fade from the last pose (over a time to suit how far it has to go)
+  grab(rig, st.now, ground);
+  if (st.fading) {
+    if (!st.dur) {
+      let turn = 0;
+      for (let j = 0; j < JOINTS - 1; j++) turn = Math.max(turn, Math.abs(st.now[j] - st.from[j]));
+      st.dur = fadeFor(turn);
     }
-    case 'set': {
-      // hands up over the forehead, then pushed up through the ball
-      const k = smooth(0, 0.12, t) * (1 - smooth(0.5, 0.75, t));
-      const push = smooth(0.08, 0.25, t);
-      set(L, mix(-0.3, mix(-2.35, -2.95, push), k), mix(0.1, 0.3, k), mix(-0.3, mix(-1.5, -0.2, push), k));
-      set(R, mix(-0.3, mix(-2.35, -2.95, push), k), mix(-0.1, -0.3, k), mix(-0.3, mix(-1.5, -0.2, push), k));
-      rig.neck.rotation.x = -0.45 * k;
-      break;
-    }
-    case 'spike': {
-      // the bow and arrow: hitting arm drawn back high, the other reaching,
-      // then the arm whipped through and down
-      const draw = smooth(0, 0.14, t);
-      const hit = smooth(0.14, 0.26, t);
-      const back = 1 - smooth(0.5, 0.8, t);
-      set(R, mix(-0.3, mix(-2.9, -1.0, hit), draw * back), mix(-0.2, mix(-0.55, -0.15, hit), draw), mix(-0.3, mix(-1.9, -0.1, hit), draw * back));
-      set(L, mix(-0.3, mix(-2.6, -0.6, hit), draw * back), mix(0.2, 0.3, draw), -0.3);
-      rig.spine.rotation.x += mix(-0.25, 0.35, hit) * draw * back;
-      rig.spine.rotation.y += mix(0.45, -0.3, hit) * draw * back;
-      rig.neck.rotation.x = -0.4 * draw * (1 - hit);
-      break;
-    }
-    case 'slap': {
-      // spikeball: one open hand from about the shoulder, down onto the ball
-      const k = smooth(0, 0.09, t);
-      const back = 1 - smooth(0.35, 0.6, t);
-      set(R, mix(-0.3, mix(-2.2, -0.75, k), back), mix(-0.2, -0.35, back), mix(-0.3, mix(-1.2, -0.15, k), back));
-      set(L, mix(-0.3, -0.8, back), 0.45 * back, -0.6);
-      rig.spine.rotation.x += 0.3 * k * back;
-      rig.neck.rotation.x = 0.2 * k * back;
-      break;
-    }
-    case 'dive': {
-      // stretched out, both arms reaching
-      const k = smooth(0, 0.15, t) * (1 - smooth(0.7, 1.0, t));
-      set(L, mix(-0.3, -2.7, k), 0.25, -0.1);
-      set(R, mix(-0.3, -2.7, k), -0.25, -0.1);
-      rig.spine.rotation.x += 0.5 * k;
-      rig.neck.rotation.x = -0.6 * k;
-      break;
+    const k = smooth(0, st.dur, t - st.t0);
+    if (k >= 1) st.fading = false;
+    else {
+      for (let j = 0; j < JOINTS; j++) st.now[j] = mix(st.from[j], st.now[j], k);
+      place(rig, st.now);
     }
   }
+  st.last.set(st.now);
+  // a crouch lowers the body as far as the legs now reach less far than the
+  // run's did, so the feet stay on the ground
+  const g = st.now[JOINTS - 1] * (1 - st.air);
+  let drop = 0;
+  if (g > 0) {
+    const L0 = st.legs;
+    drop = g * (standing(L0[0], L0[1], L0[2], L0[3]) - standing(rig.hip[0].rotation.x, rig.knee[0].rotation.x, rig.hip[1].rotation.x, rig.knee[1].rotation.x));
+  }
+  if (st.changed) {
+    const T = blendTime(pose);
+    const k = smooth(0, T, t - st.t0);
+    if (k >= 1) st.changed = false;
+    else drop += (st.dropFrom - drop) * (1 - k);
+  }
+  rig.body.position.y -= drop;
+  st.drop = drop;
 }
 
 /** The throwing arm, over the top of whatever else the body is doing: a
