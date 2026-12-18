@@ -135,6 +135,86 @@ async function load(): Promise<HumanSet> {
   return { models, atlas };
 }
 
+/* --- Someone else's hair -------------------------------------------------------- */
+
+/** The hair and eyebrows (part 1): one run of triangles, the first of the
+    two-sided ones, as [start, end) in the index */
+function hairRun(g: THREE.BufferGeometry): [number, number] {
+  const index = g.index!.array;
+  const part = g.getAttribute('partId').array;
+  const start = g.groups[0].count;
+  let end = start;
+  while (end < index.length && part[index[end]] === 1) end += 3;
+  return [start, end];
+}
+
+/** The top of the skull: how high, how wide, and where it is front to back */
+function crown(g: THREE.BufferGeometry) {
+  const pos = g.getAttribute('position').array;
+  const part = g.getAttribute('partId').array;
+  let top = -Infinity;
+  for (let i = 0; i < part.length; i++) if (part[i] === 0 && pos[3 * i + 1] > top) top = pos[3 * i + 1];
+  let wide = 0;
+  let back = Infinity;
+  let front = -Infinity;
+  for (let i = 0; i < part.length; i++) {
+    if (part[i] !== 0 || pos[3 * i + 1] < top - 0.1) continue;
+    wide = Math.max(wide, Math.abs(pos[3 * i]));
+    back = Math.min(back, pos[3 * i + 2]);
+    front = Math.max(front, pos[3 * i + 2]);
+  }
+  return { top, wide, mid: (back + front) / 2, deep: front - back };
+}
+
+/** `body`'s closest level of detail wearing `donor`'s hair and eyebrows,
+    moved (and, between a man's head and a woman's, sized) to sit on this
+    head. A new geometry: the caller's to dispose. */
+export function withHair(body: HumanModel, donor: HumanModel): THREE.BufferGeometry {
+  const a = body.lods[0];
+  const b = donor.lods[0];
+  const [a0, a1] = hairRun(a);
+  const [b0, b1] = hairRun(b);
+  const ai = a.index!.array;
+  const bi = b.index!.array;
+  // the donor's hair vertices, renumbered to follow the body's
+  const count = a.getAttribute('position').count;
+  const remap = new Map<number, number>();
+  for (let i = b0; i < b1; i++) if (!remap.has(bi[i])) remap.set(bi[i], count + remap.size);
+  const total = count + remap.size;
+
+  const g = new THREE.BufferGeometry();
+  for (const name of Object.keys(a.attributes)) {
+    const src = a.getAttribute(name) as THREE.BufferAttribute;
+    const from = b.getAttribute(name) as THREE.BufferAttribute;
+    const size = src.itemSize;
+    const array = new (src.array.constructor as new (n: number) => THREE.TypedArray)(total * size);
+    array.set(src.array);
+    for (const [was, now] of remap) for (let k = 0; k < size; k++) array[now * size + k] = from.array[was * size + k];
+    g.setAttribute(name, new THREE.BufferAttribute(array, size, src.normalized));
+  }
+  // onto this head
+  const ca = crown(a);
+  const cb = crown(b);
+  const sx = ca.wide / cb.wide;
+  const sz = ca.deep / cb.deep;
+  const pos = g.getAttribute('position').array;
+  for (let v = count; v < total; v++) {
+    pos[3 * v] *= sx;
+    pos[3 * v + 1] += ca.top - cb.top;
+    pos[3 * v + 2] = ca.mid + (pos[3 * v + 2] - cb.mid) * sz;
+  }
+
+  const index = new (total > 65535 ? Uint32Array : Uint16Array)(a0 + (b1 - b0) + (ai.length - a1));
+  index.set(ai.subarray(0, a0));
+  for (let i = b0; i < b1; i++) index[a0 + i - b0] = remap.get(bi[i])!;
+  index.set(ai.subarray(a1), a0 + b1 - b0);
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  g.addGroup(0, a0, 0);
+  g.addGroup(a0, index.length - a0, 1);
+  g.boundingSphere = a.boundingSphere;
+  return g;
+}
+
 /* --- Shaders --------------------------------------------------------------------- */
 
 const VERTEX_PARS = /* glsl */ `
