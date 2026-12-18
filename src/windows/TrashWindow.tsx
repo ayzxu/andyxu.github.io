@@ -6,34 +6,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { DocumentIcon, FolderIcon } from '../components/PixelIcons';
 import { ModernIcon } from '../components/ModernIcons';
 import { useSettings } from '../lib/settings';
-
-type TrashItem = {
-  id: string;
-  label: string;
-  note: string;
-  kind: 'doc' | 'folder';
-};
-
-const TRASH_ITEMS: TrashItem[] = [
-  {
-    id: 'node_modules',
-    label: 'node_modules',
-    note: 'the biggest file of all time',
-    kind: 'folder',
-  },
-  {
-    id: 'spoilers',
-    label: 'spoilers.txt',
-    note: 'Blocked by my extensions, my running hit list',
-    kind: 'doc',
-  },
-  {
-    id: 'ranked_loss',
-    label: 'ranked.log',
-    note: 'Brawl Stars losses. All of them',
-    kind: 'doc',
-  }
-];
+import { TRASH_ITEMS } from '../data/trash';
 
 const ITEM_W = 104;
 const ITEM_H = 108;

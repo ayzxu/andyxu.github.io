@@ -25,10 +25,9 @@ const GRAVITY = 9.81;
 function shardGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape([new THREE.Vector2(0, 0.62), new THREE.Vector2(-0.56, -0.34), new THREE.Vector2(0.6, -0.28)]);
   const g = new THREE.ExtrudeGeometry(shape, { depth: 0.16, bevelEnabled: false }).translate(0, 0, -0.08);
-  const flat = g.toNonIndexed();
-  g.dispose();
-  flat.computeVertexNormals();
-  return flat;
+  // (an extruded shape is already non-indexed: each face has its own corners)
+  g.computeVertexNormals();
+  return g;
 }
 
 /** The nearest angle to `a` that's `base` plus a whole number of half turns */

@@ -480,15 +480,24 @@ export default function PaintWindow() {
           <div
             className="paint-confirm"
             role="alertdialog"
+            aria-modal="true"
             aria-label="Confirm clear"
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return;
+              e.stopPropagation();
+              setConfirmClear(false);
+            }}
           >
             <p className="paint-confirm-text">
               Erase the whole canvas? This can be undone once with Undo.
             </p>
             <div className="paint-confirm-buttons">
+              {/* Focus starts on the safe choice, so Escape and Enter both
+                  land in the dialog and not on the toolbar behind it */}
               <button
                 type="button"
                 className="mac-button"
+                autoFocus
                 onClick={() => setConfirmClear(false)}
               >
                 Cancel

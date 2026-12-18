@@ -59,8 +59,11 @@ const norm = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** Crude relevance score: does the result look like the song we asked for? */
-function score(r: ItunesResult, title: string, artist: string): number {
+/** Crude relevance score: does the result look like the song we asked for?
+    The album breaks ties between recordings that share a title and artist (a
+    remix or a live take on another release), so the one on the listed album
+    is the one that plays and the one whose length is shown. */
+function score(r: ItunesResult, title: string, artist: string, album?: string): number {
   if (!r.previewUrl) return -1;
   const t = norm(r.trackName ?? '');
   const a = norm(r.artistName ?? '');
@@ -71,6 +74,10 @@ function score(r: ItunesResult, title: string, artist: string): number {
   else if (t.startsWith(wantT) || wantT.startsWith(t)) s += 2;
   else if (t.includes(wantT) || wantT.includes(t)) s += 1;
   if (a.includes(wantA) || wantA.includes(a)) s += 3;
+  const wantAlbum = norm(album ?? '');
+  const al = norm(r.collectionName ?? '');
+  // iTunes often adds a subtitle: "TRON: Legacy (Original Motion Picture…)"
+  if (wantAlbum && (al === wantAlbum || al.startsWith(wantAlbum))) s += 2;
   return s;
 }
 
@@ -80,8 +87,9 @@ const cache = new Map<string, Promise<PreviewInfo | null>>();
 export function findPreview(
   title: string,
   artist: string,
+  album?: string,
 ): Promise<PreviewInfo | null> {
-  const key = `${title}::${artist}`;
+  const key = `${title}::${artist}::${album ?? ''}`;
   const hit = cache.get(key);
   if (hit) return hit;
 
@@ -93,7 +101,7 @@ export function findPreview(
       let best: ItunesResult | null = null;
       let bestScore = 0;
       for (const r of results) {
-        const s = score(r, title, artist);
+        const s = score(r, title, artist, album);
         if (s > bestScore) {
           best = r;
           bestScore = s;

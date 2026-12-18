@@ -24,6 +24,7 @@ import Dock from './Dock';
 import { ModernIcon } from './ModernIcons';
 import Screensaver from './Screensaver';
 import {
+  DESKTOP_LABELS,
   WINDOW_META,
   getWindowMeta,
   routeForWindow,
@@ -67,9 +68,9 @@ import { getSettings, settingsTitle, useSettings } from '../lib/settings';
 
 /* The campus world brings Three.js with it, so it loads only when opened */
 /* Every window but the Read Me (open from the start) loads when it's first
-   opened, so a first visit downloads only the desktop. Once the page has
-   settled they're all fetched in the background, so opening one is instant
-   by the time anyone clicks; the campus, much the biggest, waits until the
+   opened, so a first visit downloads only the desktop. Once the desktop is
+   live and the page has settled they're all fetched in the background, so
+   opening one is instant by the time anyone clicks; the campus, much the biggest, waits until the
    pointer (or the keyboard) reaches its icon. */
 const LOADERS = {
   ProjectsWindow: () => import('../windows/ProjectsWindow'),
@@ -176,18 +177,18 @@ const DESKTOP_ICONS: {
   label: string;
   icon: React.ReactNode;
 }[] = [
-  { id: 'readme', label: 'Read Me', icon: <DocumentIcon className="w-full h-full" /> },
-  { id: 'projects', label: 'Projects', icon: <FolderIcon className="w-full h-full" /> },
-  { id: 'fun', label: 'Fun', icon: <FolderIcon className="w-full h-full" /> },
-  { id: 'about', label: 'About Me', icon: <FolderIcon className="w-full h-full" /> },
-  { id: 'resume', label: 'Résumé', icon: <DocumentIcon className="w-full h-full" /> },
-  { id: 'chess', label: 'Andy Chess', icon: <ChessIcon className="w-full h-full" /> },
-  { id: 'campus', label: 'Campus', icon: <CampusIcon className="w-full h-full" /> },
-  { id: 'derby', label: 'Desktop Derby', icon: <DerbyIcon className="w-full h-full" /> },
-  { id: 'writings', label: 'Writings', icon: <FolderIcon className="w-full h-full" /> },
-  { id: 'settings', label: 'Control Panel', icon: <SettingsIcon className="w-full h-full" /> },
-  { id: 'apps', label: 'Apps', icon: <FolderIcon className="w-full h-full" /> },
-  { id: 'trash', label: 'Trash', icon: <TrashIcon className="w-full h-full" /> },
+  { id: 'readme', label: DESKTOP_LABELS.readme, icon: <DocumentIcon className="w-full h-full" /> },
+  { id: 'projects', label: DESKTOP_LABELS.projects, icon: <FolderIcon className="w-full h-full" /> },
+  { id: 'fun', label: DESKTOP_LABELS.fun, icon: <FolderIcon className="w-full h-full" /> },
+  { id: 'about', label: DESKTOP_LABELS.about, icon: <FolderIcon className="w-full h-full" /> },
+  { id: 'resume', label: DESKTOP_LABELS.resume, icon: <DocumentIcon className="w-full h-full" /> },
+  { id: 'chess', label: DESKTOP_LABELS.chess, icon: <ChessIcon className="w-full h-full" /> },
+  { id: 'campus', label: DESKTOP_LABELS.campus, icon: <CampusIcon className="w-full h-full" /> },
+  { id: 'derby', label: DESKTOP_LABELS.derby, icon: <DerbyIcon className="w-full h-full" /> },
+  { id: 'writings', label: DESKTOP_LABELS.writings, icon: <FolderIcon className="w-full h-full" /> },
+  { id: 'settings', label: DESKTOP_LABELS.settings, icon: <SettingsIcon className="w-full h-full" /> },
+  { id: 'apps', label: DESKTOP_LABELS.apps, icon: <FolderIcon className="w-full h-full" /> },
+  { id: 'trash', label: DESKTOP_LABELS.trash, icon: <TrashIcon className="w-full h-full" /> },
 ];
 
 /** Shorter names under the phone's tiles, where a long one won't fit */
@@ -282,14 +283,16 @@ export default function Desktop({
   /* the photos either side of this one (next to crossfade to) load only once
      the page has settled, and the windows' code with them */
   const [settled, setSettled] = useState(false);
-  useEffect(
-    () =>
-      whenSettled(() => {
-        setSettled(true);
-        warmWindows();
-      }),
-    [],
-  );
+  /* Not while the startup film is still playing: the desktop mounts as the
+     film starts, and eighteen chunks arriving and running mid-dive would
+     compete with the camera for the main thread. */
+  useEffect(() => {
+    if (!live) return;
+    return whenSettled(() => {
+      setSettled(true);
+      warmWindows();
+    });
+  }, [live]);
   /* the campus's code (and three.js) starts coming the moment the pointer or
      keyboard reaches its icon or Dock item, a beat before the click; the
      derby's likewise */
