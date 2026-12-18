@@ -1037,6 +1037,23 @@
   gap: 12px;
 }
 
+:root[data-theme="modern"] .chess-promo {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+:root[data-theme="modern"] .chess-promo-title {
+  font-family: var(--m-font);
+  font-size: var(--m-text-body);
+  font-weight: 600;
+  color: var(--m-label);
+}
+
+:root[data-theme="modern"] .chess-promo .chess-promo-btn {
+  color: #1d1d1f;
+}
+
 :root[data-theme="modern"] .chess-nav {
   margin-top: 10px;
 }

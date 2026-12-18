@@ -5,6 +5,14 @@
 
 import { useEffect, useState } from 'react';
 import { Chess } from 'chess.js';
+import {
+  apiUrl,
+  lastGame as checkedLastGame,
+  latestArchive,
+  pgn as checkedPgn,
+  rating,
+  type CheckedGame,
+} from '../lib/chessComData';
 
 const USERNAME = 'mozandyque';
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -19,65 +27,42 @@ export type LatestGame = {
   userColor: 'white' | 'black';
 };
 
-/* Minimal shape of a game object as returned by the Chess.com API. */
-type ChessComGame = {
-  url: string;
-  pgn?: string;
-  fen?: string;
-  white: { username: string; result: string };
-  black: { username: string; result: string };
-};
-
-/* Derive the final board position for a Chess.com game object. */
-async function getFinalFenFromGame(lastGame: ChessComGame): Promise<string> {
+/* Derive the final board position for a checked Chess.com game. */
+async function getFinalFenFromGame(lastGame: CheckedGame): Promise<string> {
   const chess = new Chess();
   let finalFen: string | undefined;
 
   // Strategy 1: parse the PGN the API returns directly on the game object
-  if (lastGame.pgn && typeof lastGame.pgn === 'string') {
+  if (lastGame.pgn) {
+    const pgnUrl = /^https?:\/\//.test(lastGame.pgn) ? apiUrl(lastGame.pgn) : null;
     try {
-      if (
-        lastGame.pgn.startsWith('http://') ||
-        lastGame.pgn.startsWith('https://')
-      ) {
-        // Rare case: PGN provided as a URL — fetch it first
-        try {
-          const url = new URL(lastGame.pgn);
-          const pgnResponse = await fetch(url.toString());
-          if (pgnResponse.ok) {
-            const pgnText = await pgnResponse.text();
-            if (pgnText && pgnText.trim()) {
-              chess.loadPgn(pgnText);
-              if (chess.history().length > 0) finalFen = chess.fen();
-            }
-          }
-        } catch (e) {
-          console.error('Error fetching PGN URL:', e);
-        }
-      } else {
-        try {
-          chess.loadPgn(lastGame.pgn);
-          if (chess.history().length > 0) finalFen = chess.fen();
-        } catch (e) {
-          console.error('Error loading PGN from API response:', e);
-        }
+      if (pgnUrl) {
+        // Rare case: PGN provided as a URL (only ever fetched from the API)
+        const pgnResponse = await fetch(pgnUrl);
+        const pgnText = pgnResponse.ok ? checkedPgn(await pgnResponse.text()) : null;
+        if (pgnText) chess.loadPgn(pgnText);
+      } else if (!/^https?:\/\//.test(lastGame.pgn)) {
+        chess.loadPgn(lastGame.pgn);
       }
+      if (chess.history().length > 0) finalFen = chess.fen();
     } catch (e) {
-      console.error('Error processing PGN:', e);
+      console.error('Error loading PGN:', e);
     }
   }
 
-  // Strategy 2: fall back to an API-provided FEN
+  // Strategy 2: fall back to an API-provided FEN (already checked)
   if (!finalFen && lastGame.fen) finalFen = lastGame.fen;
 
   // Final fallback: the starting position
   return finalFen ?? START_FEN;
 }
 
-/* Build a LatestGame record from a raw Chess.com game object. */
-async function toLatestGame(lastGame: ChessComGame): Promise<LatestGame> {
-  const isWhite =
-    lastGame.white.username.toLowerCase() === USERNAME.toLowerCase();
+/* Build a LatestGame record from a checked Chess.com game. */
+async function toLatestGame(lastGame: CheckedGame): Promise<LatestGame | null> {
+  const me = USERNAME.toLowerCase();
+  const isWhite = lastGame.white.username.toLowerCase() === me;
+  // Only a game Andy actually played
+  if (!isWhite && lastGame.black.username.toLowerCase() !== me) return null;
   const opponent = isWhite
     ? lastGame.black.username
     : lastGame.white.username;
@@ -112,9 +97,9 @@ export function useChessGame() {
       .then((res) => res.json())
       .then((data) => {
         setRatings({
-          bullet: data.chess_bullet?.last?.rating || FALLBACK_RATINGS.bullet,
-          rapid: data.chess_rapid?.last?.rating || FALLBACK_RATINGS.rapid,
-          blitz: data.chess_blitz?.last?.rating || FALLBACK_RATINGS.blitz,
+          bullet: rating(data?.chess_bullet?.last?.rating, FALLBACK_RATINGS.bullet),
+          rapid: rating(data?.chess_rapid?.last?.rating, FALLBACK_RATINGS.rapid),
+          blitz: rating(data?.chess_blitz?.last?.rating, FALLBACK_RATINGS.blitz),
         });
       })
       .catch((err) => console.error('Failed to fetch chess stats:', err));
@@ -123,15 +108,10 @@ export function useChessGame() {
     fetch(`https://api.chess.com/pub/player/${USERNAME}/games/archives`)
       .then((res) => res.json())
       .then(async (archivesData) => {
-        if (archivesData.archives?.length > 0) {
-          const latestArchiveUrl =
-            archivesData.archives[archivesData.archives.length - 1];
-          const gamesData = await (await fetch(latestArchiveUrl)).json();
-          if (gamesData.games?.length > 0) {
-            const lastGame = gamesData.games[gamesData.games.length - 1];
-            setLatestGame(await toLatestGame(lastGame));
-          }
-        }
+        const latestArchiveUrl = latestArchive(archivesData);
+        if (!latestArchiveUrl) return;
+        const game = checkedLastGame(await (await fetch(latestArchiveUrl)).json());
+        if (game) setLatestGame(await toLatestGame(game));
       })
       .catch(async (err) => {
         console.error('Failed to fetch games:', err);
@@ -144,10 +124,8 @@ export function useChessGame() {
               `https://api.chess.com/pub/player/${USERNAME}/games/${year}/${month}`,
             )
           ).json();
-          if (data.games?.length > 0) {
-            const lastGame = data.games[data.games.length - 1];
-            setLatestGame(await toLatestGame(lastGame));
-          }
+          const game = checkedLastGame(data);
+          if (game) setLatestGame(await toLatestGame(game));
         } catch (fallbackErr) {
           console.error('Failed to fetch games (fallback):', fallbackErr);
         }
