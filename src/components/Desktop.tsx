@@ -3,7 +3,7 @@
    and URL sync (deep links /projects, /fun, /about; otherwise /desktop). */
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { replacePath } from '../lib/address';
 
 import MenuBar from './MenuBar';
 import PhoneStatusBar from './PhoneStatusBar';
@@ -262,7 +262,6 @@ export default function Desktop({
   onShutDown,
   onPictureReady,
 }: DesktopProps) {
-  const navigate = useNavigate();
   const viewport = useViewport();
   const compactIcons = isCompactIcons(viewport);
   /* Phones get a phone: a status bar, a home screen and full-screen apps */
@@ -566,8 +565,8 @@ export default function Desktop({
     if (!live) return;
     const top = openWins[openWins.length - 1];
     const route = top ? routeForWindow(top.id) : undefined;
-    navigate(route ?? '/desktop', { replace: true });
-  }, [openWins, navigate, live]);
+    replacePath(route ?? '/desktop');
+  }, [openWins, live]);
 
   const closeWindow = (id: WindowId) => {
     if (openWins.some((w) => w.id === id)) playWindowClick(false);

@@ -1366,7 +1366,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /* --- Touch: a stick in the corner to run or ride (push it to the edge to
      sprint), and buttons for the rest ------------------------------------- */
   const stick = useRef<HTMLDivElement>(null);
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  /* The knob is moved by hand, not through state: a thumb on the stick
+     reports dozens of times a second, and each would re-render this whole
+     window while the game is running. */
+  const knob = useRef<HTMLSpanElement>(null);
+  const setJoy = (x: number, y: number) => {
+    player.current.joy = { x, y };
+    if (knob.current) knob.current.style.transform = `translate(${x * 26}px, ${y * 26}px)`;
+  };
   const onStick = (e: React.PointerEvent) => {
     if (e.type === 'pointerdown') (e.target as HTMLElement).setPointerCapture(e.pointerId);
     if (e.type !== 'pointerdown' && !(e.buttons & 1)) return;
@@ -1378,18 +1385,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       x /= m;
       y /= m;
     }
-    player.current.joy = { x, y };
-    setKnob({ x, y });
+    setJoy(x, y);
   };
-  const releaseStick = () => {
-    player.current.joy = { x: 0, y: 0 };
-    setKnob({ x: 0, y: 0 });
-  };
+  const releaseStick = () => setJoy(0, 0);
   // (the stick goes on the Ferris wheel: let go of it)
   useEffect(() => {
-    if (!onFerris) return;
-    player.current.joy = { x: 0, y: 0 };
-    setKnob({ x: 0, y: 0 });
+    if (onFerris) setJoy(0, 0);
   }, [onFerris]);
   /** A button held down, as a key. The pad's buttons are the same DOM nodes
       from one layout to the next, so a finger lets go of the key it pressed
@@ -2354,7 +2355,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   onPointerUp={releaseStick}
                   onPointerCancel={releaseStick}
                 >
-                  <span className="campus-stick-knob" style={{ transform: `translate(${knob.x * 26}px, ${knob.y * 26}px)` }} />
+                  <span ref={knob} className="campus-stick-knob" />
                 </div>
               )}
               {/* the pad, by the right thumb: the main button big in the
