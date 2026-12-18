@@ -127,6 +127,8 @@ body.mac-busy * {
       rgba(168, 159, 130, 0.28) 100%
     ),
     var(--desktop-bg);
+  /* The photo's own average colour stands in for it until it has decoded */
+  background-color: var(--desktop-bg-tint, transparent);
   background-size: cover;
   /* The wash stays centred; the photo is anchored on its subject */
   background-position: center, var(--desktop-bg-focus, center);
