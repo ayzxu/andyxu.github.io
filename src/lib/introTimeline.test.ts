@@ -72,3 +72,18 @@ describe('no white flash over a screen that fills the view', () => {
     expect(peak).toBeGreaterThan(0.5);
   });
 });
+
+describe('the boot screen giving way to the desktop', () => {
+  it('dissolves smoothly, never jumping in a single frame', () => {
+    const layout = computeStartupLayout(MAC_GEOMETRY, { w: 1280, h: 800 });
+    let prev = introFrame('cold', REVEAL_AT - FRAME, 0, layout, true).cover;
+    expect(prev).toBe(1);
+    let t = REVEAL_AT;
+    for (; t < REVEAL_AT + 1000; t += FRAME) {
+      const cover = introFrame('cold', t, 0, layout, true).cover;
+      expect(Math.abs(cover - prev)).toBeLessThan(0.06);
+      prev = cover;
+    }
+    expect(prev).toBe(0);
+  });
+});

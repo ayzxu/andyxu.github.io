@@ -3019,7 +3019,9 @@ button.chess-move-san.current {
   align-items: center;
   justify-content: center;
   gap: 5vh;
-  background: radial-gradient(75% 75% at 50% 44%, #ffffff 0%, #eef3ec 78%, #cdd6cc 100%);
+  /* A soft light grey, not paper white: as the dive fills the view with it,
+     pure white reads as a flash */
+  background: radial-gradient(75% 75% at 50% 44%, #e9ece7 0%, #dce2da 78%, #bec7bc 100%);
 }
 
 .boot-happy-mac {

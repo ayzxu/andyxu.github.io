@@ -52,8 +52,9 @@ export const POWER_AT = 2450;
 const TYPE = [2880, 3480] as const;
 const DIVE = [3100, 6100] as const;
 /** The boot screen gives way to the desktop, as the last thing in orbit falls
-    into it */
-const DESK = [4830, 5080] as const;
+    into it: an eased crossfade long enough that the bright screen dissolves
+    rather than blinks out (over 250 ms it swung up to 10% in a frame) */
+const DESK = [4830, 5280] as const;
 /** The desktop starts painting (still covered) a beat before it's revealed */
 export const DESK_PAINT = DESK[0] - 400;
 /** The moment the boot screen starts to give way to the desktop */
