@@ -43,45 +43,46 @@ export const writings: Writing[] = [
           'static GitHub Pages deployment, which can\'t send the cross-origin ' +
           'isolation headers multi-threaded Stockfish needs, and the ' +
           'workarounds mean a multi-megabyte download. Second, a weakened ' +
-          'Stockfish doesn\'t make human mistakes. It plays near-perfect moves ' +
-          'and then, every so often, a random bad one. People go wrong in more ' +
-          'specific ways. They miss a quiet reply, or don\'t calculate a line ' +
-          'they should have. I wanted to model that directly. Stockfish does ' +
-          'show up, but offline, as the grader.',
+          'Stockfish doesn\'t make human mistakes. It plays near-perfect ' +
+          'moves and then, every so often, a random bad one. People go wrong ' +
+          'in more specific ways. They miss a quiet reply, or don\'t ' +
+          'calculate a line they should have. I wanted the bot to make those. ' +
+          'Stockfish is still in the project, offline, grading my moves.',
       },
       { type: 'h', text: 'The engine' },
       {
         type: 'p',
         text:
           'The bot runs its own engine in a Web Worker: a 0x88 board, ' +
-          'alpha-beta search with a transposition table and the usual pruning, ' +
-          'and PeSTO\'s tuned evaluation tables. With about half a second per ' +
-          'move it searches 8 to 12 plies deep, which is much stronger than me, ' +
-          'on purpose: the engine only has to know what each move is worth, and ' +
-          'deciding which move I\'d play happens in a separate step.',
+          'alpha-beta search with a transposition table and the usual ' +
+          'pruning, and PeSTO\'s tuned evaluation tables. With about half a ' +
+          'second per move it searches 8 to 12 plies deep, which is much ' +
+          'stronger than me. That\'s fine, because the engine only has to ' +
+          'know what each move is worth. Picking the move I\'d play is a ' +
+          'separate step.',
       },
       { type: 'h', text: 'How it picks a move' },
       {
         type: 'p',
         text:
-          'For every legal move, the engine reports three scores: what the move ' +
-          'looks like at a glance (it plays out the obvious captures), what it ' +
-          'looks like after checking the opponent\'s best reply, and what a deep ' +
-          'search says. In any given position I\'m doing one of those three ' +
-          'things. Sometimes I glance and move, sometimes I check the reply, ' +
-          'sometimes I actually calculate. The model picks a level based on the ' +
-          'position: whether it\'s an endgame, whether I\'m in check, whether ' +
-          'there\'s only one good move, whether the game is already decided, and ' +
-          'how late it is.',
+          'For every legal move, the engine reports three scores: what the ' +
+          'move looks like at a glance (it plays out the obvious captures), ' +
+          'what it looks like after checking the opponent\'s best reply, and ' +
+          'what a deep search says. Those are the three ways I actually play ' +
+          'a move. Sometimes I glance and move, sometimes I check the reply, ' +
+          'and sometimes I calculate. The model guesses which one I\'m doing ' +
+          'from the position: whether it\'s an endgame, whether I\'m in ' +
+          'check, whether there\'s only one good move, whether the game is ' +
+          'already decided, and how late it is.',
       },
       {
         type: 'p',
         text:
           'Then it chooses among the moves by how good they look at that ' +
-          'level, with some noise and a lean toward my habits. I like captures, ' +
-          'checks, and developing pieces, and I don\'t like retreating. The ' +
-          'mistakes come from the gap between levels: a move can look fine at a ' +
-          'glance and lose to a quiet reply.',
+          'level, with some noise and a lean toward my habits. I like ' +
+          'captures, checks, and developing pieces, and I don\'t like ' +
+          'retreating. The mistakes come from the gap between levels, since a ' +
+          'move can look fine at a glance and lose to a quiet reply.',
       },
       { type: 'h', text: 'Fitting it to my games' },
       {
@@ -104,11 +105,11 @@ export const writings: Writing[] = [
         text:
           'The fitted model played much worse than I do. A model built to ' +
           'predict my moves spreads some probability over moves I\'d never ' +
-          'play, and sampling from it adds up to a weaker player. ' +
-          'Against rating-limited Stockfish it scored half a point out of 24. ' +
-          'So the bot sharpens its choices and calculates more often, which ' +
-          'keeps the style and only changes the level. I tuned that against my ' +
-          'games from July and August 2026. In those positions it picks a ' +
+          'play, and sampling from it makes a weaker player. Against ' +
+          'rating-limited Stockfish it scored half a point out of 24. So the ' +
+          'bot sharpens its choices and calculates more often, which keeps ' +
+          'the style and raises the level. I tuned that against my games from ' +
+          'July and August 2026. In those positions it picks a ' +
           'Stockfish-approved move 66% of the time, against my 67%, and its ' +
           'average centipawn loss is 40 to my 38.',
       },
@@ -182,22 +183,22 @@ export const writings: Writing[] = [
         type: 'p',
         text:
           'The scene is rendered in grayscale off-screen with WebGL2, then ' +
-          'reduced to one-bit black and white by a Bayer ordered-dither shader. ' +
-          'That one shader shades the day/night line across the globe and ' +
-          'stipples the asteroid trails into the dotted texture a 1984 screen ' +
-          'would have produced. Labels, hazard rings, and the rings you click ' +
-          'to select an object are drawn on a separate 2D overlay, so the text ' +
-          'stays sharp while everything else gets dithered. The one-bit limit ' +
-          'helps here, since a dithered scene reads like a diagram.',
+          'reduced to one-bit black and white by a Bayer ordered-dither ' +
+          'shader. That one shader shades the day/night line across the globe ' +
+          'and stipples the asteroid trails into the dotted texture a 1984 ' +
+          'screen would have produced. Labels, hazard rings, and the rings ' +
+          'you click to select an object are drawn on a separate 2D overlay, ' +
+          'so the text stays sharp while everything else gets dithered. The ' +
+          'one-bit look helps, too. A dithered scene reads like a diagram.',
       },
       { type: 'h', text: 'What it runs on' },
       {
         type: 'p',
         text:
-          'There\'s no server and no paid API, just NASA\'s public feed and ' +
-          'orbital mechanics that have been settled for three hundred years, so ' +
-          'anyone with a browser can watch today\'s close approaches. I built it ' +
-          'for the same reason Orion stuck with me: these are real rocks on real ' +
+          'It has no server and no paid API. It runs on NASA\'s public feed ' +
+          'and orbital mechanics that have been settled for three hundred ' +
+          'years, so anyone with a browser can watch today\'s close ' +
+          'approaches. Like Orion that night, these are real rocks on real ' +
           'schedules, and you can check.',
       },
     ],
@@ -212,21 +213,19 @@ export const writings: Writing[] = [
       {
         type: 'p',
         text:
-          'Most portfolio sites are a hero section, three cards, and a contact ' +
-          'form. Mine is a Macintosh 128K floating in a dark room, and you get ' +
-          'to it by watching it boot.',
+          'My portfolio is a Macintosh 128K floating in a dark room, and you ' +
+          'get to it by watching it boot.',
       },
       { type: 'h', text: 'Why a desktop' },
       {
         type: 'p',
         text:
-          'People already know how to use a desktop, and they did in 1984 too. ' +
-          'Projects go in folders, the résumé is a document, and games go in a ' +
-          'Games folder, so the navigation is just the Finder\'s. Working ' +
-          'within System 1\'s limits (one-bit ' +
-          'graphics, pixel fonts, dithered grays) also made design decisions ' +
-          'easier. When I wasn\'t sure, I asked what the original Finder would ' +
-          'do.',
+          'People already know how to use a desktop, and they did in 1984 ' +
+          'too. Projects go in folders, the résumé is a document, and games ' +
+          'go in a Games folder, so the navigation is just the Finder\'s. ' +
+          'System 1\'s limits (one-bit graphics, pixel fonts, dithered grays) ' +
+          'also made design decisions easier. When I wasn\'t sure, I asked ' +
+          'what the original Finder would do.',
       },
       { type: 'h', text: 'Under the hood' },
       {
@@ -252,9 +251,7 @@ export const writings: Writing[] = [
           'The first time a window opens, the hourglass cursor shows for a ' +
           'random beat, because instant would feel wrong on a 128K Mac. The ' +
           'error dialog plays the classic Basso beep. Calculator and Puzzle ' +
-          'live in the Apple menu, where System 1 kept its desk accessories. ' +
-          'Together, small things like these are most of what makes it feel ' +
-          'like using an old computer.',
+          'live in the Apple menu, where System 1 kept its desk accessories.',
       },
     ],
   },
@@ -263,7 +260,7 @@ export const writings: Writing[] = [
     title: 'Notes from Forward Deployed Engineering',
     date: 'Apr 2026',
     readTime: '2 min read',
-    blurb: 'What shipping AI into real factories taught me about software.',
+    blurb: 'What I\'ve learned shipping AI on customers\' real data.',
     body: [
       {
         type: 'p',
@@ -278,24 +275,24 @@ export const writings: Writing[] = [
       {
         type: 'p',
         text:
-          'In school, datasets come cleaned. In production ERP automation, the ' +
-          'product catalog has three names for the same item, the customer ' +
-          'records haven\'t been deduplicated in years, and an integration you ' +
-          'depend on goes down on Tuesdays. A lot of the job is diagnosing data ' +
-          'problems in customer environments and building workarounds reliable ' +
-          'enough to run unattended. In practice that means assuming nothing is ' +
-          'correct until I\'ve checked it.',
+          'In school, datasets come cleaned. In production ERP automation, ' +
+          'the product catalog has three names for the same item, the ' +
+          'customer records haven\'t been deduplicated in years, and an ' +
+          'integration you depend on goes down on Tuesdays. A lot of the job ' +
+          'is diagnosing data problems in customer environments and building ' +
+          'workarounds reliable enough to run unattended. So I assume nothing ' +
+          'is correct until I\'ve checked it.',
       },
       { type: 'h', text: 'Boring infrastructure' },
       {
         type: 'p',
         text:
-          'The stack that ships is deliberately unexciting: FastAPI services, ' +
-          'AWS Lambda, S3, and Terraform. A scheduled sync that ingests ' +
-          'catalogs and pushes uploads downstream just has to run every night ' +
-          'and alert someone when it doesn\'t. The AI ' +
-          'is what makes the product different, but customers mostly judge it ' +
-          'by whether the plumbing around it works.',
+          'The stack is deliberately boring: FastAPI services, AWS Lambda, ' +
+          'S3, and Terraform. A scheduled sync that ingests catalogs and ' +
+          'pushes uploads downstream just has to run every night and alert ' +
+          'someone when it doesn\'t. The AI is what sets the product apart, ' +
+          'but customers mostly judge it on whether the plumbing around it ' +
+          'works.',
       },
       { type: 'h', text: 'Where the business degree helps' },
       {
@@ -304,9 +301,8 @@ export const writings: Writing[] = [
           'I was surprised how often the hardest problem is a business one: ' +
           'deciding what to automate first, turning an operations manager\'s ' +
           'complaints into a schema, or knowing when a 90% solution this week ' +
-          'beats a 99% solution next quarter. Those calls are where the business ' +
-          'half of my degree comes in, and this is one of the few engineering ' +
-          'jobs where I use both halves every day.',
+          'beats a 99% solution next quarter. Those calls are where the ' +
+          'business half of my degree comes in.',
       },
     ],
   },
@@ -315,7 +311,7 @@ export const writings: Writing[] = [
     title: 'Teaching a Browser What a Spoiler Is',
     date: 'Dec 2024',
     readTime: '2 min read',
-    blurb: 'The surprisingly fuzzy NLP problem inside a small Chrome extension.',
+    blurb: 'Why blocking spoilers takes more than a keyword list.',
     body: [
       {
         type: 'p',
