@@ -71,6 +71,8 @@ import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
 import { ChessTable } from './ChessTable';
 import { Carnival } from './Carnival';
+import { aboard, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWheel, wheel, wheelSolid } from './ferris';
+import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
 import { along, stepRide, syncRider, type RideInput } from './drive';
 import { specFor, type Garage, type Spec } from './vehicle';
@@ -194,6 +196,8 @@ type SceneProps = {
   onNearChess: (near: boolean) => void;
   /** by a car you could take */
   onNearCar?: (near: boolean) => void;
+  /** by the Ferris wheel, free to ride it */
+  onNearWheel?: (near: boolean) => void;
   /** by a court free for a game: a basketball court or a tennis court */
   onNearCourt?: (near: NearCourt) => void;
   /** a phone or tablet: the guide's ghost floats no keys */
@@ -215,6 +219,7 @@ export default function CampusScene({
   onNearTrack,
   onNearChess,
   onNearCar,
+  onNearWheel,
   onNearCourt,
   touch = false,
 }: SceneProps) {
@@ -243,6 +248,7 @@ export default function CampusScene({
         onNearTrack={onNearTrack}
         onNearChess={onNearChess}
         onNearCar={onNearCar}
+        onNearWheel={onNearWheel}
       />
       <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} quality={quality} player={player} light={light} />
       <Ground modern={modern} />
@@ -1318,6 +1324,17 @@ function Runner({
     prints.tick(printClock.current);
     // (lying inside a buggy, nobody sees them; lining up a kick, the camera's behind them)
     rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && !(s.mode === 'ride' && body === 'buggy') && !jack.car && !topple.on;
+    // on the Ferris wheel: in your car as it goes round (even in a photo,
+    // if the wheel's still turning), getting in and out
+    const onWheel = wheel.ride && s.mode === 'walk' ? riderPose(wheel.ride) : null;
+    if (onWheel && (onWheel.sitting || photo.on)) {
+      rig.root.position.set(onWheel.x, onWheel.y, onWheel.z);
+      wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, onWheel.facing + Math.PI);
+      wheelAxle.set(Math.cos(WHEEL.yaw), 0, -Math.sin(WHEEL.yaw));
+      rig.root.quaternion.setFromAxisAngle(wheelAxle, -onWheel.swing).multiply(wheelYaw);
+      if (!photo.on && onWheel.sitting) poseSeated(rig, anim.current, dt, 1, 0);
+      if (onWheel.sitting) return;
+    }
     // in photo mode, the runner holds the pose they were caught in
     if (photo.on) return;
 
@@ -1358,7 +1375,8 @@ function Runner({
     const before = anim.current.phase;
     // (in a game, the stride eased between speeds: see poseFlow)
     const gait = s.mode !== 'walk' ? 0 : arena.on ? gaitSpeed(flow, s.speed, dt) : s.speed;
-    animateRunner(rig, anim.current, gait, s.airborne, s.turnRate, dt, (x, z) => standAt(x, z, feet).y);
+    // (stepping into the wheel's car, its floor's under you)
+    animateRunner(rig, anim.current, gait, s.airborne, s.turnRate, dt, onWheel ? () => feet : (x, z) => standAt(x, z, feet).y);
     poseThrow(rig, s.throwT);
     // gliding: laid out flat along the flight, banked into turns, turned
     // about the hips rather than the feet
@@ -1489,6 +1507,8 @@ function fitNear(cam: THREE.PerspectiveCamera, fov: number): number {
   return nearFor(cam.position, camSide.forward, camSide.right, camSide.up, fov, cam.aspect, solidAt);
 }
 const hipsAt = new THREE.Vector3();
+const wheelYaw = new THREE.Quaternion();
+const wheelAxle = new THREE.Vector3();
 const seatCam = new THREE.Vector3();
 
 /** Fly the loose camera: WASD along the view, Space or E up, Q or C down,
@@ -1551,6 +1571,7 @@ type WalkerProps = {
   onNearTrack: (near: boolean) => void;
   onNearChess: (near: boolean) => void;
   onNearCar?: (near: boolean) => void;
+  onNearWheel?: (near: boolean) => void;
 };
 
 /** The shortest way round to an angle */
@@ -1624,6 +1645,102 @@ function chase(camera: THREE.Camera, s: PlayerState, aimY: number, want: number,
   camera.position.set(s.x - dx * s.camDist, s.camY - dy * s.camDist, s.z - dz * s.camDist);
   // looking at the aim (set straight, as lookAt can't from the aim itself)
   camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
+}
+
+/** The camera and the wheel's own parts both kept out of, riding it */
+const ferrisSolid = (mine: number) => (x: number, y: number, z: number) => solidAt(x, y, z) || wheelSolid(x, y, z, mine);
+const ferrisTurn = new THREE.Quaternion();
+const ferrisAxle = new THREE.Vector3();
+/** How far round the camera settles behind you once you're sat in a car. */
+const SIT_ASIDE = 0.45;
+
+/**
+ * A frame of the Ferris wheel: walking onto its deck while your car comes
+ * round, stepping in and sitting down, riding (looking about as you like,
+ * from your eyes or from behind), and stepping back out. The wheel itself
+ * is stepped (ferris.ts) before this; here you and the camera go with it.
+ */
+function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boolean, still: boolean) {
+  const r = wheel.ride!;
+  s.yaw -= s.lookDX * LOOK;
+  s.pitch = THREE.MathUtils.clamp(s.pitch - s.lookDY * LOOK, -1.2, eyes ? 1.2 : 0.5);
+  s.lookDX = s.lookDY = 0;
+  s.jump = false;
+  s.throwAsk = s.throwAsk && r.phase !== 'board' && r.phase !== 'leave';
+  Object.assign(s, { vx: 0, vz: 0, vy: 0, airborne: false, turnRate: 0 });
+  const pose = riderPose(r);
+  let eye: { x: number; y: number; z: number };
+  if (!pose) {
+    // your car's coming round: over to where you step in, and wait there
+    // facing the car
+    const spot = standSpot(r.side);
+    const dx = spot.x - s.x;
+    const dz = spot.z - s.z;
+    const d = Math.hypot(dx, dz);
+    const step = Math.min(d, 2.2 * dt);
+    const before = s.facing;
+    if (d > 0.03) {
+      s.x += (dx / d) * step;
+      s.z += (dz / d) * step;
+      s.speed = dt > 0 ? step / dt : 0;
+      s.facing += wrap(Math.atan2(-dx, -dz) - s.facing) * Math.min(1, dt * 10);
+    } else {
+      s.speed = 0;
+      s.facing += wrap(facingFor(r.side) + Math.PI - s.facing) * Math.min(1, dt * 8);
+      r.ready = true;
+    }
+    s.turnRate = dt > 0 ? wrap(s.facing - before) / dt : 0;
+    const floor = standAt(s.x, s.z, s.y + 0.6);
+    s.y = feetOn(s.y, floor.y, dt);
+    s.onDeck = false;
+    eye = { x: s.x, y: s.y + 1.66, z: s.z };
+  } else {
+    // in the car: you're where the pose says (for snowballs and the
+    // people watching, at your eyes' height less a standing body's)
+    s.x = pose.x;
+    s.z = pose.z;
+    s.y = pose.eye.y - 1.66;
+    s.facing = pose.facing;
+    s.speed = pose.gait;
+    s.onDeck = false;
+    eye = pose.eye;
+    // stepping in and out, the view turns with you, unless you're looking
+    // about: from behind, sitting down, a little to one side, so the spoke
+    // your car hangs from isn't between you and the camera
+    const aside = !eyes && r.phase === 'board' && pose.sitting ? SIT_ASIDE : 0;
+    if ((r.phase === 'board' || r.phase === 'leave') && s.lookIdle > 0.4) s.yaw += wrap(pose.facing + aside - s.yaw) * Math.min(1, dt * 2.5);
+  }
+  if (eyes) {
+    // at your eyes, rocking with the car (not under reduced motion)
+    camera.position.set(eye.x, eye.y, eye.z);
+    camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
+    if (pose && !still && pose.swing) {
+      ferrisAxle.set(Math.cos(WHEEL.yaw), 0, -Math.sin(WHEEL.yaw));
+      camera.quaternion.premultiply(ferrisTurn.setFromAxisAngle(ferrisAxle, -pose.swing));
+    }
+  } else {
+    // from behind your head, as close as the wheel's cars and rims let it
+    const solid = ferrisSolid(pose ? r.car : -1);
+    const sides = viewSides(s.yaw, s.pitch);
+    const { x: dx, y: dy, z: dz } = sides.forward;
+    const cam = camera as THREE.PerspectiveCamera;
+    const at = { x: 0, y: 0, z: 0 };
+    const ay = eye.y + 0.12;
+    const fits = (x: number, y: number, z: number) => {
+      at.x = x;
+      at.y = y;
+      at.z = z;
+      return cameraFits(at, sides, cam.fov, cam.aspect, solid);
+    };
+    const want = pose ? s.zoom * 0.8 : s.zoom;
+    const room = cameraRoom(eye.x, ay, eye.z, dx, dy, dz, want, solid, CAM_CLEAR, fits);
+    s.camDist = room < s.camDist ? room : s.camDist + (room - s.camDist) * Math.min(1, dt * 2.5);
+    while (s.camDist > 0 && !fits(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist)) s.camDist = Math.max(0, s.camDist - 0.1);
+    s.camClose = s.camDist < 0.7;
+    s.camY = ay;
+    camera.position.set(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist);
+    camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
+  }
 }
 
 /**
@@ -1721,7 +1838,7 @@ function runTopple(s: PlayerState, camera: THREE.PerspectiveCamera, dt: number) 
   s.pitch = -0.08;
 }
 
-function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearTrack, onNearChess, onNearCar }: WalkerProps) {
+function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearTrack, onNearChess, onNearCar, onNearWheel }: WalkerProps) {
   const { camera } = useThree();
   const lastPlace = useRef<string | null | undefined>(undefined);
   const lastNear = useRef(false);
@@ -1729,6 +1846,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
   const lastTrack = useRef(false);
   const lastChess = useRef(false);
   const lastCar = useRef(false);
+  const lastWheel = useRef(false);
   /** where the kick camera looks, eased */
   const kickLook = useRef(new THREE.Vector3());
   const since = useRef(1);
@@ -1749,6 +1867,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     const cam = camera as THREE.PerspectiveCamera;
     // (the chase camera says when it's come in to the head)
     s.camClose = false;
+    // the Ferris wheel turns (and takes you round, if you're on it)
+    stepWheel(sim.paused ? 0 : Math.min(delta, 0.05) * sim.rate);
     if (photo.on) {
       flyPhoto(s, cam, Math.min(delta, 0.1), graphics.distance);
       return;
@@ -1776,7 +1896,12 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
 
     // a field goal: only on foot (getting on the ride, or the flyover, ends it)
     if (fieldGoal.phase !== 'off' && s.mode !== 'walk') leaveKick();
-    if (s.mode === 'walk' && fieldGoal.phase !== 'off') {
+    // the Ferris wheel: only on foot (the ride or the flyover ends it)
+    if (aboard() && s.mode !== 'walk') endFerris();
+    if (s.mode === 'walk' && aboard()) {
+      rideWheel(s, camera, dt, eyes, reducedMotion);
+      kick = 0;
+    } else if (s.mode === 'walk' && fieldGoal.phase !== 'off') {
       lineUpKick(s, camera, kickLook.current, dt);
       kick = 0;
     } else if (s.mode === 'walk' && topple.on) {
@@ -2179,22 +2304,29 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       }
       // on the stadium's track, on foot (Tartan Topple); off foot, the run ends
       if (topple.on && s.mode !== 'walk') leaveTopple();
-      const track = s.mode === 'walk' && !s.seat && onTrack(s.x, s.z);
+      const track = s.mode === 'walk' && !s.seat && !aboard() && onTrack(s.x, s.z);
       if (track !== lastTrack.current) {
         lastTrack.current = track;
         onNearTrack(track);
       }
       // at the chess table, on foot
-      const chess = s.mode === 'walk' && !!CHESS_TABLE && Math.hypot(s.x - CHESS_TABLE.x, s.z - CHESS_TABLE.z) < 2.8;
+      const chess = s.mode === 'walk' && !aboard() && !!CHESS_TABLE && Math.hypot(s.x - CHESS_TABLE.x, s.z - CHESS_TABLE.z) < 2.8;
       if (chess !== lastChess.current) {
         lastChess.current = chess;
         onNearChess(chess);
       }
       // by a car you could take, on foot (not in a game, a kick or a race)
-      const car = s.mode === 'walk' && !s.seat && !arena.on && fieldGoal.phase === 'off' && trial.phase === 'off' && !topple.on && !!carToTake(s);
+      const free = s.mode === 'walk' && !s.seat && !arena.on && fieldGoal.phase === 'off' && trial.phase === 'off' && !topple.on && !aboard();
+      const car = free && !!carToTake(s);
       if (car !== lastCar.current) {
         lastCar.current = car;
         onNearCar?.(car);
+      }
+      // by the Ferris wheel, on foot and free to ride it
+      const ferris = free && !s.airborne && nearWheel(s.x, s.z);
+      if (ferris !== lastWheel.current) {
+        lastWheel.current = ferris;
+        onNearWheel?.(ferris);
       }
     }
   }, -2);

@@ -96,6 +96,7 @@ import {
   type View,
 } from './graphics';
 import { CONTROLS_KEY, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS, TOPPLE_KEY, type SectionId } from './controls';
+import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, rideWords, seated as inWheelCar, standSpot, startFerris, subscribeFerris, wheel, type FerrisPhase } from './ferris';
 import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
 import { ToppleHud } from './ToppleHud';
 import { ControlsPanel } from './ControlsPanel';
@@ -296,6 +297,36 @@ function RaceHud({ race, touch, onPhase }: { race: Phase; touch: boolean; onPhas
   );
 }
 
+/** On the Ferris wheel: how high you are, and how the ride's going.
+    Written straight to the page each frame, like the race's. */
+function FerrisHud({ touch }: { touch: boolean }) {
+  const high = useRef<HTMLSpanElement>(null);
+  const words = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      const r = wheel.ride;
+      if (!r) return;
+      if (high.current) high.current.textContent = r.phase === 'call' ? '' : `${Math.max(0, Math.round(eyeHeight(r)))} m up`;
+      if (words.current) {
+        const leave = r.phase === 'call' ? 'walk away' : 'get off';
+        const how = r.phase === 'down' || r.phase === 'leave' ? '' : touch ? ` (Exit to ${leave})` : ` (E to ${leave})`;
+        words.current.textContent = rideWords(r) + how;
+      }
+    };
+    tick();
+    return () => cancelAnimationFrame(frame);
+  }, [touch]);
+  return (
+    <div className="campus-race campus-ferris" aria-hidden>
+      <span className="campus-race-where">Ferris wheel</span>
+      <span className="campus-race-time" ref={high} />
+      <span className="campus-race-hint" ref={words} />
+    </div>
+  );
+}
+
 const HASH_LABEL: Record<Hash, string> = { left: 'Left', middle: 'Middle', right: 'Right' };
 
 /** The field goal: the distance, the wind, the meter as it runs, and how
@@ -385,6 +416,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** by a car you could take, and in one you took */
   const [nearCar, setNearCar] = useState(false);
   const [inCar, setInCar] = useState(false);
+  /** by the Ferris wheel, and on it (its phase: your car coming round,
+      stepping in, riding, stepping out) */
+  const [nearWheel, setNearWheel] = useState(false);
+  const wheelPhase = useSyncExternalStore<FerrisPhase | null>(subscribeFerris, () => wheel.ride?.phase ?? null);
+  const onFerris = wheelPhase !== null;
   useEffect(() => () => resetJack(), []);
   // the games keep their state in their modules: closing the campus ends
   // whatever was on, so it isn't still running when the campus opens again
@@ -397,6 +433,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       leaveTopple();
       if (kick.phase !== 'off') leaveKick();
       if (trial.phase !== 'off') leaveTrial();
+      resetWheel();
     },
     [],
   );
@@ -451,6 +488,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const onNearTrack = useCallback((near: boolean) => setNearTrack(near), []);
   const onNearChess = useCallback((near: boolean) => setNearChess(near), []);
   const onNearCar = useCallback((near: boolean) => setNearCar(near), []);
+  const onNearWheel = useCallback((near: boolean) => setNearWheel(near), []);
   const onNearCourt = useCallback((near: NearCourt) => setNearCourt(near), []);
   // at the chess table: the Chess app opens on the desktop, the mouse freed for it
   // sat at the chess table, playing whoever's there
@@ -459,7 +497,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const [intro, setIntro] = useState(false);
   const playChess = () => {
     const s = player.current;
-    if (!CHESS_TABLE || s.mode !== 'walk') return;
+    if (!CHESS_TABLE || s.mode !== 'walk' || aboard()) return;
     const { x, z, yaw } = CHESS_TABLE;
     s.seat = { x: x + Math.sin(yaw) * CHESS_SEAT, z: z + Math.cos(yaw) * CHESS_SEAT, facing: yaw };
     setPanel(null);
@@ -626,6 +664,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     unlock();
     if (next === 'garage') {
       const s = player.current;
+      // (and off the Ferris wheel)
+      offWheel(s);
       // (the garage is for your own ride: out of a car you took)
       if (jack.car) {
         getOff(s);
@@ -649,8 +689,18 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** E: by a car, take it; otherwise on or off the ride (or out of the car) */
   const toggleRide = () => {
     const s = player.current;
+    // on the Ferris wheel, E gets you off (it takes you down first)
+    if (aboard()) {
+      leaveFerris();
+      focusView();
+      return;
+    }
     if (kick.phase !== 'off') endFieldGoal();
     const car = s.mode === 'walk' && race === 'off' && !s.seat && !inGame ? carToTake(s) : null;
+    if (s.mode === 'walk' && !car && nearWheel && race === 'off' && !s.seat && !inGame && !toppling) {
+      rideWheel();
+      return;
+    }
     if (s.mode === 'ride') {
       getOff(s);
       setMode('walk');
@@ -665,9 +715,39 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     }
     focusView();
   };
+  /* --- The Ferris wheel ------------------------------------------------------------ */
+  /** Ask for a ride: your car comes round to the deck as you walk onto it */
+  const rideWheel = () => {
+    const s = player.current;
+    if (s.mode !== 'walk' || s.seat || race !== 'off' || inGame || toppling) return;
+    if (kick.phase !== 'off') endFieldGoal();
+    foldWings(s.glide);
+    if (startFerris(s.x, s.z)) {
+      s.airborne = false;
+      setNearWheel(false);
+      setPanel(null);
+    }
+    focusView();
+  };
+  const getOffWheel = () => {
+    leaveFerris();
+    focusView();
+  };
+  /** Off the wheel at once (gone somewhere else): sat in a car, you're put
+      back on its deck */
+  const offWheel = (s: PlayerState) => {
+    if (!aboard()) return;
+    if (inWheelCar()) {
+      const spot = standSpot(wheel.ride!.side);
+      Object.assign(s, { x: spot.x, z: spot.z, y: deckHeight(), vx: 0, vz: 0, vy: 0, airborne: false });
+    }
+    endFerris();
+  };
+
   /** The Ride button: always your own ride, even beside a car */
   const toggleOwnRide = () => {
     const s = player.current;
+    offWheel(s);
     // (not mid-match on the grass: you're one of the four)
     if (onLawn && s.mode === 'walk') return;
     if (kick.phase !== 'off') endFieldGoal();
@@ -694,7 +774,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   };
 
   const toggleJet = () => {
-    if (onLawn) return;
+    if (onLawn || aboard()) return;
     if (kick.phase !== 'off') endFieldGoal();
     const j = player.current.jet;
     j.equipped = !j.equipped;
@@ -706,7 +786,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /* --- A field goal ------------------------------------------------------------- */
   const startFieldGoal = () => {
     const s = player.current;
-    if (s.mode !== 'walk' || race !== 'off') return;
+    if (s.mode !== 'walk' || race !== 'off' || aboard()) return;
     s.jet.equipped = false;
     setJetOn(false);
     leaveTopple();
@@ -726,7 +806,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const TOPPLE_CODES = ['KeyA', 'KeyS', 'KeyK', 'KeyL'];
   const startSprint = () => {
     const s = player.current;
-    if (s.mode !== 'walk' || race !== 'off' || s.seat) return;
+    if (s.mode !== 'walk' || race !== 'off' || s.seat || aboard()) return;
     if (kick.phase !== 'off') endFieldGoal();
     endMatch();
     endTennis();
@@ -756,7 +836,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /* --- A 2-on-2 on the nearest court ------------------------------------------- */
   const startHoops = () => {
     const s = player.current;
-    if (s.mode !== 'walk' || race !== 'off') return;
+    if (s.mode !== 'walk' || race !== 'off' || aboard()) return;
     if (kick.phase !== 'off') endFieldGoal();
     leaveTopple();
     s.jet.equipped = false;
@@ -786,6 +866,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     const s = player.current;
     if (s.mode === 'fly') return;
     setTourAt(null);
+    offWheel(s);
     if (kick.phase !== 'off') endFieldGoal();
     endMatch();
     endTennis();
@@ -809,6 +890,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   const switchMode = (next: Mode) => {
     const s = player.current;
+    offWheel(s);
     if (s.mode === 'ride') getOff(s);
     s.mode = next;
     setMode(next);
@@ -825,6 +907,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (!l) return;
     if (kick.phase !== 'off') endFieldGoal();
     leaveTopple();
+    endFerris();
     // (a game or a race doesn't follow you across campus)
     leaveHoops();
     if (trial.phase !== 'off') endRace();
@@ -901,7 +984,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (opening || sharedFence || guideSeen()) return;
     const t = window.setTimeout(() => {
       const s = player.current;
-      if (s.mode === 'walk' && !photo.on && !s.seat) startGuide(s);
+      if (s.mode === 'walk' && !photo.on && !s.seat && !aboard()) startGuide(s);
     }, 1600);
     return () => window.clearTimeout(t);
   }, [opening, sharedFence]);
@@ -910,7 +993,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   // a panel open, photo mode or the chess table: she waits
   useEffect(() => pauseGuide(!!panel || shooting || seated), [panel, shooting, seated]);
   // off to a race, a game, the flyover or the tour: you've moved on
-  const busy = race !== 'off' || hooping || playingTennis || onLawn || kicking !== 'off' || toppling || mode === 'fly' || tourAt !== null;
+  const busy = race !== 'off' || hooping || playingTennis || onLawn || kicking !== 'off' || toppling || mode === 'fly' || tourAt !== null || onFerris;
   useEffect(() => {
     if (busy) endGuide();
   }, [busy]);
@@ -1042,6 +1125,26 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         s.keys.add(e.code);
       }
       return;
+    }
+    if (aboard() && s.mode === 'walk') {
+      // on the Ferris wheel: E gets off; the mouse looks about, F throws a
+      // snowball, V, P, M and H as ever; nothing else moves you
+      switch (e.code) {
+        case 'KeyE':
+          if (!e.repeat) getOffWheel();
+          return;
+        case 'KeyF':
+        case 'KeyV':
+        case 'KeyP':
+        case 'KeyM':
+        case 'KeyX':
+        case CONTROLS_KEY:
+        case 'Escape':
+          break;
+        default:
+          if (MOVE_KEYS.has(e.code)) e.preventDefault();
+          return;
+      }
     }
     if (topple.on && s.mode === 'walk') {
       // Tartan Topple: A, S, K and L are the legs (held, read by the scene);
@@ -1282,6 +1385,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     player.current.joy = { x: 0, y: 0 };
     setKnob({ x: 0, y: 0 });
   };
+  // (the stick goes on the Ferris wheel: let go of it)
+  useEffect(() => {
+    if (!onFerris) return;
+    player.current.joy = { x: 0, y: 0 };
+    setKnob({ x: 0, y: 0 });
+  }, [onFerris]);
   /** A button held down, as a key. The pad's buttons are the same DOM nodes
       from one layout to the next, so a finger lets go of the key it pressed
       (kept by pointer), not whatever key the button stands for by then. */
@@ -1321,9 +1430,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       ? [locked ? 'Move the mouse to turn and climb' : 'Click, then move the mouse to turn and climb', helpKey, esc]
       : mode === 'ride'
         ? [locked ? '' : 'Click to look around', 'Shift drift', `E ${inCar ? 'get out' : 'get off'}`, helpKey, esc]
-        : [
+        : onFerris
+          ? [locked ? '' : 'Click to look around', wheelPhase === 'call' ? 'E walk away' : 'E get off', 'V view', helpKey, esc]
+          : [
             locked ? '' : 'Click to look around',
-            nearCar && race === 'off' && !inGame ? 'E take the car' : '',
+            nearCar && race === 'off' && !inGame ? 'E take the car' : nearWheel && race === 'off' && !inGame && !toppling ? 'E ride the Ferris wheel' : '',
             jetOn && !inGame ? 'Shift in the air to glide' : '',
             inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}` : '',
             nearField && kicking === 'off' && race === 'off' && !inGame ? 'K kick a field goal' : '',
@@ -1351,6 +1462,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 ? 'volley'
                 : playingSpike
                   ? 'spike'
+                  : onFerris
+                    ? 'wheel'
                   : mode === 'ride'
                 ? 'ride'
                 : jetOn && !touch
@@ -1398,12 +1511,17 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       {touch ? 'Car' : 'Take car'}
     </button>
   );
-  const rideButton = mode !== 'fly' && !(onLawn && mode === 'walk') && (
+  const wheelButton = mode === 'walk' && race === 'off' && !inGame && !toppling && (onFerris || (nearWheel && !nearCar)) && (
+    <button type="button" className="mac-button" aria-pressed={onFerris} onClick={onFerris ? getOffWheel : rideWheel}>
+      {onFerris ? (wheelPhase === 'call' ? 'Walk away' : 'Get off the wheel') : touch ? 'Ride the wheel' : 'Ride the Ferris wheel'}
+    </button>
+  );
+  const rideButton = mode !== 'fly' && !(onLawn && mode === 'walk') && !onFerris && (
     <button type="button" className={`mac-button${mode === 'walk' ? wants('Ride') : ''}`} onClick={toggleOwnRide}>
       {mode === 'ride' ? (inCar ? 'Get out' : 'Get off') : 'Ride'}
     </button>
   );
-  const jetButton = mode === 'walk' && !onLawn && (
+  const jetButton = mode === 'walk' && !onLawn && !onFerris && (
     <button
       type="button"
       className={`mac-button${wants('Jet')}`}
@@ -1492,7 +1610,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </>
   );
   // (on a touch screen, these stay out of the menu)
-  const here = [paintButton, !inGame && gameButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton]
+  const here = [paintButton, !onFerris && wheelButton, !inGame && gameButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton]
     .filter(Boolean)
     .map((b, i) => <Fragment key={i}>{b}</Fragment>);
   const helpButton = (
@@ -1580,6 +1698,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           onNearTrack={onNearTrack}
           onNearChess={onNearChess}
           onNearCar={onNearCar}
+          onNearWheel={onNearWheel}
           onNearCourt={onNearCourt}
           touch={touch}
         />
@@ -1687,6 +1806,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 {tourButton}
                 {gotoSelect}
                 {takeCarButton}
+                {wheelButton}
                 {rideButton}
                 {jetButton}
                 {gameButton}
@@ -2087,6 +2207,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         )}
 
         {race !== 'off' && !shooting && <RaceHud race={race} touch={touch} onPhase={setRace} />}
+        {onFerris && mode === 'walk' && !shooting && <FerrisHud touch={touch} />}
         {kicking !== 'off' && !shooting && <KickHud touch={touch} onChange={onKickChange} />}
         {toppling && !shooting && <ToppleHud touch={touch} onAgain={againSprint} onDone={endSprint} />}
         {kicking !== 'off' && !shooting && (
@@ -2222,17 +2343,20 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             )
           ) : touch ? (
             <>
-              <div
-                ref={stick}
-                className={`campus-stick${touch && guideMove === 'move' ? ' campus-guide-pulse' : ''}`}
-                aria-hidden
-                onPointerDown={onStick}
-                onPointerMove={onStick}
-                onPointerUp={releaseStick}
-                onPointerCancel={releaseStick}
-              >
-                <span className="campus-stick-knob" style={{ transform: `translate(${knob.x * 26}px, ${knob.y * 26}px)` }} />
-              </div>
+              {/* (none on the Ferris wheel: it takes you round) */}
+              {!onFerris && (
+                <div
+                  ref={stick}
+                  className={`campus-stick${touch && guideMove === 'move' ? ' campus-guide-pulse' : ''}`}
+                  aria-hidden
+                  onPointerDown={onStick}
+                  onPointerMove={onStick}
+                  onPointerUp={releaseStick}
+                  onPointerCancel={releaseStick}
+                >
+                  <span className="campus-stick-knob" style={{ transform: `translate(${knob.x * 26}px, ${knob.y * 26}px)` }} />
+                </div>
+              )}
               {/* the pad, by the right thumb: the main button big in the
                   corner, the rest around it */}
               <div className="campus-touch-buttons campus-pad">
@@ -2252,6 +2376,22 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     </button>
                     <button type="button" className="mac-button" aria-label={inCar ? 'Get out' : 'Get off'} onClick={toggleOwnRide}>
                       Exit
+                    </button>
+                  </>
+                ) : onFerris ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" aria-label={wheelPhase === 'call' ? 'Walk away' : 'Get off the wheel'} onClick={getOffWheel}>
+                      Exit
+                    </button>
+                    <button
+                      type="button"
+                      className="mac-button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        player.current.throwAsk = true;
+                      }}
+                    >
+                      Throw
                     </button>
                   </>
                 ) : playingTennis ? (

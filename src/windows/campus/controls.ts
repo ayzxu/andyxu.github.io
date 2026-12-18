@@ -37,7 +37,7 @@ export const keyLabel = (code: string) =>
           : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -51,7 +51,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['Mouse'], what: 'Click the view, then move the mouse to look' },
       { keys: ['Scroll'], what: 'Bring the camera in or out' },
       { keys: ['F'], what: 'Throw a snowball (a click does too)' },
-      { keys: ['E'], what: 'Ride, or take a car you’re standing by' },
+      { keys: ['E'], what: 'Ride, or take a car you’re standing by. By the Ferris wheel on the CFA lawn: ride it' },
       { keys: ['J'], what: 'Jetpack on or off' },
       { keys: ['V'], what: 'View from behind or first person' },
       { keys: ['G'], what: 'Garage' },
@@ -82,6 +82,16 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['A', 'D'], what: 'Steer' },
       { keys: ['Shift'], what: 'Hold while steering to drift, let go to boost' },
       { keys: ['E'], what: 'Get off, or out of a car' },
+    ],
+  },
+  {
+    id: 'wheel',
+    title: 'Ferris wheel',
+    rows: [
+      { keys: ['Mouse'], what: 'Look around: the wheel takes you up, holds you at the top for the view, then round once more and down' },
+      { keys: ['V'], what: 'From your seat, or from behind' },
+      { keys: ['F'], what: 'Throw a snowball' },
+      { keys: ['E'], what: 'Get off: it takes your car down the short way and lets you out' },
     ],
   },
   {
@@ -205,6 +215,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Throw'], what: 'Throw a snowball' },
       { keys: ['Ride'], what: 'Get on your ride' },
       { keys: ['Car'], what: 'Take the car you’re standing by' },
+      { keys: ['Ride the wheel'], what: 'By the Ferris wheel on the CFA lawn: ride it' },
       { keys: ['Jet'], what: 'Jetpack on or off, then hold Jump to fly, and Glide' },
       { keys: ['Run Topple'], what: 'On the stadium’s track: Tartan Topple, a sprint where you work each leg' },
     ],
@@ -216,6 +227,15 @@ const TOUCH: ControlSection[] = [
       { keys: ['Stick'], what: 'Push up to go, down to brake, sideways to steer' },
       { keys: ['Drift'], what: 'Hold while steering to drift, let go to boost' },
       { keys: ['Exit'], what: 'Get off, or out of a car' },
+    ],
+  },
+  {
+    id: 'wheel',
+    title: 'Ferris wheel',
+    rows: [
+      { keys: ['Drag'], what: 'Look around: the wheel takes you up, holds you at the top for the view, then round once more and down' },
+      { keys: ['Throw'], what: 'Throw a snowball' },
+      { keys: ['Exit'], what: 'Get off: it takes your car down the short way and lets you out' },
     ],
   },
   {
