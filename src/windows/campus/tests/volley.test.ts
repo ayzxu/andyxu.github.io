@@ -2,7 +2,7 @@
    walks to its ring, jumps for the set and hits it, passes and sets when
    it's its touch, aims about), the four play on their own when you're not
    there, and the rules are called right. Plain numbers, no scene. */
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import '../venues';
 import { initialPlayer } from '../runner';
 import { Act, people, stepCrowd } from '../crowdSim';
@@ -12,27 +12,17 @@ import { lawnCourts, VOLLEY, volleyNetAt } from '../lawn';
 import { arena } from '../arena';
 import { endVolley, joinVolley, subscribeVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyKeep, volleyNear, volleyStats, VOLLEY_CAP, VOLLEY_TO, type LawnYou } from '../volleyGame';
 
+import { mulberry, restoreRandom, seedRandom } from './seeded';
+
 const DT = 1 / 60;
 
-function mulberry(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const realRandom = Math.random;
-afterAll(() => {
-  Math.random = realRandom;
-});
+// (every test seeds Math.random as it starts, fresh(seed); put back after each)
+afterEach(restoreRandom);
 
 const court = () => lawnCourts().volley!;
 
 function fresh(seed: number) {
-  Math.random = mulberry(seed);
+  seedRandom(seed);
   people.length = 0;
   balls.length = 0;
   joinVolley();
@@ -656,17 +646,20 @@ describe('grass doubles', () => {
   }, 20000);
 
   // (a long hunt for rare trouble: VSTRESS=1 npx vitest run volley -t stress)
+  // (every seed that fails, and why, not just the first)
   it.skipIf(!process.env.VSTRESS)('stress', () => {
     const base = Number(process.env.VSTRESS) > 1 ? Number(process.env.VSTRESS) : 900;
     const n = Number(process.env.VSTRESS_N) || 40;
+    const failed: string[] = [];
     for (let seed = base; seed < base + n; seed++) {
       try {
         stressOne(seed);
       } catch (e) {
-        throw new Error(`seed ${seed}: ${(e as Error).message}`);
+        failed.push(`seed ${seed}: ${(e as Error).message}`);
       }
     }
-  }, 600000);
+    expect(failed).toEqual([]);
+  }, 3600000);
 
   it('wandered right off between points: put back on your mark, with a cut', () => {
     fresh(71);

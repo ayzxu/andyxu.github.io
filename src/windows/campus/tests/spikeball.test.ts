@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../venues';
 import { initialPlayer } from '../runner';
 import { people, stepCrowd } from '../crowdSim';
@@ -22,11 +22,16 @@ import {
   stepSpike,
   type LawnYou,
 } from '../spikeballGame';
+import { restoreRandom, seedRandom, seedsFor } from './seeded';
 
 const DT = 1 / 60;
 /** the bot's reaction to a new ring, seconds */
 const REACT = Number(process.env.REACT ?? 0.3);
 const court = lawnCourts().spike!;
+
+// (the games roll their dice with Math.random: seeded, every run plays the same frames)
+beforeEach(() => seedRandom(1));
+afterEach(restoreRandom);
 
 /** A stand-in for Ballgames.tsx and the Walker: you, moved by a bot */
 type Bot = { x: number; z: number; vx: number; vz: number; up: number; vy: number };
@@ -397,6 +402,8 @@ function makeYou(kind: Kind) {
   let pressed = false;
   return {
     b,
+    /** put somewhere by the game this frame */
+    placed: false,
     step(): LawnYou {
       let hit = false;
       let alt = false;
@@ -543,6 +550,7 @@ function makeYou(kind: Kind) {
     },
     /** what Ballgames.tsx does before it: put where the game asks, the camera cut if it's far */
     before() {
+      this.placed = !!spike.placeYou;
       if (spike.placeYou) {
         const at = spike.placeYou;
         spike.placeYou = null;
@@ -576,18 +584,21 @@ type Report = {
   wins: number;
   /** times you joined mid-game (the hopper) */
   joins: number;
+  /** the first frame each check failed on: what was going on */
+  why: Record<string, string>;
 };
 
 /** Play `seconds` of it, frame by frame, watching everything: joined as `kind` (or watching from
     beside the lawn, or in and out) */
-function simulate(seconds: number, kind: Kind): Report {
+function simulate(seconds: number, kind: Kind, seed?: number): Report {
+  if (seed !== undefined) seedRandom(seed);
   const hopper = kind === 'hopper';
   let nextHop = 3 + Math.random() * 5;
   setup();
   clearStats();
   const s = initialPlayer();
   const you = makeYou(kind);
-  const r: Report = { npcJump: 0, ballJump: 0, nan: 0, under: 0, inNet: 0, inRim: 0, playerInNet: 0, camJump: 0, lookJump: 0, cuts: 0, scoreBad: 0, stuck: [], points: 0, rallies: 0, maxRally: 0, won: 0, lost: 0, games: 0, wins: 0, joins: 0 };
+  const r: Report = { npcJump: 0, ballJump: 0, nan: 0, under: 0, inNet: 0, inRim: 0, playerInNet: 0, camJump: 0, lookJump: 0, cuts: 0, scoreBad: 0, stuck: [], points: 0, rallies: 0, maxRally: 0, won: 0, lost: 0, games: 0, wins: 0, joins: 0, why: {} };
   let joined = kind !== 'watch' && !hopper;
   if (joined) startSpike(you.b.x, you.b.z);
   else you.b.x = court.x + 9;
@@ -600,7 +611,16 @@ function simulate(seconds: number, kind: Kind): Report {
   let phase = spike.phase;
   let inPhase = 0;
   const ny = g.gy + SPIKE.high;
+  let was0 = spike.phase;
+  /** what was going on, the first time check `what` failed */
+  const note = (what: string, t: number, more = '') => {
+    if (r.why[what]) return;
+    const b = spike.ball!;
+    const f = (n: number) => n.toFixed(2);
+    r.why[what] = `${t.toFixed(2)}s ${was0}->${spike.phase} joined ${joined} placed ${you.placed} t ${f(g.t)} hand ${JSON.stringify(g.hand, (_, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v))} fly ${g.fly ? [g.fly.x, g.fly.y, g.fly.z, g.fly.vx, g.fly.vy, g.fly.vz].map(f) : '-'} held ${b.held} ball ${[b.x, b.y, b.z].map(f)} you ${f(you.b.x)},${f(you.b.z)} server ${g.server} side ${g.side} touches ${g.touches} plan ${g.plan ? g.plan.k : '-'} ${more}`;
+  };
   for (let t = 0; t < seconds; t += DT) {
+    was0 = spike.phase;
     if (hopper && t > nextHop) {
       // in (from wherever you are, as long as it's near enough), or out, mid-rally or not
       nextHop = t + 4 + Math.random() * 10;
@@ -626,9 +646,15 @@ function simulate(seconds: number, kind: Kind): Report {
       const p = was.get(w);
       if (p && Math.hypot(w.x - p[0], w.z - p[1]) > 0.25) r.npcJump++;
       was.set(w, [w.x, w.z]);
-      if (Math.hypot(w.x - g.cx, w.z - g.cz) < SPIKE.rim + 0.15) r.playerInNet++;
+      if (Math.hypot(w.x - g.cx, w.z - g.cz) < SPIKE.rim + 0.15) {
+        r.playerInNet++;
+        note('net', t, `slot ${g.npc.indexOf(w)} at ${Math.hypot(w.x - g.cx, w.z - g.cz).toFixed(2)} move ${w.play?.move}`);
+      }
     }
-    if (joined && Math.hypot(you.b.x - g.cx, you.b.z - g.cz) < SPIKE.rim + 0.15) r.playerInNet++;
+    if (joined && Math.hypot(you.b.x - g.cx, you.b.z - g.cz) < SPIKE.rim + 0.15) {
+      r.playerInNet++;
+      note('net', t, `you at ${Math.hypot(you.b.x - g.cx, you.b.z - g.cz).toFixed(2)}`);
+    }
     // the ball: real numbers, over the grass, never in the net or the rim, never jumping
     const b = spike.ball!;
     if (!Number.isFinite(b.x + b.y + b.z)) r.nan++;
@@ -636,14 +662,23 @@ function simulate(seconds: number, kind: Kind): Report {
     const d = Math.hypot(b.x - g.cx, b.z - g.cz);
     if (d < SPIKE.rim - 0.03 && b.y < ny - 0.01 && b.y > g.gy) r.inNet++;
     if (Math.hypot(d - SPIKE.rim, b.y - ny) < 0.02 + 0.05 - 0.01) r.inRim++;
-    if (ball && !arena.cut && Math.hypot(b.x - ball[0], b.y - ball[1], b.z - ball[2]) > 0.5) r.ballJump++;
+    if (ball && !arena.cut && Math.hypot(b.x - ball[0], b.y - ball[1], b.z - ball[2]) > 0.5) {
+      r.ballJump++;
+      note('ball', t, `was ${ball.map((n) => n.toFixed(2))}`);
+    }
     ball = [b.x, b.y, b.z];
     // the camera: eased, unless the game asked for a cut
     if (joined) {
       const c = arena.cam;
       if (cam && !arena.cut) {
-        if (Math.hypot(c.x - cam[0], c.y - cam[1], c.z - cam[2]) > 0.3) r.camJump++;
-        if (Math.hypot(c.lx - cam[3], c.ly - cam[4], c.lz - cam[5]) > 0.3) r.lookJump++;
+        if (Math.hypot(c.x - cam[0], c.y - cam[1], c.z - cam[2]) > 0.3) {
+          r.camJump++;
+          note('cam', t, `cam ${[c.x, c.y, c.z].map((n) => n.toFixed(2))} was ${cam.slice(0, 3).map((n) => n.toFixed(2))}`);
+        }
+        if (Math.hypot(c.lx - cam[3], c.ly - cam[4], c.lz - cam[5]) > 0.3) {
+          r.lookJump++;
+          note('look', t, `look ${[c.lx, c.ly, c.lz].map((n) => n.toFixed(2))} was ${cam.slice(3).map((n) => n.toFixed(2))}`);
+        }
       }
       if (arena.cut) r.cuts++;
       arena.cut = false;
@@ -684,9 +719,12 @@ function simulate(seconds: number, kind: Kind): Report {
 }
 
 describe('spikeball, frame by frame', () => {
-  for (const kind of ['watch', 'idle', 'masher', 'smart', 'hopper'] as Kind[]) {
-    it(`plays on cleanly (${kind})`, () => {
-      const r = simulate(Number(process.env.SECS ?? 240), kind);
+  // (a long hunt for rare trouble, n seeds a kind: SPIKE_STRESS=n [SPIKE_STRESS_BASE=first] npx vitest run spikeball -t 'frame by frame')
+  for (const kind of ['watch', 'idle', 'masher', 'smart', 'hopper'] as Kind[])
+    for (const seed of seedsFor('SPIKE_STRESS', [1])) {
+    it(`plays on cleanly (${kind}, seed ${seed})`, () => {
+      const r = simulate(Number(process.env.SECS ?? 240), kind, seed);
+      if (Object.keys(r.why).length) console.log(`${kind} seed ${seed}:`, r.why);
       expect(r.nan, 'NaNs').toBe(0);
       expect(r.under, 'ball under the grass').toBe(0);
       expect(r.inNet, 'ball through the net').toBe(0);
@@ -709,26 +747,30 @@ describe('spikeball, frame by frame', () => {
 const share = (r: Report) => r.won / Math.max(1, r.points);
 
 describe('spikeball balance', () => {
-  // (about fifteen games each; the bounds are a few deviations wide, as it's random)
+  // (about fifteen games each, on a fixed seed; the bounds are a few deviations wide, as it's random:
+  // SPIKE_BAL=secs for longer, SPIKE_BAL_SEEDS=n [SPIKE_BAL_SEEDS_BASE=first] for n seeds of it)
   const SECS = Number(process.env.SPIKE_BAL ?? 3000);
-  it('loses a button masher nearly every point, and beats a slow, careless player more often than not', () => {
-    const masher = simulate(SECS, 'masher');
-    expect(share(masher)).toBeLessThan(0.15);
-    expect(masher.wins).toBe(0);
-    const sloppy = simulate(SECS, 'sloppy');
-    expect(share(sloppy)).toBeGreaterThan(0.33);
-    expect(share(sloppy)).toBeLessThan(0.56);
-    if (process.env.SPIKE_BAL) process.stderr.write(`masher ${share(masher).toFixed(2)} ${masher.wins}/${masher.games}, sloppy ${share(sloppy).toFixed(2)} ${sloppy.wins}/${sloppy.games}\n`);
-  }, 120000);
+  const say = !!(process.env.SPIKE_BAL || process.env.SPIKE_BAL_SEEDS);
+  for (const seed of seedsFor('SPIKE_BAL_SEEDS', [1])) {
+    it(`loses a button masher nearly every point, and beats a slow, careless player more often than not (seed ${seed})`, () => {
+      const masher = simulate(SECS, 'masher', seed);
+      expect(share(masher)).toBeLessThan(0.15);
+      expect(masher.wins).toBe(0);
+      const sloppy = simulate(SECS, 'sloppy', seed + 1000);
+      expect(share(sloppy)).toBeGreaterThan(0.33);
+      expect(share(sloppy)).toBeLessThan(0.56);
+      if (say) process.stderr.write(`seed ${seed}: masher ${share(masher).toFixed(2)} ${masher.wins}/${masher.games}, sloppy ${share(sloppy).toFixed(2)} ${sloppy.wins}/${sloppy.games}\n`);
+    }, 120000);
 
-  it('rewards going to the ring, timing the press and aiming away from them: most games won', () => {
-    const smart = simulate(SECS, 'smart');
-    const perPoint = spikeStats.touches / spikeStats.points;
-    expect(share(smart)).toBeGreaterThan(0.47);
-    expect(smart.wins / smart.games).toBeGreaterThan(0.35);
-    // rallies: a few net bounces a point, not one touch and not forty
-    expect(perPoint).toBeGreaterThan(4);
-    expect(perPoint).toBeLessThan(20);
-    if (process.env.SPIKE_BAL) process.stderr.write(`smart ${share(smart).toFixed(2)} ${smart.wins}/${smart.games}, ${perPoint.toFixed(1)} touches a point\n`);
-  }, 120000);
+    it(`rewards going to the ring, timing the press and aiming away from them: most games won (seed ${seed})`, () => {
+      const smart = simulate(SECS, 'smart', seed);
+      const perPoint = spikeStats.touches / spikeStats.points;
+      expect(share(smart)).toBeGreaterThan(0.47);
+      expect(smart.wins / smart.games).toBeGreaterThan(0.35);
+      // rallies: a few net bounces a point, not one touch and not forty
+      expect(perPoint).toBeGreaterThan(4);
+      expect(perPoint).toBeLessThan(20);
+      if (say) process.stderr.write(`seed ${seed}: smart ${share(smart).toFixed(2)} ${smart.wins}/${smart.games}, ${perPoint.toFixed(1)} touches a point\n`);
+    }, 120000);
+  }
 });

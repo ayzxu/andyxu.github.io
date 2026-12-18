@@ -5,7 +5,7 @@
    teleports, no phase sticks, the camera glides unless told to cut, and no
    body pops from one frame to the next. */
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import '../venues';
 import { initialPlayer, animateRunner, buildRunner, poseArena } from '../runner';
 import { people, stepCrowd, type Person } from '../crowdSim';
@@ -17,24 +17,13 @@ import { setMove, sportPose } from '../fieldPlay';
 import { endVolley, joinVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyKeep, type LawnYou } from '../volleyGame';
 import { endSpike, joinSpike, rematchSpike, spike, spikeKeep, spikeTesting, startSpike, stepSpike } from '../spikeballGame';
 
-const DT = 1 / 60;
-/** (more seeds: LSTRESS=1 npx vitest run lawnStress) */
-const LONG = !!process.env.LSTRESS;
+import { mulberry, restoreRandom, seedRandom, seedsFor } from './seeded';
 
-function mulberry(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const realRandom = Math.random;
-afterAll(() => {
-  Math.random = realRandom;
-});
+const DT = 1 / 60;
+/* (more seeds, n of them, each its own test: LSTRESS=n [LSTRESS_BASE=first] npx vitest run lawnStress) */
+
+// (every test seeds Math.random as it starts; put back after each)
+afterEach(restoreRandom);
 
 type Limb = { rx: number; rz: number; bend: number; end: number };
 type Pose = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number };
@@ -112,13 +101,13 @@ function youBody(rig: ReturnType<typeof buildRunner>, anim: { phase: number; tim
 }
 
 describe('the lawn games under abuse', () => {
-  it('volleyball: joined, left, rematched mid-rally, mashed and wandered from, for a long while', () => {
-    const c = lawnCourts().volley!;
-    const s = initialPlayer();
-    const rig = buildRunner();
-    const anim = { phase: 0, time: 0, air: 0, bank: 0 };
-    for (const seed of LONG ? [11, 12, 13, 14] : [11]) {
-      Math.random = mulberry(seed);
+  for (const seed of seedsFor('LSTRESS', [11])) {
+    it(`volleyball: joined, left, rematched mid-rally, mashed and wandered from, for a long while (seed ${seed})`, () => {
+      const c = lawnCourts().volley!;
+      const s = initialPlayer();
+      const rig = buildRunner();
+      const anim = { phase: 0, time: 0, air: 0, bank: 0 };
+      seedRandom(seed);
       const r = mulberry(seed * 7 + 1);
       people.length = 0;
       balls.length = 0;
@@ -132,6 +121,10 @@ describe('the lawn games under abuse', () => {
         // now and then: join (from anywhere near), leave, rematch whatever's happening, walk far off
         const roll = r();
         if (!volley.on && roll < 0.004) {
+          // (back from a walk far off, put at the court at once: the crowd keeps bodies out of
+          // each other only within 80 m of you, so any two standing in each other there are
+          // shoved clear this frame, a cut you never watched, as for the camera)
+          if (Math.hypot(x - c.x, z - c.z) > 80) W.pos.clear();
           x = c.x + (r() - 0.5) * 22;
           z = c.z + (r() - 0.5) * 22;
           startVolley(x, z);
@@ -184,17 +177,17 @@ describe('the lawn games under abuse', () => {
       expect(W.worst.cam, `seed ${seed}`).toBeLessThan(0.3);
       expect(W.worst.lift, `seed ${seed}: a body jumps up or down in a frame`).toBeLessThan(0.15);
       console.log(`volley stress ${seed}: worst step ${W.worst.npc.toFixed(3)}, cam ${W.worst.cam.toFixed(3)}, lift ${W.worst.lift.toFixed(3)}; dives cut short by ${JSON.stringify(W.cutDives.reduce<Record<string, number>>((a, m) => ((a[m] = (a[m] ?? 0) + 1), a), {}))}; moves ${JSON.stringify(W.seen)}`);
-    }
-    rig.dispose();
-  }, 120000);
+      rig.dispose();
+    }, 120000);
+  }
 
-  it('spikeball: joined, left, rematched mid-rally, mashed and wandered from, for a long while', () => {
-    const c = lawnCourts().spike!;
-    const s = initialPlayer();
-    const rig = buildRunner();
-    const anim = { phase: 0, time: 0, air: 0, bank: 0 };
-    for (const seed of LONG ? [21, 22, 23, 24] : [21]) {
-      Math.random = mulberry(seed);
+  for (const seed of seedsFor('LSTRESS', [21])) {
+    it(`spikeball: joined, left, rematched mid-rally, mashed and wandered from, for a long while (seed ${seed})`, () => {
+      const c = lawnCourts().spike!;
+      const s = initialPlayer();
+      const rig = buildRunner();
+      const anim = { phase: 0, time: 0, air: 0, bank: 0 };
+      seedRandom(seed);
       const r = mulberry(seed * 7 + 1);
       people.length = 0;
       balls.length = 0;
@@ -207,6 +200,10 @@ describe('the lawn games under abuse', () => {
       for (let t = 0; t < 240; t += DT) {
         const roll = r();
         if (!spike.on && roll < 0.004) {
+          // (back from a walk far off, put at the court at once: the crowd keeps bodies out of
+          // each other only within 80 m of you, so any two standing in each other there are
+          // shoved clear this frame, a cut you never watched, as for the camera)
+          if (Math.hypot(x - c.x, z - c.z) > 80) W.pos.clear();
           x = c.x + (r() - 0.5) * 10;
           z = c.z + (r() - 0.5) * 10;
           startSpike(x, z);
@@ -257,16 +254,16 @@ describe('the lawn games under abuse', () => {
       expect(W.worst.cam, `seed ${seed}`).toBeLessThan(0.3);
       expect(W.worst.lift, `seed ${seed}: a body jumps up or down in a frame`).toBeLessThan(0.15);
       console.log(`spike stress ${seed}: worst step ${W.worst.npc.toFixed(3)}, cam ${W.worst.cam.toFixed(3)}, lift ${W.worst.lift.toFixed(3)}; dives cut short by ${JSON.stringify(W.cutDives.reduce<Record<string, number>>((a, m) => ((a[m] = (a[m] ?? 0) + 1), a), {}))}; moves ${JSON.stringify(W.seen)}`);
-    }
-    rig.dispose();
-  }, 120000);
+      rig.dispose();
+    }, 120000);
+  }
 
   it('left to themselves, a dive plays out: dug at full stretch, back up onto the feet, not cut off by the touch', () => {
     const s = initialPlayer();
     const cut: string[] = [];
     let dives = 0;
     for (const game of ['volley', 'spike'] as const) {
-      Math.random = mulberry(game === 'volley' ? 5 : 6);
+      seedRandom(game === 'volley' ? 5 : 6);
       people.length = 0;
       balls.length = 0;
       if (game === 'volley') joinVolley();
@@ -296,7 +293,7 @@ describe('the lawn games under abuse', () => {
   }, 60000);
 
   it("an NPC's spikeball spike, struck at the top, rises into the jump rather than popping up", () => {
-    Math.random = mulberry(9);
+    seedRandom(9);
     people.length = 0;
     balls.length = 0;
     joinSpike();
