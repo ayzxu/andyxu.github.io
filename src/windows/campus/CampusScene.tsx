@@ -1545,9 +1545,15 @@ function rideInput(s: PlayerState): RideInput {
 
 /** A game's broadcast camera: eased to where it asks, with any jolt on top */
 const arenaLook = new THREE.Vector3();
+/** the scene's clock when the broadcast camera last ran: a gap means a game's
+    just begun, and the look starts from where the camera's already looking */
+let arenaRan = -1;
 function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
   const c = arena.cam;
   arena.aspect = (camera as THREE.PerspectiveCamera).aspect;
+  const now = performance.now();
+  if (arenaRan < 0 || now - arenaRan > 250) camera.getWorldDirection(arenaLook).multiplyScalar(20).add(camera.position);
+  arenaRan = now;
   const k = Math.min(1, dt * 4.5);
   camera.position.x += (c.x - camera.position.x) * k;
   camera.position.y += (c.y - camera.position.y) * k;

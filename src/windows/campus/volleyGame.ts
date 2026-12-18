@@ -954,7 +954,7 @@ function backUp(i: number) {
 }
 
 /** How long each move runs before the ready stance again */
-const MOVE_DONE: Partial<Record<Move, number>> = { bump: 0.7, set: 0.7, spike: 0.95, block: 1.0, serve: 1.2, underhand: 1.0, cheer: 1.4, pickup: 0.95, bagToss: 0.9, catch: 0.6 };
+const MOVE_DONE: Partial<Record<Move, number>> = { bump: 0.7, set: 0.7, spike: 0.95, block: 1.0, serve: 1.2, underhand: 1.0, cheer: 1.4, dive: 1.3, pickup: 0.95, bagToss: 0.9, catch: 0.6 };
 
 /** An NPC's move runs its course, then back to the ready stance */
 function settle(w: Person) {
@@ -2109,7 +2109,7 @@ function stepNpcs(dt: number) {
         w.hop = 0.01;
         sl.dove = true;
         sl.vel.vx = sl.vel.vz = 0;
-        setMove(w, 'bump');
+        setMove(w, 'dive');
         sfx('jump', w.x, w.y, w.z, 0.4);
       }
     }

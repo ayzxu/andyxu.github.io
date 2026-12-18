@@ -75,6 +75,7 @@ import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, player, setMove, yawTo, type Move } from './fieldPlay';
+import { SPIKE_HIT } from './lawnMoves';
 import { arena, leaveArena, setPose } from './arena';
 import { sfx } from './sfx';
 import { lawnCourts, SPIKE, type LawnCourt } from './lawn';
@@ -1078,6 +1079,8 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
   } else {
     const w = g.npc[k];
     setMove(w, move);
+    // (the spike's clock is set at the strike, so the arm's whipping through now)
+    if (move === 'spike') w.play!.t = SPIKE_HIT;
     w.play!.face = yawTo(w.x, w.z, g.cx, g.cz);
   }
   g.plan = null;
@@ -1466,7 +1469,8 @@ export function stepSpike(dt: number, you: LawnYou) {
   // moves wind down
   for (const w of g.npc) {
     const p = w.play!;
-    if ((p.move === 'slap' || p.move === 'bump' || p.move === 'set' || p.move === 'spike' || p.move === 'underhand') && p.t > 0.7) setMove(w, 'none');
+    if ((p.move === 'slap' || p.move === 'bump' || p.move === 'set' || p.move === 'spike' || p.move === 'underhand') && p.t > (p.move === 'spike' ? 1.0 : 0.7)) setMove(w, 'none');
+    if (p.move === 'dive' && p.t > 1.2) setMove(w, 'none');
     if ((p.move === 'pickup' || p.move === 'catch') && p.t > 0.6) setMove(w, 'none');
     if (p.move === 'cheer' && p.t > 1.3) setMove(w, 'none');
     if (p.move === 'none' && p.pace < 0.3 && p.t > 0.2) setMove(w, 'ready');
@@ -2135,7 +2139,7 @@ function dive(k: number, tx: number, tz: number, t: number) {
   g.dive[k] = DIVE_DOWN + 0.25;
   w.vy = 1.6;
   w.hop = 0.01;
-  setMove(w, 'bump');
+  setMove(w, 'dive');
   w.play!.face = Math.atan2(dx, dz);
   if (spike.on) sfx('turf', w.x, w.y, w.z, 0.5);
 }
