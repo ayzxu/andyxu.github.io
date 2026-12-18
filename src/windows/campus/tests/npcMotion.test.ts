@@ -289,7 +289,9 @@ describe('the ball in their hands, through a real game', () => {
     let reachOut = Infinity;
     const o = blankPose();
     const at = [0, 0, 0];
-    for (const seed of [3, 11]) {
+    // (four games: the games aren't quite the same run to run, and a
+    // crossover or two more or less shouldn't decide it)
+    for (const seed of [3, 11, 19, 27]) {
       const bot = startBotGame(seed % 2, seed);
       for (let f = 0; f < 60 * 50 && match.phase !== 'over'; f++) {
         // (their crossovers, more often than the game would: as it does it)

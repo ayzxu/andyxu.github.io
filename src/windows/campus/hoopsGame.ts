@@ -1702,7 +1702,7 @@ function stepWindup(dt: number, you: YouInput) {
   w.home[2] = yawTo(w.x, w.z, h.x, h.z);
   const T = wu.layup ? 0.32 : 0.42;
   const k = Math.min(1, wu.t / T);
-  holdAt(b, gathered(hands(w, 0.32 - 0.1 * k, 1.15 + 0.8 * k + w.hop), dt));
+  holdAt(b, gathered(hands(w, 0.32 - 0.1 * k, 1.15 + 1.0 * k + w.hop), dt));
   b.held = w;
   const side = sideOf(w);
   for (const d of side === 'us' ? match.opp : [match.mate!]) {
