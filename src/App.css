@@ -2989,6 +2989,17 @@ button.chess-move-san.current {
   will-change: transform;
 }
 
+/* But not once the camera dives: Chrome rasters a will-change layer at the
+   zoom it first saw and then only stretches it, so the case would smear and
+   flicker beige as it grows 8×. Diving, the stage is held on its own layer by
+   a 3D transform instead (set with the camera), which Chrome re-rasters at
+   each new zoom, and the parts inside are painted into it. */
+.startup-stage--composited[data-diving],
+.startup-stage--composited[data-diving] .scene-machine,
+.startup-stage--composited[data-diving] .scene-cable {
+  will-change: auto;
+}
+
 /* The raster: a viewport-sized layer the camera maps onto the glass */
 .crt-screen.screen-layer {
   position: absolute;
