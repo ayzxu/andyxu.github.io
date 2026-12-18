@@ -97,6 +97,8 @@ import {
   facadeMaps,
   roofTiles,
   patchGroundMaterial,
+  patchLotMaterial,
+  patchPathMaterial,
   SEASON,
   SNOW,
   snowPatch,
@@ -144,9 +146,11 @@ function palettes(modern: boolean) {
   const c = (s: string) => new THREE.Color(s);
   return modern
     ? {
-        ground: { pavement: c('#b2ada1'), lawn: c('#557f34'), lawnDry: c('#728a3f'), woods: c('#3d5a2a') },
-        paths: { road: c('#4d5055'), walk: c('#d3ccbe'), deck: c('#c7c0b2') },
-        lots: { parking: c('#7f8184'), plaza: c('#cbc3b2') },
+        // (the shaders score, mottle and wear these: from the reference's
+        // lawn #5e8a3a, concrete #b8b4ab and asphalt #4a4b4d)
+        ground: { pavement: c('#aea99d'), lawn: c('#5a8538'), lawnDry: c('#78893f'), woods: c('#3d5a2a') },
+        paths: { road: c('#4c4d50'), walk: c('#c6c1b6'), deck: c('#bdb7ab') },
+        lots: { parking: c('#5d5e61'), plaza: c('#c4beb2') },
         concrete: '#a9a49b',
       }
     : {
@@ -245,7 +249,7 @@ export default function CampusScene({
         onNearCar={onNearCar}
       />
       <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} quality={quality} player={player} light={light} />
-      <Ground modern={modern} />
+      <Ground modern={modern} fine={quality.ao > 0} />
       <Sports />
       <Stadium modern={modern} light={light} />
       <Buildings modern={modern} light={light} />
@@ -544,7 +548,8 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
 
 /* --- The ground: terrain, car parks and plazas, roads, paths and bridges ------------- */
 
-export function Ground({ modern }: { modern: boolean }) {
+/** `fine`: the ground's smallest detail, off on phones */
+export function Ground({ modern, fine = true }: { modern: boolean; fine?: boolean }) {
   const pal = useMemo(() => palettes(modern), [modern]);
   const terrain = useMemo(() => terrainGeometry(), []);
   const bridges = useMemo(() => bridgeGeometry(), []);
@@ -552,9 +557,27 @@ export function Ground({ modern }: { modern: boolean }) {
   const lots = useMemo(() => lotGeometry(pal.lots), [pal]);
   const groundMat = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ roughness: 1 });
-    patchGroundMaterial(m, pal.ground);
+    patchGroundMaterial(m, pal.ground, modern, fine);
     return m;
-  }, [pal]);
+  }, [pal, modern, fine]);
+  // the paths and lots score, wear and (in winter) clear themselves in the
+  // modern look; flat colours suit the 1-bit one
+  const [pathMat, lotMat] = useMemo(() => {
+    const p = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const l = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    if (modern) {
+      patchPathMaterial(p);
+      patchLotMaterial(l);
+    }
+    return [p, l];
+  }, [modern]);
+  useEffect(
+    () => () => {
+      pathMat.dispose();
+      lotMat.dispose();
+    },
+    [pathMat, lotMat],
+  );
   useEffect(
     () => () => {
       terrain.dispose();
@@ -574,12 +597,8 @@ export function Ground({ modern }: { modern: boolean }) {
   return (
     <>
       <mesh geometry={terrain} material={groundMat} receiveShadow />
-      <mesh geometry={lots} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.95} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
-      </mesh>
-      <mesh geometry={paths} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.9} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
-      </mesh>
+      <mesh geometry={lots} material={lotMat} receiveShadow />
+      <mesh geometry={paths} material={pathMat} receiveShadow />
       <mesh geometry={bridges} castShadow receiveShadow>
         <meshStandardMaterial color={pal.concrete} roughness={0.85} />
       </mesh>

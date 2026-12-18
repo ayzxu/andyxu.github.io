@@ -713,7 +713,7 @@ export function solidAt(x: number, y: number, z: number): boolean {
 
 /** A stretch of road or path short enough to follow the hill: its ends, its
     half-width, and the height of its surface at each end */
-type Strip = { ax: number; az: number; bx: number; bz: number; half: number; ya: number; yb: number; bridge: boolean; road: boolean };
+type Strip = { ax: number; az: number; bx: number; bz: number; half: number; ya: number; yb: number; bridge: boolean; road: boolean; at: number };
 
 const STRIPS: Strip[] = [];
 for (const p of data.paths) {
@@ -738,9 +738,10 @@ for (const p of data.paths) {
   for (let i = 1; i < dense.length; i++) {
     const [ax, az] = dense[i - 1];
     const [bx, bz] = dense[i];
+    const at = run;
     run += Math.hypot(bx - ax, bz - az);
     const next = heightAt(bx, bz);
-    STRIPS.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b, road: p.k === 'road' });
+    STRIPS.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b, road: p.k === 'road', at });
     prev = next;
   }
 }
@@ -779,25 +780,72 @@ const PIERS = (() => {
 
 export type PathPalette = { road: THREE.Color; walk: THREE.Color; deck: THREE.Color };
 
-/** The surfaces of roads, paths and bridge decks, as ribbons */
+/** Kinds of surface in a ribbon's `aPath` attribute */
+export const PATH_KIND = { walk: 0, road: 1, deck: 2 } as const;
+
+/** The surfaces of roads, paths and bridge decks, as ribbons, with a kerb
+    down each side of the ones on the ground. Each vertex carries `aPath`:
+    metres across from the middle (signed), metres along its path, the
+    half-width, and the kind, so a shader can score slabs, wear the lanes and
+    bank the snow. */
 export function pathGeometry(palette: PathPalette): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
+  const nor: number[] = [];
+  const att: number[] = [];
   // roads first, then walks on top of them where they cross
   const ordered = [...STRIPS].sort((a, b) => Number(b.road) - Number(a.road));
+  const kerbs: { s: Strip; side: number; c: THREE.Color; kind: number; nx: number; nz: number; len: number }[] = [];
   for (const s of ordered) {
     const c = s.bridge ? palette.deck : s.road ? palette.road : palette.walk;
+    const kind = s.bridge ? PATH_KIND.deck : s.road ? PATH_KIND.road : PATH_KIND.walk;
     const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
-    const ox = (-(s.bz - s.az) / len) * s.half;
-    const oz = ((s.bx - s.ax) / len) * s.half;
+    const nx = -(s.bz - s.az) / len;
+    const nz = (s.bx - s.ax) / len;
+    const ox = nx * s.half;
+    const oz = nz * s.half;
+    const a = s.at;
+    const b = s.at + len;
+    const h = s.half;
     pos.push(s.ax + ox, s.ya, s.az + oz, s.bx - ox, s.yb, s.bz - oz, s.ax - ox, s.ya, s.az - oz);
+    att.push(h, a, h, kind, -h, b, h, kind, -h, a, h, kind);
     pos.push(s.ax + ox, s.ya, s.az + oz, s.bx + ox, s.yb, s.bz + oz, s.bx - ox, s.yb, s.bz - oz);
-    for (let k = 0; k < 6; k++) col.push(c.r, c.g, c.b);
+    att.push(h, a, h, kind, h, b, h, kind, -h, b, h, kind);
+    // the face's normal (the hill tilts it along the strip)
+    const rise = (s.yb - s.ya) / len;
+    const fn = new THREE.Vector3(-(s.bx - s.ax) / len * rise, 1, -(s.bz - s.az) / len * rise).normalize();
+    for (let k = 0; k < 6; k++) {
+      col.push(c.r, c.g, c.b);
+      nor.push(fn.x, fn.y, fn.z);
+    }
+    if (!s.bridge) for (const side of [1, -1]) kerbs.push({ s, side, c, kind, nx: nx * side, nz: nz * side, len });
+  }
+  // the kerbs: a face from each edge down into the ground, facing out
+  for (const { s, side, c, kind, nx, nz, len } of kerbs) {
+    const ex = nx * s.half;
+    const ez = nz * s.half;
+    const A = [s.ax + ex, s.ya, s.az + ez];
+    const B = [s.bx + ex, s.yb, s.bz + ez];
+    const drop = s.road ? 0.3 : 0.38;
+    const A0 = [A[0], s.ya - drop, A[2]];
+    const B0 = [B[0], s.yb - drop, B[2]];
+    // wound so the face looks outward (+n) from the strip
+    const quad = side > 0 ? [A, A0, B0, A, B0, B] : [A, B0, A0, A, B, B0];
+    // (a kerb face carries a negative half-width, and how far down it is
+    // in the fraction of its kind)
+    for (const p of quad) {
+      pos.push(...p);
+      const along = p === B || p === B0 ? s.at + len : s.at;
+      att.push(side * s.half, along, -s.half, kind + (p === A0 || p === B0 ? 0.9 : 0));
+      col.push(c.r, c.g, c.b);
+      nor.push(nx, 0, nz);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.computeVertexNormals();
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aPath', new THREE.Float32BufferAttribute(att, 4));
   return g;
 }
 
@@ -871,8 +919,21 @@ for (const { ring } of LOTS) {
 export function lotGeometry(palette: { parking: THREE.Color; plaza: THREE.Color }): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
-  for (const a of LOTS) {
+  // each vertex's `aLot`: car park (0) or plaza (1); a plaza's paving
+  // (0 concrete slabs, 1 brick pavers); and the way the lot runs (its
+  // longest side), for the slab joints and the parking bays
+  const att: number[] = [];
+  for (const [n, a] of LOTS.entries()) {
     const c = palette[a.k as 'parking' | 'plaza'];
+    let best = 0;
+    let dir: [number, number] = [1, 0];
+    a.ring.forEach(([x, z], i) => {
+      const [x2, z2] = a.ring[(i + 1) % a.ring.length];
+      const l = Math.hypot(x2 - x, z2 - z);
+      if (l > best) [best, dir] = [l, [(x2 - x) / l, (z2 - z) / l]];
+    });
+    const kind = a.k === 'plaza' ? 1 : 0;
+    const variant = kind && ((n * 2654435761) >>> 0) % 5 < 2 ? 1 : 0;
     const contour = a.ring.map(([x, z]) => new THREE.Vector2(x, z));
     for (const tri of THREE.ShapeUtils.triangulateShape(contour, [])) {
       const p = tri.map((k) => contour[k]);
@@ -880,12 +941,14 @@ export function lotGeometry(palette: { parking: THREE.Color; plaza: THREE.Color 
       for (const k of cross < 0 ? [0, 1, 2] : [0, 2, 1]) {
         pos.push(p[k].x, groundAt(p[k].x, p[k].y) + LOT_LIFT, p[k].y);
         col.push(c.r, c.g, c.b);
+        att.push(kind, variant, dir[0], dir[1]);
       }
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aLot', new THREE.Float32BufferAttribute(att, 4));
   g.computeVertexNormals();
   return g;
 }
@@ -1394,7 +1457,63 @@ export function groundMask() {
     g.lineTo(s.bx, s.bz);
     g.stroke();
   }
-  const texture = new THREE.DataTexture(new Uint8Array(g.getImageData(0, 0, w, h).data), w, h, THREE.RGBAFormat);
+  const pixels = new Uint8Array(g.getImageData(0, 0, w, h).data);
+  // A: what's beside the ground, for its shader. Above a half, nearness to a
+  // path, a car park or a plaza (where snow is banked and lawns are worn);
+  // below, the foot of a tree or a wall (where snow lies thin). Painted in
+  // soft rings, red for the edges and green for the feet, then folded in.
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, w, h);
+  g.setTransform(1, 0, 0, 1, -BOUNDS.minX, -BOUNDS.minZ);
+  g.globalCompositeOperation = 'lighter';
+  const lots = areas.filter((a) => a.k === 'parking' || a.k === 'plaza');
+  for (const [extra, shade] of [
+    [5.5, 40],
+    [3.4, 40],
+    [1.6, 60],
+  ] as const) {
+    g.strokeStyle = `rgb(${shade},0,0)`;
+    for (const s of STRIPS) {
+      if (s.bridge) continue;
+      g.lineWidth = s.half * 2 + extra;
+      g.beginPath();
+      g.moveTo(s.ax, s.az);
+      g.lineTo(s.bx, s.bz);
+      g.stroke();
+    }
+    g.lineWidth = extra;
+    for (const a of lots) {
+      g.beginPath();
+      a.ring.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z)));
+      g.closePath();
+      g.stroke();
+    }
+  }
+  for (const [x, z, s] of TREES) {
+    for (const [r, shade] of [
+      [2.6, 60],
+      [1.5, 90],
+    ] as const) {
+      g.fillStyle = `rgb(0,${shade},0)`;
+      g.beginPath();
+      g.arc(x, z, r * s, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  g.strokeStyle = 'rgb(0,70,0)';
+  g.lineWidth = 2.4;
+  for (const b of BUILDINGS) {
+    if (b.bottom - b.base > 2) continue;
+    g.beginPath();
+    b.ring.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z)));
+    g.closePath();
+    g.stroke();
+  }
+  const near = g.getImageData(0, 0, w, h).data;
+  for (let i = 0; i < w * h; i++) pixels[i * 4 + 3] = Math.max(0, Math.min(255, 128 + near[i * 4] - near[i * 4 + 1]));
+  const texture = new THREE.DataTexture(pixels, w, h, THREE.RGBAFormat);
   texture.magFilter = texture.minFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   mask = { texture, origin: new THREE.Vector2(BOUNDS.minX, BOUNDS.minZ), size: new THREE.Vector2(w, h) };

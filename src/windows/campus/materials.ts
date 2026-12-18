@@ -537,9 +537,62 @@ const NOISE = /* glsl */ `
 
 export type GroundColours = { pavement: THREE.Color; lawn: THREE.Color; lawnDry: THREE.Color; woods: THREE.Color };
 
+/* Colours the modern ground, paths and lots reach for beyond their palette
+   (linear, as THREE.Color keeps them): worn turf at path edges, soil at a
+   tree's foot, wet concrete and asphalt under a thaw, slush, brick pavers,
+   paint. */
+const SURFACE = {
+  worn: new THREE.Color('#7a7458'),
+  soil: new THREE.Color('#5a4a38'),
+  dormant: new THREE.Color('#8a8a5c'),
+  wetConcrete: new THREE.Color('#8e8a84'),
+  slush: new THREE.Color('#b9bcbe'),
+  wetAsphalt: new THREE.Color('#33353a'),
+  brick: new THREE.Color('#8f5a45'),
+  kerb: new THREE.Color('#a9a49b'),
+  lineWhite: new THREE.Color('#d8d6cf'),
+  lineYellow: new THREE.Color('#c9a640'),
+  /** what the sky's light does to snow in shade: cold, and brighter than it
+      would be on grass, for all the light snow scatters about */
+  snowShade: new THREE.Vector3(0.88, 0.98, 1.2).multiplyScalar(1.95),
+};
+
+/** The lie of the snow (and, gently, of the turf): long low drifts, in
+    metres, with their slope from the noise's own derivative, so a normal can
+    lean with them without sampling the noise again */
+const DRIFTS = /* glsl */ `
+  vec3 gNoiseD(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    vec2 du = 6.0 * f * (1.0 - f);
+    float a = gHash(i);
+    float b = gHash(i + vec2(1.0, 0.0));
+    float c = gHash(i + vec2(0.0, 1.0));
+    float d = gHash(i + vec2(1.0, 1.0));
+    float k = a - b - c + d;
+    return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * vec2(b - a + k * u.y, c - a + k * u.x));
+  }
+  /* height (x) and slope (yz) */
+  vec3 drifts(vec2 p) {
+    vec3 n = gNoiseD(p * 0.05) * vec3(1.0, 0.05, 0.05) * 1.15;
+    // (the second turned a little, so the two grids never line up)
+    vec3 m = gNoiseD(mat2(0.8, -0.6, 0.6, 0.8) * p * 0.16 + 3.1) * vec3(1.0, 0.16, 0.16) * 0.32;
+    n += vec3(m.x, mat2(0.8, 0.6, -0.6, 0.8) * m.yz);
+    #ifdef GROUND_FINE
+      n += gNoiseD(p * 0.6 + 7.7) * vec3(1.0, 0.6, 0.6) * 0.045;
+    #endif
+    return n;
+  }
+`;
+
 /** Teach a ground material to colour itself from the mask, with mottling
-    so a lawn isn't a flat sheet of green */
-export function patchGroundMaterial(material: THREE.MeshStandardMaterial, colours: GroundColours) {
+    so a lawn isn't a flat sheet of green. The modern look adds the rest:
+    mowing stripes and lusher patches, turf worn thin beside the paths, and
+    in winter snow that lies in drifts, banks up along the paths, thins at
+    the foot of trees and walls, glints in the sun and goes cold blue in
+    shade. `fine` adds the smallest ripple of the drifts. */
+export function patchGroundMaterial(material: THREE.MeshStandardMaterial, colours: GroundColours, modern = false, fine = true) {
   const m = groundMask();
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uMask = { value: m.texture };
@@ -551,6 +604,13 @@ export function patchGroundMaterial(material: THREE.MeshStandardMaterial, colour
     shader.uniforms.uWoods = { value: colours.woods };
     shader.uniforms.uSnow = SNOW.amount;
     shader.uniforms.uSnowColour = SNOW.colour;
+    shader.uniforms.uWorn = { value: SURFACE.worn };
+    shader.uniforms.uSoil = { value: SURFACE.soil };
+    shader.uniforms.uDormant = { value: SURFACE.dormant };
+    shader.uniforms.uSlush = { value: SURFACE.slush };
+    shader.uniforms.uSnowShade = { value: SURFACE.snowShade };
+    if (modern) shader.defines = { ...shader.defines, GROUND_MODERN: '' };
+    if (modern && fine) shader.defines = { ...shader.defines, GROUND_FINE: '' };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
@@ -568,7 +628,17 @@ export function patchGroundMaterial(material: THREE.MeshStandardMaterial, colour
         uniform vec3 uWoods;
         uniform float uSnow;
         uniform vec3 uSnowColour;
-        ${NOISE}`,
+        uniform vec3 uWorn;
+        uniform vec3 uSoil;
+        uniform vec3 uDormant;
+        uniform vec3 uSlush;
+        uniform vec3 uSnowShade;
+        ${NOISE}
+        #ifdef GROUND_MODERN
+          ${DRIFTS}
+          /* the mask's A: above a half, beside a path or lot; below, a foot */
+          float gBeside(vec2 p) { return texture2D(uMask, (p - uMaskOrigin) / uMaskSize).a; }
+        #endif`,
       )
       .replace(
         '#include <color_fragment>',
@@ -576,21 +646,320 @@ export function patchGroundMaterial(material: THREE.MeshStandardMaterial, colour
         vec4 groundMask = texture2D(uMask, (vGround - uMaskOrigin) / uMaskSize);
         float broad = gFbm(vGround * 0.045);
         float fine = gNoise(vGround * 0.9);
-        vec3 lawn = mix(uLawn, uLawnDry, smoothstep(0.35, 0.8, broad)) * (0.9 + 0.18 * fine);
-        vec3 pave = uPave * (0.93 + 0.12 * gNoise(vGround * 0.35));
-        vec3 woods = uWoods * (0.8 + 0.35 * broad);
-        // snow: whole on the lawns, thinner in the woods, a dusting on paving
-        float drift = smoothstep(0.3, 0.65, gFbm(vGround * 0.12 + 7.0));
-        vec3 snowy = uSnowColour * (0.93 + 0.07 * fine);
-        lawn = mix(lawn, snowy, uSnow * (0.84 + 0.16 * drift));
-        woods = mix(woods, snowy * 0.9, uSnow * (0.62 + 0.3 * drift));
-        pave = mix(pave, snowy, uSnow * 0.18 * drift);
-        vec3 ground = mix(pave, lawn, groundMask.g);
-        ground = mix(ground, woods, groundMask.b * (1.0 - groundMask.g));
-        diffuseColor.rgb = ground;`,
+        #ifdef GROUND_MODERN
+          float gNear = 1.0 - smoothstep(50.0, 260.0, length(vViewPosition));
+          float edge = clamp((groundMask.a - 0.502) * 2.0, 0.0, 1.0);
+          float foot = clamp((0.502 - groundMask.a) * 2.0, 0.0, 1.0);
+          vec3 drift = drifts(vGround);
+          // lawns: dry and lush patches, a finer mottle, stripes from the
+          // mower along the Cut's axis (faded out before they'd shimmer)
+          vec3 lawn = mix(uLawn, uLawnDry, smoothstep(0.35, 0.8, broad));
+          lawn *= 1.0 - 0.13 * smoothstep(0.5, 0.85, gNoise(vGround * 0.23 + 11.0));
+          lawn *= 0.91 + 0.16 * mix(0.5, fine, gNear);
+          float mow = dot(vGround, vec2(0.956, -0.294)) / 2.4;
+          float mowW = fwidth(mow);
+          float stripe = smoothstep(-0.25 - mowW, 0.25 + mowW, sin(mow * 3.14159));
+          lawn *= 1.0 + (stripe - 0.5) * 0.11 * (1.0 - smoothstep(0.12, 0.4, mowW)) * groundMask.g;
+          lawn = mix(lawn, lawn * vec3(1.06, 1.04, 0.9), stripe * 0.4 * groundMask.g);
+          // worn thin where people cut the corner off a path, shaded and
+          // mulched at a tree's foot
+          float wear = smoothstep(0.45, 1.0, edge) * smoothstep(0.25, 0.75, gNoise(vGround * 0.6 + 2.0));
+          lawn = mix(lawn, uWorn, wear * 0.5);
+          lawn = mix(lawn * (1.0 - 0.18 * foot), uSoil, smoothstep(0.75, 1.0, foot) * 0.5);
+          vec3 pave = uPave * (0.93 + 0.12 * gNoise(vGround * 0.35));
+          pave = mix(pave, pave * 0.82, foot * 0.6);
+          vec3 woods = uWoods * (0.8 + 0.35 * broad);
+          // snow: whole on the lawns (thin at the feet of trees and walls,
+          // where the dormant turf shows), thinner in the woods, patchy on
+          // bare ground; banked up beside the paths, grey where the plough
+          // threw the slush
+          float lie = smoothstep(0.25, 0.75, drift.x);
+          float thin = smoothstep(0.3, 0.85, foot) * (0.6 + 0.4 * gNoise(vGround * 1.3));
+          float lawnCover = uSnow * (1.0 - 0.92 * thin);
+          float woodsCover = uSnow * (0.62 + 0.3 * lie);
+          float paveCover = uSnow * clamp(0.3 + 0.5 * lie + 0.6 * edge, 0.0, 1.0);
+          // (whiter than white: snow throws back nearly all of the low winter light)
+          vec3 snowy = uSnowColour * 1.28 * (0.97 + 0.03 * fine + 0.04 * gNear * (gNoise(vGround * 3.1) - 0.5)) * mix(vec3(0.93, 0.96, 1.0), vec3(1.0), lie);
+          vec3 banked = mix(uSnowColour * 1.34, uSlush, smoothstep(0.85, 1.0, edge) * (0.2 + 0.3 * fine));
+          snowy = mix(snowy, banked, smoothstep(0.3, 0.9, edge));
+          lawn = mix(mix(lawn, uDormant, uSnow * thin), snowy, lawnCover);
+          woods = mix(woods, snowy * 0.92, woodsCover);
+          pave = mix(pave, snowy, paveCover);
+          vec3 ground = mix(pave, lawn, groundMask.g);
+          ground = mix(ground, woods, groundMask.b * (1.0 - groundMask.g));
+          float gSnowy = mix(mix(paveCover, lawnCover, groundMask.g), woodsCover, groundMask.b * (1.0 - groundMask.g));
+          diffuseColor.rgb = ground;
+          // the slope the shading leans with: drifts and banks under snow,
+          // a gentle roll to the turf
+          float b0 = smoothstep(0.15, 0.95, edge);
+          vec2 bank = vec2(smoothstep(0.15, 0.95, clamp((gBeside(vGround + vec2(0.8, 0.0)) - 0.502) * 2.0, 0.0, 1.0)) - b0,
+                           smoothstep(0.15, 0.95, clamp((gBeside(vGround + vec2(0.0, 0.8)) - 0.502) * 2.0, 0.0, 1.0)) - b0) / 0.8;
+          vec2 gSlope = drift.yz * mix(0.35, 1.0, gSnowy) * (0.5 + 0.5 * gNear) + bank * 0.45 * gSnowy;
+        #else
+          vec3 lawn = mix(uLawn, uLawnDry, smoothstep(0.35, 0.8, broad)) * (0.9 + 0.18 * fine);
+          vec3 pave = uPave * (0.93 + 0.12 * gNoise(vGround * 0.35));
+          vec3 woods = uWoods * (0.8 + 0.35 * broad);
+          // snow: whole on the lawns, thinner in the woods, a dusting on paving
+          float drift = smoothstep(0.3, 0.65, gFbm(vGround * 0.12 + 7.0));
+          vec3 snowy = uSnowColour * (0.93 + 0.07 * fine);
+          lawn = mix(lawn, snowy, uSnow * (0.84 + 0.16 * drift));
+          woods = mix(woods, snowy * 0.9, uSnow * (0.62 + 0.3 * drift));
+          pave = mix(pave, snowy, uSnow * 0.18 * drift);
+          vec3 ground = mix(pave, lawn, groundMask.g);
+          ground = mix(ground, woods, groundMask.b * (1.0 - groundMask.g));
+          diffuseColor.rgb = ground;
+        #endif`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        #ifdef GROUND_MODERN
+          normal = normalize(normal - (viewMatrix * vec4(gSlope.x, 0.0, gSlope.y, 0.0)).xyz);
+        #endif`,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+        #ifdef GROUND_MODERN
+          // snow in shade: the sky's light, cold and doubled back on itself
+          reflectedLight.indirectDiffuse *= mix(vec3(1.0), uSnowShade, gSnowy);
+          #if NUM_DIR_LIGHTS > 0
+            // glints: here and there a facet of ice turned to throw the sun
+            // into your eye; they come and go as you move
+            vec2 sparkCell = floor(vGround * 3.5);
+            vec2 sparkAt = fract(vGround * 3.5) - 0.5 - (vec2(gHash(sparkCell + 3.3), gHash(sparkCell + 7.1)) - 0.5) * 0.6;
+            float spark = step(0.84, gHash(sparkCell)) * (1.0 - smoothstep(0.03, 0.09, length(sparkAt))) * gSnowy * gNear;
+            if (spark > 0.0) {
+              vec3 facet = normalize(geometryNormal + (vec3(gHash(sparkCell + 1.7), gHash(sparkCell + 5.3), gHash(sparkCell + 9.1)) - 0.5) * 0.7);
+              float glint = pow(max(dot(facet, normalize(directLight.direction + geometryViewDir)), 0.0), 120.0);
+              reflectedLight.directSpecular += directLight.color * glint * spark * 6.0;
+            }
+          #endif
+        #endif`,
       );
   };
-  material.customProgramCacheKey = () => 'campus-ground';
+  material.customProgramCacheKey = () => `campus-ground-${modern ? (fine ? 'fine' : 'modern') : 'classic'}`;
+  material.needsUpdate = true;
+}
+
+/** A wet, glossy finish where the thaw lies (patched into roughness) */
+const WET_ROUGH = /* glsl */ `
+  #include <roughnessmap_fragment>
+  roughnessFactor = mix(roughnessFactor, 0.42, gWet);
+`;
+
+/** Roads, walks and bridge decks (modern): concrete scored into slabs with a
+    darker kerb, wide walks edged in brick pavers; asphalt grained and worn
+    along the wheel tracks, with faded paint. In winter the walks are
+    shovelled to wet concrete, slush at their sides and snow banked at their
+    edges; the roads wet and salted, slush in the gutters. */
+export function patchPathMaterial(material: THREE.MeshStandardMaterial) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSnow = SNOW.amount;
+    shader.uniforms.uSnowColour = SNOW.colour;
+    for (const [k, v] of Object.entries(SURFACE)) shader.uniforms[`u_${k}`] = { value: v };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aPath;\nvarying vec4 vPath;\nvarying vec2 vGround;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec4 vPath;
+        varying vec2 vGround;
+        uniform float uSnow;
+        uniform vec3 uSnowColour;
+        uniform vec3 u_wetConcrete;
+        uniform vec3 u_slush;
+        uniform vec3 u_wetAsphalt;
+        uniform vec3 u_brick;
+        uniform vec3 u_kerb;
+        uniform vec3 u_lineWhite;
+        uniform vec3 u_lineYellow;
+        ${NOISE}
+        /* a line of paint or a joint, w wide, at distance d, antialiased over aa
+           (the fwidth of the smooth coordinate d is measured in) */
+        float gLine(float d, float w, float aa) { aa += 0.001; return 1.0 - smoothstep(w * 0.5 - aa * 0.5, w * 0.5 + aa, abs(d)); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float across = vPath.x;
+        float along = vPath.y;
+        float halfW = abs(vPath.z);
+        float kerbFace = step(vPath.z, 0.0);
+        float kind = floor(vPath.w + 0.01);
+        float down = vPath.w - kind;
+        float side = abs(across);
+        // (derivatives taken here, outside the branches)
+        float aW = fwidth(across);
+        float lW = fwidth(along);
+        float gNear = 1.0 - smoothstep(40.0, 200.0, length(vViewPosition));
+        float grain = mix(0.5, gNoise(vGround * 7.0), gNear);
+        float blot = gNoise(vGround * 0.4 + 5.0);
+        vec3 c = diffuseColor.rgb;
+        float gWet = 0.0;
+        if (kind < 0.5 || kind > 1.5) {
+          // concrete: slabs about as long as they are wide, each a shade off
+          float n = max(1.0, floor(halfW * 2.0 / 1.5 + 0.5));
+          float slab = halfW * 2.0 / n;
+          vec2 sl = vec2((across + halfW) / slab, along / slab);
+          c *= 0.94 + 0.08 * gHash(floor(sl) + kind * 17.0) + 0.06 * (grain - 0.5) - 0.05 * smoothstep(0.6, 0.9, blot);
+          vec2 slW = vec2(aW, lW) / slab;
+          float joint = max(gLine(fract(sl.x + 0.5) - 0.5, 0.025 / slab, slW.x), gLine(fract(sl.y + 0.5) - 0.5, 0.025 / slab, slW.y));
+          joint *= 1.0 - smoothstep(0.05, 0.2, slW.y);
+          c *= 1.0 - 0.28 * joint * (1.0 - kerbFace);
+          // a wide walk wears a band of brick pavers along each side
+          if (halfW > 2.5) {
+            float band = step(halfW - 0.95, side) * step(side, halfW - 0.18);
+            vec2 bk = vec2(along / 0.2, (side - halfW) / 0.1);
+            bk.x += 0.5 * mod(floor(bk.y), 2.0);
+            vec2 bkW = vec2(lW / 0.2, aW / 0.1);
+            float fade = 1.0 - smoothstep(0.15, 0.45, bkW.x);
+            vec3 brick = u_brick * (0.88 + 0.24 * gHash(floor(bk)));
+            float mortar = max(gLine(fract(bk.x + 0.5) - 0.5, 0.1, bkW.x), gLine(fract(bk.y + 0.5) - 0.5, 0.16, bkW.y)) * fade;
+            c = mix(c, mix(mix(u_brick, brick, fade), u_kerb, mortar * 0.6), band);
+          }
+          // the kerb: a granite-grey edge, darker down its face
+          c = mix(c, u_kerb * 0.82, smoothstep(halfW - 0.16, halfW - 0.1, side) * (1.0 - kerbFace));
+          c = mix(c, u_kerb * (0.78 - 0.3 * down), kerbFace);
+          // winter: shovelled to wet concrete with a bloom of salt, slush to
+          // the sides, a bank of snow along each edge
+          float clear = side / halfW;
+          vec3 wet = u_wetConcrete * (0.9 + 0.2 * grain) * (c / max(diffuseColor.rgb, vec3(0.01)));
+          wet = mix(wet, u_slush * 0.95, smoothstep(0.62, 0.95, gNoise(vGround * 1.7 + 9.0)) * 0.6);
+          float slushy = smoothstep(0.45, 0.85, clear + 0.25 * (blot - 0.5));
+          float banked = smoothstep(0.78, 0.92, clear + 0.18 * (gNoise(vGround * 1.1) - 0.5)) + kerbFace * (1.0 - down * 0.5);
+          vec3 winter = mix(wet, u_slush, slushy * 0.75);
+          winter = mix(winter, uSnowColour * (0.94 + 0.06 * grain), clamp(banked, 0.0, 1.0));
+          c = mix(c, winter, uSnow);
+          gWet = uSnow * (1.0 - slushy) * (1.0 - clamp(banked, 0.0, 1.0));
+        } else {
+          // asphalt: an aggregate grain, patches, the wheels' tracks polished
+          // lighter with a dark drip of oil between them, faded paint
+          c *= 0.93 + 0.12 * (grain - 0.5) + 0.12 * (gNoise(vGround * 0.15) - 0.5) - 0.06 * smoothstep(0.62, 0.8, blot);
+          float lanes = halfW >= 6.0 ? 2.0 : 1.0;
+          float laneW = halfW / lanes;
+          float inLane = fract(side / laneW) - 0.5;
+          float sideW = aW;
+          float tracks = gLine(abs(inLane) * laneW - 0.85, 0.5, sideW);
+          float drip = gLine(inLane * laneW, 0.45, sideW);
+          c *= 1.0 + 0.09 * tracks - 0.1 * drip * (0.5 + 0.5 * blot);
+          float worn = 0.55 + 0.45 * smoothstep(0.3, 0.7, gNoise(vGround * 0.8 + 1.0));
+          if (halfW >= 4.0) {
+            float yellow = gLine(side - 0.11, 0.1, sideW);
+            float white = gLine(side - (halfW - 0.4), 0.12, sideW);
+            float dash = lanes > 1.5 ? gLine(side - laneW, 0.1, sideW) * step(fract(along / 9.0), 0.33) : 0.0;
+            c = mix(c, u_lineYellow, yellow * 0.8 * worn);
+            c = mix(c, u_lineWhite, max(white, dash) * 0.75 * worn);
+          }
+          // the gutter and the kerb
+          c = mix(c, u_kerb * 0.9, smoothstep(halfW - 0.32, halfW - 0.26, side) * (1.0 - kerbFace));
+          c = mix(c, u_kerb * (0.85 - 0.35 * down), kerbFace);
+          // winter: wet, salted, slush heaped in the gutters
+          float clear = side / halfW;
+          vec3 wet = u_wetAsphalt * (0.92 + 0.16 * grain) * (1.0 + 0.25 * tracks);
+          wet = mix(wet, u_slush * 0.6, (0.12 + 0.2 * smoothstep(0.4, 0.8, blot)) * (1.0 - tracks));
+          float slushy = smoothstep(0.78, 0.9, clear + 0.12 * (gNoise(vGround * 0.9) - 0.5));
+          vec3 winter = mix(wet, mix(u_slush, uSnowColour, 0.5 + 0.3 * grain), slushy);
+          c = mix(c, mix(winter, uSnowColour, kerbFace * 0.8), uSnow);
+          gWet = uSnow * (1.0 - slushy) * (1.0 - kerbFace);
+        }
+        diffuseColor.rgb = c;`,
+      )
+      .replace('#include <roughnessmap_fragment>', WET_ROUGH);
+  };
+  material.customProgramCacheKey = () => 'campus-paths';
+  material.needsUpdate = true;
+}
+
+/** Car parks and plazas (modern): plazas in scored concrete or brick
+    pavers laid along the plaza's long side; car parks in asphalt with oil
+    in the bays and faded bay lines. In winter the plazas are cleared but
+    for patches of packed snow, the car parks ploughed into heaps. */
+export function patchLotMaterial(material: THREE.MeshStandardMaterial) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uSnow = SNOW.amount;
+    shader.uniforms.uSnowColour = SNOW.colour;
+    for (const [k, v] of Object.entries(SURFACE)) shader.uniforms[`u_${k}`] = { value: v };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 aLot;\nvarying vec4 vLot;\nvarying vec2 vGround;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLot = aLot;\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec4 vLot;
+        varying vec2 vGround;
+        uniform float uSnow;
+        uniform vec3 uSnowColour;
+        uniform vec3 u_wetConcrete;
+        uniform vec3 u_slush;
+        uniform vec3 u_wetAsphalt;
+        uniform vec3 u_brick;
+        uniform vec3 u_kerb;
+        uniform vec3 u_lineWhite;
+        ${NOISE}
+        float gLine(float d, float w, float aa) { aa += 0.001; return 1.0 - smoothstep(w * 0.5 - aa * 0.5, w * 0.5 + aa, abs(d)); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec2 dir = normalize(vLot.zw);
+        vec2 uv = vec2(dot(vGround, dir), dot(vGround, vec2(-dir.y, dir.x)));
+        vec2 uvW = fwidth(uv);
+        float gNear = 1.0 - smoothstep(40.0, 200.0, length(vViewPosition));
+        float grain = mix(0.5, gNoise(vGround * 7.0), gNear);
+        float blot = gNoise(vGround * 0.4 + 5.0);
+        float heap = smoothstep(0.58, 0.78, gNoise(vGround * 0.09 + 3.0) * 0.7 + gNoise(vGround * 0.31) * 0.3);
+        vec3 c = diffuseColor.rgb;
+        float gWet = 0.0;
+        if (vLot.x > 0.5) {
+          if (vLot.y > 0.5) {
+            // brick pavers in running bond
+            vec2 bk = uv / vec2(0.2, 0.1);
+            bk.x += 0.5 * mod(floor(bk.y), 2.0);
+            vec2 bkW = uvW / vec2(0.2, 0.1);
+            float fade = 1.0 - smoothstep(0.15, 0.45, bkW.x);
+            c = u_brick * mix(1.0, 0.86 + 0.28 * gHash(floor(bk)), fade);
+            float mortar = max(gLine(fract(bk.x + 0.5) - 0.5, 0.1, bkW.x), gLine(fract(bk.y + 0.5) - 0.5, 0.16, bkW.y)) * fade;
+            c = mix(c, u_kerb, mortar * 0.55);
+            c *= 0.95 + 0.1 * (grain - 0.5) - 0.06 * smoothstep(0.6, 0.85, blot);
+          } else {
+            // concrete in 1.5 m squares
+            vec2 sl = uv / 1.5;
+            c *= 0.94 + 0.08 * gHash(floor(sl)) + 0.06 * (grain - 0.5) - 0.05 * smoothstep(0.6, 0.9, blot);
+            vec2 slW = uvW / 1.5;
+            float joint = max(gLine(fract(sl.x + 0.5) - 0.5, 0.018, slW.x), gLine(fract(sl.y + 0.5) - 0.5, 0.018, slW.y));
+            c *= 1.0 - 0.26 * joint * (1.0 - smoothstep(0.05, 0.2, slW.x));
+          }
+          vec3 wet = mix(u_wetConcrete * (c / max(diffuseColor.rgb, vec3(0.01))), u_brick * 0.6, step(0.5, vLot.y));
+          vec3 winter = mix(wet, u_slush, smoothstep(0.5, 0.8, gNoise(vGround * 0.5 + 2.0)) * 0.5);
+          float packed = smoothstep(0.55, 0.72, gNoise(vGround * 0.25 + 1.0) * 0.75 + 0.25 * gNoise(vGround * 0.9) + 0.1 * grain);
+          winter = mix(winter, uSnowColour * 0.95, max(packed, heap));
+          c = mix(c, winter, uSnow);
+          gWet = uSnow * (1.0 - max(packed, heap));
+        } else {
+          // asphalt with bays: two rows of 5 m bays either side of a 6.4 m aisle
+          c *= 0.93 + 0.12 * (grain - 0.5) + 0.1 * (gNoise(vGround * 0.15) - 0.5);
+          float row = mod(uv.y, 16.4);
+          float bay = step(row, 5.0) + step(11.4, row);
+          float bayW = uvW.x / 2.6;
+          float line = gLine(fract(uv.x / 2.6 + 0.5) - 0.5, 0.1 / 2.6, bayW) * bay;
+          line *= 0.5 + 0.5 * smoothstep(0.3, 0.7, gNoise(vGround * 0.8));
+          c *= 1.0 - 0.12 * bay * smoothstep(0.45, 0.8, gNoise(vGround * 0.7 + 4.0));
+          c = mix(c, u_lineWhite, line * 0.6 * (1.0 - smoothstep(0.1, 0.3, bayW)));
+          vec3 winter = u_wetAsphalt * (0.92 + 0.16 * grain);
+          winter = mix(winter, u_slush * 0.65, 0.15 + 0.25 * smoothstep(0.4, 0.8, blot));
+          winter = mix(winter, uSnowColour * (0.92 + 0.08 * grain), heap);
+          c = mix(c, winter, uSnow);
+          gWet = uSnow * (1.0 - heap);
+        }
+        diffuseColor.rgb = c;`,
+      )
+      .replace('#include <roughnessmap_fragment>', WET_ROUGH);
+  };
+  material.customProgramCacheKey = () => 'campus-lots';
   material.needsUpdate = true;
 }
 
