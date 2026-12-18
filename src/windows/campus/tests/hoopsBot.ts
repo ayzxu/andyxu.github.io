@@ -48,12 +48,13 @@ export function startBotGame(court = 0, seed = 1): Bot {
   const x = h.x + h.nx * 7.5;
   const z = h.z + h.nz * 7.5;
   Object.assign(s, { x, z, y: floorAt(x, z).y, vx: 0, vz: 0, vy: 0 });
+  // (the game's own dice too, so a run can be repeated: set before the
+  // players are picked and the match starts, since both roll them)
+  Math.random = mulberry(seed * 7919 + 13);
   people.length = 0;
   joinGames();
   startMatch(h);
   const rand = mulberry(seed);
-  // (the game's own dice too, so a run can be repeated)
-  Math.random = mulberry(seed * 7919 + 13);
   return { s, h, plan: null, spot: null, holding: 0, seed, rand };
 }
 
