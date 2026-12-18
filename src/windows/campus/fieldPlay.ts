@@ -14,6 +14,7 @@ import { HOOPS, type Hoop } from './venues';
 import { ballClock, balls, launch, makeBall, returnHome, shotAt, type Ball } from './ballPhysics';
 import { sfx } from './sfx';
 import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
+import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
 
 export type Move =
   | 'none'
@@ -28,13 +29,15 @@ export type Move =
   | 'block'
   | 'cheer'
   /** the lawn games (volleyball, spikeball): a forearm pass, an overhead
-      set, a jumping spike, a one-handed slap down at a spikeball net, an
-      underhand serve's swing */
+      set, a jumping spike, a one-handed slap down at a spikeball net, a
+      spikeball serve (the toss, the hand cocked to slap it), and a dig at
+      full stretch, back up onto the feet after (lawnMoves.ts) */
   | 'bump'
   | 'set'
   | 'spike'
   | 'slap'
   | 'underhand'
+  | 'dive'
   /** people out on the grass (campusLife.ts): a backhand frisbee throw, a
       football's overhand spiral, hands out to catch, bending down to pick
       something up, a footbag kicked up off the inside of the left or right
@@ -82,6 +85,14 @@ export type Play = {
   bounce?: number;
   cross?: number;
   style?: DunkId;
+  /** the fade from one move into the next (sportPose): how far in and how
+      long it takes (seconds, 0: not yet known), when it last looked, the
+      pose it fades from and the last one drawn; kept by sportPose, made the
+      first time it's needed */
+  fade?: number;
+  fadeFor?: number;
+  fadeAt?: number;
+  poses?: Float32Array;
 };
 
 /** Room in the crowd for the players */
@@ -132,11 +143,22 @@ export function steer(w: Person, dt: number) {
   w.home[2] = p.pace > 1.2 && d > 0.4 ? Math.atan2(dx, dz) : p.face;
 }
 
-export function setMove(w: Person, move: Move) {
+/** A new move starts from the top (fading in from what they were doing);
+    the same one again carries on, unless `lead` is given: then it starts
+    again `lead` seconds before its moment (a lawn game's touch, see
+    lawnMoves.ts LAWN_LEAD), so its wind-up plays first */
+export function setMove(w: Person, move: Move, lead?: number) {
   const p = w.play!;
-  if (p.move !== move) {
+  if (p.move !== move || lead !== undefined) {
     p.move = move;
-    p.t = 0;
+    p.t = -(lead ?? 0);
+    if (p.poses) {
+      // from the pose last drawn
+      p.poses.copyWithin(0, POSE_N, POSE_N * 2);
+      p.fade = 0;
+      p.fadeFor = 0;
+      p.fadeAt = p.t;
+    }
   }
 }
 
@@ -899,11 +921,74 @@ const ease = (k: number) => {
 /** a dunks.ts arm (rz outward-positive) on a crowd arm: side 1 left, −1 right */
 const put = (l: Limb, a: DunkArm, side: 1 | -1) => set(l, a.rx, side * a.rz, a.bend, 0);
 
+/** The longest a change of move takes to cross-fade (seconds) */
+export const MOVE_BLEND = fadeFor(Infinity);
+/** A pose as numbers: each limb's four angles, the nod, turn, lean, lift */
+const POSE_N = 20;
+const LIMBS = ['legL', 'legR', 'armL', 'armR'] as const;
+const lawnF = new Float32Array(CHANNELS);
+
+function poseOut(out: PoseLike, v: Float32Array, at: number) {
+  let j = at;
+  for (const k of LIMBS) {
+    const l = out[k];
+    v[j++] = l.rx;
+    v[j++] = l.rz;
+    v[j++] = l.bend;
+    v[j++] = l.end;
+  }
+  v[j++] = out.nod;
+  v[j++] = out.turn;
+  v[j++] = out.lean;
+  v[j] = out.lift;
+}
+
 /** A player's move, over whatever crowd.ts posed them doing (Crowd.tsx's
-    poseOf calls this before reactions, which win) */
+    poseOf calls this before reactions, which win), faded in from the last
+    one over MOVE_BLEND */
 export function sportPose(w: Person, out: PoseLike) {
   const p = w.play;
-  if (!p || p.move === 'none') return;
+  if (!p) return;
+  if (p.move !== 'none') movePose(w, p, out);
+  if (!p.poses) {
+    p.poses = new Float32Array(POSE_N * 2);
+    p.fade = MOVE_BLEND;
+  }
+  const v = p.poses;
+  // how far into the fade: by their move's clock where it runs, otherwise a
+  // frame's worth each time they're drawn
+  const d = p.t - (p.fadeAt ?? p.t);
+  p.fadeAt = p.t;
+  const fade = (p.fade ?? MOVE_BLEND) + (d > 0 && d < 0.25 ? d : d >= 0.25 ? MOVE_BLEND : 1 / 60);
+  p.fade = Math.min(MOVE_BLEND, fade);
+  if (p.fade < MOVE_BLEND && !p.fadeFor) {
+    // (how long, by how far it has to go)
+    poseOut(out, v, POSE_N);
+    let turn = 0;
+    for (let j = 0; j < POSE_N; j++) turn = Math.max(turn, Math.abs(v[POSE_N + j] - v[j]));
+    p.fadeFor = fadeFor(turn);
+  }
+  const span = p.fadeFor || MOVE_BLEND;
+  if (p.fade < span) {
+    const k = ease(p.fade / span);
+    let j = 0;
+    for (const key of LIMBS) {
+      const l = out[key];
+      l.rx = v[j] + (l.rx - v[j]) * k;
+      l.rz = v[j + 1] + (l.rz - v[j + 1]) * k;
+      l.bend = v[j + 2] + (l.bend - v[j + 2]) * k;
+      l.end = v[j + 3] + (l.end - v[j + 3]) * k;
+      j += 4;
+    }
+    out.nod = v[j] + (out.nod - v[j]) * k;
+    out.turn = v[j + 1] + (out.turn - v[j + 1]) * k;
+    out.lean = v[j + 2] + (out.lean - v[j + 2]) * k;
+    out.lift = v[j + 3] + (out.lift - v[j + 3]) * k;
+  }
+  poseOut(out, v, POSE_N);
+}
+
+function movePose(w: Person, p: Play, out: PoseLike) {
   const t = p.t;
   const moving = w.gait > 0.15;
   const knees = (bend: number, lean: number, wide = 0.12) => {
@@ -920,11 +1005,21 @@ export function sportPose(w: Person, out: PoseLike) {
     out.lean = lean;
     out.lift = -0.42 * (1 - Math.cos(bend * 0.5)) - 0.01;
   };
+  /** a lawn game's frame (lawnMoves.ts): the arms, the head, the knees
+      (when they're not running), the body tipped forward */
+  const lawn = (f: Float32Array) => {
+    set(out.armR, f[Ch.RRx], -f[Ch.RRz], f[Ch.RBend], 0);
+    set(out.armL, f[Ch.LRx], f[Ch.LRz], f[Ch.LBend], 0);
+    const lean = 0.6 * f[Ch.Lean];
+    knees(0.1 + 1.05 * f[Ch.Crouch], lean, 0.12 + 0.08 * f[Ch.Crouch]);
+    if (moving) out.lean = Math.max(out.lean, Math.min(0.3, lean));
+    out.nod = f[Ch.Nod];
+    out.turn = 0.6 * f[Ch.Twist];
+  };
   switch (p.move) {
     case 'ready':
-      knees(0.55, 0.22);
-      set(out.armL, -0.5, 0.25, -1.0, 0);
-      set(out.armR, -0.5, -0.25, -1.0, 0);
+      readyFrame(t, lawnF);
+      lawn(lawnF);
       break;
     case 'defend':
       // low, wide, hands out
@@ -932,18 +1027,40 @@ export function sportPose(w: Person, out: PoseLike) {
       set(out.armL, -0.7, 0.75, -0.4, 0);
       set(out.armR, -0.7, -0.75, -0.4, 0);
       break;
-    case 'block':
-      // both hands straight up
-      set(out.armL, -2.95, 0.15, -0.1, 0);
-      set(out.armR, -2.95, -0.15, -0.1, 0);
-      out.nod = -0.35;
+    case 'cheer':
+      cheerFrame(t, lawnF);
+      lawn(lawnF);
       break;
-    case 'cheer': {
-      // arms up, pumping
-      const k = Math.abs(Math.sin(t * 9));
-      set(out.armL, -2.6 - 0.3 * k, 0.45, -0.3 - 0.5 * k, 0);
-      set(out.armR, -2.6 - 0.3 * k, -0.45, -0.3 - 0.5 * k, 0);
-      out.nod = -0.3;
+    case 'block':
+    case 'bump':
+    case 'set':
+    case 'slap':
+    case 'dive':
+    case 'underhand':
+      lawnFrame(p.move, t, lawnF);
+      lawn(lawnF);
+      break;
+    case 'spike': {
+      // a jump (crowd.ts doesn't fly people, so the lift is the jump): the
+      // legs tucked under on the way up, the arms through the spike, the
+      // ball struck SPIKE_HIT in, a landing with the knees giving
+      lawnFrame('spike', t - SPIKE_HIT, lawnF);
+      lawn(lawnF);
+      if (t > 0 && t < 0.7) {
+        out.lift += 0.75 * Math.sin((Math.PI * t) / 0.7);
+        const air = ease(t / 0.12) * (1 - ease((t - 0.56) / 0.14));
+        const tk = lawnF[Ch.Tuck];
+        for (const [l, s] of [
+          [out.legL, 1],
+          [out.legR, -1],
+        ] as const) {
+          const rx = -0.2 * tk - (s > 0 ? 0.25 : 0);
+          l.rx += (rx - l.rx) * air;
+          l.rz += (s * 0.08 - l.rz) * air;
+          l.bend += (1.1 * tk + 0.2 - l.bend) * air;
+          l.end += (0.35 - l.end) * air;
+        }
+      }
       break;
     }
     case 'hold':
@@ -1067,62 +1184,6 @@ export function sportPose(w: Person, out: PoseLike) {
         knees(t < 0.6 ? 0.5 * toss : 0.1, 0.05, 0.2);
         if (t > 0.7 && t < 1.0) out.lift += 0.12 * Math.sin(Math.PI * ((t - 0.7) / 0.3));
       }
-      break;
-    }
-    case 'bump': {
-      const k = ease(t / 0.12) * (1 - ease((t - 0.45) / 0.25));
-      knees(0.7 * k + 0.2, 0.25 * k);
-      set(out.armL, -0.2 - 0.85 * k, 0.1 - 0.38 * k, -0.3 + 0.25 * k, 0);
-      set(out.armR, -0.2 - 0.85 * k, -0.1 + 0.38 * k, -0.3 + 0.25 * k, 0);
-      out.nod = -0.25 * k;
-      break;
-    }
-    case 'set': {
-      const k = ease(t / 0.12) * (1 - ease((t - 0.5) / 0.25));
-      const push = ease((t - 0.08) / 0.17);
-      knees(0.35 * (1 - push), 0.05);
-      set(out.armL, -0.3 - (2.05 + 0.6 * push) * k, 0.1 + 0.2 * k, -0.3 - (1.2 - 1.3 * push) * k, 0);
-      set(out.armR, -0.3 - (2.05 + 0.6 * push) * k, -0.1 - 0.2 * k, -0.3 - (1.2 - 1.3 * push) * k, 0);
-      out.nod = -0.45 * k;
-      break;
-    }
-    case 'spike': {
-      // a jump (crowd.ts doesn't fly people, so the lift is the jump), the
-      // hitting arm drawn back and whipped through
-      const up = Math.max(0, Math.sin(Math.PI * Math.min(1, t / 0.7)));
-      out.lift += 0.75 * up;
-      const draw = ease(t / 0.25);
-      const hit = ease((t - 0.32) / 0.1);
-      set(out.armR, -0.3 - (2.6 - 1.9 * hit) * draw, -0.2 - 0.35 * draw, -0.3 - (1.6 - 1.7 * hit) * draw, 0);
-      set(out.armL, -0.3 - (2.3 - 2.0 * hit) * draw, 0.25, -0.3, 0);
-      out.turn = 0.45 * draw * (1 - hit) - 0.3 * hit;
-      out.nod = -0.35 * draw * (1 - hit);
-      for (const [l, s] of [
-        [out.legL, 1],
-        [out.legR, -1],
-      ] as const) {
-        l.rx = -0.25 * up;
-        l.rz = s * 0.08;
-        l.bend = 0.5 * up;
-        l.end = 0.2;
-      }
-      break;
-    }
-    case 'slap': {
-      const k = ease(t / 0.09);
-      const back = 1 - ease((t - 0.35) / 0.25);
-      knees(0.85, 0.45);
-      set(out.armR, -0.3 - (1.9 - 1.45 * k) * back, -0.2 - 0.15 * back, -0.3 - (0.9 - 0.85 * k) * back, 0);
-      set(out.armL, -0.3 - 0.5 * back, 0.45 * back, -0.6, 0);
-      out.nod = 0.2 * back;
-      break;
-    }
-    case 'underhand': {
-      // the ball held low in the left hand, the right swung through from behind
-      const k = ease(t / 0.35);
-      knees(0.35, 0.18, 0.18);
-      set(out.armL, -0.9 + 0.3 * k, 0.15, -0.4, 0);
-      set(out.armR, 0.7 - 1.9 * k, -0.15, -0.2, 0);
       break;
     }
     /* people out on the grass (campusLife.ts) */
