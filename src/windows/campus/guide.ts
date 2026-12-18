@@ -7,7 +7,7 @@
 
    This file is the part with no drawing in it: the steps and what Kit says,
    each ghost's move as a function of time, what counts as having done it,
-   and where Kit and the ghost stand. Guide.tsx draws them; GuideCard.tsx
+   and where Kit and the ghost stand. GuideScene.tsx draws them; GuideCard.tsx
    is what Kit says. */
 
 import type { PlayerState } from './runner';

@@ -14,7 +14,7 @@
    waits, whatever was in the air comes down on the grass, and once they're
    back on their feet (and back on their spot) someone picks it up and it
    carries on. The frisbee, the football, the footbag and the bags fly
-   along scripted arcs, not the ball physics. CampusLife.tsx draws the
+   along scripted arcs, not the ball physics. CampusLifeScene.tsx draws the
    things and the props (boards, blankets, mats). */
 
 import { LANDMARKS, addPost, groundAt } from './world';
@@ -105,10 +105,10 @@ export type ThingKind = 'disc' | 'football' | 'footbag' | 'bag' | 'book' | 'lapt
     turned (crowd yaw, then a pitch and a roll, as Euler 'YXZ'), its colour */
 export type Thing = { kind: ThingKind; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; colour: string; shown: boolean };
 
-/** At most this many of each (CampusLife.tsx makes room for them) */
+/** At most this many of each (CampusLifeScene.tsx makes room for them) */
 export const THING_MAX: Record<ThingKind, number> = { disc: 4, football: 3, footbag: 3, bag: 16, book: 4, laptop: 4 };
 
-/** Everything the groups have out, for CampusLife.tsx to draw */
+/** Everything the groups have out, for CampusLifeScene.tsx to draw */
 export const things: Thing[] = [];
 
 function thing(kind: ThingKind, colour: string): Thing {
@@ -374,7 +374,7 @@ const DISC = ['#f26b1d', '#f4f1e6', '#c6e03a', '#2f8fd8'];
 const FOOTBAG = ['#e0463a', '#3ca35a', '#f2c230'];
 const TEAM = ['#c8202e', '#2a4f9a'];
 const BOOK = ['#2f5d50', '#7a2c3a', '#2a3f6b', '#b07a2c'];
-/** Yoga mats' colours (CampusLife.tsx) */
+/** Yoga mats' colours (CampusLifeScene.tsx) */
 export const MATS = ['#7b5ea7', '#3aa3a0', '#d9667a', '#5c8ed1', '#8fb85a'];
 
 /** Put everyone out on the grass: called after fieldPlay's joinGames (and
@@ -1212,7 +1212,7 @@ function next(g: Cornhole) {
   g.wait = g.turn >= 8 ? 1.5 : rand(0.8, 1.6);
 }
 
-/* --- The props that stay put (CampusLife.tsx) --------------------------------------------- */
+/* --- The props that stay put (CampusLifeScene.tsx) --------------------------------------------- */
 
 export type FixtureKind = 'board' | 'blanket' | 'mat' | 'basket' | 'can';
 /** Something set down on the grass: where, which way (crowd yaw), its colour */
