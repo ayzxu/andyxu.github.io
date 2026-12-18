@@ -838,9 +838,14 @@ export default function AsteroidsWindow() {
         const [a, b] = [...pointers.values()];
         pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
       }
-      isDrag = false;
-      startX = e.clientX;
-      startY = e.clientY;
+      if (pointers.size >= 2) {
+        // a pinch is a gesture, not a tap — lifting the fingers selects nothing
+        isDrag = true;
+      } else {
+        isDrag = false;
+        startX = e.clientX;
+        startY = e.clientY;
+      }
       canvas.setPointerCapture(e.pointerId);
     };
     const onMove = (e: PointerEvent) => {
