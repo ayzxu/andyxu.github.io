@@ -185,6 +185,17 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
       a.n['longest live (s)'] = Math.max(a.n['longest live (s)'] ?? 0, Math.round(match.t));
       if (match.holder && match.holder !== 'you') a.n['longest npc hold (s)'] = Math.max(a.n['longest npc hold (s)'] ?? 0, Math.round(match.held * 10) / 10);
     } else rimT = 0;
+    // at the check: the ball comes back and is passed in, never jumps; and
+    // once it's back, it's in the hands of whoever's giving it
+    if (match.phase === 'check' || match.phase === 'intro') {
+      const jump = Math.hypot(b.x - lastBall.x, b.y - lastBall.y, b.z - lastBall.z);
+      if (jump > 0.6) flag(t, `ball jumped ${jump.toFixed(2)}m in a frame at the check`);
+      if (match.check?.got && !match.toss) {
+        const g = match.poss === 'us' ? match.opp[0] : you;
+        const off = Math.hypot(b.x - g.x, b.z - g.z);
+        if (off > 0.9) flag(t, `ball ${off.toFixed(2)}m from the hands giving it`);
+      }
+    }
     lastBall = { x: b.x, y: b.y, z: b.z };
 
     // who has it: steals, boards, ping-pong
