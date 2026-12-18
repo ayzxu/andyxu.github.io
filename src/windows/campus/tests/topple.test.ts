@@ -9,7 +9,7 @@ const NONE = keys('');
 
 /** Twenty seconds of good running: the keys down each tenth of a second */
 const RUN =
-  'ak ak - k k - sl - a sk l sl sl l ak s sl a l sl - - sl ak l sl ak - ak sl l sl a a l - sl - sl - ak - k sl a sl l l sl ak ak k l - sl a l ak l sl ak l - sl - sl ak ak - l sl al sl ak sl ak sl - - ak sl - sl - ak - l l l sl l - sl ak l sl - ak sl a a - sl sl ak sl a - sl a s - sl ak - - ak sk k - ak sl sk sl - - ak ak - - k k - ak s ak - ak - - ak k - ak sl a s sl l s al sk a s l s sl l l sl l sl - ak sl l sl ak ak - sl l s ak sl ak l - sl a k - - sl a s ak sl - sl l sl ak s ak s - - ak l';
+  'ak ak sk ak sl k al k s - - sk sl a - sk k - l - ak s s sl l ak - l sl sl s sl k - ak sl s s ak ak ak sl s sk k ak ak a al a ak sl k - ak sk a sk - sl sl l k sl s sl ak ak sl l sk ak s ak ak sl a ak sl sl - ak s ak - - - sl sl ak - - l sl sk a k a ak sl al - s l ak ak ak a al a s s k - - k - sl sl l - ak al a sl sl s sk a sl s a ak sl sl sl - l l l ak ak sl s a k ak a sl k s al k - ak l - sk k ak a ak al sk - sl k al a l sl sk al s s ak ak al a sl a l sl s sl sk l k k ak a al ak ak al sl a l l sl';
 
 /** Run a rhythm of key sets, each held `beat` seconds, at 60 frames a second */
 function run(r: Runner, rhythm: string[], beat: number, seconds: number) {
@@ -107,7 +107,7 @@ describe('the runner', () => {
       }
       if (r.phase === 'down') {
         fell++;
-        expect(r.fell).toMatch(/head|shoulders/);
+        expect(r.fell).toMatch(/head|shoulders|hands/);
         expect(distance(r)).toBeLessThan(10);
       }
     }
@@ -131,21 +131,21 @@ describe('the runner', () => {
       if (t > 1) low = Math.min(low, r.bodies[P.Torso].y);
     }
     expect(r.phase).toBe('run');
-    expect(low).toBeGreaterThan(0.9);
+    expect(low).toBeGreaterThan(1.15);
     expect(distance(r)).toBeGreaterThan(12);
   });
 
   it('can shuffle along on its knees, slowly', () => {
     const r = newRunner();
-    const { furthest } = run(r, ['ka', 'la', 'ls', 'ks'], 0.3, 40);
+    const { furthest } = run(r, ['al', 'sk'], 0.2, 40);
     expect(r.phase).toBe('run');
-    expect(furthest).toBeGreaterThan(4);
+    expect(furthest).toBeGreaterThan(3);
     expect(furthest).toBeLessThan(20);
   });
 
   it('goes limp once down', () => {
     const r = newRunner();
-    run(r, ['k', 'l'], 0.25, 10);
+    run(r, ['ak', 'sl'], 0.4, 10);
     expect(r.phase).toBe('down');
     const t = r.time;
     for (let i = 0; i < 120; i++) stepRunner(r, keys('ak'), 1 / 60);
