@@ -386,9 +386,15 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
       lawnInput.alt = false;
       if (st && lawnOn) {
         s.throwAsk = false;
-        // drawn gently toward the ring that's yours
-        s.x += st.pull.vx * dt;
-        s.z += st.pull.vz * dt;
+        // drawn gently toward the ring that's yours (spikeball's pull is a velocity
+        // your stride eases to, so you're walked there, legs and all)
+        if (st === spike) {
+          s.vx += st.pull.vx * Math.min(1, dt * 11);
+          s.vz += st.pull.vz * Math.min(1, dt * 11);
+        } else {
+          s.x += st.pull.vx * dt;
+          s.z += st.pull.vz * dt;
+        }
         // between volleyball points, keys left alone: jogged back to your place (on your own legs)
         if (volley.on && (volley.lead.vx || volley.lead.vz)) {
           s.vx = volley.lead.vx;
