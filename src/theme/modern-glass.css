@@ -975,6 +975,11 @@
   font-size: 9px;
 }
 
+/* a game's score bar: under the credit (two lines on a phone held upright), not touching it */
+:root[data-theme="modern"] .is-touch .campus-hoops {
+  top: calc(var(--touch-top) + 56px);
+}
+
 :root[data-theme="modern"] .is-touch .campus-touch-bar .mac-button {
   min-height: 0;
   font-size: var(--m-text-footnote);
@@ -995,8 +1000,12 @@
 
 :root[data-theme="modern"] .is-touch .campus-touch-here .mac-button {
   min-height: 0;
+  /* (no top and bottom padding in its 32px: the label's whole, descenders and all) */
+  padding: 0 14px;
   font-size: var(--m-text-footnote);
   font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 :root[data-theme="modern"] .is-touch .campus-stick {

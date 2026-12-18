@@ -1,5 +1,5 @@
 /* ChessIntro — sitting down at the chess table is a challenge accepted, so
-   it gets an entrance: the view flashes twice, a chessboard spirals in over
+   it gets an entrance: the view blinks dark twice, a chessboard spirals in over
    it square by square from the edges to the middle, the screen splits on a
    diagonal with your king sliding in from one side and your opponent's from
    the other, VS slams down between them, and a text box types out the
@@ -7,10 +7,14 @@
    A little chiptune sting plays under it (at the campus's volume). Any key
    or click skips it; reduced motion never sees it. */
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 /** Seconds, start to finish */
 const LENGTH = 3.6;
+/** Seconds a skip takes to fade it out (a cut straight to the table jumps) */
+const SKIP_FADE = 0.22;
+/** Seconds at the end it spends opening out onto the table (App.css chess-intro-out) */
+const OPEN_OUT = 0.4;
 const COLS = 8;
 const ROWS = 8;
 
@@ -79,8 +83,19 @@ function sting(volume: number) {
   // the challenge: a bright two-note call
   note(1047, 2.25, 0.12, 'square', 0.7);
   note(1319, 2.38, 0.22, 'square', 0.7);
+  // stopped (skipped, or over): faded out at once rather than left ringing,
+  // then closed
+  let stopped = false;
   return () => {
-    window.setTimeout(() => void ctx.close().catch(() => {}), 600);
+    if (stopped) return;
+    stopped = true;
+    try {
+      out.gain.cancelScheduledValues(ctx.currentTime);
+      out.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+    } catch {
+      /* closed already */
+    }
+    window.setTimeout(() => void ctx.close().catch(() => {}), 250);
   };
 }
 
@@ -102,11 +117,32 @@ export default function ChessIntro({
   const order = useMemo(() => spiral(COLS, ROWS), []);
   const done = useRef(onDone);
   done.current = onDone;
+  // skipped: faded out quickly, then gone (any key or a click)
+  const [leaving, setLeaving] = useState(false);
+  const leave = useRef(() => {});
   useEffect(() => {
     const stop = sting(volume);
     const t = window.setTimeout(() => done.current(), LENGTH * 1000);
+    let fade = 0;
+    const began = performance.now();
+    leave.current = () => {
+      // (in its last moments it's opening out on its own already: skipping
+      // then would start the fade again from fully there, a flash)
+      if (fade || performance.now() - began > (LENGTH - OPEN_OUT) * 1000) return;
+      setLeaving(true);
+      stop();
+      fade = window.setTimeout(() => done.current(), SKIP_FADE * 1000);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      // (a key still held from sitting down repeats: that's not a skip)
+      if (!e.repeat) leave.current();
+    };
+    window.addEventListener('keydown', onKey);
     return () => {
       window.clearTimeout(t);
+      window.clearTimeout(fade);
+      window.removeEventListener('keydown', onKey);
       stop();
     };
     // (the volume it starts at is the volume it plays at)
@@ -115,7 +151,7 @@ export default function ChessIntro({
 
   const line = `${them.toUpperCase()} challenges you to a game of chess!`;
   return (
-    <div className="chess-intro" role="presentation" onPointerDown={() => done.current()} style={{ '--intro': `${LENGTH}s` } as React.CSSProperties}>
+    <div className={leaving ? 'chess-intro is-leaving' : 'chess-intro'} role="presentation" onPointerDown={() => leave.current()} style={{ '--intro': `${LENGTH}s`, '--skip': `${SKIP_FADE}s` } as React.CSSProperties}>
       <div className="chess-intro-board" aria-hidden>
         {order.map((n, i) => {
           const r = Math.floor(i / COLS);
