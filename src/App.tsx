@@ -79,6 +79,9 @@ const FAST_FORWARD = 3.2;
 /** Time constant (ms) of the ease into fast-forward, so the speed-up is felt
     as an acceleration rather than a lurch */
 const FAST_FORWARD_EASE_MS = 90;
+/** Time constant (ms) of the dissolve that clears the things in orbit away
+    once the visitor skips, instead of whipping them in at speed */
+const SKIP_DISSOLVE_MS = 110;
 /** Longest frame step the clock will take, so a stalled or hidden tab
     resumes where it left off instead of skipping ahead */
 const MAX_STEP_MS = 48;
@@ -209,6 +212,9 @@ export default function App() {
     const mode: IntroMode =
       phase === 'shutdown' || phase === 'exterior' || inOrbit(phase) ? phase : film;
 
+    /** How far a skip has dissolved the things in orbit (0–1) */
+    let skipped = 0;
+
     /** Write one frame of the film to the DOM. Elements that aren't mounted
         (yet, or any more) are simply skipped. */
     const paint = (f: IntroFrame, lay: StartupLayout) => {
@@ -272,7 +278,7 @@ export default function App() {
         cover.style.opacity = String(f.cover);
         cover.style.visibility = f.cover > 0 ? '' : 'hidden';
       }
-      orbitRef.current?.paint(f, lay, ambient.current);
+      orbitRef.current?.paint(f, lay, ambient.current, skipped);
       if (caretRef.current) caretRef.current.style.visibility = f.caret ? '' : 'hidden';
       if (typedRef.current && restRef.current && f.typed !== typedShown.current) {
         typedShown.current = f.typed;
@@ -338,6 +344,7 @@ export default function App() {
       ambient.current += dt;
       if (running) {
         rate += (targetRate - rate) * (1 - Math.exp(-dt / easeMs));
+        if (targetRate > 1) skipped += (1 - skipped) * (1 - Math.exp(-dt / SKIP_DISSOLVE_MS));
         let step = dt * rate;
         if (t >= DESK_PAINT) paintedFor += dt;
         const ready = pictureReady.current && paintedFor >= PAINT_LEAD_MS;
