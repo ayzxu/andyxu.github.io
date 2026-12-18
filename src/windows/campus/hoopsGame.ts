@@ -46,7 +46,7 @@
    it out and keep the ball. */
 
 import { Act, knockPerson, people, SHIRTS, type Person } from './crowdSim';
-import { floorAt, PITCHES } from './world';
+import { floorAt, PITCHES, solidAt } from './world';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
 import { balls, ballClock, launch, makeBall, shotAt, type Ball } from './ballPhysics';
@@ -56,6 +56,7 @@ import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type Packa
 import { crossOver } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
+import { applyBlend, ease, fovToHold, makeBlend, safeFraming, startBlend } from './courtCam';
 
 export const TARGET = 21;
 /** how near a court you need to be to start a game */
@@ -506,6 +507,12 @@ export function startMatch(h: Hoop) {
   match.placeYou = toWorld(frame.arc + 2.2, 0);
   match.out = null;
   enter('intro');
+  // the camera's opening shot, now: the scene draws a frame before the game
+  // steps, and it mustn't be from wherever the last game left the camera
+  // (or the world's origin, inside the hill: a flash of nothing)
+  const [px, pz] = match.placeYou;
+  aim({ x: px, y: frame.floor, z: pz, vx: 0, vy: 0, vz: 0, facing: 0, up: 0, shoot: false, press: false, pass: false, turbo: false }, 0);
+  arena.cut = true;
   say(`2-on-2 · first to ${TARGET}`, 'big');
   sfx('cheer', h.x, h.y, h.z, 0.8);
 }
@@ -523,6 +530,7 @@ export function endMatch() {
   }
   if (match.court) unbench(match.court);
   leaveArena();
+  camBack.on = false;
   sim.rate = 1;
   match.on = false;
   match.mate = null;
@@ -600,7 +608,12 @@ function placeCamera(you: YouInput) {
   const [ba0, bb0] = toLocal(b.x, b.z);
   const ba = clamp(ba0, -1, frame.depth + APRON);
   const bb = clamp(bb0, -frame.halfW - APRON, frame.halfW + APRON);
-  const [ya, yb] = toLocal(you.x, you.z);
+  const [ya0, yb0] = toLocal(you.x, you.z);
+  // a little ahead of you, the way you're running
+  const va = you.vx * match.hoop!.nx + you.vz * match.hoop!.nz;
+  const vb = you.vx * frame.sx + you.vz * frame.sz;
+  const ya = ya0 + clamp(va * LEAD, -2, 2);
+  const yb = yb0 + clamp(vb * LEAD, -2, 2);
   // on a tall screen, further back, higher and wider, so the sidelines fit
   const tall = arena.aspect > 0 && arena.aspect < 1;
   const back = Math.min(Math.max(Math.max(ba, ya) + (tall ? 8.5 : 6.5), tall ? 12 : 10), frame.depth + (tall ? 9 : 7));
@@ -616,10 +629,41 @@ function placeCamera(you: YouInput) {
   c.fov = tall ? FOV_TALL : FOV;
   // up at the rim for a dunk
   c.ly = frame.floor + (arena.flight || match.slam ? 2.9 : 1.9);
+  const h = match.hoop!;
+  // driving at the rim with it: the view leans in on the rim, a little lower
+  if (match.holder === 'you' && match.phase === 'live') {
+    const drive = ease((-va - 1.5) / 4) * ease((10 - ya0) / 4);
+    if (drive > 0) {
+      c.lx += (h.x - c.lx) * 0.35 * drive;
+      c.lz += (h.z - c.lz) * 0.35 * drive;
+      c.ly += 0.5 * drive;
+      c.x += (h.x - c.x) * 0.08 * drive;
+      c.z += (h.z - c.z) * 0.08 * drive;
+      c.y -= 0.8 * drive;
+    }
+  }
+  // wide enough for you and the ball both
+  const head = you.y + 1.9;
+  HOLD[0] = [you.x, you.y + 0.1, you.z];
+  HOLD[1] = [you.x, head, you.z];
+  HOLD[2] = [b.x, b.y, b.z];
+  if (Math.hypot(b.x - h.x, b.z - h.z) < frame.depth + APRON + 4) c.fov = fovToHold(c, HOLD, arena.aspect, c.fov, tall ? FOV_TALL + 12 : FOV + 14);
+  // the opening shot: from high and wide, craning down to the court's
+  const k = match.phase === 'intro' ? ease(match.t / INTRO_CRANE) : 1;
+  if (k < 1) {
+    const [ex, ez] = toWorld(back + 6, across + 5);
+    const [elx, elz] = toWorld(1.2, 0);
+    c.x = ex + (c.x - ex) * k;
+    c.z = ez + (c.z - ez) * k;
+    c.y = frame.floor + 10.5 + (c.y - frame.floor - 10.5) * k;
+    c.lx = elx + (c.lx - elx) * k;
+    c.lz = elz + (c.lz - elz) * k;
+    c.ly = frame.floor + 2.6 + (c.ly - frame.floor - 2.6) * k;
+    c.fov += 6 * (1 - k);
+  }
   // and in slow motion, pushed in on the rim
   const s = slowness();
   if (s > 0) {
-    const h = match.hoop!;
     c.x += (h.x - c.x) * 0.25 * s;
     c.z += (h.z - c.z) * 0.25 * s;
     c.lx += (h.x - c.lx) * 0.6 * s;
@@ -627,6 +671,43 @@ function placeCamera(you: YouInput) {
     c.ly += (h.y + 0.1 - c.ly) * 0.6 * s;
     c.fov *= 1 - 0.25 * s;
   }
+}
+
+/** how far ahead of you (seconds of running) the live camera leads */
+const LEAD = 0.35;
+/** the opening shot's crane down to the court (seconds) */
+const INTRO_CRANE = 2.2;
+/** easing back to the court from a cutscene (seconds) */
+const CAM_BACK = 0.75;
+const HOLD: [number, number, number][] = [
+  [0, 0, 0],
+  [0, 0, 0],
+  [0, 0, 0],
+];
+/** the eased move back from a cutscene's framing */
+const camBack = makeBlend();
+
+/** The camera for this frame: the scene for the phase, eased back from a
+    cutscene's framing if one's just ended, and made safe to draw from (out
+    of the floor and anything solid, and not looking at itself) */
+function aim(you: YouInput, dt: number) {
+  // (a cutscene's own shot is cut to: nothing to ease back from then)
+  if (match.phase === 'out' && match.out) {
+    camBack.on = false;
+    placeOutCamera();
+  } else if (match.celebrate && match.t >= CELEBRATE_CUT) {
+    camBack.on = false;
+    placeCelebrateCamera(you);
+  } else {
+    placeCamera(you);
+    applyBlend(camBack, arena.cam, dt);
+  }
+  safeFraming(arena.cam, solidAt, (x, z) => floorAt(x, z, frame.floor + 1).y);
+}
+
+/** Leave a cutscene: ease from its framing back to the court's */
+function easeBack() {
+  startBlend(camBack, arena.cam, CAM_BACK);
 }
 
 /* --- Slow motion at the rim ---------------------------------------------------------------- */
@@ -752,9 +833,8 @@ export function stepMatch(dt: number, you: YouInput) {
   stepSlowmo(dt);
   stepHangs(dt, you);
   settlePose();
-  if (match.phase === 'out') placeOutCamera();
-  else if (match.celebrate && match.t >= CELEBRATE_CUT) placeCelebrateCamera(you);
-  else placeCamera(you);
+  const was = match.phase;
+  aim(you, dt);
 
   // turbo: Shift burns it, it comes back slowly; red hot, it never runs out
   const moving = Math.hypot(you.vx, you.vz) > 2;
@@ -784,8 +864,8 @@ export function stepMatch(dt: number, you: YouInput) {
       if (c) stepCelebrate(you);
       const skip = !!c?.cut && match.t > CELEBRATE_CUT + SKIP_AFTER && (you.press || you.pass || !!you.skip);
       if (match.t > (c ? (c.big ? CELEBRATE : CELEBRATE_SHORT) : 1.9) || skip) {
-        // from the scorer, cut straight back to the court
-        if (c?.cut) arena.cut = true;
+        // from the scorer, swing back to the court
+        if (c?.cut) easeBack();
         if (match.winner) {
           enter('over');
           sfx('buzzer', h.x, h.y, h.z);
@@ -809,6 +889,9 @@ export function stepMatch(dt: number, you: YouInput) {
       }
       break;
   }
+  // a new scene: its camera now, so a cut to it lands on it (the scene's
+  // drawn before the game's next step)
+  if (match.on && match.phase !== was) aim(you, 0);
 }
 
 function stepCheck(dt: number, you: YouInput) {
@@ -1100,8 +1183,8 @@ function stepOut(dt: number, you: YouInput) {
   const gone = Math.hypot(b.x - h.x, b.z - h.z) > 70 || b.y < frame.floor - 20;
   if (match.t > OUT_SCENE || skip || settled || gone) {
     enter('check');
-    // back to the court, cut straight there
-    arena.cut = true;
+    // back to the court
+    easeBack();
   }
 }
 

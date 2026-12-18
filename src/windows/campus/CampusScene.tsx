@@ -65,6 +65,7 @@ import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
 import { Guide } from './Guide';
 import { arena, flightAt, HANG_REACH } from './arena';
+import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
 import { ChessTable } from './ChessTable';
@@ -1543,24 +1544,23 @@ function rideInput(s: PlayerState): RideInput {
   return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift') };
 }
 
-/** A game's broadcast camera: eased to where it asks, with any jolt on top */
+/** A game's broadcast camera: on springs after where it asks (courtCam.ts),
+    kept out of the floor and the walls, with any jolt on top */
 const arenaLook = new THREE.Vector3();
+const arenaFollow = makeFollow();
+const arenaFloor = (x: number, z: number) => floorAt(x, z).y;
+let arenaLast = -1;
 function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
-  const c = arena.cam;
   arena.aspect = (camera as THREE.PerspectiveCamera).aspect;
-  const k = Math.min(1, dt * 4.5);
-  camera.position.x += (c.x - camera.position.x) * k;
-  camera.position.y += (c.y - camera.position.y) * k;
-  camera.position.z += (c.z - camera.position.z) * k;
-  arenaLook.x += (c.lx - arenaLook.x) * Math.min(1, dt * 6);
-  arenaLook.y += (c.ly - arenaLook.y) * Math.min(1, dt * 6);
-  arenaLook.z += (c.lz - arenaLook.z) * Math.min(1, dt * 6);
-  // (the first frame in a game: straight there)
-  if (arena.cut || arenaLook.distanceToSquared(camera.position) < 1 || Math.hypot(c.x - camera.position.x, c.z - camera.position.z) > 60) {
-    arena.cut = false;
-    camera.position.set(c.x, c.y, c.z);
-    arenaLook.set(c.lx, c.ly, c.lz);
-  }
+  // (the first frame of a game, or back after a while away: straight there)
+  const now = performance.now();
+  const fresh = arenaLast < 0 || now - arenaLast > 250;
+  arenaLast = now;
+  follow(arenaFollow, arena.cam, dt, arena.cut || fresh, solidAt, arenaFloor);
+  arena.cut = false;
+  const [x, y, z] = arenaFollow.p;
+  camera.position.set(x, y, z);
+  arenaLook.set(...arenaFollow.l);
   camera.lookAt(arenaLook);
   if (arena.shake > 0.001) {
     const j = still ? 0 : arena.shake;
