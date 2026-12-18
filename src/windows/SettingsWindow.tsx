@@ -104,7 +104,7 @@ export default function SettingsWindow({ onReplayTour }: SettingsWindowProps) {
             />
             <span className="settings-wallpaper-shuffle" aria-hidden>
               {WALLPAPERS.slice(0, 4).map((w) => (
-                <img key={w.src} src={w.src} alt="" loading="lazy" decoding="async" />
+                <img key={w.src} src={thumbFor(w.src)} alt="" loading="lazy" decoding="async" />
               ))}
             </span>
             <span className="settings-wallpaper-name">Shuffle</span>

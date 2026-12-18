@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ballClear, CAM_CLEAR, cameraFits, cameraRoom, NEAR, NEAR_MIN, nearFor, viewSides, type Solid } from '../camera';
-import { BUILDINGS, clearOfBuildings, solidAt, standAt } from '../world';
+import { BUILDINGS, clearOfBuildings, isFree, outOfPosts, postAt, solidAt, standAt } from '../world';
 
 /** a wall: everything with z < 0 is solid (and the ground below y = 0) */
 const wall: Solid = (_x, y, z) => z < 0 || y < 0;
@@ -127,6 +127,25 @@ describe('the chase camera on the campus', () => {
     for (const [x, y, z] of spots.slice(0, 200)) {
       const room = cameraRoom(x, y + 1.75, z, 0, -0.2, 1, 6, solidAt);
       if (room > 0) expect(ballClear(x, y + 1.75 + 0.2 * room, z - room, CAM_CLEAR, solidAt)).toBe(true);
+    }
+  });
+});
+
+describe('a broken number', () => {
+  it("gives the camera no room rather than marching forever", () => {
+    for (const want of [NaN, Infinity, -Infinity, -1, 0]) expect(cameraRoom(0, 2, 10, 0, 0, 1, want, wall)).toBe(0);
+    expect(cameraRoom(0, 2, 10, 0, 0, 1, 6, wall, NaN)).toBe(0);
+  });
+
+  it("is never somewhere free to stand, and finds no post, rather than hanging", () => {
+    for (const v of [NaN, Infinity, -Infinity, 1e308, -1e308]) {
+      expect(clearOfBuildings(v, 0, 0.45, 0)).toBe(false);
+      expect(clearOfBuildings(0, v, 0.45, 0)).toBe(false);
+      expect(isFree(v, v)).toBe(false);
+      expect(postAt(v, 0, 0.45, 0)).toBeNull();
+      expect(postAt(0, v, 0.45, 0)).toBeNull();
+      expect(postAt(0, 0, v, 0)).toBeNull();
+      expect(outOfPosts(v, v, 0.45, 0)).toBeNull();
     }
   });
 });

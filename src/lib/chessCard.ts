@@ -221,12 +221,13 @@ export async function buildResultCard(opts: ResultCardOptions): Promise<Blob> {
 }
 
 /** Share the card via the Web Share API when available, else download it.
-    Returns 'shared' | 'downloaded'. */
+    Returns 'shared' | 'downloaded' | 'cancelled' (the visitor closed the
+    share sheet — nothing is downloaded behind their back). */
 export async function shareOrDownloadCard(
   blob: Blob,
   text: string,
   filename = 'andy-chess.png',
-): Promise<'shared' | 'downloaded'> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const file = new File([blob], filename, { type: 'image/png' });
   const nav = navigator as Navigator & {
     canShare?: (data: ShareData) => boolean;
@@ -235,8 +236,9 @@ export async function shareOrDownloadCard(
     try {
       await nav.share({ files: [file], title: 'Andy Chess Bot', text });
       return 'shared';
-    } catch {
-      /* user cancelled or share failed — fall through to download */
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return 'cancelled';
+      /* share failed — fall through to download */
     }
   }
   downloadCard(blob, filename);
@@ -252,5 +254,6 @@ export function downloadCard(blob: Blob, filename = 'andy-chess.png'): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // revoking straight away can cancel the download in some browsers
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

@@ -82,6 +82,8 @@ export default function PaintWindow() {
   sizeRef.current = size;
 
   const drawing = useRef(false);
+  /* the one pointer drawing the current stroke; other fingers are ignored */
+  const activePointer = useRef<number | null>(null);
   const lastPt = useRef<Pt>({ x: 0, y: 0 });
   const shapeStart = useRef<Pt>({ x: 0, y: 0 });
   const shapeSnapshot = useRef<ImageData | null>(null);
@@ -273,9 +275,19 @@ export default function PaintWindow() {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    // a second finger joins the stroke in progress → ignore it (a primary
+    // pointer means nothing else is down, so a stale id can't block it)
+    if (
+      activePointer.current !== null &&
+      activePointer.current !== e.pointerId &&
+      !e.isPrimary
+    ) {
+      return;
+    }
     const canvas = canvasRef.current;
     const ctx = ctxRef.current;
     if (!canvas || !ctx) return;
+    activePointer.current = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
     const p = toCanvas(e);
     pushUndo();
@@ -296,6 +308,7 @@ export default function PaintWindow() {
     if (t === 'spray') {
       sprayPos.current = p;
       sprayBurst();
+      if (sprayTimer.current !== null) window.clearInterval(sprayTimer.current);
       sprayTimer.current = window.setInterval(sprayBurst, 50);
       return;
     }
@@ -303,7 +316,7 @@ export default function PaintWindow() {
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!drawing.current) return;
+    if (!drawing.current || e.pointerId !== activePointer.current) return;
     const ctx = ctxRef.current;
     if (!ctx) return;
     const p = toCanvas(e);
@@ -320,7 +333,9 @@ export default function PaintWindow() {
     lastPt.current = p;
   };
 
-  const endStroke = () => {
+  const endStroke = (e: React.PointerEvent) => {
+    if (e.pointerId !== activePointer.current) return;
+    activePointer.current = null;
     drawing.current = false;
     shapeSnapshot.current = null;
     if (sprayTimer.current !== null) {
@@ -387,7 +402,7 @@ export default function PaintWindow() {
             onPointerCancel={endStroke}
             onPointerLeave={(e) => {
               // keep drawing while captured; stop if capture was lost
-              if (!e.currentTarget.hasPointerCapture(e.pointerId)) endStroke();
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) endStroke(e);
             }}
           />
         </div>

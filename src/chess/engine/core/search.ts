@@ -408,10 +408,15 @@ export class Searcher {
     this.stopped = false;
 
     const out: RootMove[] = [];
+    const stalemates = new Set<number>();
     for (const m of legal) {
       pos.make(m);
-      const glance = -this.quiesce(-INF, INF, 1);
-      const reply = -this.negamax(1, -INF, INF, 1, false);
+      // Quiescence stands pat, so a stalemating move would "glance" as the
+      // material it keeps — score it as the draw it is.
+      const stalemate = !pos.inCheck() && pos.legalMoves().length === 0;
+      if (stalemate) stalemates.add(m);
+      const glance = stalemate ? 0 : -this.quiesce(-INF, INF, 1);
+      const reply = stalemate ? 0 : -this.negamax(1, -INF, INF, 1, false);
       pos.unmake();
       out.push({ move: m, glance, reply, deep: reply });
     }
@@ -431,6 +436,7 @@ export class Searcher {
     this.stopped = false;
     out.sort((a, b) => b.reply - a.reply);
     for (const rm of out) {
+      if (stalemates.has(rm.move)) continue; // already an exact 0
       if (rm.move === main.move) {
         rm.deep = best;
         continue;

@@ -99,8 +99,12 @@ function toSegment(x: number, z: number, ax: number, az: number, bx: number, bz:
 /** A spatial hash: things listed under every cell their box touches */
 function grid<T>(cell: number) {
   const cells = new Map<string, T[]>();
+  // a NaN, an infinity or a huge coordinate would never step from one cell
+  // to the next (1e308 + 1 is 1e308), so those find nothing rather than hang
+  const sane = (...v: number[]) => v.every((n) => Math.abs(n) < 1e7);
   return {
     add(item: T, x0: number, z0: number, x1: number, z1: number) {
+      if (!sane(x0, z0, x1, z1)) return;
       for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
         for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
           const k = `${gx},${gz}`;
@@ -117,6 +121,7 @@ function grid<T>(cell: number) {
         turn up twice; fine for `some`) */
     around(x: number, z: number, reach: number): T[] {
       const out: T[] = [];
+      if (!sane(x, z, reach)) return out;
       for (let gx = Math.floor((x - reach) / cell); gx <= Math.floor((x + reach) / cell); gx++) {
         for (let gz = Math.floor((z - reach) / cell); gz <= Math.floor((z + reach) / cell); gz++) {
           const list = cells.get(`${gx},${gz}`);
@@ -1023,6 +1028,7 @@ export function isFree(x: number, z: number, r = 0.45, y = groundAt(x, z), slim 
 }
 
 export function clearOfBuildings(x: number, z: number, r: number, y: number): boolean {
+  if (!Number.isFinite(x + z + r + y)) return false;
   if (x < BOUNDS.minX + 5 || x > BOUNDS.maxX - 5 || z < BOUNDS.minZ + 5 || z > BOUNDS.maxZ - 5) return false;
   for (let a = -1; a < 8; a++) {
     const px = a < 0 ? x : x + Math.cos((a / 8) * Math.PI * 2) * r;

@@ -267,8 +267,9 @@ export function introFrame(
     (mode === 'cold' ? ramp(t, ORBIT_EMERGE[0], ORBIT_EMERGE[1]) : 1) * (1 - ramp(landing, 0.6, 0.8));
   const swirl = ramp(landing, FALL[0], FALL[1]);
   const orbit = { appear: present, tracks: present * (1 - ramp(landing, 0, 0.14)), swirl };
-  /** The glass blooms as it swallows the last of them */
-  const gulp = 0.75 * ramp(swirl, 0.82, 1) * (1 - ramp(landing, FALL[1], FALL[1] + 0.16));
+  /* No bloom as the glass swallows the last of them: by then the screen
+     fills most of the view, so any wash of light reads as a white flash
+     (and the intro can hold right there while the desktop's photo loads). */
   const float = { hover, sway, orbit };
 
   if (isOrbit(mode)) {
@@ -281,7 +282,7 @@ export function introFrame(
         squashX: 1,
         squashY: 1,
         opacity: 1,
-        flash: gulp,
+        flash: 0,
       },
       light: 1,
       typed: WELCOME_TEXT.length,
@@ -333,7 +334,7 @@ export function introFrame(
             squashX: 1 - 0.985 * x,
             squashY: 1 - 0.994 * easeInCubic(y),
             opacity: 1 - fade,
-            flash: Math.max(gulp, 0.9 * y),
+            flash: 0.9 * y,
           }
         : { shown: off < 1, squashX: 1, squashY: 1, opacity: 1 - smooth(off), flash: 0 },
       light: (1 - smooth(off)) ** 2,
@@ -360,7 +361,7 @@ export function introFrame(
         squashX: 1,
         squashY: 0.012 + 0.988 * easeOutCubic(clamp01(on / 240)),
         opacity: 1,
-        flash: Math.max(gulp, 0.85 * ramp(on, 0, 60) * (1 - ramp(on, 140, 700))),
+        flash: 0.85 * ramp(on, 0, 60) * (1 - ramp(on, 140, 700)),
       };
   const typing = clamp01((t - TYPE[0]) / (TYPE[1] - TYPE[0]));
   const titleOut = ramp(t, TITLE_OUT[0], TITLE_OUT[1]);

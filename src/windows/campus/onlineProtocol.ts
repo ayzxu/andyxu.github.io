@@ -60,6 +60,10 @@ export const LOOKS = 8;
 export const MAX_RATE = 20;
 /** the longest message the room accepts, in characters */
 export const MAX_MESSAGE = 400;
+/** a visitor not heard from in this many seconds is let go, with this close
+    code (the page sends at least once a second while it's in view) */
+export const IDLE_SECONDS = 30;
+export const IDLE_CLOSE = 4003;
 
 /** how far from the middle of campus anyone can be, metres */
 const BOUND = 6000;

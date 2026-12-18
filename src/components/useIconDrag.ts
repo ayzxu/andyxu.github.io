@@ -1,7 +1,7 @@
 /* useIconDrag — pointer drag for desktop icons with click / double-click.
    Supports moving every icon in the current selection together. */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MENU_TOP, type Viewport } from '../lib/windowBounds';
 import { doubleClickMs } from '../lib/settings';
 import {
@@ -51,9 +51,21 @@ export function useIconDrag({
   const drag = useRef<DragState | null>(null);
   const lastClick = useRef<{ id: DesktopIconId; time: number } | null>(null);
 
+  /* A pointercancel (e.g. the OS takes the touch) ends the press like a
+     pointerup would, minus the click: watched on window while pressed. */
+  const cancelWatch = useRef<((e: PointerEvent) => void) | null>(null);
+  const stopCancelWatch = useCallback(() => {
+    if (cancelWatch.current) {
+      window.removeEventListener('pointercancel', cancelWatch.current);
+      cancelWatch.current = null;
+    }
+  }, []);
+  useEffect(() => stopCancelWatch, [stopCancelWatch]);
+
   const onIconPointerDown = useCallback(
     (id: DesktopIconId, e: React.PointerEvent) => {
       e.stopPropagation();
+      if (e.button !== 0) return; // primary button / touch / pen only
       const pos = positions[id];
 
       const ids =
@@ -82,8 +94,19 @@ export function useIconDrag({
          layer above open windows. It flips on in onIconPointerMove once the
          pointer crosses DRAG_THRESHOLD, i.e. when a real drag starts. */
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+
+      stopCancelWatch();
+      const pointerId = e.pointerId;
+      const onCancel = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        stopCancelWatch();
+        drag.current = null;
+        setDraggingIds((prev) => (prev.size ? new Set() : prev));
+      };
+      cancelWatch.current = onCancel;
+      window.addEventListener('pointercancel', onCancel);
     },
-    [positions, selectedIcons, onSelectSingle],
+    [positions, selectedIcons, onSelectSingle, stopCancelWatch],
   );
 
   const onIconPointerMove = useCallback(
@@ -118,6 +141,7 @@ export function useIconDrag({
     (id: DesktopIconId, e: React.PointerEvent) => {
       const d = drag.current;
       if (!d || d.anchorId !== id) return;
+      stopCancelWatch();
 
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
 
@@ -144,9 +168,9 @@ export function useIconDrag({
       }
 
       drag.current = null;
-      if (d.moved) setDraggingIds(new Set());
+      setDraggingIds((prev) => (prev.size ? new Set() : prev));
     },
-    [positions, setPositions, onOpen, onDropOnTarget, openOnSingleTap],
+    [positions, setPositions, onOpen, onDropOnTarget, openOnSingleTap, stopCancelWatch],
   );
 
   return {

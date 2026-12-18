@@ -35,9 +35,10 @@ function readStoredMute(): boolean {
 function readStoredVolume(): number {
   try {
     const raw = localStorage.getItem(VOLUME_STORAGE_KEY);
-    if (raw === null) return 0.7;
+    if (raw === null || raw.trim() === '') return 0.7;
     const parsed = Number(raw);
-    return Number.isFinite(parsed) ? Math.min(1, Math.max(0, parsed)) : 1;
+    // a garbled value falls back to the default, not full blast
+    return Number.isFinite(parsed) ? Math.min(1, Math.max(0, parsed)) : 0.7;
   } catch {
     return 0.7;
   }

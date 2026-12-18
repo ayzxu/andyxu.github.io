@@ -100,8 +100,8 @@ export function readSharedView(q: URLSearchParams): SharedView | null {
     pitch: Math.max(-1.55, Math.min(1.55, pitch)),
     photo: isPhoto,
     fov: fov >= PHOTO_FOV[0] && fov <= PHOTO_FOV[1] ? fov : undefined,
-    time: time in TIME_LABEL ? (time as TimeOfDay) : undefined,
+    time: Object.prototype.hasOwnProperty.call(TIME_LABEL, time) ? (time as TimeOfDay) : undefined,
     season: SEASONS.find((x) => x === season),
-    look: look in LOOKS ? (look as Look) : undefined,
+    look: Object.prototype.hasOwnProperty.call(LOOKS, look) ? (look as Look) : undefined,
   };
 }

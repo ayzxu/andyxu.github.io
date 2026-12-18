@@ -56,6 +56,21 @@ export function useAndyBot() {
       else entry.resolve(data.result);
     };
 
+    // The worker catches engine errors itself, so an error event here means
+    // it failed to load (or died): fail every outstanding request so the
+    // window shows its error/Retry state instead of thinking forever, and
+    // retire the worker so later requests fail fast rather than hang.
+    const fail = () => {
+      const entries = [...pendingMap.values()];
+      pendingMap.clear();
+      refreshFlags();
+      worker.terminate();
+      if (workerRef.current === worker) workerRef.current = null;
+      entries.forEach((p) => p.reject(new Error('Engine worker failed')));
+    };
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+
     return () => {
       worker.terminate();
       workerRef.current = null;
