@@ -69,6 +69,10 @@ export const WHEEL = (() => {
   return { x, z, yaw: MIDWAY_YAW, axle: 12, radius: 9.5, width: 2.2, legs: 6.6, cars: 16 };
 })();
 
+/** The wheel's boarding deck: its size along the axle and across, and how
+    high it stands off the lawn (m) */
+export const WHEEL_DECK = { along: 4.2, across: 3.6, height: 0.5 };
+
 /** A point in the wheel's own frame (axle along x) out in the world */
 export function wheelPoint(lx: number, lz: number): [number, number] {
   const c = Math.cos(WHEEL.yaw);

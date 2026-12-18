@@ -11,8 +11,8 @@
 import * as THREE from 'three';
 import raw from '../../data/campus.json';
 import { sfx } from './sfx';
-import { blockTop } from './blocks';
-import { BOOTHS, WHEEL, boothCorners, wheelPoint } from './carnival';
+import { addBlock, blockTop } from './blocks';
+import { BOOTHS, WHEEL, WHEEL_DECK, boothCorners, wheelPoint } from './carnival';
 import { smoothTerrain } from './terrain';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
@@ -1299,6 +1299,13 @@ for (const sx of [-1, 1])
     const [x, z] = wheelPoint(sx * WHEEL.width, sz * WHEEL.legs);
     addPost(x, z, 0.35, WHEEL.axle, 'pier');
   }
+// and its boarding deck, a step up off the lawn (ferris.ts lets you on from it)
+{
+  const [x, z] = wheelPoint(0, -WHEEL_DECK.across / 2);
+  const c = Math.cos(WHEEL.yaw);
+  const s = Math.sin(WHEEL.yaw);
+  addBlock({ x, z, ux: c, uz: -s, bx: s, bz: c, half: WHEEL_DECK.along / 2, depth: WHEEL_DECK.across, rows: 1, rise: WHEEL_DECK.height, base: groundAt(WHEEL.x, WHEEL.z) });
+}
 
 
 /* --- The ground mask ----------------------------------------------------------------- */

@@ -13,6 +13,7 @@ import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { WingTrail } from './wingTrail';
 import { standAt } from './world';
 import { CampusOnline, ONLINE_URL, stateOf } from './online';
+import { seated } from './ferris';
 import type { HudEls } from './CampusScene';
 import { FLAG, LOOKS, ROOM_SIZE, S, STATE_LENGTH, type State } from './onlineProtocol';
 
@@ -112,7 +113,8 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     const dt = Math.min(delta, 0.05);
     clock.current += dt;
     const s = player.current;
-    if (s) online.offer(stateOf(s, mine));
+    // (sat in a Ferris wheel car, you're hidden, as on the ride)
+    if (s) online.offer(stateOf(s.mode === 'walk' && seated() ? { ...s, seat: true } : s, mine));
 
     const map = shown.current;
     // those who've left
