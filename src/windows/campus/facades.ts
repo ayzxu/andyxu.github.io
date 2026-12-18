@@ -421,11 +421,12 @@ function paint(style: BuildingStyle, size: number, maxAnisotropy: number): Facad
     // 8 units), the fins catching the light on one side
     for (let x = 0; x < S; x += 16) for (let fy = 0; fy < 4; fy++) pane(x + 3.5, fy * cell, 5, cell);
     for (let x = 0; x < S; x += 8) {
-      bar(x, 0, 3, S, '#cdcfcc', 130, 25);
-      g.fillStyle = '#e6e8e7';
-      g.fillRect(x, 0, 0.9, S);
+      // satin aluminium: the fins are what you see of Hunt from the Cut
+      bar(x, 0, 3.6, S, '#dcdedb', 120, 20);
+      g.fillStyle = '#f1f2f0';
+      g.fillRect(x, 0, 1.1, S);
       g.fillStyle = '#6f767b';
-      g.fillRect(x + 2.6, 0, 1, S);
+      g.fillRect(x + 3.2, 0, 0.8, S);
     }
   } else if (f.pattern === 'scatter') {
     // per floor: long strips and narrow slots at irregular places
@@ -526,7 +527,7 @@ export function facadePatch(material: THREE.MeshStandardMaterial, style: Buildin
     uReveal: { value: new THREE.Color(f.wall).multiplyScalar(0.42) },
     uCells: { value: new THREE.Vector2(cx, cy) },
     uWin: { value: new THREE.Vector2(win[0], win[1]) },
-    uLitShare: { value: f.lit ?? 0.4 },
+    uLitShare: { value: f.lit ?? 0.58 },
     uBlindShare: { value: f.blinds ?? 0.2 },
   };
   material.onBeforeCompile = (shader) => {
