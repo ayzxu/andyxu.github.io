@@ -2179,6 +2179,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         hop.landed = hop.pressed = Infinity;
         sfx('jump', s.x, s.y, s.z);
       };
+      // (a game that's taken your jump away for now: down on the grass after a dive)
+      if (inArena && arena.jump <= 0) s.jump = false;
       if (s.jump && !s.airborne) takeOff(hop.landed <= HOP_WINDOW);
       // pressed in the air: held for the landing, if it comes soon enough
       else if (s.jump) hop.pressed = 0;
