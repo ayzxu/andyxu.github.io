@@ -219,8 +219,9 @@ export type IntroFrame = {
   desktopPainted: boolean;
   /** Glass reflections, strongest from afar and gone at 1:1 */
   glass: number;
-  /** The desktop's own scanlines and grain, faded while it's tiny so the fine
-      patterns don't shimmer */
+  /** The desktop's own scanlines and grain. They arrive only once the zoom
+      has all but stopped: 1px patterns beat against the pixel grid at any
+      other scale, and the bands sweep and flicker while the scale moves */
   fineDetail: number;
   /** The machine's float, and the cable's slack trailing it */
   hover: Hover;
@@ -251,7 +252,7 @@ export function introFrame(
         : filmCamera(t, layout);
   const z = rasterZoom(camera, layout);
   const glass = 1 - ramp(z, 0.5, 0.985);
-  const fineDetail = ramp(z, 0.8, 0.985);
+  const fineDetail = ramp(z, 0.985, 1);
 
   // The float fades out exactly as the camera lands (and back in as it pulls
   // away); `camera.lift` is that landing progress.
