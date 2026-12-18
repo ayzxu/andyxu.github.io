@@ -100,6 +100,7 @@ import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, ride
 import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
 import { ToppleHud } from './ToppleHud';
 import { ControlsPanel } from './ControlsPanel';
+import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_LABEL, SKIN_TONES, TOP_COLOURS, fitsFor, loadCloset, saveCloset, type Build, type Closet, type Fit, type Hair, type Swatch } from './closet';
 import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
 import { GuideCard } from './GuideCard';
 
@@ -153,6 +154,34 @@ function useMedia(query: string): boolean {
 }
 
 /** A row of choices, Mac segmented-control style */
+/** A row of colours to pick one from; with `any`, the browser's own picker
+    as one more */
+function Swatches({ label, value, options, any, onChange }: { label: string; value: string; options: Swatch[]; any?: boolean; onChange: (hex: string) => void }) {
+  const named = options.find(([hex]) => hex === value);
+  return (
+    <fieldset className="campus-setting">
+      <legend>
+        {label}
+        {named ? ` · ${named[1]}` : ''}
+      </legend>
+      <div className="campus-swatches" role="radiogroup" aria-label={label}>
+        {options.map(([hex, name]) => (
+          <label key={hex} className={value === hex ? 'is-selected' : ''} title={name}>
+            <input type="radio" name={`campus-closet-${label}`} checked={value === hex} onChange={() => onChange(hex)} />
+            <span className="campus-swatch" style={{ background: hex }} />
+            <span className="campus-visually-hidden">{name}</span>
+          </label>
+        ))}
+        {any && (
+          <label className={named ? '' : 'is-selected'} title="Any colour">
+            <input type="color" value={value} onChange={(e) => onChange(e.target.value)} aria-label={`${label}: any colour`} />
+          </label>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
 function Segmented<T extends string>({
   label,
   value,
@@ -229,7 +258,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-type Panel = 'settings' | 'garage' | 'paint' | 'controls' | 'menu' | null;
+type Panel = 'settings' | 'garage' | 'closet' | 'paint' | 'controls' | 'menu' | null;
 /** the Go to… entries for the chess table and the carnival */
 const CHESS = '__chess';
 const CARNIVAL = '__carnival';
@@ -459,6 +488,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     });
   const [panel, setPanel] = useState<Panel>(null);
   const [garage, setGarage] = useState<Garage>(loadGarage);
+  const [closet, setCloset] = useState<Closet>(loadCloset);
   const [muted, setMuted] = useState(false);
   const [shooting, setShooting] = useState(() => !!opening?.photo);
   const [frozen, setFrozen] = useState(true);
@@ -525,6 +555,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   }, []);
 
   useEffect(() => saveGarage(garage), [garage]);
+  useEffect(() => saveCloset(closet), [closet]);
 
   /* --- Opening on a shared view; photo mode's state lives outside React ---- */
   useEffect(() => {
@@ -580,6 +611,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   // with the garage open, the camera circles the ride
   useEffect(() => {
     player.current.showroom = panel === 'garage';
+    // and with the closet open, you
+    player.current.dressing = panel === 'closet';
   }, [panel]);
 
   /* --- Pointer lock: click in, and the mouse turns the view --------------- */
@@ -1288,6 +1321,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       case 'KeyG':
         if (!e.repeat) openPanel('garage');
         return;
+      case 'KeyU':
+        if (!e.repeat) openPanel('closet');
+        return;
       case CONTROLS_KEY:
         if (!e.repeat) openPanel('controls');
         return;
@@ -1563,6 +1599,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       Garage
     </button>
   );
+  const closetButton = (
+    <button type="button" className="mac-button" aria-expanded={panel === 'closet'} aria-controls="campus-closet" onClick={() => openPanel('closet')}>
+      Closet
+    </button>
+  );
   const settingsButton = (
     <button type="button" className="mac-button campus-gear" aria-expanded={panel === 'settings'} aria-controls="campus-settings" onClick={() => openPanel('settings')}>
       Settings
@@ -1655,7 +1696,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       aria-roledescription="3D campus"
       aria-label={
         mode === 'walk'
-          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, V to switch between the view from behind and first person, P for photo mode, M to mute. H opens the controls page with every key; O puts the view in full screen.'
+          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, M to mute. H opens the controls page with every key; O puts the view in full screen.'
           : mode === 'ride'
             ? `Carnegie Mellon campus, ${inCar ? 'driving a car you took' : 'riding'}. W to go, S to brake, A and D to steer; hold Shift while steering to drift and let go to boost. E to ${inCar ? 'get out' : 'get off'}. H for the controls, O for full screen.`
             : 'Carnegie Mellon campus, flyover. Move the mouse to turn and climb; scroll to come closer. H for the controls, O for full screen.'
@@ -1690,6 +1731,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           reducedMotion={reducedMotion}
           player={player}
           garage={race === 'off' ? garage : BUGGY}
+          closet={closet}
           hud={hud}
           fencePaint={fence}
           volume={muted || (shooting && frozen) ? 0 : graphics.volume}
@@ -1795,6 +1837,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     {gotoSelect}
                     {raceButton}
                     {garageButton}
+                    {closetButton}
                     {settingsButton}
                     {photoButton}
                     {mode !== 'fly' && flyButton}
@@ -1816,6 +1859,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 {toppleButton}
                 {raceButton}
                 {garageButton}
+                {closetButton}
                 {settingsButton}
                 {photoButton}
                 {flyButton}
@@ -1946,6 +1990,37 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                       focusView();
                     }}
                   >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {panel === 'closet' && (
+              <div className="campus-panel campus-closet" id="campus-closet" role="dialog" aria-label="Closet">
+                <p className="campus-panel-title">Closet</p>
+                <Segmented<Build>
+                  label="Body"
+                  value={FITS[closet.fit].build}
+                  options={BUILD_LABEL}
+                  onChange={(build) => setCloset((c) => (FITS[c.fit].build === build ? c : { ...c, fit: Object.keys(fitsFor(build))[0] as Fit }))}
+                />
+                <Segmented<Fit> label="Fit" value={closet.fit} options={fitsFor(FITS[closet.fit].build) as Record<Fit, string>} onChange={(fit) => setCloset((c) => ({ ...c, fit }))} />
+                <Swatches label="Top" value={closet.top} options={TOP_COLOURS} any onChange={(top) => setCloset((c) => ({ ...c, top }))} />
+                <Swatches label="Bottom" value={closet.bottom} options={BOTTOM_COLOURS} any onChange={(bottom) => setCloset((c) => ({ ...c, bottom }))} />
+                <Segmented<Hair> label="Hair" value={closet.hair} options={HAIR_LABEL} onChange={(hair) => setCloset((c) => ({ ...c, hair }))} />
+                <Swatches label="Hair colour" value={closet.hairColour} options={HAIR_COLOURS} any onChange={(hairColour) => setCloset((c) => ({ ...c, hairColour }))} />
+                <Swatches label="Skin" value={closet.skin} options={SKIN_TONES} onChange={(skin) => setCloset((c) => ({ ...c, skin }))} />
+                <label className="campus-toggle">
+                  Backpack
+                  <input type="checkbox" checked={closet.pack} onChange={(e) => setCloset((c) => ({ ...c, pack: e.target.checked }))} />
+                </label>
+                <p className="campus-panel-note">Only you see this: to other visitors you’re still in the look the room gave you.</p>
+                <div className="campus-tour-buttons">
+                  <button type="button" className="mac-button" onClick={() => setCloset({ ...DEFAULT_CLOSET })}>
+                    Reset
+                  </button>
+                  <button type="button" className="mac-button default" onClick={() => setPanel(null)}>
                     Done
                   </button>
                 </div>

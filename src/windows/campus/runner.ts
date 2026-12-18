@@ -89,6 +89,8 @@ export type PlayerState = {
   throwT: number;
   /** the garage is open: the camera circles the ride */
   showroom: boolean;
+  /** the closet is open: the camera circles you */
+  dressing: boolean;
 };
 
 /** Hamerschlag Hall, at the far end of the Mall */
@@ -136,6 +138,7 @@ export function initialPlayer(): PlayerState {
     throwAsk: false,
     throwT: 9,
     showroom: false,
+    dressing: false,
   };
 }
 
@@ -179,6 +182,8 @@ export type Rig = {
   /** the palms, left then right: where a ball held in them goes */
   hands: THREE.Object3D[];
   pack: THREE.Object3D[];
+  /** the straps over the shoulders, the backpack's or the jetpack's */
+  straps: THREE.Object3D[];
   /** the turned shapes of the body itself (not what's carried) */
   figure: THREE.Object3D[];
   /** what's carried on the back: the backpack, its straps, the jetpack */
@@ -602,6 +607,7 @@ export function buildRunner(): Rig {
     racket,
     hands,
     pack: [bagMesh, flapMesh],
+    straps,
     figure,
     carried,
     dispose() {
@@ -1391,8 +1397,16 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
   for (const o of rig.figure) o.visible = false;
   // (what's left is what's carried: shown now there's a body under it)
   rig.body.visible = true;
+  // (from where each was made, so a change of clothes can fit them again)
   const dz = sk.back - TURNED_BACK - 0.004;
-  for (const o of rig.carried) o.position.z += dz;
+  // and as far down as these shoulders are below the turned body's
+  const dy = sk.shoulder[1] - (spineY + 0.37);
+  for (const o of rig.carried) {
+    o.userData.madeZ ??= o.position.z;
+    o.userData.madeY ??= o.position.y;
+    o.position.z = (o.userData.madeZ as number) + dz;
+    o.position.y = (o.userData.madeY as number) + dy;
+  }
   return rest;
 }
 

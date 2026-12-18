@@ -57,7 +57,8 @@ import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
 import { animateRunner, buildRunner, fitRig, poseFigure, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
-import { HumanCrowd, loadHumans } from './humans';
+import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
+import { FITS, HAIRS, type Baked, type Closet } from './closet';
 import { airSteer, HOP_WINDOW, strafeGain } from './hop';
 import { cameraFits, cameraRoom, CAM_CLEAR, nearFor, viewSides } from './camera';
 import { feetOn } from './terrain';
@@ -189,6 +190,7 @@ type SceneProps = {
   reducedMotion: boolean;
   player: React.RefObject<PlayerState>;
   garage: Garage;
+  closet: Closet;
   hud: React.RefObject<HudEls>;
   fencePaint: FencePaint;
   /** 0…1, 0 when muted */
@@ -214,6 +216,7 @@ export default function CampusScene({
   reducedMotion,
   player,
   garage,
+  closet,
   hud,
   fencePaint,
   volume,
@@ -266,7 +269,7 @@ export default function CampusScene({
       <ChessTable />
       <Carnival light={light} />
       <Ride player={player} garage={garage} seat={seat} modern={modern} />
-      <Runner player={player} view={graphics.view} seat={seat} body={garage.body} />
+      <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} />
       <Visitors player={player} hud={hud} />
       <Guide player={player} garage={garage} touch={touch} modern={modern} />
       <Ballgames player={player} onNearCourt={onNearCourt} />
@@ -1326,16 +1329,22 @@ function Scotty({ x, z }: { x: number; z: number }) {
 
 /* --- The runner: posed each frame where the player is; hidden in first person ------------- */
 
+/** The closet's open and the camera can circle you: on foot, with nothing
+    else (a game, a seat, the wheel, a photo) holding the view */
+const dressingNow = (s: PlayerState) => s.dressing && s.mode === 'walk' && !arena.on && !s.seat && !aboard() && fieldGoal.phase === 'off' && !topple.on && !photo.on;
+
 function Runner({
   player,
   view,
   seat,
   body,
+  closet,
 }: {
   player: React.RefObject<PlayerState>;
   view: CampusGraphics['view'];
   seat: React.RefObject<THREE.Object3D | null>;
   body: Garage['body'];
+  closet: Closet;
 }) {
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
@@ -1354,27 +1363,39 @@ function Runner({
   // a move of yours at the chess table: the reach out to the board
   const chessSeen = useRef(chessLive.version);
   const chessReach = useRef(1);
-  // the same MakeHuman body as the people, once it's here
-  const [figure, setFigure] = useState<{ human: HumanCrowd; model: number; rest: FigureRest } | null>(null);
+  // the same MakeHuman bodies as the people, once they're here: yours is
+  // the outfit the closet picked, under the hair it picked
+  const [people, setPeople] = useState<HumanSet | null>(null);
   useEffect(() => {
     let live = true;
-    let made: HumanCrowd | null = null;
-    loadHumans().then((set) => {
-      if (!live || !set) return;
-      made = new HumanCrowd(set, 1);
-      const model = Math.max(
-        0,
-        set.models.findIndex((m) => m.name === 'jacket' && m.sex === 'male'),
-      );
-      const rest = fitRig(rig, set.models[model].skeleton);
-      made.colours(0, new THREE.Color('#c8977a'), new THREE.Color('#1c1613'), new THREE.Color('#a01b2e'), new THREE.Color('#2e4164'), 0.15);
-      setFigure({ human: made, model, rest });
+    void loadHumans().then((set) => {
+      if (live) setPeople(set);
     });
     return () => {
       live = false;
-      made?.dispose();
     };
-  }, [rig]);
+  }, []);
+  const [figure, setFigure] = useState<{ human: HumanCrowd; rest: FigureRest } | null>(null);
+  useEffect(() => {
+    if (!people) return;
+    const find = (b: Baked) => people.models.find((m) => m.name === b.model && (m.sex === 'male') === (b.build === 'm'));
+    const worn = find(FITS[closet.fit]) ?? people.models[0];
+    const donor = find(HAIRS[closet.hair]) ?? worn;
+    const spliced = donor === worn ? null : withHair(worn, donor);
+    const human = new HumanCrowd({ models: [{ ...worn, lods: [spliced ?? worn.lods[0]] }], atlas: people.atlas }, 1);
+    // (in its colours before it's ever drawn)
+    human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
+    setFigure({ human, rest: fitRig(rig, worn.skeleton) });
+    return () => {
+      human.dispose();
+      spliced?.dispose();
+    };
+    // (a change of colour alone is the next effect's)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rig, people, closet.fit, closet.hair]);
+  useEffect(() => {
+    figure?.human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
+  }, [figure, closet.skin, closet.hairColour, closet.top, closet.bottom]);
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -1384,7 +1405,7 @@ function Runner({
     printClock.current += dt;
     prints.tick(printClock.current);
     // (lying inside a buggy, nobody sees them; lining up a kick, the camera's behind them)
-    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && !(s.mode === 'ride' && body === 'buggy') && !jack.car && !topple.on;
+    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && !(s.mode === 'ride' && body === 'buggy') && !jack.car && !topple.on;
     // on the Ferris wheel: in your car as it goes round (even in a photo,
     // if the wheel's still turning), getting in and out
     const onWheel = wheel.ride && s.mode === 'walk' ? riderPose(wheel.ride) : null;
@@ -1401,7 +1422,8 @@ function Runner({
 
     // the jetpack in place of the backpack, its flames as hard as it fires
     rig.jet.visible = s.jet.equipped;
-    for (const p of rig.pack) p.visible = !s.jet.equipped;
+    for (const p of rig.pack) p.visible = !s.jet.equipped && closet.pack;
+    for (const p of rig.straps) p.visible = s.jet.equipped || closet.pack;
     const t = s.jet.thrust;
     for (let i = 0; i < rig.flames.length; i++) {
       const f = rig.flames[i];
@@ -1533,12 +1555,12 @@ function Runner({
   // after the pose: the figure follows the rig's joints
   useFrame(() => {
     if (!figure) return;
-    const { human, model, rest } = figure;
+    const { human, rest } = figure;
     human.begin();
     if (rig.root.visible) {
       rig.root.updateMatrixWorld(true);
       poseFigure(rig, rest, human, 0);
-      human.draw(model, 0, 0);
+      human.draw(0, 0, 0);
     }
     human.end();
   });
@@ -1549,7 +1571,7 @@ function Runner({
       <primitive object={prints.mesh} />
       <primitive object={trails[0].mesh} />
       <primitive object={trails[1].mesh} />
-      {figure && <primitive object={figure.human.meshes[figure.model][0]} />}
+      {figure && <primitive object={figure.human.meshes[0][0]} />}
     </>
   );
 }
@@ -1914,8 +1936,10 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
   /** view bobbing: the step's phase, and how much of it shows */
   const bob = useRef({ phase: 0, amount: 0 });
   const show = useRef({ angle: 0.9, time: 0 });
+  // and the closet's, round you
+  const dress = useRef({ angle: 0, on: false });
 
-  useFrame((_, delta) => {
+  useFrame(({ size }, delta) => {
     const s = player.current;
     if (!s) return;
     // in a car you took, it drives as that car does
@@ -2326,6 +2350,29 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       camera.lookAt(r.x - (fz / len) * shift, r.y + (wide ? 0.55 : 0.05), r.z + (fx / len) * shift);
       kick = 0;
     }
+    // the closet open: circle you instead, starting from the front
+    const dressing = dressingNow(s);
+    if (dressing) {
+      const dr = dress.current;
+      if (!dr.on) dr.angle = 0.35;
+      else if (!reducedMotion) dr.angle += dt * 0.3;
+      const d = 3.3;
+      const a = s.facing + dr.angle;
+      const cx = s.x - Math.sin(a) * d;
+      const cz = s.z - Math.cos(a) * d;
+      camera.position.set(cx, Math.max(s.y + 1.3, groundAt(cx, cz) + 0.4), cz);
+      // keep clear of the panel: down the right of the view (so you stand
+      // in the middle of what's left of it), or all across a narrow one
+      const beside = size.width > 520;
+      const aside = beside ? Math.min(0.55, 320 / size.width) : 0;
+      const shift = aside * Math.tan((cam.fov * Math.PI) / 360) * cam.aspect * d;
+      const fx = s.x - cx;
+      const fz = s.z - cz;
+      const len = Math.hypot(fx, fz) || 1;
+      camera.lookAt(s.x - (fz / len) * shift, s.y + (beside ? 0.9 : 0.5), s.z + (fx / len) * shift);
+      kick = 0;
+    }
+    dress.current.on = dressing;
 
     const fov = arena.on && arena.cam.fov ? arena.cam.fov : graphics.fov + kick * effects;
     // (a game's camera opening up to keep you in: quickly, or you're out of it)
