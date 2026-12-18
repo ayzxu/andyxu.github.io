@@ -104,7 +104,7 @@ describe('2-on-2: the camera going in and at the cuts', () => {
     let was = match.phase;
     let cuts = 0;
     for (let t = 0; t < 6; t += DT) {
-      const { pos } = cam(DT);
+      cam(DT);
       stepBot(bot);
       if (match.phase !== was) {
         was = match.phase;
