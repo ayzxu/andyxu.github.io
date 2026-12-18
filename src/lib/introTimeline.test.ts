@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DESK_PAINT, REVEAL_AT, heldStep } from './introTimeline';
+import { DESK_PAINT, REVEAL_AT, heldStep, introFrame, type IntroMode } from './introTimeline';
+import { IPHONE_GEOMETRY, MAC_GEOMETRY, computeStartupLayout } from './startupGeometry';
 import { WALLPAPERS } from './wallpapers';
 
 const FRAME = 1000 / 60;
@@ -46,5 +47,28 @@ describe('holding the reveal for the desktop picture', () => {
 describe('wallpaper stand-in colours', () => {
   it('every photo has one', () => {
     for (const w of WALLPAPERS) expect(w.tint).toMatch(/^#[0-9a-f]{6}$/);
+  });
+});
+
+describe('no white flash over a screen that fills the view', () => {
+  const modes: IntroMode[] = ['cold', 'warm', 'shutdown', 'orbit-in', 'orbit-out'];
+  for (const geometry of [MAC_GEOMETRY, IPHONE_GEOMETRY]) {
+    it(`only the small tube lights up, never the screen as the camera lands (${geometry.crt ? 'Mac' : 'phone'})`, () => {
+      const layout = computeStartupLayout(geometry, { w: 1280, h: 800 });
+      for (const mode of modes) {
+        for (let t = 0; t <= 7000; t += 10) {
+          const f = introFrame(mode, t, t, layout, geometry.crt);
+          if (f.camera.lift > 0.01) expect(f.raster.flash, `${mode} at ${t}`).toBe(0);
+        }
+      }
+    });
+  }
+
+  it('still flashes the tube on as it powers up', () => {
+    const layout = computeStartupLayout(MAC_GEOMETRY, { w: 1280, h: 800 });
+    const peak = Math.max(
+      ...Array.from({ length: 100 }, (_, i) => introFrame('cold', 2400 + i * 10, 0, layout, true).raster.flash),
+    );
+    expect(peak).toBeGreaterThan(0.5);
   });
 });
