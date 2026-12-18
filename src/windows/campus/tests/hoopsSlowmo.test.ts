@@ -42,7 +42,7 @@ function goUp(bot: Bot, d: number) {
   match.wasIn = true;
   match.turbo = 1;
   match.fHeld = false;
-  stepBot(bot, { press: true, shoot: true, turbo: true });
+  stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
   expect(match.dunking).not.toBeNull();
   expect(arena.flight).not.toBeNull();
 }

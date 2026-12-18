@@ -125,7 +125,7 @@ export function HoopsHud({ touch, onRematch, onLeave }: Props) {
       {!touch && phase !== 'over' && !out && (
         <p className="campus-hoops-keys" aria-hidden>
           {yours
-            ? 'Hold F for a jumper, let go at the top of the jump · Shift+F near the rim to dunk (keep F down to hang on the rim) · Q pass (a lob if they’re at the rim)'
+            ? 'Hold F for a jumper, let go at the top of the jump · E near the rim to dunk (hold it to hang on the rim) · Q pass (a lob if they’re at the rim)'
             : poss === 'us'
               ? 'Q calls for it (at the rim: throw it up) · Shift turbo'
               : 'F swipe · Shift+F shove · Space jump to block'}

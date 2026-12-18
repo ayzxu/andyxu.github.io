@@ -41,8 +41,9 @@
    The ball's bounced in one hand, the other out to keep the defender off:
    whoever has it switches hands, a crossover, to keep it away from the
    nearest defender, and a swipe from the ball side is likelier to strip it
-   than one reaching across. A shove (turbo and F) always lands, but a
-   holder braced for it can ride it out and keep the ball. */
+   than one reaching across. A dunk has its own key (E, or Dunk on a phone).
+   A shove (turbo and F) always lands, but a holder braced for it can ride
+   it out and keep the ball. */
 
 import { Act, knockPerson, people, SHIRTS, type Person } from './crowdSim';
 import { floorAt, PITCHES } from './world';
@@ -108,6 +109,9 @@ export type YouInput = {
   press: boolean;
   pass: boolean;
   turbo: boolean;
+  /** the dunk key (E, or Dunk) held, and just pressed */
+  dunk?: boolean;
+  dunkPress?: boolean;
   /** Space just pressed: skips a scene (as F or Q do) */
   skip?: boolean;
 };
@@ -266,7 +270,7 @@ export function cyclePackage() {
 }
 
 /** Q pressed, from the keys or a button: a pass, or a call for it */
-export const matchInput = { pass: false };
+export const matchInput = { pass: false, dunk: false };
 
 /** The shot in the air: what it'd be worth, and whether it counts */
 export const shotPoints = () => (match.shot && match.shot.dist > frame.arc + 0.15 ? 3 : 2);
@@ -946,13 +950,18 @@ function stepLive(dt: number, you: YouInput) {
         jumpShot(you);
         return;
       }
-    } else if (you.press && !match.fHeld) {
-      // turbo and F: a dunk, if there's a way to the rim; F alone: a jumper
+    } else if (you.dunkPress) {
+      // the dunk key: up and in, if there's a way to the rim (from further
+      // out with turbo); out of reach, it says why
       const lane = !laneBlocked('us', you.x, you.z, you);
-      if (you.turbo && match.turbo > 0.1 && dist < TURBO_DUNK && (lane || dist < 2)) {
+      const reach = you.turbo && match.turbo > 0.1 ? TURBO_DUNK : DUNK;
+      if (dist < reach && (lane || dist < 2)) {
         startDunk(you, dist);
         return;
       }
+      say(dist < reach ? 'No way through' : dist < TURBO_DUNK ? 'Turbo to dunk from there' : 'Too far to dunk', 'info');
+    } else if (you.press && !match.fHeld) {
+      // F: a jumper
       match.jumper = { t: 0 };
       match.charge = 0;
       setPose('ballUp');
@@ -1250,11 +1259,11 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   arena.shake = by === 'you' ? 1.3 : 0.6;
   sfx('rim', h.x, h.y, h.z, 1.6);
   sfx('doink', h.x, h.y, h.z, 0.5);
-  // and hang on the rim after it? You: if F's still down (or now and then
-  // anyway); them, by how the dunk goes
+  // and hang on the rim after it? You: if the dunk key (or F) is still
+  // down (or now and then anyway); them, by how the dunk goes
   if (by === 'you') {
     const f = arena.flight;
-    const held = you.shoot;
+    const held = you.shoot || !!you.dunk;
     if (f && !f.hang && (held || Math.random() < DUNKS[style].hang * 0.4)) {
       // hands on the front of the rim, toward where you came from
       const ax = f.x0 - h.x;
@@ -1295,7 +1304,7 @@ function stepHangs(dt: number, you: YouInput) {
       if (arena.pose === 'hang') setPose('none');
     } else {
       yh.t += dt;
-      if (yh.held && !you.shoot && yh.t > HANG_MIN) f.T = Math.min(f.T, f.t);
+      if (yh.held && !you.shoot && !you.dunk && yh.t > HANG_MIN) f.T = Math.min(f.T, f.t);
     }
   }
   const nh = match.hang;
@@ -1747,7 +1756,7 @@ function catchBy(w: Who, you: YouInput) {
   // the lob caught at the rim: straight down with it
   if (oop && side === match.poss && !match.clear) {
     if (w === 'you') {
-      say('Caught it · Shift+F to finish', 'good');
+      say('Caught it · dunk it!', 'good');
     } else {
       npcDunk(w);
       say('—OOP!', side === 'us' ? 'big' : 'bad');
