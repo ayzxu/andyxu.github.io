@@ -1,5 +1,5 @@
 /* ferris — the Ferris wheel on the CFA lawn as something you can ride. The
-   wheel's own motion lives here (Carnival.tsx only draws it): it turns a
+   wheel's own motion lives here (CarnivalScene.tsx only draws it): it turns a
    lap a minute on its own, and when you walk up to its deck and ask for a
    ride it brings the next car down, stops it at the deck, lets you step in,
    then takes you up to the top and holds you there a while for the view,

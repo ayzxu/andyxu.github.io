@@ -115,7 +115,7 @@ describe('Spring Carnival: Booth on the CFA lot', () => {
   });
 
   it('stands each booth on ground that, under its walls, rises little above its door', () => {
-    // (Carnival.tsx sets the floor level with the aisle and carries the walls
+    // (CarnivalScene.tsx sets the floor level with the aisle and carries the walls
     // down past the lowest ground; only ground higher than the door shows
     // through, and it mustn't be much)
     for (const b of BOOTHS) {
