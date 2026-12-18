@@ -126,6 +126,10 @@ export const fadeFor = (turn: number) => Math.min(0.2, 0.1 + 0.045 * turn);
 /** An NPC's spike starts with the jump: the ball's struck this far in */
 export const SPIKE_HIT = 0.36;
 
+/** When each move's keyframes run out (seconds after the touch): a pose held
+    till then plays its follow-through and recovery whole */
+export const LAWN_END: Record<LawnMove, number> = { bump: 0.72, set: 0.75, spike: 0.8, block: 0.4, slap: 0.5, dive: 0.9, underhand: 0.6 };
+
 /**
  * The body `t` seconds from the touch in `move`, into `out` (CHANNELS
  * long). A smooth curve through the keys (cubic, its slope at each key from

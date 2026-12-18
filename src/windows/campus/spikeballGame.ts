@@ -75,7 +75,7 @@ import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, player, setMove, yawTo, type Move } from './fieldPlay';
-import { SPIKE_HIT } from './lawnMoves';
+import { LAWN_END, SPIKE_HIT } from './lawnMoves';
 import { arena, leaveArena, setPose } from './arena';
 import { sfx } from './sfx';
 import { lawnCourts, SPIKE, type LawnCourt } from './lawn';
@@ -474,7 +474,7 @@ export function startSpike(x: number, z: number) {
   spike.mate = g.names[1];
   spike.them = `${g.names[2]} & ${g.names[3]}`;
   arena.on = true;
-  arena.cut = true;
+  // (no cut: the view swings round from where you were looking to the game's)
   arena.racket = false;
   arena.run = RUN;
   arena.sprint = SPRINT;
@@ -1858,7 +1858,7 @@ function yourArms(dt: number) {
     // and to whoever's tossing you the ball
     arena.face = Math.atan2(-(b.x - g.you.x), -(b.z - g.you.z));
   } else if (spike.phase !== 'serve') arena.face = null;
-  if (arena.pose !== 'none' && arena.pose !== 'toss' && g.poseT > (arena.pose === 'dive' ? 0.8 : 0.55)) setPose('none');
+  if (arena.pose !== 'none' && arena.pose !== 'toss' && g.poseT > ((LAWN_END as Record<string, number>)[arena.pose] ?? 0.55)) setPose('none');
   if (arena.pose === 'toss' && !g.toss && g.poseT > 0.3) setPose('none');
 }
 

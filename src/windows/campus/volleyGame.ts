@@ -44,6 +44,7 @@ import { pitchLocal, pitchWorld } from './pitches';
 import { inPatch, lawnCourts, VOLLEY, volleyNetAt, type LawnCourt } from './lawn';
 import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
+import { LAWN_END } from './lawnMoves';
 import { arena, leaveArena, setPose } from './arena';
 import { fovFor } from './tennisGame';
 import { sfx } from './sfx';
@@ -613,7 +614,7 @@ export function startVolley(x: number, z: number) {
   volley.banner = null;
   volley.winner = null;
   arena.on = true;
-  arena.cut = true;
+  // (no cut: the view swings round from where you were looking to the game's)
   arena.racket = false;
   arena.run = RUN;
   arena.sprint = SPRINT;
@@ -860,7 +861,7 @@ export function stepVolley(dt: number, you: LawnYou) {
     if (you.alt) S.press = { alt: true, t: 0 };
     if (S.press && (S.press.t += dt) > BUFFER) S.press = null;
     S.poseT += dt;
-    if (S.poseT > 0.75 && arena.pose !== 'none' && arena.pose !== 'toss' && arena.pose !== 'cheer') setPose('none');
+    if (S.poseT > ((LAWN_END as Record<string, number>)[arena.pose] ?? 0.75) && arena.pose !== 'none' && arena.pose !== 'toss' && arena.pose !== 'cheer') setPose('none');
     if (arena.pose === 'cheer' && S.poseT > 1.6) setPose('none');
   }
 
@@ -2109,7 +2110,7 @@ function stepNpcs(dt: number) {
         w.hop = 0.01;
         sl.dove = true;
         sl.vel.vx = sl.vel.vz = 0;
-        setMove(w, 'dive');
+        setMove(w, 'dive', Math.max(0, left));
         sfx('jump', w.x, w.y, w.z, 0.4);
       }
     }
