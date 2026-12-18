@@ -21,7 +21,7 @@ import * as THREE from 'three';
 import { groundAt, isFree } from './world';
 import { initialRide, type RideState } from './drive';
 import type { Body } from './vehicle';
-import { Joint, type HumanCrowd, type Skeleton } from './humans';
+import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, HANG_ARMS, type Arm, type DunkId } from './dunks';
@@ -230,6 +230,9 @@ function turned(profile: [number, number][], depth: number, segments = 28): THRE
   g.computeVertexNormals();
   return g;
 }
+
+/** How long the runner waits for its real body before the stand-in shows, ms */
+const STAND_IN_AFTER = 4000;
 
 export function buildRunner(): Rig {
   const geometries: THREE.BufferGeometry[] = [];
@@ -565,6 +568,20 @@ export function buildRunner(): Rig {
     a.elbow.add(palm);
     return palm;
   });
+  /* The turned body is only the stand-in for when the real one can't be had,
+     so it isn't shown while that's still being fetched: nobody should watch
+     one body turn into the other. It appears if the figures fail, or are
+     taking long enough that walking about as nobody is the worse of the two. */
+  if (typeof window !== 'undefined') {
+    body.visible = false;
+    const show = () => {
+      body.visible = true;
+    };
+    window.setTimeout(show, STAND_IN_AFTER);
+    void loadHumans().then((set) => {
+      if (!set) show();
+    });
+  }
   return {
     root,
     body,
@@ -1372,6 +1389,8 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
   rig.soles.forEach((m, k) => m.position.set(0, -ankleY, k % 2 ? 0.16 : -0.07));
   rig.neck.position.set(rest.neck.x, rest.neck.y - spineY, rest.neck.z);
   for (const o of rig.figure) o.visible = false;
+  // (what's left is what's carried: shown now there's a body under it)
+  rig.body.visible = true;
   const dz = sk.back - TURNED_BACK - 0.004;
   for (const o of rig.carried) o.position.z += dz;
   return rest;

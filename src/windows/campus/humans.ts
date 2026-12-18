@@ -8,6 +8,7 @@
    simple figures. */
 
 import * as THREE from 'three';
+import { fetchPeople } from './peopleFiles';
 
 /** The joints, in the order people.py weights them */
 export const Joint = {
@@ -71,20 +72,21 @@ export function loadHumans(): Promise<HumanSet | null> {
   return loading;
 }
 
-async function bytes(url: string): Promise<ArrayBuffer> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: ${res.status}`);
-  const buf = await res.arrayBuffer();
+/** Undo the gzip, unless the server already did */
+async function gunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
   const head = new Uint8Array(buf, 0, 2);
-  // gzip, unless the server already undid it
   if (head[0] !== 0x1f || head[1] !== 0x8b) return buf;
   const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Response(stream).arrayBuffer();
 }
 
 async function load(): Promise<HumanSet> {
-  const base = import.meta.env.BASE_URL;
-  const [buf, atlas] = await Promise.all([bytes(`${base}campus/people.bin.gz`), new THREE.TextureLoader().loadAsync(`${base}campus/people.webp`)]);
+  const [packed, picture] = await fetchPeople();
+  const pictureUrl = URL.createObjectURL(picture);
+  const [buf, atlas] = await Promise.all([
+    gunzip(packed),
+    new THREE.TextureLoader().loadAsync(pictureUrl).finally(() => URL.revokeObjectURL(pictureUrl)),
+  ]);
   const n = new DataView(buf).getUint32(0, true);
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))) as Header;
   const blob = 4 + n;
