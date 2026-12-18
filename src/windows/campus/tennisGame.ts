@@ -426,8 +426,13 @@ export function tennisKeep(x: number, z: number): [number, number] | null {
 
 /* --- One frame --------------------------------------------------------------------------- */
 
+/** The most time one step of the game moves on: a stalled tab or a slow
+    frame doesn't leap the ball through a racket, a net or the fence */
+const MAX_STEP = 0.05;
+
 export function stepTennis(dt: number, you: TennisYou) {
-  if (!tennis.on || dt <= 0) return;
+  if (!tennis.on || !(dt > 0)) return;
+  dt = Math.min(dt, MAX_STEP);
   const w = tennis.opp!;
   if (!people.includes(w)) {
     endTennis();
@@ -807,6 +812,15 @@ function netIn(u0: number, u: number, v: number, h: number): Net | null {
 
 /** The ground's height under the ball, over the court's floor: the court's
     own inside the fence, the world's outside it (gone over the top) */
+/** How far a ball outside the fence is past it (0 inside) */
+function pastFence(f: { u: number; v: number }): number {
+  const b = court.box;
+  return Math.max(b.u0 - f.u, f.u - b.u1, b.v0 - f.v, f.v - b.v1, 0);
+}
+
+/** A dead ball goes no further than this past the fence (m) */
+const DEAD_REACH = 8;
+
 function groundUnder(f: Flight): number {
   const b = court.box;
   if (f.u > b.u0 && f.u < b.u1 && f.v > b.v0 && f.v < b.v1) return 0;
@@ -896,14 +910,16 @@ function stepFlight(dt: number, dead = false) {
       dead = true;
     }
     const ground = outside(f) ? groundUnder(f) : 0;
+    // rolled or rising into ground that steps up outside: up onto it, not into it
+    if (ground && f.h < ground + R && f.vh >= 0) f.h = ground + R;
     if (f.h <= ground + R && f.vh < 0) {
       f.h = ground + R;
       if (ground) {
-        // off the court, over the fence: it just settles
+        // off the court, over the fence: it just settles, in the grass
         f.vh = -f.vh * 0.5;
         if (f.vh < 0.6) f.vh = 0;
-        f.vu *= 0.7;
-        f.vv *= 0.7;
+        f.vu *= 0.5;
+        f.vv *= 0.5;
       } else bounce(f, dead);
       if (tennis.phase !== 'rally') dead = true;
     }
@@ -918,11 +934,18 @@ function stepFlight(dt: number, dead = false) {
   b.wz = -f.vu * 3 * Math.sign(f.spin || 1);
   // over the fence: if it's still live, the point's over
   if (!dead && outside(f) && tennis.phase === 'rally') fenced(f);
-  // a dead ball slows (rolling, a lot)
+  // a dead ball slows: rolling, a lot, and in the air a little. Over the
+  // fence it's lost in the trees and the grass: it slows hard and goes no
+  // further than DEAD_REACH past the chain-link (it used to sail and bounce
+  // on down the bank for 30 to 40 m while the next point waited)
   if (dead || tennis.phase !== 'rally') {
-    const k = Math.exp(-dt * (f.h <= R + 0.01 ? 3 : 0.6));
+    const out = outside(f);
+    const rolling = f.h <= (out ? groundUnder(f) : 0) + R + 0.01;
+    const k = Math.exp(-dt * (out ? (rolling ? 6 : 2.5) : rolling ? 3 : 0.6));
     f.vu *= k;
     f.vv *= k;
+    if (out && pastFence(f) > DEAD_REACH) f.vu = f.vv = 0;
+    if (rolling && Math.hypot(f.vu, f.vv) < 0.15) f.vu = f.vv = 0;
   }
 }
 
