@@ -99,7 +99,7 @@ const KEYBOARD: ControlSection[] = [
     title: '2-on-2',
     rows: [
       { keys: ['F'], what: 'Hold for a jumper, let go at the top' },
-      { keys: ['E'], what: 'Near the rim: dunk (hold it to hang on the rim; with Shift, from further out)' },
+      { keys: ['E'], what: 'Near the rim, when it says so: dunk (hold it to hang on the rim; with Shift, from further out)' },
       { keys: ['Shift', 'F'], what: 'On defence: shove' },
       { keys: ['F'], what: 'On defence: swipe' },
       { keys: ['Q'], what: 'Pass, or call for the ball' },
@@ -244,7 +244,7 @@ const TOUCH: ControlSection[] = [
     rows: [
       { keys: ['Stick'], what: 'Run. Push it all the way for turbo' },
       { keys: ['Shoot'], what: 'Hold for a jumper, let go at the top. On defence: swipe' },
-      { keys: ['Dunk'], what: 'Near the rim: dunk (hold it to hang on the rim; with Turbo, from further out)' },
+      { keys: ['Dunk'], what: 'Near the rim, when it says so: dunk (hold it to hang on the rim; with Turbo, from further out)' },
       { keys: ['Turbo', 'Shoot'], what: 'On defence: shove' },
       { keys: ['Dunks'], what: 'Before a check: tap to change your dunk package' },
       { keys: ['Pass'], what: 'Pass, or call for the ball' },

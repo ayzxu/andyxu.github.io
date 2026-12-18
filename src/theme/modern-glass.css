@@ -758,6 +758,15 @@
   font-weight: 600;
 }
 
+:root[data-theme="modern"] .campus-hoops-dunk {
+  border: 0;
+  border-radius: var(--m-radius-pill);
+  background: var(--lg-glass-shine-soft), var(--lg-prominent);
+  color: var(--m-on-accent);
+  font-family: var(--m-font);
+  font-weight: 700;
+}
+
 :root[data-theme="modern"] .campus-hoops-skip {
   border-radius: var(--m-radius-pill);
   font-family: var(--m-font);
@@ -1028,6 +1037,11 @@
 }
 
 :root[data-theme="modern"] .is-touch .campus-pad > [aria-pressed="true"] {
+  background: var(--lg-glass-shine-soft), var(--lg-prominent);
+  color: var(--m-on-accent);
+}
+
+:root[data-theme="modern"] .is-touch .campus-pad > .campus-pad-dunk[data-ready="true"] {
   background: var(--lg-glass-shine-soft), var(--lg-prominent);
   color: var(--m-on-accent);
 }

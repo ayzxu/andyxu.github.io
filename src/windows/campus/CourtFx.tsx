@@ -201,13 +201,15 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     if (match.on && match.ball && s) {
       // rings and names
       const who: Who[] = ['you', ...players()];
+      // (no names in a cutscene: up close, one fills the frame)
+      const scene = match.phase === 'out' || !!match.celebrate?.cut;
       for (const w of who) {
         const us = sideOf(w) === 'us';
         const colour = us ? RED : BLUE;
         const [x, y, z, hop] = w === 'you' ? [s.x, s.y, s.z, 0] : [w.x, w.y, w.z, w.hop];
         const hot = match.hot === w;
         ring(x, floorAt(x, z, y + 0.5).y, z, hot ? '#ff8a00' : colour, w === match.holder ? 1.25 : 1);
-        tag(String(who.indexOf(w)), w === 'you' ? 'YOU' : nameOf(w), hot ? '#ff6a00' : colour, x, y + hop + 2.35, z);
+        if (!scene) tag(String(who.indexOf(w)), w === 'you' ? 'YOU' : nameOf(w), hot ? '#ff6a00' : colour, x, y + hop + 2.35, z);
       }
       // the arc, built once for the court
       const key = `${match.hoop!.x},${match.hoop!.z}`;

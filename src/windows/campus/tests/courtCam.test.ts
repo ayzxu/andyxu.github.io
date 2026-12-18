@@ -192,7 +192,7 @@ describe('the 2-on-2’s camera', () => {
     endMatch();
   });
 
-  it('cuts to a cutscene’s own shot, and eases back to the court after it (skipped or not)', () => {
+  it('glides into a cutscene’s own shot and eases back to the court after it (skipped or not), never a hard cut', () => {
     for (const skip of [false, true]) {
       const bot = startBotGame(1, 11);
       for (let t = 0; t < 10 && match.phase !== 'live'; t += DT) stepBot(bot);
@@ -219,21 +219,14 @@ describe('the 2-on-2’s camera', () => {
         stepBot(bot, pressed ? { skip: true } : {});
         const { p, l, cut } = draw();
         expectDrawable(p, l, `${match.phase} t ${t.toFixed(2)}`);
-        if (match.phase === 'out' && was !== 'out') {
-          wentOut = true;
-          // the cut lands on the scene's own shot (not the court's, eased off)
-          const o = match.out!;
-          expect(Math.hypot(arena.cam.x - o.cx, arena.cam.z - o.cz)).toBeLessThan(0.5);
-          expect(cut).toBe(true);
-          expect(Math.hypot(p[0] - o.cx, p[2] - o.cz)).toBeLessThan(0.5);
-        }
+        if (match.phase === 'out' && was !== 'out') wentOut = true;
         if (wentOut && was === 'out' && match.phase !== 'out') back = true;
-        if (back) {
-          // no cut back: eased, a step at a time
+        if (wentOut) {
+          // no cut, in or out: eased, a step at a time
           expect(cut).toBe(false);
           if (prev) maxStep = Math.max(maxStep, Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]));
           prev = p.slice();
-          if (match.phase === 'live') break;
+          if (back && match.phase === 'live') break;
         }
       }
       expect(wentOut).toBe(true);
@@ -246,7 +239,7 @@ describe('the 2-on-2’s camera', () => {
     }
   });
 
-  it('a made basket cuts to the scorer, then eases back to the court', () => {
+  it('a big basket glides round to the scorer, then eases back to the court, never a hard cut', () => {
     const bot: Bot = startBotGame(2, 21);
     for (let t = 0; t < 10 && match.phase !== 'live'; t += DT) stepBot(bot);
     const draw = scene();
@@ -257,7 +250,7 @@ describe('the 2-on-2’s camera', () => {
     match.windup = match.slam = match.jumper = match.dunking = null;
     arena.flight = null;
     match.flight = { kind: 'shot', t: 0.5 };
-    match.shot = { by: match.mate!, side: 'us', dist: 4, counts: true, dunk: false };
+    match.shot = { by: match.mate!, side: 'us', dist: 8, counts: true, dunk: false };
     Object.assign(b, { held: null, x: h.x, z: h.z, y: h.y + 0.25, vx: 0, vy: -2, vz: 0 });
     let cutIn = false;
     let back = false;
@@ -268,13 +261,13 @@ describe('the 2-on-2’s camera', () => {
       stepBot(bot, match.phase === 'scored' && match.t > CELEBRATE_CUT + 0.6 ? { skip: true } : {});
       const { p, l, cut } = draw();
       expectDrawable(p, l, `${match.phase} t ${t.toFixed(2)}`);
-      if (cut && was === 'scored') cutIn = true;
+      if (match.celebrate?.cut) cutIn = true;
       if (was === 'scored' && match.phase !== 'scored') back = true;
-      if (back) {
+      if (was === 'scored' || back) {
         expect(cut).toBe(false);
         if (prev) maxStep = Math.max(maxStep, Math.hypot(p[0] - prev[0], p[1] - prev[1], p[2] - prev[2]));
         prev = p.slice();
-        if (match.phase === 'live') break;
+        if (back && match.phase === 'live') break;
       }
     }
     expect(cutIn).toBe(true);

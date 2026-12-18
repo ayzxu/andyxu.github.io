@@ -39,6 +39,9 @@ function yourBall(seed: number, from: number): Bot {
   put(match.opp[0], ax, az);
   put(match.opp[1], cx, cz);
   match.holder = 'you';
+  // (had it a while: past the moment just after getting it when it won't go)
+  match.held = 1;
+  match.sinceDef = Infinity;
   match.ball!.held = 'you';
   match.poss = 'us';
   match.clear = false;

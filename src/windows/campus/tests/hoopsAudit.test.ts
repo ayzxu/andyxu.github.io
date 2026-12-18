@@ -88,7 +88,7 @@ describe('2-on-2: the camera going in and at the cuts', () => {
     }
   });
 
-  it('a cut asked for lands on the new scene’s camera, and the way back eases', () => {
+  it('the ball gone out: the camera glides to the scene’s shot (no hard cut), and eases back', () => {
     const bot = live(0, 21);
     const cam = sceneCamera();
     cam(DT);
@@ -109,10 +109,18 @@ describe('2-on-2: the camera going in and at the cuts', () => {
       if (match.phase !== was) {
         was = match.phase;
         if (match.phase === 'out') {
-          // asked to cut, and the camera asked for is the one watching it go
-          expect(arena.cut).toBe(true);
-          expect(arena.cam.x).toBeCloseTo(match.out!.cx, 6);
-          expect(arena.cam.z).toBeCloseTo(match.out!.cz, 6);
+          // no hard cut: it starts from where the court camera was and
+          // glides to the one watching it go, there within half a second
+          expect(arena.cut).toBe(false);
+          for (let k = 0; k < 0.55 / DT && match.phase === 'out'; k++) {
+            cam(DT);
+            stepBot(bot);
+            expect(arena.cut).toBe(false);
+          }
+          if (match.phase === 'out') {
+            expect(arena.cam.x).toBeCloseTo(match.out!.cx, 6);
+            expect(arena.cam.z).toBeCloseTo(match.out!.cz, 6);
+          }
           cuts++;
         } else if (match.phase === 'check' && cuts === 1) {
           // and back: an ease (not a cut) from the line it went out over

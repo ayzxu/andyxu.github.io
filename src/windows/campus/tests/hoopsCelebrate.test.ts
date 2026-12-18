@@ -59,12 +59,15 @@ describe('2-on-2: a made basket', () => {
           continue;
         }
         expect(match.celebrate!.cut).toBe(true);
-        // close on you, a little above, looking at you
-        const cam = arena.cam;
-        const d = Math.hypot(cam.x - you.x, cam.z - you.z);
-        expect(d).toBeGreaterThan(1.5);
-        expect(d).toBeLessThan(6);
-        expect(Math.hypot(cam.lx - you.x, cam.lz - you.z)).toBeLessThan(0.01);
+        // close on you, a little above, looking at you (once it's glided
+        // round to it)
+        if (match.t > CELEBRATE_CUT + 0.4) {
+          const cam = arena.cam;
+          const d = Math.hypot(cam.x - you.x, cam.z - you.z);
+          expect(d).toBeGreaterThan(1.5);
+          expect(d).toBeLessThan(6);
+          expect(Math.hypot(cam.lx - you.x, cam.lz - you.z)).toBeLessThan(0.01);
+        }
         if (arena.flight) {
           jumped = true;
           // straight up and down where you stand, turning a full circle
@@ -85,7 +88,7 @@ describe('2-on-2: a made basket', () => {
     }
   });
 
-  it('an ordinary two gets a shorter scene, still with the leap', () => {
+  it('an ordinary two gets no scene: the court camera stays, a short beat, no leap', () => {
     const bot = live(0, 91);
     drop(bot, 'you');
     expect(match.celebrate!.big).toBe(false);
@@ -97,25 +100,26 @@ describe('2-on-2: a made basket', () => {
         ended = t;
         break;
       }
+      expect(match.celebrate!.cut).toBe(false);
       if (arena.flight) jumped = true;
     }
-    expect(jumped).toBe(true);
+    expect(jumped).toBe(false);
     expect(ended).toBeGreaterThan(CELEBRATE_SHORT - 0.05);
     expect(ended).toBeLessThan(CELEBRATE_SHORT + 0.05);
     endMatch();
   });
 
-  it('cuts to them when they score, and they hop about', () => {
+  it('cuts to them when they hit a big one, and they hop about', () => {
     const bot = live(1, 77);
     const star = match.opp[1];
-    drop(bot, star);
+    drop(bot, star, true, 8);
     expect(match.celebrate!.who).toBe(star);
     let hops = 0;
     let was = 0;
     for (let t = 0; t < CELEBRATE && match.phase === 'scored'; t += DT) {
       stepBot(bot);
       if (match.phase !== 'scored') break;
-      if (match.celebrate!.cut) {
+      if (match.celebrate!.cut && match.t > CELEBRATE_CUT + 0.4) {
         expect(Math.hypot(arena.cam.lx - star.x, arena.cam.lz - star.z)).toBeLessThan(0.01);
         expect(Math.hypot(arena.cam.x - star.x, arena.cam.z - star.z)).toBeLessThan(6.5);
       }
@@ -128,16 +132,15 @@ describe('2-on-2: a made basket', () => {
     endMatch();
   });
 
-  it('can be skipped with Space, F or Q once it has cut', () => {
-    const keys: Array<Partial<Parameters<typeof stepBot>[1]>> = [{ skip: true }, { press: true }, { pass: true }];
+  it('can be skipped with Space, F, Q or E after the first moment', () => {
+    const keys: Array<Partial<Parameters<typeof stepBot>[1]>> = [{ skip: true }, { press: true }, { pass: true }, { dunkPress: true }];
     keys.forEach((key, i) => {
-      const bot = live(i, 90 + i);
-      drop(bot, 'you');
-      // pressed before the cut: nothing
+      const bot = live(i % 3, 90 + i);
+      drop(bot, 'you', true, 8);
+      // pressed the instant it drops (a key still going from the shot): nothing
       stepBot(bot, key);
       expect(match.phase).toBe('scored');
-      for (let t = 0; t < 1.2 && !match.celebrate?.cut; t += DT) stepBot(bot);
-      for (let t = 0; t < 0.35; t += DT) stepBot(bot);
+      for (let t = 0; t < 0.4; t += DT) stepBot(bot);
       expect(match.phase).toBe('scored');
       stepBot(bot, key);
       expect(['check', 'live']).toContain(match.phase);

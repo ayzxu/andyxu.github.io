@@ -4926,6 +4926,40 @@ button.chess-move-san.current {
   animation: campus-hoops-pulse 0.9s ease-in-out infinite alternate;
 }
 
+.campus-hoops-dunk {
+  position: absolute;
+  top: calc(50% + 40px);
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 4px 12px;
+  background: #ffffff;
+  color: #000000;
+  border: 2px solid #000000;
+  font-size: 15px;
+  font-weight: bold;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: campus-hoops-pulse 0.45s ease-in-out infinite alternate;
+}
+
+.campus-hoops-dunk[hidden] {
+  display: none;
+}
+
+.campus-hoops-dunk[data-turbo="true"] {
+  font-size: 13px;
+  font-weight: normal;
+}
+
+.campus-pad-dunk[data-ready="true"],
+.is-touch .campus-pad > .mac-button.campus-pad-dunk[data-ready="true"] {
+  background: #000000;
+  color: #ffffff;
+  outline: 3px solid #f2b134;
+  outline-offset: 3px;
+}
+
 @keyframes campus-hoops-pulse {
   from {
     opacity: 0.65;
@@ -4985,7 +5019,8 @@ button.chess-move-san.current {
     transform: translateX(-50%);
   }
 
-  .campus-hoops-clear {
+  .campus-hoops-clear,
+  .campus-hoops-dunk {
     animation: none;
   }
 }

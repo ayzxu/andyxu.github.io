@@ -2478,7 +2478,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     <button type="button" className={`mac-button${wants('Jump')}`} {...holdKey('Space', () => (player.current.jump = true))}>
                       Jump
                     </button>
-                    <button type="button" className="mac-button" {...holdKey('KeyE', () => (matchInput.dunk = true))}>
+                    <button type="button" className="mac-button campus-pad-dunk" {...holdKey('KeyE', () => (matchInput.dunk = true))}>
                       Dunk
                     </button>
                     <button type="button" className="mac-button" {...holdKey('ShiftLeft')}>

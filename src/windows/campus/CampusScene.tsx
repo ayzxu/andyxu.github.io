@@ -52,6 +52,7 @@ import { Shatter } from './Shatter';
 import { Buskers } from './Buskers';
 import { Sound } from './Sound';
 import { sfx } from './sfx';
+import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
@@ -2117,7 +2118,9 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
           s.vz *= 0.55;
           return !postAt(x, z, BODY, s.y);
         }
-        return !post;
+        if (post) return false;
+        // a backboard (jumping into it; you can walk under it)
+        return !boardPush(x, z, BODY, s.y) || !!boardPush(s.x, s.z, BODY, s.y);
       };
       // in steps of under half a metre, so nothing's passed through at speed
       const steps = Math.max(1, Math.ceil((Math.hypot(s.vx, s.vz) * dt) / 0.4));
@@ -2201,7 +2204,14 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
           s.vy -= GRAVITY * dt;
           if (jet.equipped) s.vy = Math.max(s.vy, -20);
         }
+        const was = s.y;
         s.y += s.vy * dt;
+        // head first into a backboard from under it: a bonk, and back down
+        if (s.vy > 0 && boardPush(s.x, s.z, BODY, s.y) && !boardPush(s.x, s.z, BODY, was)) {
+          s.y = was;
+          s.vy = 0;
+          sfx('board', s.x, s.y + 1.9, s.z, 0.5);
+        }
         if (s.y <= floor.y) {
           // touching down on the wings: they fold, and you run out the speed
           if (gliding) {
