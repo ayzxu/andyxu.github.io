@@ -3,9 +3,10 @@
    the touches the side with the ball has used of its three (as dots, filled as they go), or who's
    serving between rallies; what just happened (a kill, a rim, a second serve); a line on what to
    press right now (from spikeballGame's prompt, which follows the ball: 'F to pop it to your mate',
-   'F to smash it onto the net'), and at the end who won, with Rematch and Done. It reads
-   spikeballGame.ts and re-renders only when that bumps its version, which it does a few times a
-   rally, not every frame, so nothing here needs drawing outside React. It uses the hoops and
+   'F to smash it onto the net', 'F to dive for it'), whether it's a second serve, and at the end
+   who won, with Rematch and Done. It reads spikeballGame.ts and re-renders only when that bumps
+   its version, which it does a few times a rally, not every frame, so nothing here needs drawing
+   outside React. It uses the hoops and
    tennis HUD's classes, so it looks like them and needs no new CSS. */
 
 import { useSyncExternalStore } from 'react';
@@ -22,7 +23,7 @@ function gamePoint(a: number, b: number): boolean {
 export function SpikeHud({ touch, onRematch, onLeave }: Props) {
   useSyncExternalStore(subscribeSpike, spikeVersion);
   if (!spike.on) return null;
-  const { score, banner, phase, serving, touches, side, mate, them, winner } = spike;
+  const { score, banner, phase, serving, touches, side, mate, them, winner, second } = spike;
   const usServe = serving !== 'them';
   const over = phase === 'over';
   // the middle: three dots for the touches in a rally (filled as they're
@@ -37,14 +38,16 @@ export function SpikeHud({ touch, onRematch, onLeave }: Props) {
     midLabel = `${side === 'us' ? 'your side' : 'their side'}, ${touches} of 3 touches`;
   } else {
     mid = serving === 'you' ? 'your serve' : serving === 'mate' ? `${mate} serves` : 'their serve';
-    midLabel = mid;
+    // (the first one missed: one more go)
+    if (second) mid += ' · 2nd';
+    midLabel = second ? mid.replace(' · 2nd', ', second serve') : mid;
   }
   // what to press right now (stays up while it's true), and the keys (on a
   // phone a line that fades after the first few times)
   const now = touch ? spike.touchPrompt : spike.prompt;
   const keys = touch
-    ? 'Hit pops it to your partner. Smash hits it onto the net now.'
-    : 'F pop it to your mate (smashes on the third) · Q smash now · Space jump · WASD move, Shift sprint · B leave';
+    ? 'Hit pops it to your partner (or dives for a low one). Smash hits it onto the net now.'
+    : 'F pop it to your mate (smashes on the third, dives for a low one) · Q smash now · Space jump · WASD move, Shift sprint · B leave';
   return (
     <>
       <div

@@ -157,11 +157,6 @@ function playGames(n: number, smart: boolean, check?: () => void) {
   return wins;
 }
 
-/** Points won by us in the games just played, out of all of them (from the game's log) */
-function pointShare() {
-  return spikeStats.log.filter((l) => l.startsWith('us')).length / spikeStats.log.length;
-}
-
 /** The last point's line in the game's log: who won it, and why */
 function lastLog() {
   return spikeStats.log[spikeStats.log.length - 1];
@@ -232,31 +227,6 @@ describe('spikeball', () => {
     expect(arena.on).toBe(false);
   }, 20000);
 
-  it('is winnable but not a walkover, and aiming away from them pays', () => {
-    setup();
-    clearStats();
-    const dumb = playGames(16, false);
-    const dumbShare = pointShare();
-    const perPoint = spikeStats.touches / spikeStats.points;
-    endSpike();
-    setup();
-    clearStats();
-    const smart = playGames(16, true);
-    const smartShare = pointShare();
-    endSpike();
-    const won = (w: string[]) => w.filter((x) => x === 'us').length / w.length;
-    // a bot that aims anywhere wins about two games in three (about 53% of points); one that
-    // aims away from them wins more (about 58% of points). Loose bounds: it's random.
-    expect(dumbShare).toBeGreaterThan(0.45);
-    expect(dumbShare).toBeLessThan(0.65);
-    expect(won(dumb)).toBeGreaterThan(0.25);
-    expect(smartShare).toBeGreaterThan(dumbShare - 0.04);
-    expect(won(smart)).toBeGreaterThan(0.4);
-    // rallies: a few net bounces a point, not one touch and not forty
-    expect(perPoint).toBeGreaterThan(4);
-    expect(perPoint).toBeLessThan(30);
-  }, 20000);
-
   it('keeps the NPCs rallying when nobody has joined', () => {
     setup();
     clearStats();
@@ -285,7 +255,11 @@ describe('spikeball', () => {
     expect(arena.on).toBe(true);
     expect(spike.score).toEqual({ us: 0, them: 0 });
     expect(spike.phase).toBe('serve');
-    expect(spike.placeYou).toBeTruthy();
+    // (not put on your spot: you're walked there, the camera following)
+    expect(spike.placeYou).toBe(null);
+    expect(Math.hypot(spike.pull.vx, spike.pull.vz)).toBe(0);
+    stepSpike(DT, youOf({ x: court.x - 6, z: court.z, vx: 0, vz: 0, up: 0, vy: 0 }, false, false, 0, 0));
+    expect(Math.hypot(spike.pull.vx, spike.pull.vz)).toBeGreaterThan(2);
     // the one you stood in for goes and watches, not into the game
     expect(people.length).toBe(crowd);
     const g = spikeTesting.state();
@@ -388,8 +362,373 @@ describe('spikeball', () => {
     startSpike(court.x - 3, court.z);
     const k = spikeKeep(court.x + 0.1, court.z)!;
     expect(Math.hypot(k[0] - court.x, k[1] - court.z)).toBeGreaterThanOrEqual(CLEAR - 1e-6);
-    const far = spikeKeep(court.x + 30, court.z)!;
+    // from out past the lawn, back in a stride at a time (no jump), till you're on it
+    let far: [number, number] = [court.x + 12, court.z];
+    for (let i = 0; i < 200; i++) {
+      const next = spikeKeep(far[0], far[1]);
+      if (!next) break;
+      expect(Math.hypot(next[0] - far[0], next[1] - far[1])).toBeLessThan(0.1);
+      far = next;
+    }
     expect(Math.hypot(far[0] - court.x, far[1] - court.z)).toBeLessThanOrEqual(SPIKE.room + 2.5 + 1e-6);
     endSpike();
   });
+});
+
+/* --- Whole-game simulations, frame by frame, with everything watched ---------------------------- */
+
+/** watching from beside the lawn; joined and doing nothing, mashing, playing like a beginner, or
+    well; or joining and leaving every few seconds (mashing while in), whatever's going on */
+type Kind = 'watch' | 'idle' | 'masher' | 'sloppy' | 'smart' | 'hopper';
+
+/** You, as the Walker and Ballgames.tsx move you: keys to a velocity (eased, as the Walker's grip),
+    the game's placeYou (a jump, the camera cut, only when it's far), its pull (a nudge to the
+    velocity) and spikeKeep. Moved by one of a few bots. */
+function makeYou(kind: Kind) {
+  const b = { x: court.x - 3, z: court.z, vx: 0, vz: 0, up: 0, vy: 0 };
+  let dirX = 0;
+  let dirZ = 0;
+  let change = 0;
+  let cool = 0;
+  let seen: object | null = null;
+  let wait = 0;
+  let prevY = 0;
+  let pressAt = 0;
+  let pressed = false;
+  return {
+    b,
+    step(): LawnYou {
+      let hit = false;
+      let alt = false;
+      let aimX = 0;
+      let aimY = 0;
+      let tx = 0;
+      let tz = 0;
+      const ball = spike.ball!;
+      cool -= DT;
+      if (kind === 'masher' || kind === 'hopper') {
+        change -= DT;
+        if (change <= 0) {
+          change = 0.3 + Math.random() * 0.9;
+          const a = Math.random() * Math.PI * 2;
+          const go = Math.random() < 0.7;
+          dirX = go ? Math.cos(a) : 0;
+          dirZ = go ? Math.sin(a) : 0;
+        }
+        tx = dirX;
+        tz = dirZ;
+        hit = Math.random() < DT * 2.5;
+        alt = !hit && Math.random() < DT * 0.6;
+        if (b.up === 0 && Math.random() < DT * 0.4) b.vy = 5.5;
+      } else if (kind === 'sloppy') {
+        // a beginner: heads for the ring (a little slow to see it), presses about when the ball
+        // gets there (give or take a few tenths of a second), aims anywhere
+        const cue = spike.cue;
+        if (spike.phase === 'serve' && spike.serving === 'you') {
+          if (cool <= 0 && Math.random() < DT * 2) {
+            hit = true;
+            cool = 0.4;
+          }
+        } else if (spike.phase === 'rally' && cue && cue.who === 'you') {
+          if (cue !== seen) {
+            seen = cue;
+            wait = REACT + Math.random() * 0.25;
+            pressAt = Math.random() * 0.55 - 0.15;
+            pressed = false;
+          }
+          wait -= DT;
+          if (wait <= 0) {
+            const dx = cue.x - b.x;
+            const dz = cue.z - b.z;
+            const d = Math.hypot(dx, dz);
+            if (d > 0.3) {
+              tx = dx / d;
+              tz = dz / d;
+            }
+          }
+          // (the ring's time to go stops at nothing: a late press, counted on from there)
+          if (cue.t <= 0) pressAt += DT;
+          if (!pressed && cue.t <= Math.max(0, pressAt)) {
+            pressed = true;
+            hit = true;
+            aimX = Math.random() * 2 - 1;
+            aimY = Math.random() * 2 - 1;
+          }
+        }
+      } else if (kind === 'smart') {
+        const cue = spike.cue;
+        const h = ball.y - groundAt(b.x, b.z);
+        if (spike.phase === 'serve' && spike.serving === 'you') {
+          if (cool <= 0 && h < 1.0 && Math.random() < 0.05) {
+            hit = true;
+            cool = 0.3;
+          }
+          if (cool <= 0 && h > 1.05 && h < 1.35 && ball.y < prevY) {
+            hit = true;
+            cool = 0.5;
+          }
+        } else if (spike.phase === 'rally') {
+          if (cue !== seen) {
+            seen = cue;
+            wait = REACT;
+          }
+          wait -= DT;
+          if (cue && cue.who === 'you' && wait <= 0) {
+            const dx = cue.x - b.x;
+            const dz = cue.z - b.z;
+            const d = Math.hypot(dx, dz);
+            if (d > 0.2) {
+              tx = dx / d;
+              tz = dz / d;
+            }
+          }
+          const d = Math.hypot(ball.x - b.x, ball.z - b.z);
+          if (cue && cue.who === 'you' && d < REACH - 0.3 && h < 1.5 && h > 0.4 && ball.y < prevY && cool <= 0) {
+            hit = true;
+            cool = 0.6;
+            // the cut that sends it furthest from both of them
+            let fx = court.x - b.x;
+            let fz = court.z - b.z;
+            const fd = Math.hypot(fx, fz) || 1;
+            fx /= fd;
+            fz /= fd;
+            let best = -1;
+            for (const cut of [-1, -0.5, 0, 0.5, 1]) {
+              const c = Math.cos(cut);
+              const s = Math.sin(cut);
+              const x = court.x + (fx * c - fz * s) * 3;
+              const z = court.z + (fx * s + fz * c) * 3;
+              let near = Infinity;
+              for (const w of spikePlayers()) if (w.team === 1) near = Math.min(near, Math.hypot(w.x - x, w.z - z));
+              if (near > best) {
+                best = near;
+                aimX = cut;
+              }
+            }
+            aimY = 0.6;
+          }
+        }
+      }
+      prevY = ball.y;
+      // the Walker: toward the keys' velocity, with its grip
+      const air = b.up > 0;
+      const mag = Math.hypot(tx, tz);
+      const grip = air ? 2.2 : mag > 0 ? 7 : 11;
+      b.vx += (tx * 5.8 - b.vx) * Math.min(1, DT * grip);
+      b.vz += (tz * 5.8 - b.vz) * Math.min(1, DT * grip);
+      b.x += b.vx * DT;
+      b.z += b.vz * DT;
+      if (b.up > 0 || b.vy > 0) {
+        b.vy -= 9.81 * 1.6 * DT;
+        b.up = Math.max(0, b.up + b.vy * DT);
+        if (b.up === 0) b.vy = 0;
+      }
+      // (the keys are the aim: they turn with the camera; held for a cut, they're what the bot steers by)
+      if (!aimX && !aimY && mag > 0) {
+        aimX = Math.cos(arena.yaw) * tx - Math.sin(arena.yaw) * tz;
+        aimY = -Math.sin(arena.yaw) * tx - Math.cos(arena.yaw) * tz;
+      }
+      const y = groundAt(b.x, b.z) + b.up;
+      return { x: b.x, y, z: b.z, vx: b.vx, vz: b.vz, up: b.up, airborne: b.up > 0, facing: 0, hit, alt, hitHeld: hit, aimX, aimY };
+    },
+    /** what Ballgames.tsx does after stepSpike */
+    after() {
+      if (b.up === 0) {
+        const k = Math.min(1, DT * 11);
+        b.vx += spike.pull.vx * k;
+        b.vz += spike.pull.vz * k;
+      }
+      const keep = spikeKeep(b.x, b.z);
+      if (keep) [b.x, b.z] = keep;
+    },
+    /** what Ballgames.tsx does before it: put where the game asks, the camera cut if it's far */
+    before() {
+      if (spike.placeYou) {
+        const at = spike.placeYou;
+        spike.placeYou = null;
+        if (Math.hypot(at.x - b.x, at.z - b.z) > 1.5) arena.cut = true;
+        Object.assign(b, { x: at.x, z: at.z, vx: 0, vz: 0 });
+      }
+    },
+  };
+}
+
+type Report = {
+  npcJump: number;
+  ballJump: number;
+  nan: number;
+  under: number;
+  inNet: number;
+  inRim: number;
+  playerInNet: number;
+  camJump: number;
+  lookJump: number;
+  cuts: number;
+  scoreBad: number;
+  stuck: string[];
+  points: number;
+  rallies: number;
+  maxRally: number;
+  won: number;
+  lost: number;
+  /** games: won, and played */
+  games: number;
+  wins: number;
+  /** times you joined mid-game (the hopper) */
+  joins: number;
+};
+
+/** Play `seconds` of it, frame by frame, watching everything: joined as `kind` (or watching from
+    beside the lawn, or in and out) */
+function simulate(seconds: number, kind: Kind): Report {
+  const hopper = kind === 'hopper';
+  let nextHop = 3 + Math.random() * 5;
+  setup();
+  clearStats();
+  const s = initialPlayer();
+  const you = makeYou(kind);
+  const r: Report = { npcJump: 0, ballJump: 0, nan: 0, under: 0, inNet: 0, inRim: 0, playerInNet: 0, camJump: 0, lookJump: 0, cuts: 0, scoreBad: 0, stuck: [], points: 0, rallies: 0, maxRally: 0, won: 0, lost: 0, games: 0, wins: 0, joins: 0 };
+  let joined = kind !== 'watch' && !hopper;
+  if (joined) startSpike(you.b.x, you.b.z);
+  else you.b.x = court.x + 9;
+  arena.cut = false;
+  const g = spikeTesting.state();
+  const was = new Map<object, [number, number]>();
+  let ball: [number, number, number] | null = null;
+  let cam: number[] | null = null;
+  let score = [g.score[0], g.score[1]];
+  let phase = spike.phase;
+  let inPhase = 0;
+  const ny = g.gy + SPIKE.high;
+  for (let t = 0; t < seconds; t += DT) {
+    if (hopper && t > nextHop) {
+      // in (from wherever you are, as long as it's near enough), or out, mid-rally or not
+      nextHop = t + 4 + Math.random() * 10;
+      if (joined) {
+        endSpike();
+        joined = false;
+      } else if (spikeNear(you.b.x, you.b.z)) {
+        startSpike(you.b.x, you.b.z);
+        joined = true;
+        r.joins++;
+        cam = null;
+        score = [g.score[0], g.score[1]];
+      }
+    }
+    if (joined) you.before();
+    const me = joined ? you.step() : youOf({ x: you.b.x, z: you.b.z, vx: 0, vz: 0, up: 0, vy: 0 }, false, false, 0, 0);
+    Object.assign(s, { x: you.b.x, z: you.b.z });
+    stepSpike(DT, me);
+    if (joined) you.after();
+    stepCrowd(DT, s, () => true);
+    // the four: never more than a sprinter's stride a frame
+    for (const w of g.npc) {
+      const p = was.get(w);
+      if (p && Math.hypot(w.x - p[0], w.z - p[1]) > 0.25) r.npcJump++;
+      was.set(w, [w.x, w.z]);
+      if (Math.hypot(w.x - g.cx, w.z - g.cz) < SPIKE.rim + 0.15) r.playerInNet++;
+    }
+    if (joined && Math.hypot(you.b.x - g.cx, you.b.z - g.cz) < SPIKE.rim + 0.15) r.playerInNet++;
+    // the ball: real numbers, over the grass, never in the net or the rim, never jumping
+    const b = spike.ball!;
+    if (!Number.isFinite(b.x + b.y + b.z)) r.nan++;
+    if (b.y < groundAt(b.x, b.z) + 0.05 - 0.01) r.under++;
+    const d = Math.hypot(b.x - g.cx, b.z - g.cz);
+    if (d < SPIKE.rim - 0.03 && b.y < ny - 0.01 && b.y > g.gy) r.inNet++;
+    if (Math.hypot(d - SPIKE.rim, b.y - ny) < 0.02 + 0.05 - 0.01) r.inRim++;
+    if (ball && !arena.cut && Math.hypot(b.x - ball[0], b.y - ball[1], b.z - ball[2]) > 0.5) r.ballJump++;
+    ball = [b.x, b.y, b.z];
+    // the camera: eased, unless the game asked for a cut
+    if (joined) {
+      const c = arena.cam;
+      if (cam && !arena.cut) {
+        if (Math.hypot(c.x - cam[0], c.y - cam[1], c.z - cam[2]) > 0.3) r.camJump++;
+        if (Math.hypot(c.lx - cam[3], c.ly - cam[4], c.lz - cam[5]) > 0.3) r.lookJump++;
+      }
+      if (arena.cut) r.cuts++;
+      arena.cut = false;
+      cam = [c.x, c.y, c.z, c.lx, c.ly, c.lz];
+    }
+    // the score: up by one, for one side, only ever
+    // (a new game, on their own: from nothing again)
+    if (g.score[0] + g.score[1] === 0) score = [0, 0];
+    const ds = [g.score[0] - score[0], g.score[1] - score[1]];
+    if (ds[0] + ds[1] !== 0) {
+      if (ds[0] < 0 || ds[1] < 0 || ds[0] + ds[1] !== 1) r.scoreBad++;
+      r.points++;
+      if (ds[0]) r.won++;
+      else r.lost++;
+    }
+    score = [g.score[0], g.score[1]];
+    // no phase for ever
+    inPhase += DT;
+    if (spike.phase !== phase) {
+      if (phase === 'rally') {
+        r.rallies++;
+        r.maxRally = Math.max(r.maxRally, inPhase);
+      }
+      phase = spike.phase;
+      inPhase = 0;
+    }
+    const most = { serve: 20, rally: 60, point: 5, over: joined ? Infinity : 8 }[phase];
+    if (inPhase > most && r.stuck.length < 5) r.stuck.push(`${phase} at ${t.toFixed(1)}s`);
+    if (spike.phase === 'over' && joined && inPhase > 1) {
+      r.games++;
+      if (spike.winner === 'us') r.wins++;
+      rematchSpike();
+      score = [0, 0];
+    }
+  }
+  if (joined) endSpike();
+  return r;
+}
+
+describe('spikeball, frame by frame', () => {
+  for (const kind of ['watch', 'idle', 'masher', 'smart', 'hopper'] as Kind[]) {
+    it(`plays on cleanly (${kind})`, () => {
+      const r = simulate(Number(process.env.SECS ?? 240), kind);
+      expect(r.nan, 'NaNs').toBe(0);
+      expect(r.under, 'ball under the grass').toBe(0);
+      expect(r.inNet, 'ball through the net').toBe(0);
+      expect(r.inRim, 'ball inside the rim').toBe(0);
+      expect(r.npcJump, 'a player jumped a frame').toBe(0);
+      expect(r.ballJump, 'the ball jumped a frame').toBe(0);
+      expect(r.playerInNet, 'someone stood in the net').toBe(0);
+      expect(r.camJump, 'the camera jumped').toBe(0);
+      expect(r.lookJump, 'the camera look jumped').toBe(0);
+      expect(r.scoreBad, 'a score went wrong').toBe(0);
+      expect(r.stuck, 'a phase stuck').toEqual([]);
+      expect(r.points).toBeGreaterThan(10);
+      expect(r.maxRally).toBeLessThan(60);
+      if (kind === 'hopper') expect(r.joins).toBeGreaterThan(5);
+    }, 60000);
+  }
+});
+
+/** Of the points played in the games just simulated, the share we won */
+const share = (r: Report) => r.won / Math.max(1, r.points);
+
+describe('spikeball balance', () => {
+  // (about fifteen games each; the bounds are a few deviations wide, as it's random)
+  const SECS = Number(process.env.SPIKE_BAL ?? 3000);
+  it('loses a button masher nearly every point, and beats a slow, careless player more often than not', () => {
+    const masher = simulate(SECS, 'masher');
+    expect(share(masher)).toBeLessThan(0.15);
+    expect(masher.wins).toBe(0);
+    const sloppy = simulate(SECS, 'sloppy');
+    expect(share(sloppy)).toBeGreaterThan(0.33);
+    expect(share(sloppy)).toBeLessThan(0.56);
+    if (process.env.SPIKE_BAL) process.stderr.write(`masher ${share(masher).toFixed(2)} ${masher.wins}/${masher.games}, sloppy ${share(sloppy).toFixed(2)} ${sloppy.wins}/${sloppy.games}\n`);
+  }, 120000);
+
+  it('rewards going to the ring, timing the press and aiming away from them: most games won', () => {
+    const smart = simulate(SECS, 'smart');
+    const perPoint = spikeStats.touches / spikeStats.points;
+    expect(share(smart)).toBeGreaterThan(0.47);
+    expect(smart.wins / smart.games).toBeGreaterThan(0.35);
+    // rallies: a few net bounces a point, not one touch and not forty
+    expect(perPoint).toBeGreaterThan(4);
+    expect(perPoint).toBeLessThan(20);
+    if (process.env.SPIKE_BAL) process.stderr.write(`smart ${share(smart).toFixed(2)} ${smart.wins}/${smart.games}, ${perPoint.toFixed(1)} touches a point\n`);
+  }, 120000);
 });
