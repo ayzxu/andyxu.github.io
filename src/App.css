@@ -4949,6 +4949,43 @@
   }
 }
 
+/* your dunk package, under the turbo before each check: tap to change it */
+.campus-hoops-pkg {
+  position: absolute;
+  top: 126px;
+  left: 10px;
+  margin: 0;
+  padding: 4px 9px;
+  max-width: calc(100% - 20px);
+  background: #ffffff;
+  color: #000000;
+  border: 2px solid #000000;
+  box-shadow: 2px 2px 0 #000000;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.campus-hoops-pkg b {
+  color: #c41230;
+}
+
+.campus-hoops-pkg:focus-visible {
+  outline: 2px solid #ffcf3a;
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .campus-hoops-pkg {
+    top: 166px;
+    font-size: 11px;
+  }
+}
+
 /* volleyball and spikeball have two names a side: on a phone each side's
    names take two lines (and the middle wraps too) rather than being cut off
    or pushing the bar off the screen */

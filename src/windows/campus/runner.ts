@@ -24,6 +24,7 @@ import type { Body } from './vehicle';
 import { Joint, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
+import { armsAt, HANG_ARMS, type Arm, type DunkId } from './dunks';
 
 export type Mode = 'walk' | 'fly' | 'ride';
 
@@ -173,6 +174,8 @@ export type Rig = {
   tips: THREE.Object3D[];
   /** a tennis racket, in the right hand */
   racket: THREE.Group;
+  /** the palms, left then right: where a ball held in them goes */
+  hands: THREE.Object3D[];
   pack: THREE.Object3D[];
   /** the turned shapes of the body itself (not what's carried) */
   figure: THREE.Object3D[];
@@ -554,6 +557,12 @@ export function buildRunner(): Rig {
   strings.scale(0.85, 1.12, 1);
   strings.rotateY(Math.PI / 2);
   racket.add(mesh(strings, stringMat, 0, -0.31, 0));
+  const hands = arms.map((a) => {
+    const palm = new THREE.Object3D();
+    palm.position.set(0, -FOREARM - 0.07, 0.03);
+    a.elbow.add(palm);
+    return palm;
+  });
   return {
     root,
     body,
@@ -572,6 +581,7 @@ export function buildRunner(): Rig {
     wings,
     tips,
     racket,
+    hands,
     pack: [bagMesh, flapMesh],
     figure,
     carried,
@@ -841,13 +851,22 @@ export function poseGlider(rig: Rig, open: number, boost: number, time: number) 
   rig.body.position.y *= 1 - open;
 }
 
+/** What a game's pose needs besides its name: a dunk's style and how far
+    through the take-off it is; the dribbling hand, the ball's height in the
+    bounce and a crossover's progress (−1 none) */
+export type ArenaPoseOpts = { dunk?: DunkId; k?: number; hand?: 1 | -1; bounce?: number; cross?: number };
+
 /**
  * A game's pose for the arms, over whatever the legs are doing: a ball
- * over the head for a jump shot, both hands up for a dunk (and the slam
- * down at the end), both flung up in a V after a made basket, a tennis forehand, backhand, serve or the toss before
- * it, or the racket drawn back while a shot charges. `t` is seconds in.
+ * over the head for a jump shot and its follow-through, a dunk (each style
+ * its own way, see dunks.ts), hanging off the rim, both arms flung up in a
+ * V after a made basket, the ball bounced along in one hand with the other
+ * out to keep a defender off, a chest pass or a lob, a catch, a swipe at
+ * theirs, a two-handed shove or being knocked back by one; a tennis
+ * forehand, backhand, serve or the toss before it, or the racket drawn back
+ * while a shot charges. `t` is seconds in.
  */
-export function poseArena(rig: Rig, pose: string, t: number) {
+export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = {}) {
   const L = 0;
   const R = 1;
   const sh = rig.shoulder;
@@ -856,18 +875,130 @@ export function poseArena(rig: Rig, pose: string, t: number) {
     sh[i].rotation.set(x, 0, z);
     el[i].rotation.x = e;
   };
+  // (rz outward-positive for either arm)
+  const put = (i: number, a: Arm) => set(i, a.rx, i === L ? a.rz : -a.rz, a.bend);
+  const legs = (tuck: number, apart: number) => {
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 1 : -1;
+      rig.hip[i].rotation.set(mix(rig.hip[i].rotation.x, -1.45 + (i ? 0.25 : 0), tuck), 0, side * mix(0.02, 0.4, apart));
+      rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, 2.1, tuck);
+    }
+  };
   switch (pose) {
     case 'ballUp':
       set(L, -2.75, 0.25, -0.9);
       set(R, -2.75, -0.25, -0.9);
       rig.neck.rotation.x = -0.3;
       break;
+    case 'release': {
+      // the follow-through: the shooting arm up, the wrist snapped through,
+      // the guide hand coming away
+      const k = smooth(0, 0.08, t);
+      const off = smooth(0.35, 0.6, t);
+      set(R, mix(-2.75, -2.95, k) * (1 - off) + -0.2 * off, -0.1, mix(-0.9, -0.05, k) * (1 - off) + -0.3 * off);
+      set(L, mix(-2.75, -2.3, k) * (1 - off) + -0.2 * off, mix(0.25, 0.55, k), -0.5);
+      rig.neck.rotation.x = -0.3 * (1 - off);
+      break;
+    }
     case 'dunk': {
-      // up, up, then hammered down
-      const slam = smooth(0.55, 0.75, t);
-      set(L, mix(-3.05, -1.2, slam), 0.15, mix(-0.15, -0.3, slam));
-      set(R, mix(-3.05, -1.2, slam), -0.15, mix(-0.15, -0.3, slam));
+      const d = armsAt(o.dunk ?? 'power', o.k ?? 1);
+      put(L, d.arms[0]);
+      put(R, d.arms[1]);
+      legs(d.tuck, d.legsApart);
       rig.neck.rotation.x = -0.25;
+      break;
+    }
+    case 'hang': {
+      // hands on the rim, the body swinging under them, the legs with it
+      put(L, HANG_ARMS[0]);
+      put(R, HANG_ARMS[1]);
+      const sw = Math.sin(t * 5.2) * Math.exp(-t * 0.9);
+      for (let i = 0; i < 2; i++) {
+        rig.hip[i].rotation.set(-0.35 - 0.45 * sw + (i ? 0.12 : 0), 0, (i ? -1 : 1) * 0.08);
+        rig.knee[i].rotation.x = 0.55 + 0.35 * Math.max(0, sw);
+        rig.ankle[i].rotation.x = 0.3;
+      }
+      rig.neck.rotation.x = -0.35;
+      break;
+    }
+    case 'dribble': {
+      // the ball in one hand, the hand riding with it at the top of the
+      // bounce; the other arm out in front, to keep a defender off
+      const h = o.hand ?? 1;
+      const k = o.bounce ?? 1;
+      const ball = h === 1 ? R : L;
+      const guard = h === 1 ? L : R;
+      const c = o.cross ?? -1;
+      if (c >= 0) {
+        // a crossover (the ball on its way to this hand from the other):
+        // the old hand pushes it low across in front, the new one meets it
+        const u = smooth(0, 1, c);
+        put(guard, { rx: mix(-0.6, -0.85, u), rz: mix(0.18, -0.25, u), bend: mix(-1.0, -0.6, u) });
+        put(ball, { rx: mix(-0.8, -0.6, u), rz: mix(-0.25, 0.18, u), bend: mix(-0.6, -1.0, u) });
+      } else {
+        put(ball, { rx: -0.3 - 0.3 * k, rz: 0.18, bend: -0.45 - 0.55 * k });
+        put(guard, { rx: -0.95, rz: 0.4, bend: -0.75 });
+      }
+      rig.spine.rotation.x += 0.16;
+      break;
+    }
+    case 'hold':
+      // both hands on the ball at the chest
+      set(L, -1.0, -0.38, -1.3);
+      set(R, -1.0, 0.38, -1.3);
+      break;
+    case 'pass': {
+      // a chest pass: pushed out, the thumbs turned down, back in
+      const out = smooth(0, 0.1, t) * (1 - smooth(0.22, 0.42, t));
+      set(L, mix(-1.0, -1.5, out), mix(-0.38, -0.05, out), mix(-1.3, -0.05, out));
+      set(R, mix(-1.0, -1.5, out), mix(0.38, 0.05, out), mix(-1.3, -0.05, out));
+      rig.spine.rotation.x += 0.12 * out;
+      break;
+    }
+    case 'lob': {
+      // over the head and up, both hands
+      const out = smooth(0, 0.12, t) * (1 - smooth(0.3, 0.5, t));
+      set(L, mix(-2.4, -2.9, out), -0.15, mix(-1.1, -0.1, out));
+      set(R, mix(-2.4, -2.9, out), 0.15, mix(-1.1, -0.1, out));
+      rig.neck.rotation.x = -0.3 * out;
+      break;
+    }
+    case 'catch': {
+      // hands out to take it, giving with it
+      const give = smooth(0.05, 0.3, t);
+      set(L, mix(-1.45, -1.05, give), mix(0.05, -0.35, give), mix(-0.3, -1.2, give));
+      set(R, mix(-1.45, -1.05, give), mix(-0.05, 0.35, give), mix(-0.3, -1.2, give));
+      break;
+    }
+    case 'swipe': {
+      // the right hand low and across, at the ball
+      const k = smooth(0, 0.16, t);
+      const back = smooth(0.25, 0.42, t);
+      set(R, mix(-0.7, -1.1, k) * (1 - back) + -0.3 * back, mix(-0.9, 0.5, k) * (1 - back), mix(-0.6, -0.1, k));
+      set(L, -0.7, 0.6, -0.8);
+      rig.spine.rotation.x += 0.28 * k * (1 - back);
+      rig.spine.rotation.y += mix(0.4, -0.45, k) * (1 - back);
+      break;
+    }
+    case 'shove': {
+      // both hands cocked at the chest, then thrust out with the body behind them
+      const cock = smooth(0, 0.07, t);
+      const out = smooth(0.07, 0.17, t) * (1 - smooth(0.32, 0.5, t));
+      const e = mix(-0.3, -1.7, cock) * (1 - out) + -0.05 * out;
+      set(L, mix(-0.4, -1.05, cock) * (1 - out) + -1.45 * out, mix(0.1, -0.2, cock), e);
+      set(R, mix(-0.4, -1.05, cock) * (1 - out) + -1.45 * out, mix(-0.1, 0.2, cock), e);
+      rig.spine.rotation.x += 0.35 * out - 0.1 * cock * (1 - out);
+      rig.neck.rotation.x = -0.15 * out;
+      break;
+    }
+    case 'stagger': {
+      // knocked back: arms flung up and out, rocked back, wobbling
+      const k = smooth(0, 0.08, t) * (1 - smooth(0.5, 0.75, t));
+      const wob = Math.sin(t * 19) * 0.25 * k;
+      set(L, mix(-0.2, -1.9, k) + wob, mix(0.1, 1.2, k), -0.4);
+      set(R, mix(-0.2, -1.6, k) - wob, mix(-0.1, -1.3, k), -0.5);
+      rig.spine.rotation.x -= 0.4 * k;
+      rig.neck.rotation.x = 0.25 * k;
       break;
     }
     case 'cheer': {

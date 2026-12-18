@@ -234,6 +234,12 @@ describe('2-on-2: out of bounds and the court’s edges', () => {
     const [x, z] = toWorld(4, c.wid / 2 + 1.5);
     bot.s.x = x;
     bot.s.z = z;
+    // (your teammate over the far side, clear of it: it's about you)
+    const m = match.mate!;
+    const [mx, mz] = toWorld(4, -c.wid / 2 + 1);
+    m.home[0] = m.rx = m.x = mx;
+    m.home[1] = m.rz = m.z = mz;
+    m.ox = m.oz = 0;
     hurl([4, c.wid / 2 + 1.5, 1.4], [0, 0, 0], match.opp[0]);
     // it's right at your hands, out there: it drops past you and is out
     for (let t = 0; t < 1.5 && match.phase === 'live'; t += DT) {

@@ -46,8 +46,9 @@ function put(w: Person, x: number, z: number) {
   }
 }
 
-/** went up with it (a jumper, a dunk, or the ball in the air as a shot) */
-const shooting = () => !!(match.jumper || match.dunking || match.shot);
+/** you went up with it (a jumper, a dunk, or the ball in the air as your
+    shot; a holder who rode the shove out can still shoot theirs) */
+const shooting = () => !!(match.jumper || match.dunking || match.shot?.by === 'you');
 
 describe('a shove never fires a shot', () => {
   // a handful of courts and dice, the shove sent from out past the arc and

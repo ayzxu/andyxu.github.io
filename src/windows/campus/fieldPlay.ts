@@ -13,6 +13,7 @@ import { pitchLocal, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
 import { ballClock, balls, launch, makeBall, returnHome, shotAt, type Ball } from './ballPhysics';
 import { sfx } from './sfx';
+import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
 
 export type Move =
   | 'none'
@@ -54,7 +55,13 @@ export type Move =
   | 'yogaSeat'
   | 'sit'
   | 'type'
-  | 'read';
+  | 'read'
+  // the 2-on-2: a dunk, hanging off the rim, a shove, a swipe at the ball, a chest pass
+  | 'dunk'
+  | 'hang'
+  | 'shove'
+  | 'swipe'
+  | 'pass';
 
 /** What a player's doing, on top of what crowd.ts knows */
 export type Play = {
@@ -68,6 +75,13 @@ export type Play = {
   tz: number;
   speed: number;
   face: number;
+  /** the 2-on-2: the dribbling hand (1 right, −1 left), how high the ball
+      is in its bounce (0 at the floor, 1 in the hand), how far through a
+      crossover (−1: none), and the dunk they're throwing down */
+  hand?: 1 | -1;
+  bounce?: number;
+  cross?: number;
+  style?: DunkId;
 };
 
 /** Room in the crowd for the players */
@@ -434,6 +448,9 @@ function stepHoops(g: Hoops, dt: number, you: Watcher) {
       steer(w, dt);
       // bounce, bounce
       const k = Math.abs(Math.sin(p.t * 6.5));
+      // (the hand rides it, in time)
+      p.bounce = k;
+      p.hand = 1;
       const at = hands(w, 0.48, 0, 0.18);
       const floor = floorAt(at[0], at[2], w.y + 0.5).y;
       holdAt(b, [at[0], floor + b.r + k * 0.78, at[2]]);
@@ -879,6 +896,8 @@ const ease = (k: number) => {
   const c = Math.max(0, Math.min(1, k));
   return c * c * (3 - 2 * c);
 };
+/** a dunks.ts arm (rz outward-positive) on a crowd arm: side 1 left, −1 right */
+const put = (l: Limb, a: DunkArm, side: 1 | -1) => set(l, a.rx, side * a.rz, a.bend, 0);
 
 /** A player's move, over whatever crowd.ts posed them doing (Crowd.tsx's
     poseOf calls this before reactions, which win) */
@@ -932,9 +951,83 @@ export function sportPose(w: Person, out: PoseLike) {
       set(out.armR, -0.95, -0.05, -1.15, 0.35);
       break;
     case 'dribble': {
-      const k = Math.abs(Math.sin(t * 6.5));
-      set(out.armR, -0.45 + 0.2 * k, -0.18, -0.5 - 0.5 * k, 0);
-      out.lean = Math.max(out.lean, 0.12);
+      // the hand riding the ball (in time with it), the other arm out to
+      // keep a defender off; a crossover pushes it low across to the other
+      const k = p.bounce ?? Math.abs(Math.sin(t * 7.5));
+      const right = (p.hand ?? 1) === 1;
+      const ball = right ? out.armR : out.armL;
+      const guard = right ? out.armL : out.armR;
+      const s = right ? -1 : 1;
+      const c = p.cross ?? -1;
+      if (c >= 0) {
+        const u = ease(c);
+        set(guard, -0.6 - 0.25 * u, s * (-0.18 + 0.43 * u), -1.0 + 0.4 * u, 0);
+        set(ball, -0.55, s * (0.25 - 0.43 * u), -0.9, 0);
+      } else {
+        set(ball, -0.3 - 0.3 * k, s * 0.2, -0.45 - 0.55 * k, 0);
+        set(guard, -0.95, s * -0.4, -0.75, 0);
+      }
+      if (!moving) knees(0.45, 0.18);
+      out.lean = Math.max(out.lean, 0.16);
+      break;
+    }
+    case 'dunk': {
+      // the dunk's own arms (dunks.ts): 0.9 of the way through as the ball
+      // goes down half a second up, then the follow-through
+      const a = armsAt(p.style ?? 'power', Math.min(1, t / 0.556));
+      put(out.armL, a.arms[0], 1);
+      put(out.armR, a.arms[1], -1);
+      for (const [l, sd] of [
+        [out.legL, 1],
+        [out.legR, -1],
+      ] as const) {
+        l.rx = -1.1 * a.tuck;
+        l.rz = sd * (0.06 + 0.3 * a.legsApart);
+        l.bend = 1.5 * a.tuck;
+        l.end = 0.3;
+      }
+      out.nod = -0.3;
+      break;
+    }
+    case 'hang': {
+      // both hands on the rim, swinging under it
+      put(out.armL, HANG_ARMS[0], 1);
+      put(out.armR, HANG_ARMS[1], -1);
+      const sw = Math.sin(t * 5.2) * Math.exp(-t * 0.9);
+      out.legL.rx = -0.35 - 0.45 * sw;
+      out.legR.rx = -0.25 - 0.45 * sw;
+      out.legL.bend = out.legR.bend = 0.55 + 0.35 * Math.max(0, sw);
+      out.legL.end = out.legR.end = 0.3;
+      out.lean = -0.15 * sw;
+      out.nod = -0.35;
+      break;
+    }
+    case 'shove': {
+      // both hands cocked at the chest, then thrust out, body behind them
+      const cock = ease(t / 0.07);
+      const go = ease((t - 0.07) / 0.1) * (1 - ease((t - 0.32) / 0.18));
+      const rx = (-0.4 - 0.65 * cock) * (1 - go) - 1.45 * go;
+      const bend = (-0.3 - 1.4 * cock) * (1 - go) - 0.05 * go;
+      set(out.armL, rx, 0.1, bend, 0);
+      set(out.armR, rx, -0.1, bend, 0);
+      out.lean = Math.max(out.lean, 0.3 * go);
+      break;
+    }
+    case 'swipe': {
+      // a hand low and across, at the ball
+      const k = ease(t / 0.16);
+      const back = ease((t - 0.25) / 0.17);
+      set(out.armR, (-0.7 - 0.4 * k) * (1 - back) - 0.3 * back, (-0.9 + 1.4 * k) * (1 - back), -0.6 + 0.5 * k, 0);
+      set(out.armL, -0.7, 0.6, -0.8, 0);
+      out.lean = Math.max(out.lean, 0.25 * k * (1 - back));
+      out.turn = (-0.4 + 0.85 * k) * (1 - back);
+      break;
+    }
+    case 'pass': {
+      // a chest pass: pushed out from the chest, back in
+      const go = ease(t / 0.1) * (1 - ease((t - 0.22) / 0.2));
+      set(out.armL, -1.0 - 0.5 * go, -0.38 + 0.33 * go, -1.3 + 1.25 * go, 0);
+      set(out.armR, -1.0 - 0.5 * go, 0.38 - 0.33 * go, -1.3 + 1.25 * go, 0);
       break;
     }
     case 'shoot': {

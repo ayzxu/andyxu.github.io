@@ -2,11 +2,13 @@
    ball it is, who's red hot, whether it has to go back out past the arc,
    your turbo, the jump-shot meter while you're up with it (let go at the
    top), what just happened, the bars and a skip hint while a ball that's
-   gone out is followed or a made basket's scene plays, and at the end who won with a rematch. Reads
+   gone out is followed or a made basket's scene plays, your dunk package
+   (tap to change it) before each check, and at the end who won with a rematch. Reads
    hoopsGame.ts's match; the meters are drawn every frame without React. */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { match, matchVersion, nameOf, subscribeMatch, SWEET, TARGET } from './hoopsGame';
+import { cyclePackage, match, matchVersion, nameOf, subscribeMatch, SWEET, TARGET } from './hoopsGame';
+import { packageOf } from './dunks';
 
 type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
 
@@ -80,6 +82,20 @@ export function HoopsHud({ touch, onRematch, onLeave }: Props) {
         </p>
       )}
       {clear && <p className="campus-hoops-clear">Take it back past the arc</p>}
+      {/* (between points, and on the final screen, where the pointer's free to click it) */}
+      {(phase === 'intro' || phase === 'check' || phase === 'over') && (
+        <button
+          type="button"
+          className="campus-hoops-pkg"
+          aria-label={`Dunk package: ${packageOf(match.pkg).name}. Change it`}
+          // (never takes the focus: the keys stay with the game, and Space,
+          // to jump, doesn't press it again)
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => cyclePackage()}
+        >
+          Dunks: <b>{packageOf(match.pkg).name}</b>
+        </button>
+      )}
       {banner && phase !== 'over' && (
         <p key={banner.id} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
           {banner.text}
@@ -109,7 +125,7 @@ export function HoopsHud({ touch, onRematch, onLeave }: Props) {
       {!touch && phase !== 'over' && !out && (
         <p className="campus-hoops-keys" aria-hidden>
           {yours
-            ? 'Hold F for a jumper, let go at the top of the jump · Shift+F near the rim to dunk · Q pass (a lob if they’re at the rim)'
+            ? 'Hold F for a jumper, let go at the top of the jump · Shift+F near the rim to dunk (keep F down to hang on the rim) · Q pass (a lob if they’re at the rim)'
             : poss === 'us'
               ? 'Q calls for it (at the rim: throw it up) · Shift turbo'
               : 'F swipe · Shift+F shove · Space jump to block'}

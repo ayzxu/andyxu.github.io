@@ -740,6 +740,18 @@
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.6);
 }
 
+:root[data-theme="modern"] .campus-hoops-pkg {
+  border: 0;
+  border-radius: var(--m-radius-pill);
+  background: var(--lg-tint-text);
+  -webkit-backdrop-filter: var(--lg-backdrop-text);
+  backdrop-filter: var(--lg-backdrop-text);
+  box-shadow: var(--lg-rim), var(--lg-edge), var(--lg-lift-small);
+  color: var(--m-label);
+  font-family: var(--m-font);
+  font-weight: 600;
+}
+
 :root[data-theme="modern"] .campus-hoops-clear {
   border-radius: var(--m-radius-pill);
   font-family: var(--m-font);
@@ -816,6 +828,14 @@
 
 :root[data-theme="modern"] .campus-content:fullscreen .campus-hoops-turbo {
   top: 108px;
+}
+
+:root[data-theme="modern"] .campus-hoops-pkg {
+  top: calc(var(--m-titlebar-h) + 136px);
+}
+
+:root[data-theme="modern"] .campus-content:fullscreen .campus-hoops-pkg {
+  top: 136px;
 }
 
 /* Kit's guide */
