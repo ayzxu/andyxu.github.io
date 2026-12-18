@@ -89,20 +89,20 @@ import { CourtFx } from './CourtFx';
 import { stepTrial, trial, trialInput } from './trialState';
 import { carToTake, carView, jack, stepLeft } from './carjack';
 import {
-  CROWN_SHAPES,
+  barkColour,
+  isConifer,
   leafColour,
   ROOF_COLOURS,
   createGrass,
-  crownGeometry,
   facadeMaps,
   roofTiles,
   patchGroundMaterial,
   SEASON,
   SNOW,
   snowPatch,
-  trunkGeometry,
   windPatch,
 } from './materials';
+import { CONIFER, CROWN_KINDS, CROWN_SHAPES, TREE_DETAIL, bareCrown, barkPatch, coniferCrown, foliagePatch, leafyCrown, trunkGeometry } from './trees';
 import {
   QUALITY,
   bounce,
@@ -249,7 +249,7 @@ export default function CampusScene({
       <Sports />
       <Stadium modern={modern} light={light} />
       <Buildings modern={modern} light={light} />
-      <Trees modern={modern} still={reducedMotion} season={season} />
+      <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
       <Lamps modern={modern} light={light} player={player} />
       <Landmarks fencePaint={fencePaint} />
@@ -670,44 +670,68 @@ function tipOver(q: THREE.Quaternion, axis: THREE.Vector3, f: Fall) {
   return q.setFromAxisAngle(axis.set(f.uz, 0, -f.ux), f.angle);
 }
 
-export function Trees({ modern, still, season }: { modern: boolean; still: boolean; season: Season }) {
+export function Trees({
+  modern,
+  still,
+  season,
+  quality = 'balanced',
+}: {
+  modern: boolean;
+  still: boolean;
+  season: Season;
+  quality?: CampusGraphics['quality'];
+}) {
   const crownRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const trunks = useRef<THREE.InstancedMesh>(null);
   // the ones toppling: the trunk above the stump, and the crown
   const fallTrunks = useRef<THREE.InstancedMesh>(null);
   const fallCrowns = useRef<(THREE.InstancedMesh | null)[]>([]);
-  const crowns = useMemo(() => CROWN_SHAPES.map(crownGeometry), []);
+  const detail = TREE_DETAIL[quality];
+  const winter = season === 'winter';
+  // a crown of each kind in leaf, and bare for winter (the conifers keep theirs)
+  const shapes = useMemo(() => {
+    const conifer = coniferCrown();
+    return {
+      leafy: [...CROWN_SHAPES.map((sh) => leafyCrown(sh, detail.lobes)), conifer],
+      bare: [...CROWN_SHAPES.map((sh) => bareCrown(sh, detail.forks)), conifer],
+    };
+  }, [detail]);
+  const crowns = winter ? shapes.bare : shapes.leafy;
   const trunkGeo = useMemo(() => trunkGeometry(), []);
   const wind = useMemo(() => ({ value: 0 }), []);
-  // 1 in winter: the trees that drop their leaves are bare twigs
-  const bare = useMemo(() => ({ value: 0 }), []);
   const crownMat = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.45 });
     windPatch(m, wind, 0.03, 'campus-crown');
-    snowPatch(m, 'campus-crown', bare);
+    foliagePatch(m, detail);
+    snowPatch(m, `campus-crown-${quality}`);
     return m;
-  }, [wind, bare]);
-  const winter = season === 'winter';
-  useLayoutEffect(() => {
-    bare.value = winter ? 1 : 0;
-  }, [bare, winter]);
-  const trunkMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#4b3d31', roughness: 1 }), []);
+  }, [wind, detail, quality]);
+  const trunkMat = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({ roughness: 1 });
+    barkPatch(m);
+    return m;
+  }, []);
   useEffect(
     () => () => {
-      crowns.forEach((g) => g.dispose());
-      trunkGeo.dispose();
+      new Set([...shapes.leafy, ...shapes.bare]).forEach((g) => g.dispose());
       crownMat.dispose();
+    },
+    [shapes, crownMat],
+  );
+  useEffect(
+    () => () => {
+      trunkGeo.dispose();
       trunkMat.dispose();
     },
-    [crowns, trunkGeo, crownMat, trunkMat],
+    [trunkGeo, trunkMat],
   );
 
-  // which crown shape each tree gets, and its place in that shape's mesh
+  // which kind of crown each tree gets, and its place in that kind's mesh
   const byShape = useMemo(() => {
-    const out: number[][] = CROWN_SHAPES.map(() => []);
+    const out: number[][] = Array.from({ length: CROWN_KINDS }, () => []);
     const slot: [number, number][] = [];
     TREES.forEach(([x, z], i) => {
-      const k = (Math.abs(Math.floor(x * 7 + z * 3)) + i) % CROWN_SHAPES.length;
+      const k = isConifer(i) ? CONIFER : (Math.abs(Math.floor(x * 7 + z * 3)) + i) % CROWN_SHAPES.length;
       slot[i] = [k, out[k].length];
       out[k].push(i);
     });
@@ -725,7 +749,7 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
       sc: new THREE.Vector3(),
       up: new THREE.Vector3(0, 1, 0),
       colour: new THREE.Color(),
-      fallN: CROWN_SHAPES.map(() => 0),
+      fallN: Array.from({ length: CROWN_KINDS }, () => 0),
     }),
     [],
   );
@@ -747,19 +771,26 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
 
   useLayoutEffect(() => {
     const colour = new THREE.Color();
-    TREES.forEach((_, i) => place(i, damage.down.tree.has(i) ? 0 : 1));
+    TREES.forEach((_, i) => {
+      place(i, damage.down.tree.has(i) ? 0 : 1);
+      trunks.current!.setColorAt(i, colour.set(barkColour(i, modern)));
+    });
     byShape.out.forEach((list, k) => {
       const mesh = crownRefs.current[k]!;
       list.forEach((i, j) => mesh.setColorAt(j, colour.set(leafColour(i, modern, season))));
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
+      // (so the falling ones use the same shader from the start)
+      fallCrowns.current[k]!.setColorAt(0, colour);
     });
     trunks.current!.instanceMatrix.needsUpdate = true;
+    trunks.current!.instanceColor!.needsUpdate = true;
     trunks.current!.computeBoundingSphere();
+    fallTrunks.current!.setColorAt(0, colour);
     // place reads only refs and stable memos
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modern, byShape, season]);
+  }, [modern, byShape, season, crowns]);
 
   // knocked down: a stump; grown back: up from the stump
   const seen = useRef(damage.version);
@@ -798,6 +829,7 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
       tipOver(tip, axis, f);
       p.set(x, groundAt(x, z) + STUMP * s, z);
       q.setFromAxisAngle(up, (i * 2.399) % (Math.PI * 2)).premultiply(tip);
+      fallTrunks.current!.setColorAt(n, colour.set(barkColour(i, modern)));
       fallTrunks.current!.setMatrixAt(n++, m.compose(p, q, sc.set(s, s * (1 - STUMP / 3.6), s)));
       const [shape] = byShape.slot[i];
       const mesh = fallCrowns.current[shape]!;
@@ -812,6 +844,7 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
     if (n || fallTrunks.current!.count) {
       fallTrunks.current!.count = n;
       fallTrunks.current!.instanceMatrix.needsUpdate = true;
+      fallTrunks.current!.instanceColor!.needsUpdate = true;
       fallCrowns.current.forEach((mesh, k) => {
         if (!mesh) return;
         mesh.count = fallN[k];
@@ -830,10 +863,12 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
           ref={(el) => {
             crownRefs.current[k] = el;
           }}
-          args={[g, crownMat, byShape.out[k].length]}
-          castShadow={!winter}
+          args={[undefined, undefined, byShape.out[k].length]}
+          geometry={g}
+          material={crownMat}
+          castShadow={k === CONIFER || !winter || detail.branchShadows}
           receiveShadow
-          userData={{ noAO: winter }}
+          userData={{ noAO: winter && k !== CONIFER }}
         />
       ))}
       <instancedMesh ref={fallTrunks} args={[trunkGeo, trunkMat, FALLING]} count={0} frustumCulled={false} castShadow receiveShadow />
@@ -843,12 +878,14 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
           ref={(el) => {
             fallCrowns.current[k] = el;
           }}
-          args={[g, crownMat, FALLING]}
+          args={[undefined, undefined, FALLING]}
+          geometry={g}
+          material={crownMat}
           count={0}
           frustumCulled={false}
-          castShadow={!winter}
+          castShadow={k === CONIFER || !winter || detail.branchShadows}
           receiveShadow
-          userData={{ noAO: winter }}
+          userData={{ noAO: winter && k !== CONIFER }}
         />
       ))}
     </>

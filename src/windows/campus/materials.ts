@@ -10,7 +10,6 @@
    bare. */
 
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { groundMask, terrainTexture, type BuildingStyle } from './world';
 import type { Season } from './graphics';
 
@@ -363,108 +362,55 @@ export const ROOF_COLOURS: Record<BuildingStyle, string> = {
 
 /* --- Trees ------------------------------------------------------------------- */
 
-/** Smooth 3D value noise, enough for lumps */
-function noise3(x: number, y: number, z: number, seed: number): number {
-  const h = (i: number, j: number, k: number) => {
-    const n = Math.sin(i * 127.1 + j * 311.7 + k * 74.7 + seed * 13.3) * 43758.5453;
-    return n - Math.floor(n);
-  };
-  const xi = Math.floor(x);
-  const yi = Math.floor(y);
-  const zi = Math.floor(z);
-  const f = (t: number) => t * t * (3 - 2 * t);
-  const u = f(x - xi);
-  const v = f(y - yi);
-  const w = f(z - zi);
-  const l = (a: number, b: number, t: number) => a + (b - a) * t;
-  return l(
-    l(l(h(xi, yi, zi), h(xi + 1, yi, zi), u), l(h(xi, yi + 1, zi), h(xi + 1, yi + 1, zi), u), v),
-    l(l(h(xi, yi, zi + 1), h(xi + 1, yi, zi + 1), u), l(h(xi, yi + 1, zi + 1), h(xi + 1, yi + 1, zi + 1), u), v),
-    w,
-  );
-}
-
-export type CrownShape = { seed: number; scale: [number, number, number] };
-
-export const CROWN_SHAPES: CrownShape[] = [
-  { seed: 1, scale: [1, 0.92, 1] }, // round
-  { seed: 2, scale: [0.82, 1.18, 0.82] }, // tall
-  { seed: 3, scale: [1.2, 0.78, 1.15] }, // spreading
-];
-
-/** A unit-ish crown, centred on the origin, with vertex colours for shading */
-export function crownGeometry(shape: CrownShape): THREE.BufferGeometry {
-  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 2);
-  g.deleteAttribute('normal');
-  g.deleteAttribute('uv');
-  g = mergeVertices(g);
-  const pos = g.getAttribute('position') as THREE.BufferAttribute;
-  const colour = new Float32Array(pos.count * 3);
-  const v = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).normalize();
-    const big = noise3(v.x * 1.6 + 5, v.y * 1.6, v.z * 1.6, shape.seed);
-    const small = noise3(v.x * 4.2, v.y * 4.2 + 3, v.z * 4.2, shape.seed + 7);
-    const r = 0.78 + 0.32 * big + 0.12 * small;
-    // flatter underneath, as a crown is
-    const y = v.y < 0 ? v.y * 0.72 : v.y;
-    pos.setXYZ(i, v.x * r * shape.scale[0], y * r * shape.scale[1], v.z * r * shape.scale[2]);
-    const shade = THREE.MathUtils.clamp(0.55 + 0.32 * (v.y * 0.5 + 0.5) + 0.35 * (r - 0.95), 0.35, 1.05);
-    colour[i * 3] = colour[i * 3 + 1] = colour[i * 3 + 2] = shade;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(colour, 3));
-  g.computeVertexNormals();
-  return g;
-}
-
-/** A trunk 1 unit of scale tall to the crown, forking into three limbs */
-export function trunkGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const trunk = new THREE.CylinderGeometry(0.15, 0.27, 3.6, 8, 1);
-  trunk.translate(0, 1.8, 0);
-  parts.push(trunk);
-  for (const [a, lean] of [
-    [0.3, 0.55],
-    [2.4, 0.5],
-    [4.3, 0.62],
-  ]) {
-    const limb = new THREE.CylinderGeometry(0.06, 0.12, 2.2, 6, 1);
-    limb.translate(0, 1.1, 0);
-    limb.rotateZ(lean);
-    limb.rotateY(a);
-    limb.translate(0, 3.1, 0);
-    parts.push(limb);
-  }
-  const merged = mergeGeometries(parts.map((p) => p.toNonIndexed()));
-  parts.forEach((p) => p.dispose());
-  merged.computeVertexNormals();
-  return merged;
-}
+/* The trees' shapes and shading are in trees.ts; their colours are here. */
 
 /** The season on campus, set by the scene: the leaves (and the debris of a
     crown knocked flying) take their colours from it */
 export const SEASON: { now: Season } = { now: 'summer' };
 
-/** Leaf colours for each season. The first `evergreen` of winter's are the
-    pines and hollies that keep theirs; the rest are bare twigs. */
+/** Leaf colours for each season (winter's are the bare twigs'), and a few
+    trees ahead or behind it */
 const LEAVES: Record<Season, { common: string[]; rare: string[]; share: number }> = {
   spring: { common: ['#79ac46', '#6a9f3d', '#88b852', '#71a548'], rare: ['#f0c3d3', '#f3e9ee', '#e7a9c0'], share: 0.13 },
-  summer: { common: ['#5f8f3a', '#4f7f31', '#6e9a45', '#587f36', '#7a9d3f'], rare: ['#c58a2a', '#b35a24', '#d2a43a'], share: 0.14 },
+  summer: { common: ['#5a8a36', '#4b7a2f', '#668f3f', '#537a33', '#729638'], rare: ['#c58a2a', '#b35a24', '#d2a43a'], share: 0.14 },
   autumn: { common: ['#c8862c', '#b5542a', '#d6a23a', '#a8462a', '#c9703a', '#8f9a3c'], rare: ['#5f8f3a', '#6e7f34'], share: 0.18 },
-  winter: { common: ['#8a7d71', '#958779', '#7f7268', '#8f8276'], rare: ['#2f4a30', '#36553a', '#2b4430'], share: 0.2 },
+  winter: { common: ['#6f6259', '#675b53', '#76695e', '#6b5f58'], rare: [], share: 0 },
+};
+/** The spruces and pines: dark blue-green all year, fresher in spring */
+const NEEDLES: Record<Season, string[]> = {
+  spring: ['#3b5e3a', '#33553a', '#41653f'],
+  summer: ['#30503a', '#2b4833', '#36583c'],
+  autumn: ['#2f4d37', '#2a4632', '#355439'],
+  winter: ['#2c4934', '#27412f', '#325139'],
 };
 export const LEAF_CLASSIC = ['#6a6a6a', '#5a5a5a', '#747474', '#626262'];
 const BARE_CLASSIC = ['#8a8a8a', '#808080', '#909090'];
 
+const treeHash = (i: number) => ((i * 2654435761) >>> 0) % 1000;
+/** Tree i is a conifer, green all year (about one in eleven) */
+export const isConifer = (i: number) => treeHash(i) >= 910;
+
 /** The leaf colour of tree i this season: mostly the season's colour, a few
     trees ahead or behind it (turning early in summer, still green in autumn,
-    in blossom in spring, evergreen in winter) */
+    in blossom in spring); the conifers green, the rest bare in winter */
 export function leafColour(i: number, modern: boolean, season: Season = SEASON.now): string {
-  const h = ((i * 2654435761) >>> 0) % 1000;
+  const h = treeHash(i);
+  const conifer = isConifer(i);
+  if (!modern) return season === 'winter' && !conifer ? BARE_CLASSIC[h % BARE_CLASSIC.length] : LEAF_CLASSIC[h % LEAF_CLASSIC.length];
+  if (conifer) return NEEDLES[season][h % NEEDLES[season].length];
   const set = LEAVES[season];
-  const rare = h < set.share * 1000;
-  if (!modern) return season === 'winter' && !rare ? BARE_CLASSIC[h % BARE_CLASSIC.length] : LEAF_CLASSIC[h % LEAF_CLASSIC.length];
-  return rare ? set.rare[h % set.rare.length] : set.common[h % set.common.length];
+  return h < set.share * 1000 ? set.rare[h % set.rare.length] : set.common[h % set.common.length];
+}
+
+/** Bark: mostly grey-brown, the London planes (about one in four broadleaves)
+    pale and mottled, the conifers redder */
+const BARK = ['#5b5047', '#544a42', '#62564b', '#4f463f'];
+const PLANE = ['#9a9380', '#a19a85', '#928b78'];
+export function barkColour(i: number, modern: boolean): string {
+  if (!modern) return '#4b3d31';
+  const h = treeHash(i);
+  if (isConifer(i)) return '#5a4436';
+  return h % 4 === 1 ? PLANE[h % PLANE.length] : BARK[h % BARK.length];
 }
 
 /** Sway a material's vertices with the wind, more the higher they are.
