@@ -191,7 +191,8 @@ function bounceOff(b: Ball, nx: number, ny: number, nz: number, e: number): numb
 }
 
 /** The rim, the board and the pole of a hoop; and through it, a basket */
-function hoopHits(b: Ball, h: Hoop, prevY: number) {
+function hoopHits(b: Ball, h: Hoop, prev: [number, number, number]) {
+  const prevY = prev[1];
   const dx = b.x - h.x;
   const dz = b.z - h.z;
   const flat = Math.hypot(dx, dz);
@@ -215,17 +216,29 @@ function hoopHits(b: Ball, h: Hoop, prevY: number) {
     const hit = bounceOff(b, nx, ny, nz, 0.55);
     if (hit > 0.8) sfx('rim', b.x, b.y, b.z, Math.min(1.5, hit / 5));
   }
-  // the backboard, a slab facing the court
+  // the backboard, a slab facing the court. Swept from where the ball was
+  // this step, so a fast one can't step clean over its thin slab
   const ground = h.y - 3.05;
   const sx = -h.nz;
   const sz = h.nx;
-  const across = (b.x - h.bx) * sx + (b.z - h.bz) * sz;
-  if (Math.abs(across) < BOARD.half + b.r * 0.5 && b.y > ground + BOARD.bottom - b.r * 0.5 && b.y < ground + BOARD.top + b.r * 0.5) {
-    const d = (b.x - h.bx) * h.nx + (b.z - h.bz) * h.nz;
-    if (Math.abs(d) < b.r + 0.02) {
-      const s = d >= 0 ? 1 : -1;
-      b.x += h.nx * s * (b.r + 0.02 - Math.abs(d));
-      b.z += h.nz * s * (b.r + 0.02 - Math.abs(d));
+  const pad = b.r + 0.02;
+  const d = (b.x - h.bx) * h.nx + (b.z - h.bz) * h.nz;
+  const d0 = (prev[0] - h.bx) * h.nx + (prev[2] - h.bz) * h.nz;
+  const crossed = (d0 >= 0) !== (d >= 0);
+  if (crossed || Math.abs(d) < pad) {
+    // where it met the board's plane (or now, if it's only touching)
+    const t = crossed ? d0 / (d0 - d) : 1;
+    const cx = prev[0] + (b.x - prev[0]) * t;
+    const cy = prev[1] + (b.y - prev[1]) * t;
+    const cz = prev[2] + (b.z - prev[2]) * t;
+    const across = (cx - h.bx) * sx + (cz - h.bz) * sz;
+    if (Math.abs(across) < BOARD.half + b.r * 0.5 && cy > ground + BOARD.bottom - b.r * 0.5 && cy < ground + BOARD.top + b.r * 0.5) {
+      // back out on the side it came from
+      const s = crossed ? (d0 >= 0 ? 1 : -1) : d >= 0 ? 1 : -1;
+      const off = s * pad - d;
+      b.x += h.nx * off;
+      b.z += h.nz * off;
+      if (crossed) b.y = cy;
       const hit = bounceOff(b, h.nx * s, 0, h.nz * s, 0.6);
       if (hit > 1) sfx('board', b.x, b.y, b.z, Math.min(1.4, hit / 7));
     }
@@ -261,7 +274,9 @@ export function stepBalls(dt: number, px: number, pz: number) {
     const speed = Math.hypot(b.vx, b.vy, b.vz);
     const n = Math.min(12, Math.max(1, Math.ceil((speed * dt) / 0.06)));
     const h = dt / n;
-    const hoops = b.kind === 'basket' ? HOOPS.filter((o) => Math.abs(o.x - b.x) < 4 && Math.abs(o.z - b.z) < 4) : [];
+    // (the hoops it could reach this frame, however fast it's going)
+    const near = 4 + speed * dt;
+    const hoops = b.kind === 'basket' ? HOOPS.filter((o) => Math.abs(o.x - b.x) < near && Math.abs(o.z - b.z) < near) : [];
     const e = BOUNCE[b.kind] * (1 - 0.45 * snowy);
     const [rollK, rollC] = ROLL[b.kind];
     let grounded = false;
@@ -271,7 +286,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
       b.vx *= drag;
       b.vy *= drag;
       b.vz *= drag;
-      const prevY = b.y;
+      const prev: [number, number, number] = [b.x, b.y, b.z];
       // walls (buildings, a stand's risers): glance off, one way at a time
       const low = b.y - b.r * 0.4;
       const nx = b.x + b.vx * h;
@@ -312,11 +327,11 @@ export function stepBalls(dt: number, px: number, pz: number) {
           bounceOff(b, ox / d, 0, oz / d, 0.3);
         }
       }
-      for (const o of hoops) hoopHits(b, o, prevY);
+      for (const o of hoops) hoopHits(b, o, prev);
       // the floor (or a stand's tier, or a roof) under it
       // (from the higher of where it was and where it is: a fast drop would
       // otherwise look below a roof or a tier it went through in one step)
-      const floor = standAt(b.x, b.z, Math.max(b.y, prevY) - b.r - 0.65).y;
+      const floor = standAt(b.x, b.z, Math.max(b.y, prev[1]) - b.r - 0.65).y;
       if (b.y - b.r <= floor) {
         b.y = floor + b.r;
         if (b.vy < 0) {
