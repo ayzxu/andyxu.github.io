@@ -389,6 +389,11 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         // drawn gently toward the ring that's yours
         s.x += st.pull.vx * dt;
         s.z += st.pull.vz * dt;
+        // between volleyball points, keys left alone: jogged back to your place (on your own legs)
+        if (volley.on && (volley.lead.vx || volley.lead.vz)) {
+          s.vx = volley.lead.vx;
+          s.vz = volley.lead.vz;
+        }
         const keep = volley.on ? volleyKeep(s.x, s.z) : spikeKeep(s.x, s.z);
         if (keep) {
           const dx = keep[0] - s.x;

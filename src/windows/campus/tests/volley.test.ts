@@ -8,7 +8,7 @@ import { initialPlayer } from '../runner';
 import { Act, people, stepCrowd } from '../crowdSim';
 import { balls } from '../ballPhysics';
 import { groundAt } from '../world';
-import { lawnCourts, VOLLEY } from '../lawn';
+import { lawnCourts, VOLLEY, volleyNetAt } from '../lawn';
 import { arena } from '../arena';
 import { endVolley, joinVolley, subscribeVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyKeep, volleyNear, volleyStats, VOLLEY_CAP, VOLLEY_TO, type LawnYou } from '../volleyGame';
 
@@ -38,12 +38,140 @@ function fresh(seed: number) {
   joinVolley();
 }
 
-/** You, at the keys: a body that runs and jumps as the scene's would, and a head that reads the ring */
-type Bot = { x: number; z: number; y: number; up: number; vy: number; air: boolean; vx: number; vz: number; tossT: number; rand: () => number; smart: boolean; seen: object | null; react: number };
+/* --- Watching every frame ---------------------------------------------------------------------- */
 
-/** `smart`: it aims its spikes away from the two across the net (otherwise anywhere) */
-function makeBot(x: number, z: number, seed: number, smart = false): Bot {
-  return { x, z, y: groundAt(x, z), up: 0, vy: 0, air: false, vx: 0, vz: 0, tossT: -1, rand: mulberry(seed * 31 + 7), smart, seen: null, react: 0 };
+/** What a frame may and mayn't do: nobody (no player, not the ball) jumps
+    from one place to the next, nothing's NaN, the ball's never under the
+    grass or through the net, the camera glides (unless it's been told to
+    cut), every point goes to one side, and no phase goes on for ever */
+type Watch = {
+  last: Map<object, [number, number]>;
+  ball: [number, number, number] | null;
+  ballUV: [number, number, number] | null;
+  cam: typeof arena.cam | null;
+  phase: string;
+  phaseT: number;
+  score: { us: number; them: number };
+  worst: { npc: number; ball: number; cam: number; look: number; fov: number; under: number; phase: Record<string, number> };
+  cuts: number;
+  worstBall: string;
+  worstUnder: string;
+  placed: number;
+  points: number;
+};
+function watcher(): Watch {
+  return { last: new Map(), ball: null, ballUV: null, cam: null, phase: volley.phase, phaseT: 0, score: { ...volley.score }, worst: { npc: 0, ball: 0, cam: 0, look: 0, fov: 0, under: 0, phase: {} }, cuts: 0, worstBall: '', worstUnder: '', placed: 0, points: 0 };
+}
+/** the longest each phase may run (s): a serve (yours waits 14 s for you), a rally, the beat between points */
+const LONGEST: Record<string, number> = { serve: 16, rally: 90, point: 11.5 };
+
+/** One frame's checks (after stepVolley and the crowd); `cut`: the scene was told to cut this frame */
+function check(W: Watch, cut: boolean) {
+  const b = volley.ball!;
+  const gy = volleyInside.groundY();
+  // nobody jumps (a sprint's 0.09 m a frame; a dive's a little more)
+  for (const w of [...volleyInside.players(), volleyInside.watcher()]) {
+    if (!w) continue;
+    expect(Number.isFinite(w.x + w.z + w.y)).toBe(true);
+    const p = W.last.get(w);
+    if (p) W.worst.npc = Math.max(W.worst.npc, Math.hypot(w.x - p[0], w.z - p[1]));
+    W.last.set(w, [w.x, w.z]);
+  }
+  // the ball: finite, never through the grass, never a jump
+  expect(Number.isFinite(b.x + b.y + b.z)).toBe(true);
+  const under = b.y - groundAt(b.x, b.z) - b.r;
+  if (under < W.worst.under) {
+    W.worst.under = under;
+    W.worstUnder = `${volley.phase} ${JSON.stringify(volleyInside.between())} live ${volleyInside.flight()!.live} kind ${volleyInside.flight()!.kind} h ${volleyInside.flight()!.h.toFixed(3)} b.y ${(b.y - volleyInside.groundY()).toFixed(3)}`;
+  }
+  // (a cut hides a jump: you've been put somewhere, the ball in your hands with you)
+  if (W.ball && !cut) {
+    const d = Math.hypot(b.x - W.ball[0], b.y - W.ball[1], b.z - W.ball[2]);
+    if (d > W.worst.ball) {
+      W.worst.ball = d;
+      const hb = volleyInside.between().hold;
+      const hw = hb >= 0 ? volleyInside.players()[hb] : null;
+      W.worstBall = `${W.phase}->${volley.phase} ${JSON.stringify(volleyInside.between())} live ${volleyInside.flight()!.live} kind ${volleyInside.flight()!.kind} you ${volleyInside.you()} server ${volleyInside.server()} holder ${hw ? `${hw.x.toFixed(2)},${hw.z.toFixed(2)} hop ${hw.hop.toFixed(2)} react ${hw.react} fall ${hw.fall} move ${hw.play?.move}` : '-'} ball ${b.x.toFixed(2)},${b.y.toFixed(2)},${b.z.toFixed(2)} was ${W.ball.map((x) => x.toFixed(2))}`;
+    }
+  }
+  W.ball = [b.x, b.y, b.z];
+  // never through the net (over the tape, round the poles, or under the bottom of it)
+  const [u, v] = volleyInside.local(b.x, b.z);
+  const h = b.y - gy;
+  if (W.ballUV && W.ballUV[0] * u < 0) {
+    const a = W.ballUV[0] / (W.ballUV[0] - u);
+    const vc = W.ballUV[1] + (v - W.ballUV[1]) * a;
+    const hc = W.ballUV[2] + (h - W.ballUV[2]) * a;
+    const top = volleyNetAt(vc);
+    const through = Math.abs(vc) < VOLLEY.hv + VOLLEY.poleOut - 0.05 && hc < top - b.r - 0.02 && hc > top - VOLLEY.netDepth + b.r;
+    if (through) throw new Error(`through the net at ${vc.toFixed(2)}, ${hc.toFixed(2)} (${volley.phase} ${JSON.stringify(volleyInside.between())} live ${volleyInside.flight()!.live} from ${W.ballUV.map((x) => x.toFixed(2))} to ${[u, v, h].map((x) => x.toFixed(2))})`);
+  }
+  W.ballUV = [u, v, h];
+  // the camera: glides, unless told to cut
+  if (cut) W.cuts++;
+  if (volley.on) {
+    const c = arena.cam;
+    expect(Number.isFinite(c.x + c.y + c.z + c.lx + c.ly + c.lz + c.fov)).toBe(true);
+    if (W.cam && !cut) {
+      W.worst.cam = Math.max(W.worst.cam, Math.hypot(c.x - W.cam.x, c.y - W.cam.y, c.z - W.cam.z));
+      W.worst.look = Math.max(W.worst.look, Math.hypot(c.lx - W.cam.lx, c.ly - W.cam.ly, c.lz - W.cam.lz));
+      W.worst.fov = Math.max(W.worst.fov, Math.abs(c.fov - W.cam.fov));
+    }
+    W.cam = { ...c };
+  } else W.cam = null;
+  // the phases move on; every point is one to one side
+  W.phaseT += DT;
+  if (volley.phase !== W.phase) {
+    const sc = volley.score;
+    if (volley.phase === 'point' && W.phase === 'rally') {
+      W.points++;
+      expect(sc.us + sc.them).toBe(W.score.us + W.score.them + 1);
+      expect(sc.us >= W.score.us && sc.them >= W.score.them).toBe(true);
+    }
+    W.phase = volley.phase;
+    W.phaseT = 0;
+    W.score = { ...sc };
+  } else if (volley.phase !== 'over') {
+    W.worst.phase[W.phase] = Math.max(W.worst.phase[W.phase] ?? 0, W.phaseT);
+    if (W.phaseT > (LONGEST[W.phase] ?? 99)) throw new Error(`stuck in ${W.phase} for ${W.phaseT.toFixed(1)} s (${stuckAt()})`);
+  }
+}
+
+/** Where everyone is, when something's stuck */
+function stuckAt() {
+  const b = volley.ball!;
+  const at = (x: number, z: number) => volleyInside.local(x, z).map((n) => n.toFixed(1)).join(',');
+  const ps = volleyInside.players().map((w, i) => (w ? `${i}:${at(w.x, w.z)} ${w.play?.move ?? '-'}` : `${i}:you`));
+  return `${JSON.stringify(volleyInside.between())} server ${volleyInside.server()} you ${volleyInside.you()} ball ${at(b.x, b.z)} ${ps.join(' ')} flight ${JSON.stringify(volleyInside.flight(), (_, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v))} poss ${JSON.stringify(volleyInside.poss())}`;
+}
+
+/** After a join, a leave or a rematch (the score starts again) */
+function resync(W: Watch) {
+  // (joining from the far end turns the frame round: the ball's u flips without it moving)
+  W.ballUV = null;
+  W.phase = volley.phase;
+  W.phaseT = 0;
+  W.score = { ...volley.score };
+}
+
+/** The limits the worst of it has to stay within */
+function holds(W: Watch) {
+  expect(W.worst.npc).toBeLessThan(0.2);
+  expect(W.worst.ball, W.worstBall).toBeLessThan(0.55);
+  expect(W.worst.under, W.worstUnder).toBeGreaterThan(-0.02);
+  expect(W.worst.cam).toBeLessThan(0.16);
+  expect(W.worst.look).toBeLessThan(0.28);
+  expect(W.worst.fov).toBeLessThan(0.6);
+}
+
+/* --- You, at the keys ------------------------------------------------------------------------------ */
+
+/** You, at the keys: a body that runs and jumps as the scene's would, and a head that reads the ring */
+type Bot = { facing: number; x: number; z: number; y: number; up: number; vy: number; air: boolean; vx: number; vz: number; tossT: number; rand: () => number; smart: boolean; seen: object | null; react: number; masher: boolean; away: number; cut: boolean };
+
+/** `smart`: it aims its spikes away from the two across the net (otherwise anywhere); `masher`: it presses anything, anywhere */
+function makeBot(x: number, z: number, seed: number, smart = false, masher = false): Bot {
+  return { facing: 0, x, z, y: groundAt(x, z), up: 0, vy: 0, air: false, vx: 0, vz: 0, tossT: -1, rand: mulberry(seed * 31 + 7), smart, seen: null, react: 0, masher, away: 0, cut: false };
 }
 
 /** Where the bot aims: anywhere, or (smart) the emptiest of a few spots on their half */
@@ -69,14 +197,18 @@ function aimFor(bot: Bot): [number, number] {
   return best;
 }
 
-/** One frame of the bot; what it pressed */
+/** One frame of the bot, before the game's: what it pressed (Ballgames' part: put where it's put, a cut if that's far) */
 function botFrame(bot: Bot): LawnYou {
   const r = bot.rand;
+  bot.cut = false;
   if (volley.placeYou) {
+    const d = Math.hypot(volley.placeYou.x - bot.x, volley.placeYou.z - bot.z);
+    if (d > 1.5) arena.cut = true;
     bot.x = volley.placeYou.x;
     bot.z = volley.placeYou.z;
     volley.placeYou = null;
     bot.tossT = -1;
+    bot.vx = bot.vz = 0;
   }
   const f = volleyInside.flight()!;
   const b = volley.ball!;
@@ -91,24 +223,39 @@ function botFrame(bot: Bot): LawnYou {
   let hit = false;
   let alt = false;
   let jump = false;
-  // where to go: the ring when it's yours; else back to defend, or up to hit if your partner has it
-  let tx = bot.x;
-  let tz = bot.z;
+  // where to go: the ring when it's yours; else back to defend, or up to hit if your partner has it; between points nowhere (it's led)
+  let target: [number, number] | null = null;
   const yv = volleyInside.local(bot.x, bot.z)[1];
   const lane = yv >= 0 ? 1 : -1;
-  if (mine && bot.react <= 0) [tx, tz] = [c!.x, c!.z];
+  if (mine && bot.react <= 0) target = [c!.x, c!.z];
   else if (volley.phase === 'rally') {
     const nx = volleyInside.next();
     const spot: [number, number] = nx.team === 0 ? [-3.5, lane * 2] : [-5, lane * 2];
-    [tx, tz] = volleyInside.world(...spot);
+    target = volleyInside.world(...spot);
   }
+  if (bot.masher) {
+    // anywhere, now and then (and off for a wander once)
+    if (r() < 0.02) bot.away = r() < 0.03 ? 4 : 0;
+    if (bot.away > 0) {
+      bot.away -= DT;
+      target = volleyInside.world(-12, 14);
+    } else if (r() < 0.3) target = [bot.x + (r() - 0.5) * 6, bot.z + (r() - 0.5) * 6];
+  }
+  let steer = !!target;
   if (!bot.air) {
-    const dx = tx - bot.x;
-    const dz = tz - bot.z;
-    const d = Math.hypot(dx, dz);
-    const sp = Math.min(6.2, d * 8);
-    bot.vx = d > 1e-6 ? (dx / d) * sp + volley.pull.vx : 0;
-    bot.vz = d > 1e-6 ? (dz / d) * sp + volley.pull.vz : 0;
+    if (target) {
+      const dx = target[0] - bot.x;
+      const dz = target[1] - bot.z;
+      const d = Math.hypot(dx, dz);
+      const sp = Math.min(6.2, d * 8);
+      bot.vx = d > 1e-6 ? (dx / d) * sp + volley.pull.vx : 0;
+      bot.vz = d > 1e-6 ? (dz / d) * sp + volley.pull.vz : 0;
+      steer = d > 0.05;
+    } else {
+      // keys left alone: the legs slow (the scene's grip), the lead (last frame's) carries you
+      bot.vx += -bot.vx * Math.min(1, DT * 11);
+      bot.vz += -bot.vz * Math.min(1, DT * 11);
+    }
   }
   bot.x += bot.vx * DT;
   bot.z += bot.vz * DT;
@@ -117,7 +264,11 @@ function botFrame(bot: Bot): LawnYou {
   // presses
   const rel = b.y - bot.y;
   const dist = Math.hypot(b.x - bot.x, b.z - bot.z);
-  if (volley.phase === 'serve' && volley.serving === 'you') {
+  if (bot.masher) {
+    hit = r() < 0.08;
+    alt = r() < 0.05;
+    jump = r() < 0.03;
+  } else if (volley.phase === 'serve' && volley.serving === 'you') {
     if (bot.tossT < 0 && r() < 0.05) {
       hit = true;
       bot.tossT = 0;
@@ -150,8 +301,21 @@ function botFrame(bot: Bot): LawnYou {
     }
   }
   bot.y = groundAt(bot.x, bot.z) + bot.up;
-  const [aimX, aimY] = aimFor(bot);
-  return { x: bot.x, y: bot.y, z: bot.z, vx: bot.vx, vz: bot.vz, up: bot.up, airborne: bot.air, facing: 0, hit, alt, hitHeld: false, aimX, aimY };
+  // the keys held: aiming (in a rally, or the serve once it's up) or walking somewhere
+  const aiming = volley.phase === 'rally' || (volley.phase === 'serve' && bot.tossT >= 0);
+  const [aimX, aimY] = aiming ? aimFor(bot) : steer ? [0.6, 0.6] : [0, 0];
+  // (the body turns toward where it runs, as the scene's does)
+  const want = arena.face ?? (Math.hypot(bot.vx, bot.vz) > 0.35 ? Math.atan2(-bot.vx, -bot.vz) : bot.facing);
+  bot.facing += Math.atan2(Math.sin(want - bot.facing), Math.cos(want - bot.facing)) * Math.min(1, DT * 13);
+  return { x: bot.x, y: bot.y, z: bot.z, vx: bot.vx, vz: bot.vz, up: bot.up, airborne: bot.air, facing: bot.facing, hit, alt, hitHeld: false, aimX, aimY };
+}
+
+/** The scene's part after the game's frame: your legs given the lead */
+function afterFrame(bot: Bot) {
+  if (volley.on && (volley.lead.vx || volley.lead.vz)) {
+    bot.vx = volley.lead.vx;
+    bot.vz = volley.lead.vz;
+  }
 }
 
 /** The world round the game: the crowd steps (the players' feet, hops) */
@@ -162,6 +326,21 @@ function world() {
 
 const timing = { total: 0, frames: 0 };
 
+/** A frame of you playing (the bot), checked; the scene's cut flag is read and cleared, as the scene does */
+function playFrame(bot: Bot, W: Watch) {
+  const me = botFrame(bot);
+  Object.assign(s, { x: bot.x, z: bot.z });
+  const t0 = performance.now();
+  stepVolley(DT, me);
+  timing.total += performance.now() - t0;
+  timing.frames++;
+  afterFrame(bot);
+  world();
+  const cut = arena.cut;
+  arena.cut = false;
+  check(W, cut);
+}
+
 function playMatch(seed: number, smart = false) {
   fresh(seed);
   const c = court();
@@ -169,20 +348,12 @@ function playMatch(seed: number, smart = false) {
   Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
   startVolley(x0, z0);
   expect(volley.on).toBe(true);
+  arena.cut = false;
   const bot = makeBot(x0, z0, seed, smart);
-  let worst = 0;
+  const W = watcher();
   for (let t = 0; t < 1200 && volley.phase !== 'over'; t += DT) {
-    const me = botFrame(bot);
-    Object.assign(s, { x: bot.x, z: bot.z });
-    const t0 = performance.now();
-    stepVolley(DT, me);
-    timing.total += performance.now() - t0;
-    timing.frames++;
-    world();
+    playFrame(bot, W);
     const b = volley.ball!;
-    expect(Number.isFinite(b.x + b.y + b.z)).toBe(true);
-    // never under the grass, never far off
-    worst = Math.min(worst, b.y - groundAt(b.x, b.z));
     expect(Math.hypot(b.x - c.x, b.z - c.z)).toBeLessThan(40);
     // nobody over (or through) the net
     const teams = volleyInside.teams();
@@ -193,8 +364,36 @@ function playMatch(seed: number, smart = false) {
     });
     expect(volleyInside.local(bot.x, bot.z)[0]).toBeLessThan(0);
   }
-  expect(worst).toBeGreaterThan(-0.106);
-  return { phase: volley.phase, winner: volley.winner, score: { ...volley.score } };
+  holds(W);
+  // (you walked back to your place every time: never put there, never a cut)
+  expect(W.cuts).toBe(0);
+  return { phase: volley.phase, winner: volley.winner, score: { ...volley.score }, W };
+}
+
+function stressOne(seed: number) {
+  fresh(seed);
+  const c = court();
+  const end = seed % 2 ? 1 : -1;
+  const W = watcher();
+  for (let t = 0; t < 3 + (seed % 7); t += DT) {
+    stepVolley(DT, makeYouFar(c.x + 30, c.z));
+    world();
+    check(W, false);
+  }
+  const [x0, z0] = [c.x + c.ux * 9 * end, c.z + c.uz * 9 * end];
+  Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
+  startVolley(x0, z0);
+  arena.cut = false;
+  resync(W);
+  const bot = makeBot(x0, z0, seed, seed % 3 === 0, seed % 4 === 1);
+  for (let t = 0; t < 200 && volley.on; t += DT) {
+    playFrame(bot, W);
+    if (volley.phase === 'over') {
+      rematchVolley();
+      resync(W);
+    }
+  }
+  holds(W);
 }
 
 describe('grass doubles', () => {
@@ -278,15 +477,19 @@ describe('grass doubles', () => {
     const c = court();
     const before = { ...volleyStats };
     Object.assign(s, { x: c.x + 30, z: c.z + 30 });
-    for (let t = 0; t < 120; t += DT) {
+    const W = watcher();
+    for (let t = 0; t < 240; t += DT) {
       stepVolley(DT, makeYouFar(c.x + 30, c.z + 30));
       world();
+      check(W, false);
     }
+    holds(W);
     const touches = volleyStats.touches - before.touches;
     const points = volleyStats.points - before.points;
-    console.log(`volley pickup: ${touches} touches, ${points} points in 120 s`);
+    console.log(`volley pickup: ${touches} touches, ${points} points in 240 s; longest ${JSON.stringify(W.worst.phase)}`);
+    expect(W.points).toBe(points);
     expect(volley.on).toBe(false);
-    expect(points).toBeGreaterThan(4);
+    expect(points).toBeGreaterThan(8);
     expect(touches / points).toBeGreaterThan(2.5);
     // and it sleeps when you're far away
     Object.assign(s, { x: c.x + 400, z: c.z });
@@ -307,10 +510,14 @@ describe('grass doubles', () => {
     expect(volleyInside.watcher()).toBeTruthy();
     expect(volleyInside.players().filter(Boolean).length).toBe(3);
     expect(volley.score).toEqual({ us: 0, them: 0 });
-    expect(volley.phase).toBe('serve');
+    // (the ball to their server first, everyone to their places)
+    expect(volley.phase).toBe('point');
     // you're on the −u end of the frame, whichever end you walked up to
     expect(volleyInside.local(x0, z0)[0]).toBeLessThan(0);
-    expect(volley.placeYou).toBeTruthy();
+    // not put anywhere: the camera cuts to the court, and you're led to your place
+    expect(volley.placeYou).toBeNull();
+    expect(arena.cut).toBe(true);
+    arena.cut = false;
     // W goes toward the net
     const [nx, nz] = volleyInside.world(0, 0);
     const fwd = [-Math.sin(arena.yaw), -Math.cos(arena.yaw)];
@@ -318,14 +525,18 @@ describe('grass doubles', () => {
     expect(arena.jump).toBeCloseTo(6, 5);
     // play a bit, then a rematch
     const bot = makeBot(x0, z0, 3);
-    for (let t = 0; t < 30; t += DT) {
-      stepVolley(DT, botFrame(bot));
-      world();
-    }
+    const W = watcher();
+    for (let t = 0; t < 30; t += DT) playFrame(bot, W);
     rematchVolley();
+    resync(W);
     expect(volley.score).toEqual({ us: 0, them: 0 });
-    expect(volley.phase).toBe('serve');
+    expect(volley.phase).toBe('point');
     expect(volley.winner).toBeNull();
+    // (and it goes on, smoothly, to a serve)
+    for (let t = 0; t < 12 && volley.phase === 'point'; t += DT) playFrame(bot, W);
+    expect(volley.phase).not.toBe('point');
+    holds(W);
+    expect(W.cuts).toBe(0);
     endVolley();
     expect(volley.on).toBe(false);
     expect(arena.on).toBe(false);
@@ -334,11 +545,149 @@ describe('grass doubles', () => {
     expect(people.length).toBe(n);
     // the four carry on
     const t0 = volleyStats.touches;
+    const W2 = watcher();
     for (let t = 0; t < 30; t += DT) {
       stepVolley(DT, makeYouFar(c.x + 30, c.z));
       world();
+      check(W2, false);
     }
+    holds(W2);
     expect(volleyStats.touches).toBeGreaterThan(t0);
+  });
+
+  it('between points: you jog back, the ball is fetched and tossed to the server, nobody is put anywhere', () => {
+    fresh(41);
+    const c = court();
+    const [x0, z0] = [c.x - c.ux * 9, c.z - c.uz * 9];
+    Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
+    startVolley(x0, z0);
+    arena.cut = false;
+    const bot = makeBot(x0, z0, 41);
+    const W = watcher();
+    let lobs = 0;
+    let wasLob = false;
+    let served = 0;
+    let prev = volley.phase;
+    let beats = 0;
+    for (let t = 0; t < 400 && served < 12; t += DT) {
+      playFrame(bot, W);
+      const lob = volleyInside.between().lob;
+      if (lob && !wasLob) lobs++;
+      wasLob = lob;
+      if (prev === 'point' && volley.phase === 'serve') {
+        served++;
+        // the server has it, and everyone's (about) in place
+        const b = volley.ball!;
+        const i = volleyInside.server();
+        const w = volleyInside.players()[i];
+        const [hx, hz] = w ? [w.x, w.z] : [bot.x, bot.z];
+        expect(Math.hypot(b.x - hx, b.z - hz)).toBeLessThan(0.8);
+        expect(volleyInside.between().hold).toBe(i);
+      }
+      if (prev !== 'point' && volley.phase === 'point') beats++;
+      prev = volley.phase;
+    }
+    holds(W);
+    console.log(`volley beats: ${beats}, serves ${served}, tosses ${lobs}; longest ${JSON.stringify(W.worst.phase)}`);
+    expect(served).toBeGreaterThanOrEqual(10);
+    expect(lobs).toBeGreaterThan(served / 2);
+    expect(W.cuts).toBe(0);
+    expect(W.worst.phase.point).toBeLessThan(9);
+  }, 20000);
+
+  it('mashing every button and wandering off: nothing jumps, nothing sticks', () => {
+    for (const seed of [51, 52, 53]) {
+      fresh(seed);
+      const c = court();
+      const [x0, z0] = [c.x + c.ux * 9, c.z + c.uz * 9];
+      Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
+      startVolley(x0, z0);
+      arena.cut = false;
+      const bot = makeBot(x0, z0, seed, false, true);
+      const W = watcher();
+      for (let t = 0; t < 150 && volley.on; t += DT) {
+        playFrame(bot, W);
+        if (volley.phase === 'over') {
+          rematchVolley();
+          resync(W);
+        }
+      }
+      expect(volley.on).toBe(true);
+      holds(W);
+      expect(W.points).toBeGreaterThan(5);
+    }
+  }, 30000);
+
+  it('joining and leaving mid-rally, from either end: no jumps', () => {
+    for (const [seed, end] of [
+      [61, 1],
+      [62, -1],
+      [63, -1],
+    ]) {
+      fresh(seed);
+      const c = court();
+      const W = watcher();
+      // the four play a while
+      for (let t = 0; t < 8 + seed / 10; t += DT) {
+        stepVolley(DT, makeYouFar(c.x + 30, c.z));
+        world();
+        check(W, false);
+      }
+      const [x0, z0] = [c.x + c.ux * 9 * end, c.z + c.uz * 9 * end];
+      Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
+      startVolley(x0, z0);
+      arena.cut = false;
+      resync(W);
+      const bot = makeBot(x0, z0, seed);
+      for (let t = 0; t < 20; t += DT) playFrame(bot, W);
+      // leave as soon as it's in play
+      for (let t = 0; t < 20 && volley.phase !== 'rally'; t += DT) playFrame(bot, W);
+      for (let t = 0; t < 0.7; t += DT) playFrame(bot, W);
+      endVolley();
+      resync(W);
+      for (let t = 0; t < 20; t += DT) {
+        stepVolley(DT, makeYouFar(bot.x, bot.z));
+        world();
+        check(W, false);
+      }
+      holds(W);
+      expect(W.cuts).toBe(0);
+    }
+  }, 20000);
+
+  // (a long hunt for rare trouble: VSTRESS=1 npx vitest run volley -t stress)
+  it.skipIf(!process.env.VSTRESS)('stress', () => {
+    const base = Number(process.env.VSTRESS) > 1 ? Number(process.env.VSTRESS) : 900;
+    const n = Number(process.env.VSTRESS_N) || 40;
+    for (let seed = base; seed < base + n; seed++) {
+      try {
+        stressOne(seed);
+      } catch (e) {
+        throw new Error(`seed ${seed}: ${(e as Error).message}`);
+      }
+    }
+  }, 600000);
+
+  it('wandered right off between points: put back on your mark, with a cut', () => {
+    fresh(71);
+    const c = court();
+    const [x0, z0] = [c.x - c.ux * 9, c.z - c.uz * 9];
+    Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
+    startVolley(x0, z0);
+    arena.cut = false;
+    // stand 25 m off, keys held (not led), till the serve
+    const far = volleyInside.world(-9, 26);
+    const W = watcher();
+    for (let t = 0; t < 14 && volley.phase === 'point'; t += DT) {
+      stepVolley(DT, { ...makeYouFar(far[0], far[1]), aimX: 0.5 });
+      world();
+      const cut = arena.cut;
+      arena.cut = false;
+      check(W, cut);
+    }
+    expect(volley.phase).toBe('serve');
+    expect(volley.placeYou).toBeTruthy();
+    expect(W.cuts).toBe(1);
   });
 
   describe('the rules', () => {
