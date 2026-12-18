@@ -1202,7 +1202,7 @@ function aimAway(k: number, P: { x: number; z: number }): number {
  * they'll meet it. A ball on its way to the net is nobody's yet. A pop is
  * for the partner it was popped to; a ball off the net is for whichever
  * of that side gets there with the most time to spare (you, if you're
- * anywhere near as well placed as your mate). Whether they'll get there
+ * about as well placed as your mate: theirs is theirs). Whether they'll get there
  * is decided now: by how much time they've got (a hard one aimed away
  * from them leaves none), and a little luck.
  */
