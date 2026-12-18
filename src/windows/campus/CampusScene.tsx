@@ -86,6 +86,7 @@ import { Sports } from './Sports';
 import { Stadium } from './Stadium';
 import { Ballgames, type NearCourt } from './Ballgames';
 import { CourtFx } from './CourtFx';
+import { facadeMaps, facadePatch, roofMembrane } from './facades';
 import { stepTrial, trial, trialInput } from './trialState';
 import { carToTake, carView, jack, stepLeft } from './carjack';
 import {
@@ -94,7 +95,6 @@ import {
   leafColour,
   ROOF_COLOURS,
   createGrass,
-  facadeMaps,
   roofTiles,
   patchGroundMaterial,
   patchLotMaterial,
@@ -252,7 +252,7 @@ export default function CampusScene({
       <Ground modern={modern} fine={quality.ao > 0} />
       <Sports />
       <Stadium modern={modern} light={light} />
-      <Buildings modern={modern} light={light} />
+      <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
       <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
       <Lamps modern={modern} light={light} player={player} />
@@ -608,7 +608,7 @@ export function Ground({ modern, fine = true }: { modern: boolean; fine?: boolea
 
 /* --- Buildings: brick and stone by day, glass that reflects, windows lit at night ---- */
 
-export function Buildings({ modern, light }: { modern: boolean; light: React.RefObject<Lighting> }) {
+export function Buildings({ modern, light, detail = false }: { modern: boolean; light: React.RefObject<Lighting>; detail?: boolean }) {
   const { gl } = useThree();
   const geometry = useMemo(() => buildingGeometry(), []);
   useEffect(
@@ -623,22 +623,27 @@ export function Buildings({ modern, light }: { modern: boolean; light: React.Ref
   );
   const materials = useMemo(() => {
     const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
+    // finer facades and roofs, and windows with depth, above balanced
+    const size = detail ? 512 : 256;
+    const membrane = roofMembrane(size, aniso);
     return Object.fromEntries(
       STYLES.map((s) => {
-        const maps = facadeMaps(s, aniso);
-        const walls = modern
-          ? new THREE.MeshStandardMaterial({
-              map: maps.map,
-              roughnessMap: maps.orm,
-              metalnessMap: maps.orm,
-              roughness: 1,
-              metalness: 1,
-              emissiveMap: maps.glow,
-              emissive: '#ffffff',
-              emissiveIntensity: 0,
-            })
-          : new THREE.MeshStandardMaterial({ map: maps.map, roughness: 0.88 });
-        const roofs = new THREE.MeshStandardMaterial({ color: ROOF_COLOURS[s], roughness: 0.9 });
+        const maps = facadeMaps(s, aniso, size);
+        let walls: THREE.MeshStandardMaterial;
+        if (modern) {
+          walls = new THREE.MeshStandardMaterial({
+            map: maps.map,
+            roughnessMap: maps.orm,
+            metalnessMap: maps.orm,
+            roughness: 1,
+            metalness: 1,
+            emissiveMap: maps.glow,
+            emissive: '#ffffff',
+            emissiveIntensity: 0,
+          });
+          facadePatch(walls, s, detail);
+        } else walls = new THREE.MeshStandardMaterial({ map: maps.map, roughness: 0.88 });
+        const roofs = new THREE.MeshStandardMaterial({ color: ROOF_COLOURS[s], map: membrane, roughness: 0.9 });
         // pitched roofs: seen from below where they overhang the walls too
         const tiles = new THREE.MeshStandardMaterial({ map: roofTiles(s, aniso), roughness: 0.78, side: THREE.DoubleSide });
         snowPatch(roofs, 'campus-roof-snow');
@@ -646,7 +651,7 @@ export function Buildings({ modern, light }: { modern: boolean; light: React.Ref
         return [s, { walls, roofs, tiles }];
       }),
     ) as Record<BuildingStyle, { walls: THREE.MeshStandardMaterial; roofs: THREE.MeshStandardMaterial; tiles: THREE.MeshStandardMaterial }>;
-  }, [modern, gl]);
+  }, [modern, gl, detail]);
   useEffect(
     () => () => {
       for (const m of Object.values(materials)) {

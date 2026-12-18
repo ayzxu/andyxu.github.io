@@ -487,22 +487,31 @@ function topOf(b: Building, x: number, z: number): number {
   return h;
 }
 
-type GeometryParts = { pos: number[]; nor: number[]; uv: number[] };
+/** trim: per vertex, how much of it is dressed stone (a cornice, a
+    parapet's coping, a plinth: 0 or 1) and how light that stone is */
+type GeometryParts = { pos: number[]; nor: number[]; uv: number[]; trim: number[] };
 
-const parts = (): GeometryParts => ({ pos: [], nor: [], uv: [] });
+const parts = (): GeometryParts => ({ pos: [], nor: [], uv: [], trim: [] });
+
+/** Every vertex so far that isn't trim is facade */
+function padTrim(p: GeometryParts) {
+  while (p.trim.length < (p.pos.length / 3) * 2) p.trim.push(0, 0);
+}
 
 function toGeometry(p: GeometryParts): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(p.pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(p.nor, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(p.uv, 2));
+  padTrim(p);
+  g.setAttribute('trim', new THREE.Float32BufferAttribute(p.trim, 2));
   return g;
 }
 
 /** Walls around one ring. Rings come counter-clockwise (outer) or clockwise
     (holes) in x/z, so (dz, −dx) always faces away from the solid. */
-function addWalls(out: GeometryParts, ring: [number, number][], y0: number, y1: number, floorBase: number) {
-  let run = 0;
+function addWalls(out: GeometryParts, ring: [number, number][], y0: number, y1: number, floorBase: number, uStart = 0) {
+  let run = uStart;
   for (let i = 0; i < ring.length; i++) {
     const [ax, az] = ring[i];
     const [bx, bz] = ring[(i + 1) % ring.length];
@@ -538,10 +547,13 @@ function addCap(out: GeometryParts, b: Building, y: number, up: boolean) {
     for (const k of order) {
       out.pos.push(p[k].x, y, p[k].y);
       out.nor.push(0, up ? 1 : -1, 0);
-      out.uv.push(p[k].x / 12, p[k].y / 12);
+      out.uv.push(p[k].x / ROOF_SPAN, p[k].y / ROOF_SPAN);
     }
   }
 }
+
+/** A flat roof's texture (materials.ts roofMembrane) covers this many metres */
+export const ROOF_SPAN = 36;
 
 /** A loggia's pillars are this many metres square */
 const PILLAR = 0.8;
@@ -552,7 +564,7 @@ const OVERHANG = 0.45;
 const TILE = 4;
 
 /** A flat polygon of roof, facing outward, its uvs along `t` and up the slope */
-function addFace(out: GeometryParts, pts: [number, number, number][], tx: number, tz: number) {
+function addFace(out: GeometryParts, pts: [number, number, number][], tx: number, tz: number, tile = TILE) {
   const [a, b, c] = pts;
   const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
   const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
@@ -563,7 +575,10 @@ function addFace(out: GeometryParts, pts: [number, number, number][], tx: number
   const slope = Math.hypot(nx, nz) || 1;
   const sx = -nx / slope, sz = -nz / slope;
   const cos = Math.max(0.2, ny);
-  const uv = (p: [number, number, number]) => [(p[0] * tx + p[2] * tz) / TILE, (p[0] * sx + p[2] * sz) / cos / TILE];
+  const flat = Math.hypot(nx, nz) < 1e-3;
+  // a flat face is laid square to the map; a slope along the eave and up
+  const uv = (p: [number, number, number]) =>
+    flat ? [p[0] / tile, p[2] / tile] : [(p[0] * tx + p[2] * tz) / tile, (p[0] * sx + p[2] * sz) / cos / tile];
   for (let i = 1; i + 1 < pts.length; i++) {
     for (const p of [pts[0], pts[i], pts[i + 1]]) {
       out.pos.push(...p);
@@ -622,7 +637,202 @@ function addWingBox(walls: GeometryParts, roofs: GeometryParts, w: WingRoof, fro
   for (let i = 0; i < 4; i++) area += ring[i][0] * ring[(i + 1) % 4][1] - ring[(i + 1) % 4][0] * ring[i][1];
   if (area < 0) ring.reverse();
   addWalls(walls, ring, from, w.ridge, floorBase);
-  addFace(roofs, ring.map(([x, z]) => [x, w.ridge, z] as [number, number, number]).reverse(), w.ux, w.uz);
+  addFace(roofs, ring.map(([x, z]) => [x, w.ridge, z] as [number, number, number]).reverse(), 1, 0, ROOF_SPAN);
+}
+
+/* --- Cornices, parapets and plinths -------------------------------------------- */
+
+/** How a style is finished where its walls meet the roof: Hornbostel's brick
+    and Oakland's stone with a projecting cornice under a parapet, the rest
+    with a plain coping; houses with neither */
+const FINISH: Record<BuildingStyle, 'cornice' | 'coping' | null> = {
+  cmu: 'cornice',
+  stone: 'cornice',
+  limestone: 'cornice',
+  plain: 'coping',
+  glass: 'coping',
+  concrete: 'coping',
+  aluminium: 'coping',
+  zinc: 'coping',
+  house: null,
+};
+
+/** How far from the Cut the town's buildings are finished, metres */
+const FINISH_REACH = 600;
+
+/** A moulding's cross-section: points [out from the wall, up from a datum],
+    walked from the wall outward and over; each step becomes a strip along
+    the wall, facing to the right of the walk (down, then out, then up…) */
+type Profile = [number, number][];
+
+/** under a flat roof: a projecting cornice, the parapet behind it with its
+    coping, and the parapet's inner face down to the roof */
+const CORNICE: Profile = [
+  [0, -0.6],
+  [0.44, -0.6],
+  [0.44, 0.1],
+  [0.12, 0.1],
+  [0.12, 0.74],
+  [-0.3, 0.74],
+  [-0.3, 0],
+];
+/** under eaves: the cornice alone, kept below the roof's overhang */
+const EAVE_CORNICE: Profile = [
+  [0, -1.35],
+  [0.3, -1.35],
+  [0.3, -0.62],
+  [0, -0.5],
+];
+/** a modern building's parapet: its outer face flush with the wall */
+const COPING: Profile = [
+  [0, 0],
+  [0, 0.5],
+  [-0.24, 0.5],
+  [-0.24, 0],
+];
+/** the base course, from below the ground to a sloped wash */
+const PLINTH_TOP = 0.75;
+const plinth = (depth: number): Profile => [
+  [0.1, -depth],
+  [0.1, PLINTH_TOP],
+  [0, PLINTH_TOP + 0.08],
+];
+
+/** Each corner's mitre: the offset that keeps a moulding parallel to both
+    walls meeting there (wall normals face out of the solid, as addWalls) */
+function mitres(ring: [number, number][]) {
+  const n = ring.length;
+  const normals: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % n];
+    const len = Math.hypot(bx - ax, bz - az) || 1;
+    normals.push([(bz - az) / len, -(bx - ax) / len]);
+  }
+  const mit: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const [px, pz] = normals[(i + n - 1) % n];
+    const [qx, qz] = normals[i];
+    const d = Math.max(0.15, 1 + px * qx + pz * qz);
+    let mx = (px + qx) / d;
+    let mz = (pz + qz) / d;
+    const m = Math.hypot(mx, mz);
+    // a needle-sharp corner would throw the moulding far out: clip it
+    if (m > 2.5) {
+      mx *= 2.5 / m;
+      mz *= 2.5 / m;
+    }
+    mit.push([mx, mz]);
+  }
+  return { normals, mit };
+}
+
+/** Run a profile around a ring at height y, skipping the walls `skip` says
+    are hidden. tone: how light the stone is (the plinth darker). */
+function addProfile(
+  out: GeometryParts,
+  ring: [number, number][],
+  profile: Profile,
+  y: number,
+  floorBase: number,
+  tone: number,
+  uStart: number,
+  skip: (i: number) => boolean,
+) {
+  const n = ring.length;
+  if (n < 3) return;
+  const { normals, mit } = mitres(ring);
+  padTrim(out);
+  const runs: number[] = [uStart];
+  for (let i = 0; i < n; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % n];
+    runs.push(runs[i] + Math.hypot(bx - ax, bz - az));
+  }
+  const at = (i: number, o: number, h: number): [number, number, number] => [
+    ring[i % n][0] + mit[i % n][0] * o,
+    y + h,
+    ring[i % n][1] + mit[i % n][1] * o,
+  ];
+  for (let i = 0; i < n; i++) {
+    if (skip(i)) continue;
+    const j = i + 1;
+    const [nx, nz] = normals[i];
+    const u0 = runs[i] / (BAY * 4);
+    const u1 = runs[j] / (BAY * 4);
+    for (let k = 0; k + 1 < profile.length; k++) {
+      const [o0, h0] = profile[k];
+      const [o1, h1] = profile[k + 1];
+      // the strip faces to the right of the walk across the section
+      let co = h1 - h0;
+      let cy = -(o1 - o0);
+      const cl = Math.hypot(co, cy) || 1;
+      co /= cl;
+      cy /= cl;
+      const fn: [number, number, number] = [nx * co, cy, nz * co];
+      const a0 = at(i, o0, h0);
+      const b0 = at(j, o0, h0);
+      const a1 = at(i, o1, h1);
+      const b1 = at(j, o1, h1);
+      const v0 = (y + h0 - floorBase) / (FLOOR * 4);
+      const v1 = (y + h1 - floorBase) / (FLOOR * 4);
+      const quad: [[number, number, number], number, number][] = [
+        [a0, u0, v0],
+        [b0, u1, v0],
+        [b1, u1, v1],
+        [a1, u0, v1],
+      ];
+      for (const tri of [
+        [0, 1, 2],
+        [0, 2, 3],
+      ]) {
+        const [p, q, r] = tri.map((t) => quad[t][0]);
+        const cx = (q[1] - p[1]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[1] - p[1]);
+        const cyy = (q[2] - p[2]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[2] - p[2]);
+        const cz = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+        const order = cx * fn[0] + cyy * fn[1] + cz * fn[2] >= 0 ? tri : [tri[0], tri[2], tri[1]];
+        for (const t of order) {
+          const [pt, u, v] = quad[t];
+          out.pos.push(...pt);
+          out.nor.push(...fn);
+          out.uv.push(u, v);
+          out.trim.push(1, tone);
+        }
+      }
+    }
+  }
+}
+
+/** A building's cornice or coping at its eaves and its plinth at its foot,
+    leaving out the walls a neighbouring part stands against */
+function addFinish(out: GeometryParts, b: Building, uStart: number) {
+  // Oakland's stone and render far off across the park: too small to see
+  const far = (b.style === 'stone' || b.style === 'plain') && Math.hypot(b.centre[0], b.centre[1]) > FINISH_REACH;
+  const finish = far ? null : FINISH[b.style];
+  const raised = b.bottom > b.base;
+  const rings = [b.ring, ...b.holes];
+  if (finish && b.eave - b.bottom > 4) {
+    const profile = finish === 'coping' ? (b.roofs.length ? null : COPING) : b.roofs.length ? EAVE_CORNICE : CORNICE;
+    if (profile) {
+      for (const ring of rings) {
+        const skip = (i: number) => {
+          const [ax, az] = ring[i];
+          const [bx, bz] = ring[(i + 1) % ring.length];
+          const len = Math.hypot(bx - ax, bz - az);
+          if (len < 0.05) return true;
+          // just outside the wall's middle: another part at least as tall
+          // there hides the moulding (or would wear it as a stripe)
+          const x = (ax + bx) / 2 + ((bz - az) / len) * 0.3;
+          const z = (az + bz) / 2 - ((bx - ax) / len) * 0.3;
+          return buildingGrid.at(x, z).some((o) => o !== b && o.bottom <= b.eave && topOf(o, x, z) >= b.eave - 0.4 && contains(o, x, z));
+        };
+        addProfile(out, ring, profile, b.eave, b.base, 1, uStart, skip);
+      }
+    }
+  }
+  if (finish === 'cornice' && !raised) {
+    for (const ring of rings) addProfile(out, ring, plinth(b.base - b.foot), b.base, b.base, 0.74, uStart, () => false);
+  }
 }
 
 export type BuildingMeshes = { walls: THREE.BufferGeometry; roofs: THREE.BufferGeometry; tiles: THREE.BufferGeometry };
@@ -635,12 +845,16 @@ export function buildingGeometry(): Record<BuildingStyle, BuildingMeshes> {
     BuildingStyle,
     { walls: GeometryParts; roofs: GeometryParts; tiles: GeometryParts }
   >;
-  for (const b of BUILDINGS) {
+  BUILDINGS.forEach((b, n) => {
     const a = acc[b.style];
     const raised = b.bottom > b.base;
     const from = raised ? b.bottom : b.foot;
-    addWalls(a.walls, b.ring, from, b.eave, b.base);
-    for (const h of b.holes) addWalls(a.walls, h, from, b.eave, b.base);
+    // each building starts its facade a whole number of textures along, so
+    // the shader's per-window choices (lit, blinds) differ between them
+    const uStart = (((n * 2654435761) >>> 0) % 61) * BAY * 4;
+    addWalls(a.walls, b.ring, from, b.eave, b.base, uStart);
+    for (const h of b.holes) addWalls(a.walls, h, from, b.eave, b.base, uStart);
+    addFinish(a.walls, b, uStart);
     addCap(a.roofs, b, b.eave, true);
     if (raised) {
       // the ceiling over an arcade or under a bridge, finished in the
@@ -687,7 +901,7 @@ export function buildingGeometry(): Record<BuildingStyle, BuildingMeshes> {
       }
       addWingRoof(a.tiles, a.walls, w, b.base);
     }
-  }
+  });
   return Object.fromEntries(
     styles.map((s) => [s, { walls: toGeometry(acc[s].walls), roofs: toGeometry(acc[s].roofs), tiles: toGeometry(acc[s].tiles) }]),
   ) as Record<BuildingStyle, BuildingMeshes>;
