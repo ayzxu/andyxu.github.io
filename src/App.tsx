@@ -49,6 +49,7 @@ import {
   hoverPoint,
   hoverTransform,
   rasterTransform,
+  rasterZoom,
   screenCentre,
   stageTransform,
   type StartupLayout,
@@ -99,6 +100,11 @@ const PICTURE_WAIT_MS = 6000;
 const PAINT_LEAD_MS = 100;
 /** Time constant (ms) of the ease back up to speed after such a wait */
 const RESUME_EASE_MS = 320;
+/** From this zoom up the desktop's picture is held as one texture and scaled,
+    not redrawn (see .screen-layer--film[data-held]). Below it the picture is
+    small enough to redraw cheaply, and shrinking a full-size texture further
+    than half would make its fine patterns sparkle. */
+const HOLD_FROM_ZOOM = 0.5;
 
 /* GitHub Pages serves the pre-rendered deep links as directories, so the
    browser lands on e.g. /projects/ — drop the trailing slash before matching. */
@@ -273,6 +279,13 @@ export default function App() {
           y: f.raster.squashY,
         });
         screen.style.visibility = f.raster.shown ? 'visible' : 'hidden';
+        // Close up, redrawing every window at a new size each frame is the
+        // costliest thing in the film; hold the picture and let the GPU
+        // scale it (it lands at exactly 1:1, so it is never stretched).
+        screen.toggleAttribute(
+          'data-held',
+          f.raster.shown && rasterZoom(f.camera, lay) >= HOLD_FROM_ZOOM,
+        );
         screen.style.opacity = String(f.raster.opacity);
         screen.style.setProperty('--fine-detail', f.fineDetail.toFixed(3));
       }
@@ -341,6 +354,7 @@ export default function App() {
         if (screen) {
           screen.style.transform = 'none';
           screen.style.opacity = '';
+          screen.removeAttribute('data-held');
           screen.style.removeProperty('--fine-detail');
         }
         flushSync(() => setPhase('desktop'));

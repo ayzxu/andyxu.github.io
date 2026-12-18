@@ -3015,6 +3015,14 @@ button.chess-move-san.current {
   pointer-events: none;
 }
 
+/* Held (App sets this while the camera is close): Chrome draws a will-change
+   layer once, at full size or the size it first appears if that's larger, and
+   only scales it after that. Without it the whole desktop, every window and
+   pattern in it, is redrawn at a new size on every frame of the dive. */
+.screen-layer--film[data-held] {
+  will-change: transform;
+}
+
 .screen-desktop {
   position: absolute;
   inset: 0;
