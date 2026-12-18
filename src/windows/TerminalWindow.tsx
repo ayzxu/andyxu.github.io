@@ -97,6 +97,10 @@ export default function TerminalWindow({
   const [histIdx, setHistIdx] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const exitTimer = useRef<number | undefined>(undefined);
+
+  /* cancel a pending `exit` close if the window goes away first */
+  useEffect(() => () => window.clearTimeout(exitTimer.current), []);
 
   /* keep the latest output in view */
   useEffect(() => {
@@ -125,7 +129,7 @@ export default function TerminalWindow({
 
       case 'ls': {
         const folder = arg.replace(/\/$/, '').replace(/^about me$/, 'about');
-        if (FOLDER_LISTINGS[folder]) {
+        if (Object.prototype.hasOwnProperty.call(FOLDER_LISTINGS, folder)) {
           out.push(...FOLDER_LISTINGS[folder]().map((text) => ({ text })));
         } else if (arg === 'projects' || arg === 'projects/') {
           out.push(
@@ -152,7 +156,9 @@ export default function TerminalWindow({
           out.push({ text: 'usage: open <name>  (see: ls)', kind: 'err' });
           break;
         }
-        const app = OPENABLE[arg];
+        const app = Object.prototype.hasOwnProperty.call(OPENABLE, arg)
+          ? OPENABLE[arg]
+          : undefined;
         const project = projects.find((p) => p.slug === arg);
         const writing = writings.find((w) => w.slug === arg);
         if (app) {
@@ -217,7 +223,8 @@ export default function TerminalWindow({
       case 'logout':
         out.push({ text: 'logout' });
         print(out);
-        window.setTimeout(onClose, 300);
+        window.clearTimeout(exitTimer.current);
+        exitTimer.current = window.setTimeout(onClose, 300);
         return;
 
       /* ---- hidden commands ------------------------------------------- */
