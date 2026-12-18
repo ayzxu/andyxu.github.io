@@ -3501,6 +3501,21 @@
   pointer-events: auto;
   container-type: size;
   --board: max(240px, min(calc(100cqh - 76px), calc(100cqw - 206px)));
+  /* (eased in after the challenge, not dropped on the view at once) */
+  animation: campus-chess-in 0.28s ease-out;
+}
+
+@keyframes campus-chess-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-chess {
+    animation: none;
+  }
 }
 
 /* the panel's own header says where you are; the app's title isn't needed */
@@ -3574,7 +3589,7 @@
   gap: 10px;
 }
 
-/* Sitting down to play: the challenge (ChessIntro.tsx). A flash, a board
+/* Sitting down to play: the challenge (ChessIntro.tsx). A dark blink, a board
    spiralling in, the face-off on a diagonal, VS, the text box; then it
    opens out onto the table. Timed against --intro (3.6 s). */
 .chess-intro {
@@ -3588,6 +3603,20 @@
   animation: chess-intro-out 0.4s ease-in 3.2s forwards;
 }
 
+/* skipped: the same opening-out, quickly, from wherever it had got to */
+.chess-intro.is-leaving {
+  animation: chess-intro-skip var(--skip, 0.22s) ease-in forwards;
+  pointer-events: none;
+}
+
+/* (its own name, so it starts afresh rather than re-timing the one under way) */
+@keyframes chess-intro-skip {
+  to {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+}
+
 @keyframes chess-intro-out {
   to {
     opacity: 0;
@@ -3599,7 +3628,8 @@
 .chess-intro-flash {
   position: absolute;
   inset: 0;
-  background: #ffffff;
+  /* (a dark blink, never a white one: a white flash over the view stings) */
+  background: #05070d;
   opacity: 0;
   animation: chess-intro-flash 0.36s linear;
 }
@@ -3613,7 +3643,7 @@
   }
   15%,
   55% {
-    opacity: 1;
+    opacity: 0.85;
   }
 }
 

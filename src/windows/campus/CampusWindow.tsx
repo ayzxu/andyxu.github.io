@@ -594,10 +594,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   useEffect(() => {
     if (!seated) return;
     const onKey = (e: KeyboardEvent) => {
-      if (intro) {
-        e.preventDefault();
-        setIntro(false);
-      } else if (e.key === 'Escape') {
+      // (the challenge skips itself, fading out: ChessIntro.tsx)
+      if (intro) e.preventDefault();
+      else if (e.key === 'Escape') {
         e.preventDefault();
         standRef.current();
       }
