@@ -64,6 +64,8 @@ export function cameraRoom(
   pad = CAM_CLEAR,
   fits: (x: number, y: number, z: number) => boolean = (x, y, z) => ballClear(x, y, z, pad, solid),
 ): number {
+  // a NaN or endless want would never reach the end of the march below
+  if (!(want > 0 && want + pad < Infinity)) return 0;
   const at = (t: number) => solid(ax - dx * t, ay - dy * t, az - dz * t);
   const reach = want + pad;
   let hit = reach;
