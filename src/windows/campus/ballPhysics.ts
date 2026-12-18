@@ -331,7 +331,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
       // the floor (or a stand's tier, or a roof) under it
       // (from the higher of where it was and where it is: a fast drop would
       // otherwise look below a roof or a tier it went through in one step)
-      const floor = standAt(b.x, b.z, Math.max(b.y, prevY) - b.r - 0.65).y;
+      const floor = standAt(b.x, b.z, Math.max(b.y, prev[1]) - b.r - 0.65).y;
       if (b.y - b.r <= floor) {
         b.y = floor + b.r;
         if (b.vy < 0) {
