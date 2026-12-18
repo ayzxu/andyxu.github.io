@@ -35,6 +35,7 @@ import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { balls, makeBall, type Ball } from './ballPhysics';
 import { benched, cheerBench, free, player, setMove, steer, unbench, yawTo } from './fieldPlay';
 import { arena, leaveArena, setPose } from './arena';
+import { claimArea, releaseArea } from './keepOff';
 import { sfx } from './sfx';
 
 export const GAMES = 3;
@@ -329,6 +330,9 @@ export function startTennis(c: Pitch, x: number, z: number) {
     landing: null,
     camFov: 0,
   });
+  // the court and its run-off, while you play: everyone else keeps off
+  // (the rally there waits just past it, fieldPlay.ts stepRallyBench)
+  claimArea('tennis', { x: c.x, z: c.z, ux: c.ux, uz: c.uz, hu: c.len / 2 + c.run[0], hv: c.wid / 2 + c.run[1] }, () => [tennis.opp]);
   arena.on = true;
   // straight to the court's camera, not eased there through whatever's between
   arena.cut = true;
@@ -359,6 +363,7 @@ export function endTennis() {
     if (i >= 0) balls.splice(i, 1);
   }
   if (court.c) unbench(court.c);
+  releaseArea('tennis');
   leaveArena();
   tennis.on = false;
   tennis.opp = null;

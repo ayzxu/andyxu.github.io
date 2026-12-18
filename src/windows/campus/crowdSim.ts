@@ -18,6 +18,7 @@ import type { PlayerState } from './runner';
 import { sfx } from './sfx';
 import type { Play } from './fieldPlay';
 import type { Busk } from './busking';
+import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
 export const HAIRS = ['#17120e', '#2b1d15', '#47301f', '#6a4a2c', '#a47a48', '#d3b27c', '#8c8c8c', '#7c321e'];
@@ -207,6 +208,16 @@ export function blank(kind: Person['kind']): Person {
 }
 
 const p0 = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
+/** a little way up the path, and a point off taken ground */
+const ahead = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
+const offPt: [number, number] = [0, 0];
+/** who's playing on the ground a game has taken (keepOff.ts) */
+const playing = new Set<Person>();
+/** how far up the path a walker sees taken ground and turns back, and how
+    far off its edge anyone not playing keeps (m); how fast they walk off it */
+const SEE_TAKEN = 2.5;
+const OFF_EDGE = 0.4;
+const WALK_OFF = 2.4;
 
 function laneFor(half: number) {
   // keeping right, mostly; on a broad walk, anywhere
@@ -456,6 +467,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
   const rideV = { x: -Math.sin(r.heading) * r.speed, z: -Math.cos(r.heading) * r.speed };
   const rideFast = Math.abs(r.speed) > 4;
   let respawns = 3;
+  const taken = anyClaimed();
+  if (taken) playersOnAreas(playing);
 
   for (const w of people) {
     w.far = Math.hypot(w.x - px, w.z - pz);
@@ -624,6 +637,15 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       if (out) w.pace = 0;
       advance(net, w, w.pace * dt);
       onPath(net, w, p0);
+      // a game on the ground just up the path: back the way they came (not
+      // if they're on it already: they walk on off it)
+      if (taken && w.pace > 0.1 && !out && !playing.has(w) && !onTaken(w.rx, w.rz, OFF_EDGE)) {
+        pointOn(net.routes[w.route], w.d + w.dir * SEE_TAKEN, ahead);
+        if (onTaken(ahead.x, ahead.z, OFF_EDGE)) {
+          turnRound(net, w);
+          w.pause = Math.max(w.pause, 0.3 + Math.random() * 0.8);
+        }
+      }
       w.rx += (p0.x - w.rx) * Math.min(1, dt * 5);
       w.rz += (p0.z - w.rz) * Math.min(1, dt * 5);
       // facing the way they walk
@@ -664,7 +686,9 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     // back to their path (or their spot), at a walk: not while sprawled
     w.gait = w.pace;
     const off = Math.hypot(w.ox, w.oz);
-    if (!out && off > 1e-3) {
+    // (not while their spot's on ground a game has taken: they wait off it)
+    const held = taken && !playing.has(w) && onTaken(w.rx, w.rz, OFF_EDGE);
+    if (!out && off > 1e-3 && !held) {
       const step = Math.min(off * (1 - Math.exp(-dt * (w.kind === 'walk' ? 0.7 : 0.35))), 1.3 * dt);
       w.ox *= (off - step) / off;
       w.oz *= (off - step) / off;
@@ -676,6 +700,23 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     }
     w.x = w.rx + w.ox;
     w.z = w.rz + w.oz;
+    // on the ground a game's taken: off it, to just past its edge, at a walk
+    // (their spot or their path is still where it was: back to it once the
+    // game's over)
+    if (taken && !playing.has(w) && offTaken(w.x, w.z, OFF_EDGE, offPt)) {
+      const dx = offPt[0] - w.x;
+      const dz = offPt[1] - w.z;
+      const d = Math.hypot(dx, dz);
+      const k = Math.min(1, ((out ? 0.6 : WALK_OFF) * dt) / d);
+      w.x += dx * k;
+      w.z += dz * k;
+      w.ox = w.x - w.rx;
+      w.oz = w.z - w.rz;
+      if (!out && d > 0.05 && !w.hop) {
+        w.gait = Math.max(w.gait, Math.min(WALK_OFF, d / dt));
+        if (!facePlayer) w.yaw += wrap(Math.atan2(dx, dz) - w.yaw) * Math.min(1, dt * 6);
+      }
+    }
     if (w.vy || w.hop > 0) {
       w.vy -= GRAVITY * dt;
       w.hop += w.vy * dt;

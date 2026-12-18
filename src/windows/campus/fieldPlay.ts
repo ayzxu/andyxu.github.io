@@ -561,7 +561,8 @@ function stepRallyBench(g: Rally, dt: number) {
   g.players.forEach((w, k) => {
     const p = w.play!;
     p.t += dt;
-    const [x, z] = pitchWorld(c, (k ? 1 : -1) * 2.5, c.wid / 2 + 1.3);
+    // (past the run-off, which the game you're playing has taken: keepOff.ts)
+    const [x, z] = pitchWorld(c, (k ? 1 : -1) * 2.5, c.wid / 2 + c.run[1] + BENCH_OUT);
     p.tx = x;
     p.tz = z;
     p.speed = 3;
@@ -579,8 +580,12 @@ function benchSpot(g: Hoops, k: number): [number, number] {
   const c = g.hoop.court;
   const [hu] = pitchLocal(c, g.hoop.x, g.hoop.z);
   const u = Math.sign(hu || 1) * (c.len / 2) * (0.2 + 0.16 * k);
-  return pitchWorld(c, u, c.wid / 2 + 1.4 + (k % 2) * 0.5);
+  // (past the run-off, which the game you're playing has taken: keepOff.ts)
+  return pitchWorld(c, u, c.wid / 2 + c.run[1] + BENCH_OUT + (k % 2) * 0.5);
 }
+
+/** How far past a court's run-off its benched pickup players wait (m) */
+const BENCH_OUT = 0.9;
 
 function stepBench(g: Hoops, dt: number) {
   const b = g.ball;
