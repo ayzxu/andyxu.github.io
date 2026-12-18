@@ -159,6 +159,56 @@ describe('tennis fences', () => {
     endTennis();
   });
 
+  it('lets a dead ball over the fence come to rest near it, not 40 m down the bank', () => {
+    let worst = 0;
+    for (const c of COURTS)
+      for (const end of [1, -1] as const)
+        for (const dir of [1, -1])
+          for (const ang of [-0.5, 0, 0.5])
+            for (const [sp, vh] of [
+              [36, 9],
+              [22, 7],
+              [14, 5],
+            ]) {
+              const { box, me } = play(c, end);
+              launch({ u: dir * 8, v: 0, h: 1, vu: dir * sp * Math.cos(ang), vv: sp * Math.sin(ang), vh, bounces: 1 });
+              let far = 0;
+              for (let k = 0; k < 600 && tennis.phase !== 'serve'; k++) {
+                stepTennis(DT, me);
+                const f = tennis.flight;
+                if (!f) break;
+                far = Math.max(far, box.u0 - f.u, f.u - box.u1, box.v0 - f.v, f.v - box.v1);
+                const b = tennis.ball!;
+                expect(b.y).toBeGreaterThan(floorAt(b.x, b.z, b.y + 1).y - 0.01);
+              }
+              worst = Math.max(worst, far);
+            }
+    // (it used to go 39 m)
+    expect(worst).toBeLessThan(9);
+    endTennis();
+  });
+
+  it('moves no further in one long frame than in a twentieth of a second', () => {
+    const c = COURTS[1];
+    const a = play(c, 1);
+    launch({ u: -6, v: 0, h: 1, vu: 30, vv: 2, vh: 3 });
+    const t0 = tennis.t;
+    stepTennis(2.5, a.me);
+    const long = { ...tennis.flight!, t: tennis.t - t0 };
+    const b = play(c, 1);
+    launch({ u: -6, v: 0, h: 1, vu: 30, vv: 2, vh: 3 });
+    stepTennis(0.05, b.me);
+    expect(long.u).toBeCloseTo(tennis.flight!.u, 6);
+    expect(long.v).toBeCloseTo(tennis.flight!.v, 6);
+    expect(long.h).toBeCloseTo(tennis.flight!.h, 6);
+    expect(long.t).toBeCloseTo(0.05, 6);
+    // and a frame time that isn't a number moves nothing
+    const before = { ...tennis.flight! };
+    stepTennis(NaN, b.me);
+    expect(tennis.flight!.u).toBe(before.u);
+    endTennis();
+  });
+
   it('bounces off the fence from either side, and not over its top', () => {
     const box = { u0: -17, u1: 17, v0: -7, v1: 7, high: 3 };
     const f = { u: 16.9, v: 0, h: 1, vu: 30, vv: 2, vh: 0 };
