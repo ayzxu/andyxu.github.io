@@ -64,6 +64,7 @@ import { README_CHECKLIST } from '../lib/readmeChecklist';
 import ReadMeWindow from '../windows/ReadMeWindow';
 import { WALLPAPERS } from '../lib/wallpapers';
 import ErrorBoundary, { WindowCrash } from './ErrorBoundary';
+import { CampusBoot } from '../windows/campus/CampusLoader';
 import { getSettings, settingsTitle, useSettings } from '../lib/settings';
 
 /* The campus world brings Three.js with it, so it loads only when opened */
@@ -951,9 +952,11 @@ function renderWindow(
       return <AsteroidsWindow />;
     case 'campus':
       return (
-        <Suspense fallback={<p className="campus-loading">Opening the campus…</p>}>
-          <CampusWindow onOpenWindow={onOpenWindow} />
-        </Suspense>
+        <CampusBoot>
+          <Suspense fallback={null}>
+            <CampusWindow onOpenWindow={onOpenWindow} />
+          </Suspense>
+        </CampusBoot>
       );
     case 'derby':
       return (
