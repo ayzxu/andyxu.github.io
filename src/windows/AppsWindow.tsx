@@ -12,47 +12,53 @@ import {
   TerminalIcon,
 } from '../components/PixelIcons';
 import { ModernIcon, type ModernIconId } from '../components/ModernIcons';
-import type { WindowId } from '../components/windowConfig';
+import {
+  APPS_FOLDER,
+  WINDOW_META,
+  type StaticWindowId,
+  type WindowId,
+} from '../components/windowConfig';
 import { settingsTitle, useSettings } from '../lib/settings';
 
 type AppsWindowProps = {
   onOpenWindow: (id: WindowId) => void;
 };
 
-const APPS: { id: WindowId; label: string; icon: React.ReactNode }[] = [
-  { id: 'music', label: 'AndyMusic', icon: <MusicIcon className="folder-app-glyph" /> },
-  { id: 'andywrite', label: 'AndyWrite', icon: <AndyWriteIcon className="folder-app-glyph" /> },
-  { id: 'asteroids', label: 'Asteroids', icon: <AsteroidsIcon className="folder-app-glyph" /> },
-  { id: 'terminal', label: 'MacTerminal', icon: <TerminalIcon className="folder-app-glyph" /> },
-  { id: 'paint', label: 'Paint', icon: <PaintIcon className="folder-app-glyph" /> },
-  { id: 'settings', label: 'Settings', icon: <SettingsIcon className="folder-app-glyph" /> },
-];
+/* The classic icon for each app in the folder (APPS_FOLDER in windowConfig) */
+const APP_ICONS: Partial<Record<StaticWindowId, React.ReactNode>> = {
+  music: <MusicIcon className="folder-app-glyph" />,
+  andywrite: <AndyWriteIcon className="folder-app-glyph" />,
+  asteroids: <AsteroidsIcon className="folder-app-glyph" />,
+  terminal: <TerminalIcon className="folder-app-glyph" />,
+  paint: <PaintIcon className="folder-app-glyph" />,
+  settings: <SettingsIcon className="folder-app-glyph" />,
+};
 
 export default function AppsWindow({ onOpenWindow }: AppsWindowProps) {
   const { theme } = useSettings();
   return (
     <>
       <p className="win-meta" style={{ marginTop: 0 }}>
-        {APPS.length} items
+        {APPS_FOLDER.length} items
       </p>
       <div className="folder-app-row">
-        {APPS.map((a) => (
+        {APPS_FOLDER.map((id) => (
           <button
-            key={a.id}
+            key={id}
             type="button"
             className="folder-app"
-            data-app={a.id}
-            onClick={() => onOpenWindow(a.id)}
+            data-app={id}
+            onClick={() => onOpenWindow(id)}
           >
             <span className="folder-app-icon">
               {theme === 'modern' ? (
-                <ModernIcon id={a.id as ModernIconId} className="folder-app-glyph" />
+                <ModernIcon id={id as ModernIconId} className="folder-app-glyph" />
               ) : (
-                a.icon
+                APP_ICONS[id]
               )}
             </span>
             <span className="folder-app-label">
-              {a.id === 'settings' ? settingsTitle(theme) : a.label}
+              {id === 'settings' ? settingsTitle(theme) : WINDOW_META[id].title}
             </span>
           </button>
         ))}

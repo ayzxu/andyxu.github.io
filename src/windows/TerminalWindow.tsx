@@ -1,6 +1,6 @@
 /* TerminalWindow — a fake "MacTerminal". Type `help` to see the safe
    commands (`ls projects`, `open resume`, `whoami`, …). A couple of hidden
-   commands exist for the curious; one of them unlocks an achievement. */
+   commands exist for the curious. */
 
 import { useEffect, useRef, useState } from 'react';
 import { projects } from '../data/projects';
@@ -8,7 +8,11 @@ import { writings } from '../data/writings';
 import { experience, intro, socials } from '../data/experience';
 import { funItems } from '../data/fun';
 import { getSettings, settingsTitle } from '../lib/settings';
+import { TRASH_ITEMS } from '../data/trash';
 import {
+  APPS_FOLDER,
+  DESKTOP_FOLDERS,
+  DESKTOP_LABELS,
   projectWindowId,
   writingWindowId,
   WINDOW_META,
@@ -29,7 +33,18 @@ const BANNER: Line[] = [
   { text: '' },
 ];
 
-/* Apps the `open` command knows about, plus project / writing slugs. */
+/* Lower case, no spaces or accents: how `open` and `ls` compare names, so
+   "Control Panel", "control-panel" and "controlpanel" are the same thing. */
+const nameKey = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '');
+
+/* Apps the `open` command knows about, plus project / writing slugs. Every
+   window also opens by the name on its title bar or under its desktop icon
+   (TITLE_KEYS below), so whatever `ls` prints can be opened. */
 const OPENABLE: Partial<Record<string, StaticWindowId>> = {
   readme: 'readme',
   projects: 'projects',
@@ -69,22 +84,54 @@ const HELP: string[] = [
   '  exit              close the terminal',
 ];
 
-/* Mirrors the desktop icons (DESKTOP_ICONS in Desktop.tsx); folders end in / */
-const DESKTOP_LISTING = [
-  'Read Me        Projects/      Fun/           About Me/',
-  'Resume         Andy Chess     Writings/      Apps/',
-  'Settings       Trash',
-];
+/* The windows that can't be opened by name: a dialog, and About This Mac */
+const NOT_OPENABLE: ReadonlySet<StaticWindowId> = new Set(['dropguard', 'aboutmac']);
+
+/* Every openable window by its title, and by its desktop label */
+const TITLE_KEYS = new Map<string, StaticWindowId>();
+for (const id of Object.keys(WINDOW_META) as StaticWindowId[]) {
+  if (!NOT_OPENABLE.has(id)) TITLE_KEYS.set(nameKey(WINDOW_META[id].title), id);
+}
+for (const [id, label] of Object.entries(DESKTOP_LABELS)) {
+  TITLE_KEYS.set(nameKey(label), id as StaticWindowId);
+}
+TITLE_KEYS.set(nameKey(settingsTitle('classic')), 'settings');
+TITLE_KEYS.set(nameKey(settingsTitle('modern')), 'settings');
+
+/** Names in rows of four, as `ls` prints them */
+function columns(names: string[]): string[] {
+  const width = Math.max(...names.map((n) => n.length)) + 2;
+  const rows: string[] = [];
+  for (let i = 0; i < names.length; i += 4) {
+    rows.push(
+      names
+        .slice(i, i + 4)
+        .map((n) => n.padEnd(width))
+        .join('')
+        .trimEnd(),
+    );
+  }
+  return rows;
+}
+
+/** The Settings app goes by its era's name, as it does everywhere else */
+const labelOf = (id: StaticWindowId, label: string) =>
+  id === 'settings' ? settingsTitle(getSettings().theme) : label;
+
+/* `ls`: the desktop icons, read from the desktop's own list; folders end in / */
+const desktopListing = () =>
+  columns(
+    (Object.entries(DESKTOP_LABELS) as [StaticWindowId, string][]).map(
+      ([id, label]) => labelOf(id, label) + (DESKTOP_FOLDERS.has(id) ? '/' : ''),
+    ),
+  );
 
 /* `ls <folder>` for the folders that hold apps or plain entries */
 const FOLDER_LISTINGS: Record<string, () => string[]> = {
-  apps: () => [
-    'AndyMusic      AndyWrite      Asteroids      Campus',
-    'Desktop Derby',
-    'MacTerminal    Paint          Settings',
-  ],
+  apps: () => columns(APPS_FOLDER.map((id) => labelOf(id, WINDOW_META[id].title))),
   fun: () => funItems.map((f) => f.title),
   about: () => experience.map((e) => `${e.org.padEnd(18)} ${e.role} (${e.dates})`),
+  trash: () => TRASH_ITEMS.map((t) => `${t.label.padEnd(18)} ${t.note}`),
 };
 
 export default function TerminalWindow({
@@ -144,7 +191,7 @@ export default function TerminalWindow({
             })),
           );
         } else if (!arg) {
-          out.push(...DESKTOP_LISTING.map((text) => ({ text })));
+          out.push(...desktopListing().map((text) => ({ text })));
         } else {
           out.push({ text: `ls: ${arg}: No such directory`, kind: 'err' });
         }
@@ -158,7 +205,7 @@ export default function TerminalWindow({
         }
         const app = Object.prototype.hasOwnProperty.call(OPENABLE, arg)
           ? OPENABLE[arg]
-          : undefined;
+          : TITLE_KEYS.get(nameKey(arg));
         const project = projects.find((p) => p.slug === arg);
         const writing = writings.find((w) => w.slug === arg);
         if (app) {

@@ -35,7 +35,7 @@
      node tools/spotify-data/fetch-top-tracks.mjs
      node tools/spotify-data/fetch-top-tracks.mjs --range medium_term */
 
-import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
@@ -155,9 +155,20 @@ function validPublished(data) {
   };
 }
 
+/** When the committed list was written, in ms (0 if it can't be read) */
+function committedAt() {
+  try {
+    const at = Date.parse(JSON.parse(readFileSync(OUT_FILE, 'utf8')).updatedAt);
+    return Number.isFinite(at) ? at : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** After a failed refresh: keep the list that is live now by copying the
-    published JSON over the committed one. Never throws; on any problem the
-    committed file is left as it is. */
+    published JSON over the committed one, unless the committed one is the
+    newer of the two (a correction made by hand since the last good refresh).
+    Never throws; on any problem the committed file is left as it is. */
 async function keepPublished(reason) {
   console.log(`::warning::Spotify top tracks not refreshed (${reason}).`);
   try {
@@ -167,6 +178,11 @@ async function keepPublished(reason) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = validPublished(JSON.parse(await res.text()));
     if (!payload) throw new Error('unexpected shape');
+    const publishedAt = Date.parse(payload.updatedAt);
+    if (committedAt() > (Number.isFinite(publishedAt) ? publishedAt : 0)) {
+      console.log('[spotify] The committed list is newer than the published one; keeping it.');
+      return;
+    }
     if (!existsSync(OUT_DIR)) mkdirSync(OUT_DIR, { recursive: true });
     writeFileSync(OUT_FILE, `${JSON.stringify(payload, null, 2)}\n`);
     console.log(

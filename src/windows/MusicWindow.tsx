@@ -187,7 +187,7 @@ export default function MusicWindow() {
     setState('loading');
     setElapsed(0);
     setDuration(0);
-    const info = await findPreview(track.title, track.artist);
+    const info = await findPreview(track.title, track.artist, track.album);
     if (seq !== playSeq.current) return; // user moved on meanwhile
 
     if (!info) {
