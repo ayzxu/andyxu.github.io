@@ -4,6 +4,7 @@
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { replacePath } from '../lib/address';
+import { warmPeople } from '../windows/campus/peopleFiles';
 
 import MenuBar from './MenuBar';
 import PhoneStatusBar from './PhoneStatusBar';
@@ -110,10 +111,18 @@ const AppsWindow = lazy(LOADERS.AppsWindow);
 const AsteroidsWindow = lazy(LOADERS.AsteroidsWindow);
 const TrashWindow = lazy(LOADERS.TrashWindow);
 const SettingsWindow = lazy(LOADERS.SettingsWindow);
-const loadCampus = () => import('../windows/campus/CampusWindow');
+/* (the people's files start with the code, not after it: your own body is
+   in them, and it should be there when the campus first draws) */
+const loadCampus = () => {
+  warmPeople();
+  return import('../windows/campus/CampusWindow');
+};
 const CampusWindow = lazy(loadCampus);
 /* the derby races on the campus, so it's as big and waits the same way */
-const loadDerby = () => import('../windows/derby/DerbyWindow');
+const loadDerby = () => {
+  warmPeople();
+  return import('../windows/derby/DerbyWindow');
+};
 const DerbyWindow = lazy(loadDerby);
 
 /** Fetch every window's code (not the campus) while the browser is idle */
