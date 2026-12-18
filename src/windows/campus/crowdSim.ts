@@ -15,7 +15,7 @@ import { LANDMARKS, clearOfBuildings, floorAt, groundAt, isFree } from './world'
 import { network, pointOn, spotAround, waysOn, type Network, type Point } from './routes';
 import { CAR_TYPES, carAt } from './trafficSim';
 import type { PlayerState } from './runner';
-import { sfx } from './sfx';
+import { sfx, type YellWord } from './sfx';
 import type { Play } from './fieldPlay';
 import type { Busk } from './busking';
 import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
@@ -365,9 +365,9 @@ export function hitPerson(w: Person, vx: number, vz: number) {
 
 /** Hit by something going (vx, vz) m/s: hard, they're thrown and land
     sprawled; otherwise they're shoved aside and stumble */
-export function knockPerson(w: Person, vx: number, vz: number, hard: boolean) {
+export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, sound = true) {
   const speed = Math.hypot(vx, vz) || 1;
-  sfx(hard ? 'knock' : 'bump', w.x, w.y + 1.2, w.z, speed / 10);
+  if (sound) sfx(hard ? 'knock' : 'bump', w.x, w.y + 1.2, w.z, speed / 10);
   if (hard) {
     // carried off at most of the speed, up into the air, turning
     w.vx += vx * 0.75;
@@ -438,10 +438,63 @@ export function bumpPeople(x: number, z: number, r: number, y: number, vx: numbe
     const reach = r + 0.25 * w.look.size * w.look.girth;
     if (Math.abs(dx) > reach || Math.abs(dz) > reach || Math.hypot(dx, dz) > reach) continue;
     if (w.y + w.hop > y + 1.2 || w.y + w.hop + 1.7 * w.look.size < y) continue;
-    knockPerson(w, vx, vz, hard);
+    knockPerson(w, vx, vz, hard, false);
+    ranInto(w, Math.hypot(vx, vz), hard);
     n++;
   }
   return n;
+}
+
+/* Running into people out loud: a squish, and them yelling. Kept in step
+   so it never spams: ploughing through a crowd makes one squish at a time
+   (the hardest), a yell or two rather than a choir, and nobody yells
+   twice in a row about it. */
+
+/** Seconds of the crowd's own clock (stepCrowd moves it on) */
+let clock = 0;
+/** At most one squish this often, and one yell (from anyone) this often */
+export const SQUISH_GAP = 0.09;
+export const YELL_GAP = 0.3;
+/** Someone who's yelled doesn't again for this long */
+export const YELL_AGAIN = 1.6;
+let lastSquish = -Infinity;
+let lastYell = -Infinity;
+const yelledAt = new WeakMap<Person, number>();
+
+/** Forget who's yelled lately (a fresh campus, or a test) */
+export function resetCollisionSounds() {
+  clock = 0;
+  lastSquish = lastYell = -Infinity;
+}
+
+/** Time going by for the squishes and yells (stepCrowd, every frame) */
+export function tickCollisionSounds(dt: number) {
+  clock += dt;
+}
+
+/** How high someone's voice is, Hz: their own, the same every time,
+    lower the taller they are */
+export const voiceOf = (w: Person) => (125 + w.seed * 150) / w.look.size;
+
+/** What someone run into at `speed` m/s yells: sent flying, a long "aaah"
+    (or a "whoa" as they go); a shove, one of the startled ones */
+export function yellFor(hard: boolean, roll: number): YellWord {
+  if (hard) return roll < 0.7 ? 'aah' : 'whoa';
+  return roll < 0.4 ? 'hey' : roll < 0.7 ? 'whoa' : 'ow';
+}
+
+function ranInto(w: Person, speed: number, hard: boolean) {
+  const y = w.y + 1.2;
+  const power = Math.min(2, speed / 10);
+  if (clock - lastSquish >= SQUISH_GAP) {
+    lastSquish = clock;
+    sfx('squish', w.x, y, w.z, power);
+  }
+  if (clock - lastYell >= YELL_GAP && clock - (yelledAt.get(w) ?? -Infinity) >= YELL_AGAIN) {
+    lastYell = clock;
+    yelledAt.set(w, clock);
+    sfx('yell', w.x, y + 0.4, w.z, power, { word: yellFor(hard, Math.random()), voice: voiceOf(w) });
+  }
 }
 
 const WAVE_NEAR = 7;
@@ -460,6 +513,7 @@ const binKey = (x: number, z: number) => (Math.floor(x) + 4096) * 8192 + (Math.f
     whether a spot is out of the camera's sight. */
 export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: number) => boolean) {
   if (dt <= 0) return;
+  tickCollisionSounds(dt);
   const net = network(false);
   const r = s.ride;
   const px = s.mode === 'ride' ? r.x : s.x;

@@ -18,6 +18,11 @@ export type SfxKind =
   /** someone knocked down, or just jostled */
   | 'knock'
   | 'bump'
+  /** you (on foot or on the ride) running into someone: a wet squish
+      (power: how fast, m/s ÷ 10), and them yelling about it (`word` says
+      what, `voice` how high their voice is, Hz) */
+  | 'squish'
+  | 'yell'
   /** the ride into a wall, a car, a parked thing */
   | 'crash'
   | 'carHit'
@@ -90,14 +95,19 @@ export type SfxKind =
   | 'rimClack'
   | 'slap';
 
-export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number };
+/** What someone run into yells: a startled "hey!", "whoa!", a hurt "ow!",
+    and the long "aaah!" of someone sent flying */
+export const YELLS = ['hey', 'whoa', 'ow', 'aah'] as const;
+export type YellWord = (typeof YELLS)[number];
+
+export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number; word?: YellWord; voice?: number };
 
 /** Waiting to be heard; Sound.tsx empties it every frame (and it's capped,
     so nothing piles up while the sound is off) */
 export const sfxQueue: SfxEvent[] = [];
 
-export function sfx(kind: SfxKind, x: number, y: number, z: number, power = 1) {
-  if (sfxQueue.length < 48) sfxQueue.push({ kind, x, y, z, power });
+export function sfx(kind: SfxKind, x: number, y: number, z: number, power = 1, more?: { word?: YellWord; voice?: number }) {
+  if (sfxQueue.length < 48) sfxQueue.push(more ? { kind, x, y, z, power, ...more } : { kind, x, y, z, power });
 }
 
 /** Sneakers on a court: how hard a squeak moving at (lagX, lagZ) a moment

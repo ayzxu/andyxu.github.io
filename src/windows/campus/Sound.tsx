@@ -146,6 +146,8 @@ const NEAR: Partial<Record<SfxKind, number>> = {
   land: 3,
   throw: 3,
   bump: 3,
+  squish: 4,
+  yell: 7,
   treeHit: 6,
   treeLand: 8,
   lampHit: 6,
@@ -779,6 +781,19 @@ class Soundscape {
         if (r() < 0.5) sy.oof(o, t + 0.03, 0.06, 120 + r() * 110);
         length = 0.4;
         break;
+      case 'squish':
+        // harder the faster you were going, but even a jog sounds wet
+        sy.squish(o, t, clamp(0.35 + k * 0.75, 0.35, 1.8));
+        length = 0.6;
+        break;
+      case 'yell': {
+        // the person you ran into: louder the harder they were hit, each
+        // with their own voice (and a touch of wobble so no two are alike)
+        const g = clamp(0.09 + k * 0.06, 0.09, 0.2);
+        sy.yell(o, t + 0.06, g, (ev.voice ?? 170) * (0.94 + r() * 0.12), ev.word ?? 'hey');
+        length = 1.1;
+        break;
+      }
       case 'crash':
       case 'carHit': {
         const g = clamp(k, 0.3, 1.5);
