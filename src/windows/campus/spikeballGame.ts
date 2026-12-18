@@ -686,6 +686,7 @@ function stepHand(dt: number) {
     b.x = h.x0 + (at[0] - h.x0) * u;
     b.y = h.y0 + (at[1] - h.y0) * u;
     b.z = h.z0 + (at[2] - h.z0) * u;
+    offRim(b);
     if (h.k === g.server) {
       if (u >= 1 && spike.phase === 'serve') handed();
       return;
@@ -706,6 +707,7 @@ function stepHand(dt: number) {
   b.x = h.x0 + (at[0] - h.x0) * u;
   b.y = h.y0 + (at[1] - h.y0) * u + h.h * 4 * u * (1 - u);
   b.z = h.z0 + (at[2] - h.z0) * u;
+  offRim(b);
   if (u >= 1) {
     if (isYou(g.server)) {
       setPose('catch');
@@ -717,6 +719,21 @@ function stepHand(dt: number) {
     h.t = 1;
     if (spike.phase === 'serve') handed();
   }
+}
+
+/** A carried ball kept off the rim: picked up from beside the frame, the straight way up into
+    their hands can cut through the tube, so it goes round it, out past it at that height */
+function offRim(b: Ball) {
+  const dx = b.x - g.cx;
+  const dz = b.z - g.cz;
+  const d = Math.hypot(dx, dz);
+  const ry = b.y - (g.gy + SPIKE.high);
+  const c = TUBE + R + 0.002;
+  if (d < 1e-6 || Math.abs(ry) >= c) return;
+  const out = SPIKE.rim + Math.sqrt(c * c - ry * ry);
+  if (d >= out || d < SPIKE.rim - c) return;
+  b.x = g.cx + (dx / d) * out;
+  b.z = g.cz + (dz / d) * out;
 }
 
 /** An underhand toss from where the ball is to the server's hands (HAND, after) */
