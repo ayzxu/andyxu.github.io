@@ -1082,7 +1082,7 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     if (!(w.play!.move === 'dive' && w.play!.t < 0.6)) setMove(w, move);
     // (the spike's clock is set at the strike, so the arm's whipping through now;
     // and the fade's with it, or sportPose takes the jump for a skip and pops them up into it)
-    if (move === 'spike') w.play!.t = w.play!.fadeAt = SPIKE_HIT;
+    if (move === 'spike' && w.play!.move === 'spike') w.play!.t = w.play!.fadeAt = SPIKE_HIT;
     w.play!.face = yawTo(w.x, w.z, g.cx, g.cz);
   }
   g.plan = null;
