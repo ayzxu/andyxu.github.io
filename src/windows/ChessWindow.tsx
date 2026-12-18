@@ -279,6 +279,21 @@ function StepIcon({ action }: { action: ReplayAction }) {
   );
 }
 
+type PromoPiece = 'q' | 'r' | 'b' | 'n';
+const PROMO_CHOICES: { type: PromoPiece; name: string; white: string; black: string }[] = [
+  { type: 'q', name: 'Queen', white: '\u2655', black: '\u265B' },
+  { type: 'r', name: 'Rook', white: '\u2656', black: '\u265C' },
+  { type: 'b', name: 'Bishop', white: '\u2657', black: '\u265D' },
+  { type: 'n', name: 'Knight', white: '\u2658', black: '\u265E' },
+];
+
+/** A pawn move onto the last rank that the rules allow (so it needs a piece). */
+function isPromotion(g: Chess, from: Square, to: Square): boolean {
+  const piece = g.get(from);
+  if (!piece || piece.type !== 'p' || (to[1] !== '8' && to[1] !== '1')) return false;
+  return g.moves({ square: from, verbose: true }).some((m) => m.to === to && !!m.promotion);
+}
+
 const STEP_BUTTONS: { action: ReplayAction; label: string; key: string }[] = [
   { action: 'start', label: 'Go to the start', key: '↑' },
   { action: 'back', label: 'Back one move', key: '←' },
@@ -301,6 +316,8 @@ export default function ChessWindow() {
   const [selected, setSelected] = useState<Square | null>(null);
   /* A move queued while Andy thinks, played as soon as he's moved */
   const [premove, setPremove] = useState<Premove | null>(null);
+  /* A pawn reached the last rank: waiting for the player to pick its piece */
+  const [promoting, setPromoting] = useState<Premove | null>(null);
   /* True when the engine failed to produce a move (worker error or no result)
      — surfaces a Retry button instead of soft-locking on "Andy's move". */
   const [engineError, setEngineError] = useState(false);
@@ -409,6 +426,7 @@ export default function ChessWindow() {
       setUserColor(color);
       setSelected(null);
       setPremove(null);
+      setPromoting(null);
       setEngineError(false);
       setStatus({ kind: 'playing' });
       setFen(gameRef.current.fen());
@@ -449,18 +467,23 @@ export default function ChessWindow() {
     [requestMove, noteAndyMove],
   );
 
-  /* Attempt a user move from -> to (auto-queen on promotion). Returns success. */
+  /* Attempt a user move from -> to. A pawn reaching the last rank asks which
+     piece it becomes (a premove still makes a queen). Returns success. */
   const tryUserMove = useCallback(
-    (from: Square, to: Square, opts: { premove?: boolean } = {}): boolean => {
+    (from: Square, to: Square, opts: { premove?: boolean; promotion?: PromoPiece } = {}): boolean => {
       // Gated on whose turn it is, not on the worker being busy: a request
       // left over from the previous game must not lock the new one.
       if (status.kind === 'over' || !isUserTurn()) return false;
       const g = gameRef.current;
-      const piece = g.get(from);
-      const promo =
-        piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')
-          ? 'q'
-          : undefined;
+      let promo = opts.promotion;
+      if (!promo && isPromotion(g, from, to)) {
+        if (!opts.premove) {
+          setSelected(null);
+          setPromoting({ from, to });
+          return true;
+        }
+        promo = 'q';
+      }
       let mv: Move;
       try {
         mv = g.move({ from, to, promotion: promo });
@@ -471,6 +494,7 @@ export default function ChessWindow() {
       }
       playChessSound(soundForMove(mv, g, true));
       setSelected(null);
+      setPromoting(null);
       if (!g.isGameOver()) {
         const next = reactToUserMove(mv, g);
         spokeRef.current = next.line !== null;
@@ -510,6 +534,7 @@ export default function ChessWindow() {
         if (mv) playChessSound(soundForMove(mv, new Chess(mv.after), mv.color === myColor));
       }
       setSelected(null);
+      setPromoting(null);
       setViewPly(next);
     },
     [viewPly, total, moves, myColor],
@@ -539,6 +564,24 @@ export default function ChessWindow() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [replay]);
+
+  // Choosing a promotion: Q, R, B or N picks it, Escape takes the pawn back
+  useEffect(() => {
+    if (!promoting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const root = rootRef.current;
+      if (!root || !keysAreOurs(root)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'escape') setPromoting(null);
+      else if (k === 'q' || k === 'r' || k === 'b' || k === 'n') {
+        tryUserMove(promoting.from, promoting.to, { promotion: k });
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [promoting, tryUserMove]);
 
   // Keep the move on the board in sight in the move list
   useEffect(() => {
@@ -593,6 +636,11 @@ export default function ChessWindow() {
         setViewPly(null);
         return;
       }
+      // Choosing a promotion: a click elsewhere on the board takes the pawn back
+      if (promoting) {
+        setPromoting(null);
+        return;
+      }
       if (status.kind === 'over') return;
       const sq = square as Square;
       const g = gameRef.current;
@@ -623,7 +671,7 @@ export default function ChessWindow() {
       // (Re)select if the square holds one of the user's pieces.
       setSelected(mine ? sq : null);
     },
-    [reviewing, selected, status.kind, premoving, myColor, setPremoveIfPlausible, userColor, tryUserMove],
+    [reviewing, promoting, selected, status.kind, premoving, myColor, setPremoveIfPlausible, userColor, tryUserMove],
   );
 
   /* Highlight the selected square and its legal destinations in the look's
@@ -658,9 +706,9 @@ export default function ChessWindow() {
   const options: ChessboardOptions = useMemo(
     () => ({
       // While a premove waits, it's drawn as if already played.
-      position: reviewing ? shownFen : premoveFen(fen, premove),
+      position: reviewing ? shownFen : premoveFen(fen, promoting ?? premove),
       boardOrientation: userColor,
-      allowDragging: status.kind === 'playing' && !reviewing,
+      allowDragging: status.kind === 'playing' && !reviewing && !promoting,
       canDragPiece,
       onSquareRightClick,
       allowDrawingArrows: false,
@@ -675,7 +723,7 @@ export default function ChessWindow() {
       onPieceDrop,
       onSquareClick,
     }),
-    [fen, premove, reviewing, shownFen, userColor, status.kind, squareStyles, onPieceDrop, onSquareClick, canDragPiece, onSquareRightClick, paint],
+    [fen, premove, promoting, reviewing, shownFen, userColor, status.kind, squareStyles, onPieceDrop, onSquareClick, canDragPiece, onSquareRightClick, paint],
   );
 
   /* Andy has moved: play the queued premove straight away, if it's legal now. */
@@ -829,6 +877,34 @@ export default function ChessWindow() {
           </div>
           <div className="chess-game-board">
             <Chessboard options={options} />
+            {promoting && (
+              <div className="chess-promo" role="dialog" aria-label="Promote the pawn">
+                <div className="chess-promo-title">Promote to</div>
+                <div className="chess-promo-row">
+                  {PROMO_CHOICES.map((c) => (
+                    <button
+                      key={c.type}
+                      type="button"
+                      className="mac-button chess-promo-btn"
+                      aria-label={c.name}
+                      title={`${c.name} (${c.type.toUpperCase()})`}
+                      onClick={() => tryUserMove(promoting.from, promoting.to, { promotion: c.type })}
+                    >
+                      <span className="chess-promo-glyph" aria-hidden>
+                        {userColor === 'white' ? c.white : c.black}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="mac-button chess-promo-cancel"
+                  onClick={() => setPromoting(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
           <div className="chess-nav" role="group" aria-label="Step through the moves">
             {STEP_BUTTONS.map(({ action, label, key }) => (
