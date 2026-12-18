@@ -960,7 +960,9 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
   // a new pose (or the same one again from the top) fades in from the last
   // frame's, if there was one just now
   if (pose !== st.pose || t < st.t - 1e-4) {
-    st.fading = st.posed === st.frame - 1;
+    // (but hanging off a rim, the body's hung from the hands where they grip
+    // it, so the arms are there at once)
+    st.fading = st.posed === st.frame - 1 && pose !== 'hang';
     if (st.fading) st.from.set(st.last);
     st.t0 = t;
     st.dur = 0;

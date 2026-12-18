@@ -1078,9 +1078,11 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     g.faceT = 0.45;
   } else {
     const w = g.npc[k];
-    setMove(w, move);
-    // (the spike's clock is set at the strike, so the arm's whipping through now)
-    if (move === 'spike') w.play!.t = SPIKE_HIT;
+    // (a dig at full stretch plays out, back up onto the feet: the touch doesn't cut it off)
+    if (!(w.play!.move === 'dive' && w.play!.t < 0.6)) setMove(w, move);
+    // (the spike's clock is set at the strike, so the arm's whipping through now;
+    // and the fade's with it, or sportPose takes the jump for a skip and pops them up into it)
+    if (move === 'spike') w.play!.t = w.play!.fadeAt = SPIKE_HIT;
     w.play!.face = yawTo(w.x, w.z, g.cx, g.cz);
   }
   g.plan = null;

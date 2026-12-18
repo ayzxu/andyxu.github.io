@@ -2126,8 +2126,8 @@ function stepNpcs(dt: number) {
     // (where they really are: a dive's taken them off their spot)
     const [wu, wv] = toLocal(w.x, w.z);
     if (p.miss || Math.hypot(f.u - wu, f.v - wv) > NPC_REACH + 0.35 + (sl.dove ? 0.3 : 0) || s * f.u < -0.05) {
-      // a lunge, too late
-      if (p.kind !== 'spike') setMove(w, 'bump');
+      // a lunge, too late (or the dive that missed it, left to play out)
+      if (p.kind !== 'spike' && !sl.dove) setMove(w, 'bump');
       continue;
     }
     scrambled = sl.dove;
@@ -2165,6 +2165,12 @@ function openSpot(team: Team, deep = false): [number, number] {
 }
 
 /** An NPC plays the ball: the touch the moment wants */
+/** An NPC's arms for a touch, unless they're mid-dive: a dig at full
+    stretch plays out, back up onto the feet, and isn't cut off by the touch */
+function touchMove(w: Person, m: Move) {
+  if (!(w.play!.move === 'dive' && w.play!.t < 0.6)) setMove(w, m);
+}
+
 /** A long rally wears on them: past a dozen times over the net, the odd
     one goes astray more and more (so no rally goes on for ever) */
 const tired = () => Math.max(0, S.long - 12) * 0.03;
@@ -2180,6 +2186,7 @@ function npcTouch(i: number, kind: Touch) {
   const incomingKind = f.kind;
   if (!touchBy(i, kind)) return;
   const b = volley.ball!;
+
   const mate = partner(i);
   const mv = posOf(mate)[1];
   if (kind === 'pass') {
@@ -2193,7 +2200,7 @@ function npcTouch(i: number, kind: Touch) {
       const tv = mate === S.you ? clamp(S.yv * 0.6, -2.2, 2.2) : S.slots[mate].lane * 0.8;
       send(s * clamp(SET_SPOT + rand(-err, err), 0.6, 4), clamp(tv + rand(-err, err), -HV + 0.3, HV - 0.3), 2.2, { top: rand(4.5, 5.3) });
     }
-    setMove(w, 'bump');
+    touchMove(w, 'bump');
     sfx('volley', b.x, b.y, b.z, 0.5);
   } else if (kind === 'set') {
     const youHit = mate === S.you;
@@ -2203,7 +2210,7 @@ function npcTouch(i: number, kind: Touch) {
       const err = K.set;
       send(s * clamp(HIT_SPOT + rand(-err, err), 0.45, 2.5), clamp(tv + rand(-err, err), -HV + 0.4, HV - 0.4), youHit ? YOU_SPIKE : NPC_SPIKE, { top: rand(4.3, 4.6) });
     }
-    setMove(w, 'set');
+    touchMove(w, 'set');
     sfx('volley', b.x, b.y, b.z, 0.3);
   } else if (kind === 'spike') {
     volleyStats.spikes++;
@@ -2225,7 +2232,7 @@ function npcTouch(i: number, kind: Touch) {
     sfx('volley', b.x, b.y, b.z, f.kind === 'tip' ? 0.3 : f.kind === 'over' ? 0.6 : 1.4);
   } else {
     over(sl.team, 0.7);
-    setMove(w, f.h > 1.8 ? 'set' : 'bump');
+    touchMove(w, f.h > 1.8 ? 'set' : 'bump');
     sfx('volley', b.x, b.y, b.z, 0.5);
   }
 }
