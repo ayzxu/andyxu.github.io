@@ -84,7 +84,8 @@ function check(W: Watch, cut: boolean) {
     W.worst.under = under;
     W.worstUnder = `${volley.phase} ${JSON.stringify(volleyInside.between())} live ${volleyInside.flight()!.live} kind ${volleyInside.flight()!.kind} h ${volleyInside.flight()!.h.toFixed(3)} b.y ${(b.y - volleyInside.groundY()).toFixed(3)}`;
   }
-  if (W.ball) {
+  // (a cut hides a jump: you've been put somewhere, the ball in your hands with you)
+  if (W.ball && !cut) {
     const d = Math.hypot(b.x - W.ball[0], b.y - W.ball[1], b.z - W.ball[2]);
     if (d > W.worst.ball) {
       W.worst.ball = d;
@@ -103,7 +104,7 @@ function check(W: Watch, cut: boolean) {
     const hc = W.ballUV[2] + (h - W.ballUV[2]) * a;
     const top = volleyNetAt(vc);
     const through = Math.abs(vc) < VOLLEY.hv + VOLLEY.poleOut - 0.05 && hc < top - b.r - 0.02 && hc > top - VOLLEY.netDepth + b.r;
-    if (through) throw new Error(`through the net at ${vc.toFixed(2)}, ${hc.toFixed(2)} (${volley.phase})`);
+    if (through) throw new Error(`through the net at ${vc.toFixed(2)}, ${hc.toFixed(2)} (${volley.phase} ${JSON.stringify(volleyInside.between())} live ${volleyInside.flight()!.live} from ${W.ballUV.map((x) => x.toFixed(2))} to ${[u, v, h].map((x) => x.toFixed(2))})`);
   }
   W.ballUV = [u, v, h];
   // the camera: glides, unless told to cut
@@ -132,12 +133,22 @@ function check(W: Watch, cut: boolean) {
     W.score = { ...sc };
   } else if (volley.phase !== 'over') {
     W.worst.phase[W.phase] = Math.max(W.worst.phase[W.phase] ?? 0, W.phaseT);
-    if (W.phaseT > (LONGEST[W.phase] ?? 99)) throw new Error(`stuck in ${W.phase} for ${W.phaseT.toFixed(1)} s`);
+    if (W.phaseT > (LONGEST[W.phase] ?? 99)) throw new Error(`stuck in ${W.phase} for ${W.phaseT.toFixed(1)} s (${stuckAt()})`);
   }
+}
+
+/** Where everyone is, when something's stuck */
+function stuckAt() {
+  const b = volley.ball!;
+  const at = (x: number, z: number) => volleyInside.local(x, z).map((n) => n.toFixed(1)).join(',');
+  const ps = volleyInside.players().map((w, i) => (w ? `${i}:${at(w.x, w.z)} ${w.play?.move ?? '-'}` : `${i}:you`));
+  return `${JSON.stringify(volleyInside.between())} server ${volleyInside.server()} you ${volleyInside.you()} ball ${at(b.x, b.z)} ${ps.join(' ')} flight ${JSON.stringify(volleyInside.flight(), (_, v) => (typeof v === 'number' ? Math.round(v * 100) / 100 : v))} poss ${JSON.stringify(volleyInside.poss())}`;
 }
 
 /** After a join, a leave or a rematch (the score starts again) */
 function resync(W: Watch) {
+  // (joining from the far end turns the frame round: the ball's u flips without it moving)
+  W.ballUV = null;
   W.phase = volley.phase;
   W.phaseT = 0;
   W.score = { ...volley.score };
@@ -357,6 +368,32 @@ function playMatch(seed: number, smart = false) {
   // (you walked back to your place every time: never put there, never a cut)
   expect(W.cuts).toBe(0);
   return { phase: volley.phase, winner: volley.winner, score: { ...volley.score }, W };
+}
+
+function stressOne(seed: number) {
+  fresh(seed);
+  const c = court();
+  const end = seed % 2 ? 1 : -1;
+  const W = watcher();
+  for (let t = 0; t < 3 + (seed % 7); t += DT) {
+    stepVolley(DT, makeYouFar(c.x + 30, c.z));
+    world();
+    check(W, false);
+  }
+  const [x0, z0] = [c.x + c.ux * 9 * end, c.z + c.uz * 9 * end];
+  Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
+  startVolley(x0, z0);
+  arena.cut = false;
+  resync(W);
+  const bot = makeBot(x0, z0, seed, seed % 3 === 0, seed % 4 === 1);
+  for (let t = 0; t < 200 && volley.on; t += DT) {
+    playFrame(bot, W);
+    if (volley.phase === 'over') {
+      rematchVolley();
+      resync(W);
+    }
+  }
+  holds(W);
 }
 
 describe('grass doubles', () => {
@@ -617,6 +654,19 @@ describe('grass doubles', () => {
       expect(W.cuts).toBe(0);
     }
   }, 20000);
+
+  // (a long hunt for rare trouble: VSTRESS=1 npx vitest run volley -t stress)
+  it.skipIf(!process.env.VSTRESS)('stress', () => {
+    const base = Number(process.env.VSTRESS) > 1 ? Number(process.env.VSTRESS) : 900;
+    const n = Number(process.env.VSTRESS_N) || 40;
+    for (let seed = base; seed < base + n; seed++) {
+      try {
+        stressOne(seed);
+      } catch (e) {
+        throw new Error(`seed ${seed}: ${(e as Error).message}`);
+      }
+    }
+  }, 600000);
 
   it('wandered right off between points: put back on your mark, with a cut', () => {
     fresh(71);

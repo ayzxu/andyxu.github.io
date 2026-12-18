@@ -279,9 +279,11 @@ export function LawnProps() {
       const e = r * 0.95;
       const top = Math.max(cue.y, groundAt(cue.x + e, cue.z), groundAt(cue.x - e, cue.z), groundAt(cue.x, cue.z + e), groundAt(cue.x, cue.z - e));
       m.position.set(cue.x, top + 0.04, cue.z);
-      m.scale.set(r, 1, r);
-      ringMats[i].color.set(WHO[cue.who]);
-      ringMats[i].opacity = cue.who === 'you' ? 0.9 : 0.5;
+      // (volleyball: yours, and now's the moment to jump or press: it flashes white)
+      const go = 'go' in cue && cue.go;
+      m.scale.set(r * (go ? 1.1 : 1), 1, r * (go ? 1.1 : 1));
+      ringMats[i].color.set(go ? '#ffffff' : WHO[cue.who]);
+      ringMats[i].opacity = go ? 1 : cue.who === 'you' ? 0.9 : 0.5;
     }
   });
 

@@ -151,6 +151,8 @@ type Flight = {
   netted: boolean;
   /** goes up by one every time its course changes (so plans know they're stale) */
   gen: number;
+  /** a float serve's wobble (m: how far it's seen to dance off its line, either way) */
+  wob: number;
 };
 
 const decay = (t: number) => 1 - Math.exp(-DRAG * t);
@@ -380,7 +382,7 @@ type Volley = {
       ring on the grass (y: the grass there) that tightens as `t` (seconds
       since it was sent) runs up to `T` (seconds from then to the moment to
       play it) */
-  cue: { x: number; z: number; y: number; t: number; T: number; who: Who } | null;
+  cue: { x: number; z: number; y: number; t: number; T: number; who: Who; go: boolean } | null;
   /** a short line of what to press right now, and the same for a phone */
   prompt: string;
   touchPrompt: string;
@@ -434,6 +436,8 @@ const S = {
   /** the side that's playing it, how many touches it's had, who touched it last (and their side) */
   poss: 1 as Team,
   touches: 0,
+  /** how many times it's been over the net this rally */
+  long: 0,
   last: -1,
   lastTeam: 1 as Team,
   score: [0, 0] as [number, number],
@@ -465,7 +469,7 @@ const S = {
   holdT: 0,
   fetch: -1,
   /** a toss back to someone (a slot): from where, how long it takes, how high it goes over the line */
-  lob: { on: false, to: -1, x0: 0, y0: 0, z0: 0, t: 0, T: 1, peak: 1 },
+  lob: { on: false, to: -1, x0: 0, y0: 0, z0: 0, t: 0, T: 1, peak: 1, kb: 0.5, kc: 0, cx: 0, cz: 0, y1: 0 },
   /** your keys this frame */
   me: null as LawnYou | null,
   /** the camera: put straight where it's asked this frame (no easing) */
@@ -539,7 +543,7 @@ export function joinVolley() {
   ball.held = 'script';
   balls.push(ball);
   volley.ball = ball;
-  S.f = { u: HU + 1, v: 0, h: 1, vu: 0, vv: 0, vh: 0, t: 0, live: false, kind: 'serve', by: -1, speed: 0, netted: false, gen: 0 };
+  S.f = { u: HU + 1, v: 0, h: 1, vu: 0, vv: 0, vh: 0, t: 0, live: false, kind: 'serve', by: -1, speed: 0, netted: false, gen: 0, wob: 0 };
   S.lob.on = false;
   S.fetch = -1;
   newMatch(Math.random() < 0.5 ? 0 : 1);
@@ -746,6 +750,7 @@ function enterServe() {
   S.press = null;
   S.poss = S.serveTeam;
   S.touches = 0;
+  S.long = 0;
   S.last = -1;
   S.lastTeam = S.serveTeam;
   const f = S.f;
@@ -771,7 +776,11 @@ function enterServe() {
     if (off > 20 || out) {
       const [x, z] = toWorld(u, v);
       volley.placeYou = { x, z };
-      if (Math.hypot(x - S.me.x, z - S.me.z) > 1.5) S.camSnap = true;
+      if (Math.hypot(x - S.me.x, z - S.me.z) > 1.5) {
+        S.camSnap = true;
+        // (the ball goes with you, in the cut, not after it)
+        blend.t = BLEND;
+      }
     }
   }
   syncScore();
@@ -1185,7 +1194,9 @@ function stepBetween(dt: number) {
         const h = handsOf(S.server);
         p.face = yawTo(w.x, w.z, h[0], h[2]);
       }
-      pullUp(w, sl.vel, dt);
+      // (a step or two back off the net first, if it's to go over it)
+      if (busy && tooNear(i)) walkTo(i, side(sl.team) * 1.8, posOf(i)[1], 2.6, dt, ACC, [w.x + Math.sin(p.face), w.z + Math.cos(p.face)]);
+      else pullUp(w, sl.vel, dt);
     } else {
       // (a jog if it's a way, a walk the last of it)
       const [u, v] = posOf(i);
@@ -1201,7 +1212,7 @@ function stepBetween(dt: number) {
     if (S.fetch < 0 && S.t > 0.25) S.fetch = fetcher();
     if (S.fetch >= 0) fetching(dt);
     // (nobody could get to it: it's thrown back in from where it lies)
-    if (S.hold < 0 && !S.lob.on && S.t > 5) {
+    if (S.hold < 0 && !S.lob.on && S.t > 5 && lobbable(S.server)) {
       if (S.fetch >= 0) setMove(S.slots[S.fetch].w!, 'ready');
       S.fetch = -1;
       lobTo(S.server);
@@ -1216,7 +1227,7 @@ function fetcher(): number {
   let bd = Infinity;
   for (const [i, sl] of S.slots.entries()) {
     if (!sl.w || i === S.you || knocked(sl.w)) continue;
-    if (Math.abs(f.u) > 0.3 && f.u * side(sl.team) < 0) continue;
+    if (f.u * side(sl.team) < 0) continue;
     const [u, v] = posOf(i);
     const d = Math.hypot(f.u - u, f.v - v);
     if (d < bd) {
@@ -1252,6 +1263,11 @@ function fetching(dt: number) {
     }
     return;
   }
+  // (it's rolled under the net to the others: one of them gets it)
+  if (f.u * side(sl.team) < 0) {
+    S.fetch = -1;
+    return;
+  }
   // to just short of it, coming from where they are
   const [wu, wv] = posOf(i);
   const d = Math.hypot(f.u - wu, f.v - wv);
@@ -1274,7 +1290,7 @@ function stepHolding(dt: number) {
   if (i === S.server) return;
   if (i === S.you) {
     // (you: it's tossed on for you once you've got it)
-    if (S.holdT > 0.45) {
+    if (S.holdT > 0.45 && lobbable(S.server)) {
       setPose('set');
       S.poseT = 0;
       lobTo(S.server);
@@ -1289,6 +1305,7 @@ function stepHolding(dt: number) {
   }
   if (p.move === 'pickup' && p.t < 0.7) return;
   if (p.move !== 'bagToss') {
+    if (tooNear(i) || !lobbable(S.server)) return;
     // turned to them, then the toss
     const [sx, , sz] = handsOf(S.server);
     const off = Math.abs(wrapAngle(yawTo(w.x, w.z, sx, sz) - w.yaw));
@@ -1296,6 +1313,23 @@ function stepHolding(dt: number) {
     return;
   }
   if (p.t >= LIFE_T.toss) lobTo(S.server);
+}
+
+/** Holding it right by the net, to toss it to someone across it */
+function tooNear(i: number) {
+  const sl = S.slots[i];
+  return S.slots[S.server].team !== sl.team && side(sl.team) * posOf(i)[0] < 1.5;
+}
+
+/** Whether the ball can be tossed to them from where it is: not across the
+    net to someone stood right up against it (it'd go through it), so it
+    waits till they've stepped back */
+function lobbable(to: number) {
+  const b = volley.ball!;
+  const u0 = toLocal(b.x, b.z)[0];
+  const [x, , z] = handsOf(to);
+  const u1 = toLocal(x, z)[0];
+  return u0 * u1 >= 0 || Math.abs(u1) > 1.5;
 }
 
 /** A toss from where the ball is to someone's hands: high enough to clear
@@ -1306,19 +1340,25 @@ function lobTo(to: number) {
   const L = S.lob;
   const [tx, ty, tz] = handsOf(to);
   const d = Math.hypot(tx - b.x, tz - b.z);
-  let peak = clamp(0.4 + d * 0.08, 0.5, 3.4);
+  let peak = clamp(0.4 + d * 0.08, 0.5, 5);
   const u0 = toLocal(b.x, b.z)[0];
   const u1 = toLocal(tx, tz)[0];
   // (as long as it takes to go up that high and come down: a real throw's arc)
   let T = 0;
+  let kb = 0.5;
+  let kc = 0;
   if (u0 * u1 < 0) {
     const k = u0 / (u0 - u1);
+    kc = k;
     const base = b.y + (ty - b.y) * k - court.y;
     const need = (VOLLEY.net + 0.7 - base) / Math.max(1e-3, 4 * k * (1 - k));
     if (need < 4.5) peak = Math.max(peak, need);
     else {
       peak = -1;
       T = Math.max(0.6, d / 8);
+      // (it's down on the grass a metre short of the net, so it's still low
+      // as it goes under it)
+      kb = clamp(k - 1 / Math.max(d, 1e-3), 0.1, 0.8);
     }
   }
   L.on = true;
@@ -1328,7 +1368,14 @@ function lobTo(to: number) {
   L.z0 = b.z;
   L.t = 0;
   L.peak = peak;
-  L.T = peak < 0 ? T : Math.max(0.35, Math.sqrt((8 * peak) / G));
+  L.kb = kb;
+  // (where it goes over the net, so it goes over there, however they move)
+  L.kc = kc;
+  L.cx = b.x + (tx - b.x) * kc;
+  L.cz = b.z + (tz - b.z) * kc;
+  L.y1 = ty;
+  // (and a long throw's a hard one, but nobody throws it faster than this)
+  L.T = peak < 0 ? T : Math.max(0.35, Math.sqrt((8 * peak) / G), d / 15);
   S.hold = -1;
   S.holdT = 0;
   sfx('volley', b.x, b.y, b.z, 0.15);
@@ -1341,15 +1388,35 @@ function stepLob(dt: number) {
   L.t += dt;
   const k = Math.min(1, L.t / L.T);
   const [tx, ty, tz] = handsOf(L.to);
-  b.x = L.x0 + (tx - L.x0) * k;
-  b.z = L.z0 + (tz - L.z0) * k;
-  if (L.peak >= 0) b.y = L.y0 + (ty - L.y0) * k + 4 * L.peak * k * (1 - k);
-  else {
-    // bounced: down to the grass halfway, quicker as it goes, and up off it into their hands
+  if (L.peak >= 0) {
+    // (to the net where it was aimed, then on to their hands wherever
+    // they've got to)
+    let to = L.y1;
+    if (k < L.kc) {
+      b.x = L.x0 + ((L.cx - L.x0) * k) / L.kc;
+      b.z = L.z0 + ((L.cz - L.z0) * k) / L.kc;
+    } else {
+      const x = (k - L.kc) / (1 - L.kc);
+      b.x = L.cx + (tx - L.cx) * x;
+      b.z = L.cz + (tz - L.cz) * x;
+      to += (ty - L.y1) * x;
+    }
+    b.y = L.y0 + (to - L.y0) * k + 4 * L.peak * k * (1 - k);
+  } else {
+    // bounced: down to the grass (this side of the net), quicker as it
+    // goes, and up off it under the net into their hands
+    const TB = 0.4;
+    const kh = k < TB ? (L.kb * k) / TB : L.kb + ((1 - L.kb) * (k - TB)) / (1 - TB);
+    b.x = L.x0 + (tx - L.x0) * kh;
+    b.z = L.z0 + (tz - L.z0) * kh;
     const g = groundAt(b.x, b.z) + R;
-    const x = k < 0.5 ? 2 * k : 2 * k - 1;
-    b.y = k < 0.5 ? L.y0 + (g - L.y0) * x * x : g + (ty - g) * (2 * x - x * x);
-    if (k >= 0.5 && L.t - dt < L.T / 2) sfx('turf', b.x, b.y, b.z, 0.3);
+    const x = k < TB ? k / TB : (k - TB) / (1 - TB);
+    b.y = k < TB ? L.y0 + (g - L.y0) * x * x : g + (ty - g) * (2 * x - x * x);
+    // (and kept under the net's bottom edge as it goes beneath it, whatever
+    // they're doing with their hands)
+    const [u, v] = toLocal(b.x, b.z);
+    if (Math.abs(u) < 0.4) b.y = Math.min(b.y, court.y + netTop(v) - VOLLEY.netDepth - R - 0.03);
+    if (k >= TB && L.t - dt < L.T * TB) sfx('turf', b.x, b.y, b.z, 0.3);
   }
   // (never into a bump in the grass on the way)
   b.y = Math.max(b.y, groundAt(b.x, b.z) + R);
@@ -1382,7 +1449,7 @@ function handsOf(i: number, fwd = 0.32, up = 1.0, right = 0.1): [number, number,
     handAt[0] = me.x + fx * 0.35 - fz * 0.15;
     handAt[1] = me.y + 1.05;
     handAt[2] = me.z + fz * 0.35 + fx * 0.15;
-    return handAt;
+    return ownSide(i);
   }
   const w = S.slots[i]?.w;
   if (!w) {
@@ -1398,6 +1465,15 @@ function handsOf(i: number, fwd = 0.32, up = 1.0, right = 0.1): [number, number,
   handAt[0] = w.x + fx * fwd * k - fz * right * k;
   handAt[1] = w.y + w.hop + up * k;
   handAt[2] = w.z + fz * fwd * k + fx * right * k;
+  return ownSide(i);
+}
+
+/** Keeps a ball in someone's hands on their own side of the net: nobody
+    holds it over (or through) it, however close to the tape they stand. */
+function ownSide(i: number): [number, number, number] {
+  const s = side(S.slots[i].team);
+  const [u, v] = toLocal(handAt[0], handAt[2]);
+  if (s * u < 0.2) [handAt[0], handAt[2]] = toWorld(s * 0.2, v);
   return handAt;
 }
 
@@ -1475,6 +1551,8 @@ function serveFrom(i: number, q: number, aimX: number, aimY: number, jump: boole
     }
     send(a * tu, tv, R, { T: Math.hypot(a * tu - f.u, tv - f.v) / spd, clear: 0.25 });
   }
+  // (hit flat, without spin, it floats; a jump serve's topspin doesn't)
+  f.wob = jump ? 0 : rand(0.06, 0.2);
   f.kind = 'serve';
   f.by = i;
   volley.phase = 'rally';
@@ -1569,6 +1647,7 @@ function touchBy(i: number, kind: Touch): boolean {
   } else {
     S.poss = team;
     S.touches = 1;
+    S.long++;
   }
   S.last = i;
   S.lastTeam = team;
@@ -1582,11 +1661,15 @@ function touchBy(i: number, kind: Touch): boolean {
 function showBall() {
   const f = S.f!;
   const b = volley.ball!;
-  const [x, z] = toWorld(f.u, f.v);
+  // (a float serve dances a little off its line, more as it goes: drawn so,
+  // too small a step to matter to whoever plays it)
+  const dance = f.live && f.kind === 'serve' && f.wob > 0 ? f.wob * Math.min(1, f.t * 1.5) * Math.sin(f.t * 6.5) * Math.sin(f.t * 2.3 + 0.7) : 0;
+  const [x, z] = toWorld(f.u, f.v + dance);
   b.held = 'script';
   b.x = x;
   b.z = z;
-  b.y = court.y + f.h;
+  // (not up and down by the grass, where it'd dip into it)
+  b.y = court.y + f.h + dance * 0.4 * clamp(f.h - 1, 0, 1);
   b.vx = b.vy = b.vz = 0;
   b.wx = f.vv * 2.2 * court.end;
   b.wz = -f.vu * 2.2 * court.end;
@@ -1758,7 +1841,7 @@ function tryBlock(bl: Hands): boolean {
 const PRED_DT = 1 / 60;
 const PRED_N = 420;
 const pred = { t: new Float64Array(PRED_N), u: new Float64Array(PRED_N), v: new Float64Array(PRED_N), h: new Float64Array(PRED_N), n: 0 };
-const ghost: Flight = { u: 0, v: 0, h: 0, vu: 0, vv: 0, vh: 0, t: 0, live: true, kind: 'pass', by: -1, speed: 0, netted: false, gen: 0 };
+const ghost: Flight = { u: 0, v: 0, h: 0, vu: 0, vv: 0, vh: 0, t: 0, live: true, kind: 'pass', by: -1, speed: 0, netted: false, gen: 0, wob: 0 };
 
 /** Run a copy of the ball on till it's down: where it is every 60th of a second */
 function predict() {
@@ -1853,7 +1936,12 @@ function replan() {
     who = S.last >= 0 ? partner(S.last) : -1;
   }
   S.next = { team, n, who };
-  volley.touches = Math.min(3, n - 1);
+  // (the HUD's dots: they're read when it's told something's changed)
+  const used = Math.min(3, n - 1);
+  if (used !== volley.touches) {
+    volley.touches = used;
+    changed();
+  }
   volley.cue = null;
   const mates = team === 0 ? [0, 1] : [2, 3];
   const across = team === 0 ? [2, 3] : [0, 1];
@@ -1927,7 +2015,8 @@ function replan() {
       const p = f.kind === 'block' ? 0.3 : clamp(K.dig[0] - (f.speed - 10) * K.dig[1], K.dig[2], 0.95);
       if (Math.random() > p) miss = true;
     }
-    const back = kind === 'spike' ? 0.35 : 0.2;
+    // (a hitter takes off a stride behind it, and floats in under it: it's met out in front)
+    const back = kind === 'spike' ? 0.6 : 0.2;
     const plan: Plan = { kind, at, u, v, h, su: u + s * back, sv: v, miss, dive, jumped: false, done: false };
     if (kind === 'leave') {
       plan.su = clamp(u, s > 0 ? 0.5 : -HU, s > 0 ? HU : -0.5);
@@ -1967,7 +2056,7 @@ function replan() {
 function setCue(u: number, v: number, at: number, who: Who) {
   const [x, z] = toWorld(u, v);
   S.cueFrom = S.f!.t;
-  volley.cue = { x, z, y: groundAt(x, z), t: 0, T: Math.max(0.05, at - S.cueFrom), who };
+  volley.cue = { x, z, y: groundAt(x, z), t: 0, T: Math.max(0.05, at - S.cueFrom), who, go: false };
 }
 
 /* --- The players at it -------------------------------------------------------------------------- */
@@ -1988,7 +2077,7 @@ function stepNpcs(dt: number) {
     if (p.kind === 'spike') {
       if (p.jumped) {
         // up: carried on a little toward the net by the run in
-        walkTo(i, p.u + s * 0.1, p.v, 1.6, dt, DEC);
+        walkTo(i, p.u + s * 0.35, p.v, 1.6, dt, DEC);
       } else if (left > APPROACH) {
         // waiting for the set a few strides back from where it's to be hit
         walkTo(i, s * clamp(s * p.su + 2.1, 1.2, HU - 0.5), p.sv - 0.25 * Math.sign(p.sv || 1), 4.6, dt, ACC, [toWorld(p.u, p.v)[0], toWorld(p.u, p.v)[1]]);
@@ -2076,6 +2165,10 @@ function openSpot(team: Team, deep = false): [number, number] {
 }
 
 /** An NPC plays the ball: the touch the moment wants */
+/** A long rally wears on them: past a dozen times over the net, the odd
+    one goes astray more and more (so no rally goes on for ever) */
+const tired = () => Math.max(0, S.long - 12) * 0.03;
+
 function npcTouch(i: number, kind: Touch) {
   const f = S.f!;
   const sl = S.slots[i];
@@ -2092,7 +2185,7 @@ function npcTouch(i: number, kind: Touch) {
   if (kind === 'pass') {
     // (dug off the grass at full stretch: it goes up, but not well)
     const hard = clamp((incoming - 9) / 10, 0, 1.2) + (incomingKind === 'block' ? 0.4 : 0) + (scrambled ? 0.9 : 0);
-    if (Math.random() < K.shank + hard * 0.1) {
+    if (Math.random() < K.shank + hard * 0.1 + tired()) {
       // shanked: anywhere
       send(s * rand(0.5, 8.5), rand(-6, 6), R, { top: rand(2.5, 6) });
     } else {
@@ -2120,7 +2213,7 @@ function npcTouch(i: number, kind: Touch) {
     else if (Math.random() < K.tip) {
       send(a * rand(1.4, 3), clamp(ov, -3, 3), R, { top: f.h + 0.5, clear: 0.15 });
       f.kind = 'tip';
-    } else if (Math.random() < K.miss) {
+    } else if (Math.random() < K.miss + tired()) {
       if (Math.random() < 0.5) send(a * 0.3, f.v, netTop(f.v) - 0.5, { T: Math.max(0.08, Math.abs(f.u) / spd) });
       else {
         const long = Math.random() < 0.5;
@@ -2270,9 +2363,14 @@ function yourFacing(you: LawnYou) {
 function updateCue(you: LawnYou) {
   const f = S.f!;
   const c = volley.cue;
-  if (c) c.t = f.t - S.cueFrom;
-  volley.pull.vx = volley.pull.vz = 0;
   const mine = volley.phase === 'rally' && !!c && c.who === 'you' && f.live;
+  if (c) {
+    c.t = f.t - S.cueFrom;
+    // (yours, and now's the moment: jump for a spike, press for anything else)
+    const left = c.T - c.t;
+    c.go = mine && (S.cueKind === 'spike' ? left < 0.42 && left > 0.1 : left < 0.3 && left > -0.1);
+  }
+  volley.pull.vx = volley.pull.vz = 0;
   if (mine && !you.airborne) {
     const dx = c.x - you.x;
     const dz = c.z - you.z;
@@ -2286,7 +2384,9 @@ function updateCue(you: LawnYou) {
   let key = '';
   let tap = '';
   const mate = volley.mate;
-  if (volley.phase === 'serve' && S.server === S.you) {
+  if (volley.phase === 'point' && S.server === S.you && S.winner < 0) {
+    if (!inServeBox(S.yu, S.yv)) [key, tap] = ['Your serve: back behind the end line', 'Your serve: back behind the end line'];
+  } else if (volley.phase === 'serve' && S.server === S.you) {
     if (!S.toss) [key, tap] = ['F to toss your serve', 'Hit to toss your serve'];
     else [key, tap] = ['F again at the top · aim with WASD', 'Hit again at the top'];
   } else if (mine) {
@@ -2323,15 +2423,19 @@ function placeCamera(yu: number, yv: number, yh: number, dt: number) {
   const aspect = arena.aspect > 0 ? arena.aspect : 1.6;
   const narrow = aspect < 1;
   const c = volley.cue;
-  const [ru, rv] = c ? toLocal(c.x, c.z) : [f.u, f.v];
-  const focusV = c ? rv : f.v;
+  // (the ball as it's drawn: in someone's hands, or on its way to them, between points)
+  const b = volley.ball!;
+  const [bu, bv] = f.live ? [f.u, f.v] : toLocal(b.x, b.z);
+  const bh = f.live ? f.h : b.y - court.y;
+  const [ru, rv] = c ? toLocal(c.x, c.z) : [bu, bv];
+  const focusV = c ? rv : bv;
   const cv = clamp(narrow ? yv * 0.8 + focusV * 0.15 : yv * 0.6 + focusV * 0.25, -HV - 2, HV + 2);
   const you: Sight[] = [
     [yu - 0.5, yv - 0.7, 0],
     [yu - 0.5, yv + 0.7, 0],
     [yu, yv, yh + 2.3],
   ];
-  const ball: Sight[] = [[f.u, f.v, Math.min(f.h, 7)]];
+  const ball: Sight[] = [[bu, bv, Math.min(bh, 7)]];
   if (c) ball.push([ru, rv, 0]);
   const net: Sight[] = [
     [0, -POLE, VOLLEY.net + 0.1],
