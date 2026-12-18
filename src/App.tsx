@@ -32,7 +32,6 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
 import './App.css';
 import Macintosh from './components/Macintosh';
 import Iphone from './components/Iphone';
@@ -42,6 +41,7 @@ import Orbit, { type OrbitHandle } from './components/Orbit';
 import { windowForRoute, type WindowId } from './components/windowConfig';
 import { getViewport, isCompactIcons, isPinchZoomed, type Viewport } from './lib/windowBounds';
 import { playStartupChime } from './lib/sounds';
+import { replacePath } from './lib/address';
 import {
   IPHONE_GEOMETRY,
   MAC_GEOMETRY,
@@ -127,8 +127,6 @@ function initialPhase(): Phase {
 }
 
 export default function App() {
-  const navigate = useNavigate();
-
   // Phones get the iPhone, everything else the Macintosh — chosen once.
   const [compact] = useState(() => isCompactIcons(getViewport()));
   const Device = compact ? Iphone : Macintosh;
@@ -188,9 +186,9 @@ export default function App() {
     const path = normalizedPath();
     const known = path === '/' || path === ORBIT_PATH || DESKTOP_PATHS.includes(path);
     if (!known && !windowForRoute(path)) {
-      navigate('/', { replace: true });
+      replacePath('/');
     }
-  }, [navigate]);
+  }, []);
 
   useLayoutEffect(() => {
     const update = () => {
@@ -346,7 +344,7 @@ export default function App() {
           setPhase('exterior');
           setDesktopMounted(false);
         });
-        navigate('/', { replace: true });
+        replacePath('/');
       } else {
         // The last frame already shows the desktop at exactly 1:1; this only
         // hands it the controls and clears away the props around it.
@@ -433,7 +431,7 @@ export default function App() {
       window.removeEventListener('wheel', skip);
       finished = true;
     };
-  }, [phase, film, geometry, compact, navigate]);
+  }, [phase, film, geometry, compact]);
 
   const powerOn = () => {
     setFilm('warm');
@@ -445,7 +443,7 @@ export default function App() {
 
   const enterOrbit = () => {
     setPhase('orbit-out');
-    navigate(ORBIT_PATH, { replace: true });
+    replacePath(ORBIT_PATH);
   };
   // Only from a standstill: a second press mid-dive mustn't restart it
   const leaveOrbit = useCallback(

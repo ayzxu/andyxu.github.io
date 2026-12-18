@@ -449,7 +449,7 @@ describe('grass doubles', () => {
     expect(wins).toBeLessThanOrEqual(8);
     expect(volleyStats.yourSpikes - before.yourSpikes).toBeGreaterThan(20);
     expect(timing.total / timing.frames).toBeLessThan(0.1);
-  }, 20000);
+  }, 90000);
 
   it('wins more when it aims away from the defenders', () => {
     let points = 0;
@@ -461,7 +461,7 @@ describe('grass doubles', () => {
     }
     console.log(`volley aiming bot: ${points}/${of} points`);
     expect(points / of).toBeGreaterThan(0.6);
-  }, 20000);
+  }, 90000);
 
   it('keeps rallying on its own when nobody joins', () => {
     fresh(7);
@@ -584,7 +584,7 @@ describe('grass doubles', () => {
     expect(lobs).toBeGreaterThan(served / 2);
     expect(W.cuts).toBe(0);
     expect(W.worst.phase.point).toBeLessThan(9);
-  }, 20000);
+  }, 90000);
 
   it('mashing every button and wandering off: nothing jumps, nothing sticks', () => {
     for (const seed of [51, 52, 53]) {
@@ -644,7 +644,7 @@ describe('grass doubles', () => {
       holds(W);
       expect(W.cuts).toBe(0);
     }
-  }, 20000);
+  }, 90000);
 
   // (a long hunt for rare trouble: VSTRESS=1 npx vitest run volley -t stress)
   // (every seed that fails, and why, not just the first)

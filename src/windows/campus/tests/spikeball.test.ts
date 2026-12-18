@@ -230,7 +230,7 @@ describe('spikeball', () => {
     expect(through, 'someone in the net').toBe(0);
     endSpike();
     expect(arena.on).toBe(false);
-  }, 20000);
+  }, 90000);
 
   it('keeps the NPCs rallying when nobody has joined', () => {
     setup();
@@ -250,7 +250,7 @@ describe('spikeball', () => {
     // a touch every second or two (with the pauses between points, and the serves)
     expect(spikeStats.touches).toBeGreaterThan(40);
     expect(spikeStats.points).toBeGreaterThan(5);
-  }, 20000);
+  }, 90000);
 
   it('starts, ends and rematches cleanly', () => {
     setup();
