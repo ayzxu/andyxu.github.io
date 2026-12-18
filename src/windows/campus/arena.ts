@@ -32,7 +32,10 @@ export type ArenaPose =
   | 'hang'
   /** volleyball and spikeball (lawn games): a forearm pass, an overhead
       set, a spike (the hitting arm cocked, then whipped through), a
-      one-handed slap down onto a spikeball net, and a dive */
+      one-handed slap down onto a spikeball net, and a dive (a dig at full
+      stretch, then back up onto the feet); and the low ready stance
+      between touches (lawnMoves.ts has how each goes) */
+  | 'ready'
   | 'bump'
   | 'set'
   | 'spike'
@@ -131,10 +134,14 @@ export function settlePose() {
   if (d !== undefined && arena.poseT > d) setPose('none');
 }
 
-export function setPose(p: ArenaPose) {
-  if (arena.pose !== p) {
+/** A pose for your arms (the scene fades into it from the last). A new one
+    starts from the top; the same one again carries on, unless `lead` is
+    given: then it starts again `lead` seconds before its moment (a lawn
+    game's touch, see lawnMoves.ts LAWN_LEAD), so its wind-up plays first */
+export function setPose(p: ArenaPose, lead?: number) {
+  if (arena.pose !== p || lead !== undefined) {
     arena.pose = p;
-    arena.poseT = 0;
+    arena.poseT = -(lead ?? 0);
   }
 }
 

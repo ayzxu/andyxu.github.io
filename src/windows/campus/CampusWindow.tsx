@@ -609,10 +609,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   useEffect(() => {
     if (!seated) return;
     const onKey = (e: KeyboardEvent) => {
-      if (intro) {
-        e.preventDefault();
-        setIntro(false);
-      } else if (e.key === 'Escape') {
+      // (the challenge skips itself, fading out: ChessIntro.tsx)
+      if (intro) e.preventDefault();
+      else if (e.key === 'Escape') {
         e.preventDefault();
         standRef.current();
       }
@@ -1228,7 +1227,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
     setPanel(null);
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    if (e.pointerType === 'mouse') lock();
+    // (never at the chess table: the mouse is the board's there)
+    if (e.pointerType === 'mouse') {
+      if (!seated) lock();
+    }
     else {
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
       s.fly.dragging = true;
