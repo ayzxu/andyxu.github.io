@@ -189,6 +189,8 @@ const BASE = [-0.75 * Math.PI, 0.75 * Math.PI, 0.25 * Math.PI, -0.25 * Math.PI];
 export const CAM = { high: 3.8, back: 4.5, side: 1.1, fov: 54, fovTall: 66 };
 /** how fast the camera's look can move about, at most (m/s) */
 const LOOK = 9;
+/** and the camera itself (m/s): your run (or a dive) and its swing round you, added, trimmed to this */
+const CAM_RUN = 15;
 
 const NAMES = ['Ines', 'Bram', 'Yuki', 'Tomas', 'Freya', 'Arjun', 'Leila', 'Otto', 'Mira', 'Caspar', 'Noor', 'Felix', 'Sana', 'Jonah', 'Priya', 'Dev'];
 /** the two sides' shirts: yours (the near pair when you join), theirs */
@@ -511,6 +513,11 @@ export function endSpike() {
   spike.pull = { vx: 0, vz: 0 };
   spike.prompt = spike.touchPrompt = '';
   g.pending = null;
+  // (the ball on its way to you goes to whoever serves now, from where it is; in your hands, it
+  // drops where it is: the one who took your place is off beside the lawn)
+  const h = g.hand;
+  if (h?.stage === 'toss') h.to = -1;
+  else if (h?.stage === 'held' && h.k === 0) g.hand = null;
   newMatch(Math.random() < 0.5 ? 0 : 2);
   if (g.npc.length === 4) enterServe();
   changed();
@@ -666,8 +673,14 @@ function stepHand(dt: number) {
     walk(h.k, b.x, b.z, h.t > 1.5 ? 4.2 : 3.4, dt);
     w.play!.face = yawTo(w.x, w.z, b.x, b.z);
     const d = Math.hypot(b.x - w.x, b.z - w.z);
-    // picked up off the grass, or caught on its way down (a long chase that never gets there:
-    // someone's sent it back anyway)
+    // a long chase that never gets there: someone's sent it back anyway, from where it is (not
+    // snatched into the hands of one who's metres off)
+    if (h.t > 9 && d >= NPC_REACH) {
+      g.fly = null;
+      tossTo(h, b);
+      return;
+    }
+    // picked up off the grass, or caught on its way down
     if ((d < NPC_REACH && b.y - w.y < 1.7) || h.t > 9) {
       g.fly = null;
       setMove(w, b.y - w.y < 0.5 ? 'pickup' : 'catch');
@@ -1508,11 +1521,8 @@ function stepWatcher(dt: number) {
   const w = g.npc[0];
   const p = w.play!;
   const a = g.base + BASE[0] + g.turn + 1.25;
-  p.tx = g.cx + Math.cos(a) * (SPIKE.room + 2);
-  p.tz = g.cz + Math.sin(a) * (SPIKE.room + 2);
-  p.speed = 2.5;
-  p.face = yawTo(w.x, w.z, g.cx, g.cz);
-  glide(0, dt);
+  // (from the far side, the way round the net, not through it)
+  walk(0, g.cx + Math.cos(a) * (SPIKE.room + 2), g.cz + Math.sin(a) * (SPIKE.room + 2), 2.5, dt, true);
   if (p.move !== 'cheer' && p.move !== 'ready' && p.pace < 0.3) setMove(w, 'ready');
 }
 
@@ -1530,6 +1540,17 @@ function walk(k: number, tx: number, tz: number, speed: number, dt: number, face
   const w = g.npc[k];
   const p = w.play!;
   [tx, tz] = roundNet(w.x, w.z, tx, tz);
+  // (shoved back off their stride by someone in the way: a step to their right to get by, as
+  // people do; two going opposite ways round the net would otherwise stand nose to nose)
+  const shove = Math.hypot(w.x - w.home[0], w.z - w.home[1]);
+  const go = Math.hypot(tx - w.x, tz - w.z);
+  if (shove > 0.3 && go > 1e-3) {
+    const side = Math.min(shove, 0.8, go * 0.5) / go;
+    const rx = (tz - w.z) * side;
+    const rz = -(tx - w.x) * side;
+    tx += rx;
+    tz += rz;
+  }
   p.tx = tx;
   p.tz = tz;
   p.speed = speed;
@@ -1893,9 +1914,22 @@ function placeCamera(dt: number, you: { x: number; z: number; y: number; up: num
   const nx = Math.cos(g.camA);
   const nz = Math.sin(g.camA);
   const c = arena.cam;
-  c.x = you.x + nx * CAM.back - nz * CAM.side;
-  c.z = you.z + nz * CAM.back + nx * CAM.side;
-  c.y = you.y - you.up + CAM.high;
+  let cx = you.x + nx * CAM.back - nz * CAM.side;
+  let cz = you.z + nz * CAM.back + nx * CAM.side;
+  let cy = you.y - you.up + CAM.high;
+  if (dt > 0 && !arena.cut) {
+    // (running round the net, the swing comes on top of your own speed: never a lurch)
+    const m = Math.hypot(cx - c.x, cy - c.y, cz - c.z);
+    if (m > CAM_RUN * dt) {
+      const k = (CAM_RUN * dt) / m;
+      cx = c.x + (cx - c.x) * k;
+      cy = c.y + (cy - c.y) * k;
+      cz = c.z + (cz - c.z) * k;
+    }
+  }
+  c.x = cx;
+  c.y = cy;
+  c.z = cz;
   // between the net and the ball, mostly the net
   const b = spike.ball;
   let lx = g.cx;

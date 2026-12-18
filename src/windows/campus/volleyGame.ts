@@ -1333,6 +1333,9 @@ function lobbable(to: number) {
   return u0 * u1 >= 0 || Math.abs(u1) > 1.5;
 }
 
+/** how fast a toss between points goes over the grass at most (m/s): a long throw's speed */
+const LOB_RUN = 16;
+
 /** A toss from where the ball is to someone's hands: high enough to clear
     the net if it's to cross it, or (from close to the net, where that
     would take a moonball) bounced to them under it */
@@ -1386,9 +1389,13 @@ function lobTo(to: number) {
 function stepLob(dt: number) {
   const L = S.lob;
   const b = volley.ball!;
-  L.t += dt;
-  const k = Math.min(1, L.t / L.T);
   const [tx, ty, tz] = handsOf(L.to);
+  // (homing on hands that have run on since it was thrown, the way left is longer than it was:
+  // it takes longer, never faster than a throw)
+  const way = L.peak >= 0 && L.t < L.T * L.kc ? Math.hypot(L.cx - b.x, L.cz - b.z) + Math.hypot(tx - L.cx, tz - L.cz) : Math.hypot(tx - b.x, tz - b.z);
+  const left = L.T - L.t;
+  L.t += way > LOB_RUN * left ? (dt * LOB_RUN * left) / way : dt;
+  const k = Math.min(1, L.t / L.T);
   if (L.peak >= 0) {
     // (to the net where it was aimed, then on to their hands wherever
     // they've got to)
@@ -1421,15 +1428,15 @@ function stepLob(dt: number) {
   }
   // (never into a bump in the grass on the way)
   b.y = Math.max(b.y, groundAt(b.x, b.z) + R);
-  const left = L.T - L.t;
+  const soon = L.T - L.t;
   if (L.to === S.you) {
-    if (left < 0.3 && arena.pose !== 'catch') {
+    if (soon < 0.3 && arena.pose !== 'catch') {
       setPose('catch');
       S.poseT = 0;
     }
   } else {
     const w = S.slots[L.to].w;
-    if (w && left < 0.45 && free(w)) setMove(w, 'catch');
+    if (w && soon < 0.45 && free(w)) setMove(w, 'catch');
   }
   if (k >= 1) {
     L.on = false;
@@ -1481,23 +1488,32 @@ function ownSide(i: number): [number, number, number] {
 /** The ball's drawn where it is, but eased over from where it was drawn
     when it changes hands (a pickup, the toss starting), so it never jumps */
 const BLEND = 0.2;
-const blend = { x: 0, y: 0, z: 0, t: BLEND };
+/** (dx…: where it was drawn last frame) */
+const blend = { x: 0, y: 0, z: 0, t: BLEND, dx: 0, dy: 0, dz: 0 };
 function blendBall() {
   const b = volley.ball!;
-  blend.x = b.x;
-  blend.y = b.y;
-  blend.z = b.z;
+  // (with one under way, from where it was last drawn: this frame may have put it in the hands
+  // it's going to already, as when you join mid-toss and it's the serve at once)
+  const on = blend.t < BLEND;
+  blend.x = on ? blend.dx : b.x;
+  blend.y = on ? blend.dy : b.y;
+  blend.z = on ? blend.dz : b.z;
   blend.t = 0;
 }
 function drawBall(dt: number) {
   const b = volley.ball;
-  if (!b || blend.t >= BLEND) return;
-  blend.t += dt;
-  const k = Math.min(1, blend.t / BLEND);
-  const e = k * k * (3 - 2 * k);
-  b.x = blend.x + (b.x - blend.x) * e;
-  b.y = blend.y + (b.y - blend.y) * e;
-  b.z = blend.z + (b.z - blend.z) * e;
+  if (!b) return;
+  if (blend.t < BLEND) {
+    blend.t += dt;
+    const k = Math.min(1, blend.t / BLEND);
+    const e = k * k * (3 - 2 * k);
+    b.x = blend.x + (b.x - blend.x) * e;
+    b.y = blend.y + (b.y - blend.y) * e;
+    b.z = blend.z + (b.z - blend.z) * e;
+  }
+  blend.dx = b.x;
+  blend.dy = b.y;
+  blend.dz = b.z;
 }
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -2173,8 +2189,12 @@ function touchMove(w: Person, m: Move) {
 }
 
 /** A long rally wears on them: past a dozen times over the net, the odd
-    one goes astray more and more (so no rally goes on for ever) */
-const tired = () => Math.max(0, S.long - 12) * 0.03;
+    one goes astray more and more, and past half a minute of it (S.t, since
+    the serve) more again, till by a minute and a bit hardly a touch of
+    theirs goes where it's meant (so no rally goes on for ever: counted in
+    trips over the net alone, one with its shanks dug out and its spikes
+    blocked ran past a minute and a half) */
+const tired = () => Math.max(0, S.long - 12) * 0.03 + Math.max(0, S.t - 30) * 0.03;
 
 function npcTouch(i: number, kind: Touch) {
   const f = S.f!;
