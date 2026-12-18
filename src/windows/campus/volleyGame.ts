@@ -46,6 +46,7 @@ import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END } from './lawnMoves';
 import { arena, leaveArena, setPose } from './arena';
+import { claimArea, releaseArea } from './keepOff';
 import { fovFor } from './tennisGame';
 import { sfx } from './sfx';
 
@@ -87,6 +88,11 @@ type Touch = 'serve' | 'pass' | 'set' | 'spike' | 'over' | 'tip' | 'block';
 
 const HU = VOLLEY.hu;
 const HV = VOLLEY.hv;
+/** how far past the lines the game takes the grass while you play (keepOff.ts),
+    and how far past the side line the one you replaced stands and watches,
+    clear of it */
+const ROOM = 2;
+const WATCH_OUT = ROOM + 1;
 /** where the poles stand across (the net's ends): a ball over outside them is out */
 const POLE = HV + VOLLEY.poleOut;
 /** the ball's radius */
@@ -513,6 +519,7 @@ export function joinVolley() {
   if (volley.on) {
     leaveArena();
     volley.on = false;
+    releaseArea('volley');
   }
   S.slots = [];
   S.you = -1;
@@ -611,6 +618,8 @@ export function startVolley(x: number, z: number) {
   volley.mate = names[0];
   volley.them = `${names[1]} & ${names[2]}`;
   volley.on = true;
+  // the court and the grass round it, while you play: everyone else keeps off
+  claimArea('volley', { x: c.x, z: c.z, ux: c.ux, uz: c.uz, hu: HU + ROOM, hv: HV + ROOM }, () => S.slots.map((s) => s.w));
   volley.banner = null;
   volley.winner = null;
   arena.on = true;
@@ -641,6 +650,7 @@ export function endVolley() {
   if (!volley.on) return;
   leaveArena();
   volley.on = false;
+  releaseArea('volley');
   if (S.you >= 0 && S.watcher && people.includes(S.watcher)) {
     S.slots[S.you].w = S.watcher;
     S.slots[S.you].vel.vx = S.watcherVel.vx;
@@ -648,7 +658,7 @@ export function endVolley() {
   } else if (S.you >= 0) {
     // (they wandered off with the crowd: someone else steps in, from off the side line)
     const lane = S.slots[S.you].lane;
-    const [x, z] = toWorld(-HU * 0.45, lane * (HV + 2.2));
+    const [x, z] = toWorld(-HU * 0.45, lane * (HV + WATCH_OUT));
     const [nx, nz] = toWorld(0, 0);
     S.slots[S.you].w = player(x, z, yawTo(x, z, nx, nz));
     S.slots[S.you].vel.vx = S.slots[S.you].vel.vz = 0;
@@ -1066,7 +1076,7 @@ function stepWatcher(dt: number) {
   if (!p) return;
   p.t += dt;
   const lane = S.you >= 0 ? S.slots[S.you].lane : 1;
-  const [x, z] = toWorld(-HU * 0.45, lane * (HV + 2.2));
+  const [x, z] = toWorld(-HU * 0.45, lane * (HV + WATCH_OUT));
   const b = volley.ball!;
   p.face = yawTo(w.x, w.z, b.x, b.z);
   run(w, S.watcherVel, x, z, 3, dt);

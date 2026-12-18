@@ -52,6 +52,7 @@ import { HOOPS, type Hoop } from './venues';
 import { balls, ballClock, launch, makeBall, shotAt, type Ball } from './ballPhysics';
 import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo, type Move } from './fieldPlay';
 import { arena, HANG_REACH, leaveArena, POSE_FOR, setPose, settlePose } from './arena';
+import { claimArea, releaseArea } from './keepOff';
 import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type PackageId } from './dunks';
 import { crossOver } from './dribble';
 import { sfx } from './sfx';
@@ -512,6 +513,10 @@ export function startMatch(h: Hoop) {
     [opp[1], mate],
   ]);
   match.spots = new Map();
+  // the court and its run-off, while you play: everyone else keeps off
+  // (the pickup game there waits just past it, fieldPlay.ts benchSpot)
+  const c = h.court;
+  claimArea('hoops', { x: c.x, z: c.z, ux: c.ux, uz: c.uz, hu: c.len / 2 + c.run[0], hv: c.wid / 2 + c.run[1] }, players);
   // the arena: a camera from behind the top of the key, arcade legs
   arena.on = true;
   arena.yaw = Math.atan2(h.nx, h.nz);
@@ -546,6 +551,7 @@ export function endMatch() {
     if (i >= 0) balls.splice(i, 1);
   }
   if (match.court) unbench(match.court);
+  releaseArea('hoops');
   leaveArena();
   camBack.on = false;
   sim.rate = 1;

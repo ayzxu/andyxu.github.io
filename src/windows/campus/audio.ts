@@ -223,6 +223,138 @@ export class Synth {
     osc.stop(t + 0.32);
     this.burst(out, t, { type: 'bandpass', f: 1200, q: 0.7, gain: gain * 0.25, attack: 0.01, decay: 0.12 });
   }
+  /** Something soft and wet squashed: a gloopy bend down, a squelch of
+      noise through a resonant filter swept low, and a few wet pops.
+      `g` is how hard, about 0.3 … 2. */
+  squish(out: AudioNode, t: number, g: number) {
+    const pitch = 0.85 + this.rand() * 0.35;
+    const long = 0.16 + Math.min(2, g) * 0.07;
+    // the body: a resonant squelch sweeping down
+    this.burst(out, t, { type: 'bandpass', f: 1300 * pitch, f2: 170 * pitch, q: 5, gain: 0.55 * g, attack: 0.012, decay: long });
+    this.burst(out, t, { type: 'lowpass', f: 900 * pitch, f2: 140, q: 3, gain: 0.32 * g, attack: 0.008, decay: long * 0.8, brown: true });
+    // a gloop: a quick sine bend, like a wet mouth
+    this.tone(out, t + 0.005, { type: 'sine', f: 520 * pitch, f2: 120 * pitch, glide: long * 0.7, gain: 0.16 * g, attack: 0.01, decay: long });
+    // squelchy little pops as it gives
+    for (let i = 0; i < 3 + Math.round(g * 2); i++) {
+      const at = t + 0.02 + this.rand() * long * 0.9;
+      const f = 550 + this.rand() * 1000;
+      this.tone(out, at, { type: 'sine', f, f2: f * 0.55, glide: 0.03, gain: 0.05 * g * (0.5 + this.rand() * 0.5), attack: 0.003, decay: 0.035 });
+    }
+    // and a soft thump underneath
+    this.thud(out, t, 0.14 * Math.min(1.5, g), 85, 0.1);
+  }
+
+  /** Someone yelling a word: a buzz through the formants of its vowels,
+      sliding from one to the next, its pitch shaped like a shout, with an
+      h's breath or a w's glide where the word has one. `pitch` is their
+      voice, Hz; `gain` how loud. */
+  yell(out: AudioNode, t: number, gain: number, pitch: number, word: 'hey' | 'whoa' | 'ow' | 'aah') {
+    // [time, F1, F2, F3], and the pitch as a multiple of their voice: [time, ×]
+    const SHAPES: Record<typeof word, { vowels: [number, number, number, number][]; tune: [number, number][]; breath: number }> = {
+      // "hey!": an h, then eh gliding to ee, sharp and up
+      hey: {
+        vowels: [
+          [0, 560, 1800, 2550],
+          [0.12, 450, 2050, 2650],
+          [0.24, 320, 2300, 2900],
+        ],
+        tune: [
+          [0, 1.35],
+          [0.07, 1.6],
+          [0.24, 1.25],
+        ],
+        breath: 0.06,
+      },
+      // "whoa!": oo opening out to oh, then ah, rising in surprise
+      whoa: {
+        vowels: [
+          [0, 320, 800, 2300],
+          [0.08, 470, 900, 2400],
+          [0.22, 600, 1000, 2450],
+          [0.38, 680, 1080, 2500],
+        ],
+        tune: [
+          [0, 1.05],
+          [0.14, 1.55],
+          [0.38, 1.2],
+        ],
+        breath: 0,
+      },
+      // "ow!": a short ah closing to oo, falling
+      ow: {
+        vowels: [
+          [0, 760, 1180, 2500],
+          [0.1, 700, 1100, 2450],
+          [0.26, 360, 820, 2350],
+        ],
+        tune: [
+          [0, 1.75],
+          [0.05, 1.85],
+          [0.26, 1.1],
+        ],
+        breath: 0,
+      },
+      // "aaaah!": a long, high ah, wobbling, falling away as they're thrown
+      aah: {
+        vowels: [
+          [0, 800, 1250, 2600],
+          [0.5, 760, 1200, 2550],
+          [0.7, 720, 1150, 2500],
+        ],
+        tune: [
+          [0, 1.9],
+          [0.08, 2.2],
+          [0.45, 1.95],
+          [0.7, 1.3],
+        ],
+        breath: 0.04,
+      },
+    };
+    const { vowels, tune, breath } = SHAPES[word];
+    const start = t + breath;
+    const end = start + vowels[vowels.length - 1][0] + 0.04;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    tune.forEach(([at, x], i) => {
+      if (i === 0) osc.frequency.setValueAtTime(pitch * x, start + at);
+      else osc.frequency.exponentialRampToValueAtTime(pitch * x, start + at);
+    });
+    // a scream's wobble
+    if (word === 'aah') {
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 6.5;
+      const depth = this.ctx.createGain();
+      depth.gain.value = pitch * 0.06;
+      lfo.connect(depth).connect(osc.frequency);
+      lfo.start(start);
+      lfo.stop(end + 0.02);
+    }
+    const mix = this.ctx.createGain();
+    for (let i = 0; i < 3; i++) {
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = [6, 8, 10][i];
+      vowels.forEach(([at, ...f], j) => {
+        if (j === 0) bp.frequency.setValueAtTime(f[i], start + at);
+        else bp.frequency.linearRampToValueAtTime(f[i], start + at);
+      });
+      const lvl = this.ctx.createGain();
+      lvl.gain.value = [1, 0.6, 0.3][i];
+      osc.connect(bp).connect(lvl).connect(mix);
+    }
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.exponentialRampToValueAtTime(gain * 2.4, start + 0.025);
+    env.gain.setValueAtTime(gain * 2.4, end - 0.08);
+    env.gain.exponentialRampToValueAtTime(0.0001, end);
+    mix.connect(env).connect(out);
+    osc.start(start);
+    osc.stop(end + 0.02);
+    // an h's breath before, and a little breathiness through it
+    if (breath) this.burst(out, t, { type: 'bandpass', f: 1600, q: 0.8, gain: gain * 0.4, attack: 0.02, decay: breath });
+    this.burst(out, start, { type: 'bandpass', f: 2600, q: 0.9, gain: gain * 0.12, attack: 0.03, decay: end - start });
+  }
+
   /** A voice calling a word across a court: a buzz through the formants of
       its vowels, sliding from one to the next, with its consonants as noise.
       "out" is ah-oo-t; "fault" is f-aw-l-t. */

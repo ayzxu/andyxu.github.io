@@ -77,6 +77,7 @@ import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END, SPIKE_HIT } from './lawnMoves';
 import { arena, leaveArena, setPose } from './arena';
+import { claimArea, releaseArea } from './keepOff';
 import { sfx } from './sfx';
 import { lawnCourts, SPIKE, type LawnCourt } from './lawn';
 
@@ -473,6 +474,9 @@ export function startSpike(x: number, z: number) {
   const a = Math.hypot(x - g.cx, z - g.cz) > 0.5 ? Math.atan2(z - g.cz, x - g.cx) : g.base + BASE[0];
   g.turn = wrap(a - g.base - BASE[0]);
   spike.on = true;
+  // the net and the grass round it, while you play: everyone else keeps off
+  // (the one who stepped off watches from past its edge)
+  claimArea('spike', { x: g.cx, z: g.cz, ux: 1, uz: 0, hu: SPIKE.room, hv: SPIKE.room, round: true }, () => g.npc.slice(1));
   spike.mate = g.names[1];
   spike.them = `${g.names[2]} & ${g.names[3]}`;
   arena.on = true;
@@ -506,6 +510,7 @@ export function startSpike(x: number, z: number) {
 export function endSpike() {
   if (!spike.on) return;
   spike.on = false;
+  releaseArea('spike');
   leaveArena();
   spike.banner = null;
   spike.cue = null;

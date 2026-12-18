@@ -15,9 +15,10 @@ import { LANDMARKS, clearOfBuildings, floorAt, groundAt, isFree } from './world'
 import { network, pointOn, spotAround, waysOn, type Network, type Point } from './routes';
 import { CAR_TYPES, carAt } from './trafficSim';
 import type { PlayerState } from './runner';
-import { sfx } from './sfx';
+import { sfx, type YellWord } from './sfx';
 import type { Play } from './fieldPlay';
 import type { Busk } from './busking';
+import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
 export const HAIRS = ['#17120e', '#2b1d15', '#47301f', '#6a4a2c', '#a47a48', '#d3b27c', '#8c8c8c', '#7c321e'];
@@ -207,6 +208,16 @@ export function blank(kind: Person['kind']): Person {
 }
 
 const p0 = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
+/** a little way up the path, and a point off taken ground */
+const ahead = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
+const offPt: [number, number] = [0, 0];
+/** who's playing on the ground a game has taken (keepOff.ts) */
+const playing = new Set<Person>();
+/** how far up the path a walker sees taken ground and turns back, and how
+    far off its edge anyone not playing keeps (m); how fast they walk off it */
+const SEE_TAKEN = 2.5;
+const OFF_EDGE = 0.4;
+const WALK_OFF = 2.4;
 
 function laneFor(half: number) {
   // keeping right, mostly; on a broad walk, anywhere
@@ -354,9 +365,9 @@ export function hitPerson(w: Person, vx: number, vz: number) {
 
 /** Hit by something going (vx, vz) m/s: hard, they're thrown and land
     sprawled; otherwise they're shoved aside and stumble */
-export function knockPerson(w: Person, vx: number, vz: number, hard: boolean) {
+export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, sound = true) {
   const speed = Math.hypot(vx, vz) || 1;
-  sfx(hard ? 'knock' : 'bump', w.x, w.y + 1.2, w.z, speed / 10);
+  if (sound) sfx(hard ? 'knock' : 'bump', w.x, w.y + 1.2, w.z, speed / 10);
   if (hard) {
     // carried off at most of the speed, up into the air, turning
     w.vx += vx * 0.75;
@@ -427,10 +438,63 @@ export function bumpPeople(x: number, z: number, r: number, y: number, vx: numbe
     const reach = r + 0.25 * w.look.size * w.look.girth;
     if (Math.abs(dx) > reach || Math.abs(dz) > reach || Math.hypot(dx, dz) > reach) continue;
     if (w.y + w.hop > y + 1.2 || w.y + w.hop + 1.7 * w.look.size < y) continue;
-    knockPerson(w, vx, vz, hard);
+    knockPerson(w, vx, vz, hard, false);
+    ranInto(w, Math.hypot(vx, vz), hard);
     n++;
   }
   return n;
+}
+
+/* Running into people out loud: a squish, and them yelling. Kept in step
+   so it never spams: ploughing through a crowd makes one squish at a time
+   (the hardest), a yell or two rather than a choir, and nobody yells
+   twice in a row about it. */
+
+/** Seconds of the crowd's own clock (stepCrowd moves it on) */
+let clock = 0;
+/** At most one squish this often, and one yell (from anyone) this often */
+export const SQUISH_GAP = 0.09;
+export const YELL_GAP = 0.3;
+/** Someone who's yelled doesn't again for this long */
+export const YELL_AGAIN = 1.6;
+let lastSquish = -Infinity;
+let lastYell = -Infinity;
+const yelledAt = new WeakMap<Person, number>();
+
+/** Forget who's yelled lately (a fresh campus, or a test) */
+export function resetCollisionSounds() {
+  clock = 0;
+  lastSquish = lastYell = -Infinity;
+}
+
+/** Time going by for the squishes and yells (stepCrowd, every frame) */
+export function tickCollisionSounds(dt: number) {
+  clock += dt;
+}
+
+/** How high someone's voice is, Hz: their own, the same every time,
+    lower the taller they are */
+export const voiceOf = (w: Person) => (125 + w.seed * 150) / w.look.size;
+
+/** What someone run into at `speed` m/s yells: sent flying, a long "aaah"
+    (or a "whoa" as they go); a shove, one of the startled ones */
+export function yellFor(hard: boolean, roll: number): YellWord {
+  if (hard) return roll < 0.7 ? 'aah' : 'whoa';
+  return roll < 0.4 ? 'hey' : roll < 0.7 ? 'whoa' : 'ow';
+}
+
+function ranInto(w: Person, speed: number, hard: boolean) {
+  const y = w.y + 1.2;
+  const power = Math.min(2, speed / 10);
+  if (clock - lastSquish >= SQUISH_GAP) {
+    lastSquish = clock;
+    sfx('squish', w.x, y, w.z, power);
+  }
+  if (clock - lastYell >= YELL_GAP && clock - (yelledAt.get(w) ?? -Infinity) >= YELL_AGAIN) {
+    lastYell = clock;
+    yelledAt.set(w, clock);
+    sfx('yell', w.x, y + 0.4, w.z, power, { word: yellFor(hard, Math.random()), voice: voiceOf(w) });
+  }
 }
 
 const WAVE_NEAR = 7;
@@ -449,6 +513,7 @@ const binKey = (x: number, z: number) => (Math.floor(x) + 4096) * 8192 + (Math.f
     whether a spot is out of the camera's sight. */
 export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: number) => boolean) {
   if (dt <= 0) return;
+  tickCollisionSounds(dt);
   const net = network(false);
   const r = s.ride;
   const px = s.mode === 'ride' ? r.x : s.x;
@@ -456,6 +521,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
   const rideV = { x: -Math.sin(r.heading) * r.speed, z: -Math.cos(r.heading) * r.speed };
   const rideFast = Math.abs(r.speed) > 4;
   let respawns = 3;
+  const taken = anyClaimed();
+  if (taken) playersOnAreas(playing);
 
   for (const w of people) {
     w.far = Math.hypot(w.x - px, w.z - pz);
@@ -624,6 +691,15 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       if (out) w.pace = 0;
       advance(net, w, w.pace * dt);
       onPath(net, w, p0);
+      // a game on the ground just up the path: back the way they came (not
+      // if they're on it already: they walk on off it)
+      if (taken && w.pace > 0.1 && !out && !playing.has(w) && !onTaken(w.rx, w.rz, OFF_EDGE)) {
+        pointOn(net.routes[w.route], w.d + w.dir * SEE_TAKEN, ahead);
+        if (onTaken(ahead.x, ahead.z, OFF_EDGE)) {
+          turnRound(net, w);
+          w.pause = Math.max(w.pause, 0.3 + Math.random() * 0.8);
+        }
+      }
       w.rx += (p0.x - w.rx) * Math.min(1, dt * 5);
       w.rz += (p0.z - w.rz) * Math.min(1, dt * 5);
       // facing the way they walk
@@ -664,7 +740,9 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     // back to their path (or their spot), at a walk: not while sprawled
     w.gait = w.pace;
     const off = Math.hypot(w.ox, w.oz);
-    if (!out && off > 1e-3) {
+    // (not while their spot's on ground a game has taken: they wait off it)
+    const held = taken && !playing.has(w) && onTaken(w.rx, w.rz, OFF_EDGE);
+    if (!out && off > 1e-3 && !held) {
       const step = Math.min(off * (1 - Math.exp(-dt * (w.kind === 'walk' ? 0.7 : 0.35))), 1.3 * dt);
       w.ox *= (off - step) / off;
       w.oz *= (off - step) / off;
@@ -676,6 +754,23 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     }
     w.x = w.rx + w.ox;
     w.z = w.rz + w.oz;
+    // on the ground a game's taken: off it, to just past its edge, at a walk
+    // (their spot or their path is still where it was: back to it once the
+    // game's over)
+    if (taken && !playing.has(w) && offTaken(w.x, w.z, OFF_EDGE, offPt)) {
+      const dx = offPt[0] - w.x;
+      const dz = offPt[1] - w.z;
+      const d = Math.hypot(dx, dz);
+      const k = Math.min(1, ((out ? 0.6 : WALK_OFF) * dt) / d);
+      w.x += dx * k;
+      w.z += dz * k;
+      w.ox = w.x - w.rx;
+      w.oz = w.z - w.rz;
+      if (!out && d > 0.05 && !w.hop) {
+        w.gait = Math.max(w.gait, Math.min(WALK_OFF, d / dt));
+        if (!facePlayer) w.yaw += wrap(Math.atan2(dx, dz) - w.yaw) * Math.min(1, dt * 6);
+      }
+    }
     if (w.vy || w.hop > 0) {
       w.vy -= GRAVITY * dt;
       w.hop += w.vy * dt;

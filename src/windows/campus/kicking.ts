@@ -10,6 +10,7 @@
 import { pitchLocal, pitchWorld, UPRIGHTS, type Pitch } from './pitches';
 import { PITCHES, groundAt } from './world';
 import { sfx } from './sfx';
+import { claimArea, releaseArea } from './keepOff';
 
 /* --- The field -------------------------------------------------------------------- */
 
@@ -250,12 +251,15 @@ export function startKick(x: number, z: number, facing: number): boolean {
   const fz = -Math.cos(facing);
   kick.pitch = p;
   kick.end = fx * p.ux + fz * p.uz >= 0 ? 1 : -1;
+  // the field and its run-off, while you kick: everyone else keeps off
+  claimArea('kick', { x: p.x, z: p.z, ux: p.ux, uz: p.uz, hu: p.len / 2 + p.run[0], hv: p.wid / 2 + p.run[1] }, () => []);
   newWind();
   spot();
   return true;
 }
 
 export function leaveKick() {
+  releaseArea('kick');
   kick.phase = 'off';
   kick.ball = null;
   kick.version++;
