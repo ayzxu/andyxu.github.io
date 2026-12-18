@@ -3604,9 +3604,10 @@
 }
 
 /* skipped: the same opening-out, quickly, from wherever it had got to */
+/* (it still takes clicks while it goes: a second click of a double-click
+   would otherwise land on the view behind it and take the mouse) */
 .chess-intro.is-leaving {
   animation: chess-intro-skip var(--skip, 0.22s) ease-in forwards;
-  pointer-events: none;
 }
 
 /* (its own name, so it starts afresh rather than re-timing the one under way) */
@@ -3890,6 +3891,11 @@
 
 :root[data-theme="classic"] .chess-intro {
   animation-name: chess-intro-out-classic;
+}
+
+/* (and skipped, its own fade still: the rule above outranks .is-leaving's) */
+:root[data-theme="classic"] .chess-intro.is-leaving {
+  animation-name: chess-intro-skip;
 }
 
 @keyframes chess-intro-out-classic {

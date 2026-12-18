@@ -13,6 +13,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 const LENGTH = 3.6;
 /** Seconds a skip takes to fade it out (a cut straight to the table jumps) */
 const SKIP_FADE = 0.22;
+/** Seconds at the end it spends opening out onto the table (App.css chess-intro-out) */
+const OPEN_OUT = 0.4;
 const COLS = 8;
 const ROWS = 8;
 
@@ -81,8 +83,19 @@ function sting(volume: number) {
   // the challenge: a bright two-note call
   note(1047, 2.25, 0.12, 'square', 0.7);
   note(1319, 2.38, 0.22, 'square', 0.7);
+  // stopped (skipped, or over): faded out at once rather than left ringing,
+  // then closed
+  let stopped = false;
   return () => {
-    window.setTimeout(() => void ctx.close().catch(() => {}), 600);
+    if (stopped) return;
+    stopped = true;
+    try {
+      out.gain.cancelScheduledValues(ctx.currentTime);
+      out.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+    } catch {
+      /* closed already */
+    }
+    window.setTimeout(() => void ctx.close().catch(() => {}), 250);
   };
 }
 
@@ -111,15 +124,19 @@ export default function ChessIntro({
     const stop = sting(volume);
     const t = window.setTimeout(() => done.current(), LENGTH * 1000);
     let fade = 0;
+    const began = performance.now();
     leave.current = () => {
-      if (fade) return;
+      // (in its last moments it's opening out on its own already: skipping
+      // then would start the fade again from fully there, a flash)
+      if (fade || performance.now() - began > (LENGTH - OPEN_OUT) * 1000) return;
       setLeaving(true);
       stop();
       fade = window.setTimeout(() => done.current(), SKIP_FADE * 1000);
     };
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
-      leave.current();
+      // (a key still held from sitting down repeats: that's not a skip)
+      if (!e.repeat) leave.current();
     };
     window.addEventListener('keydown', onKey);
     return () => {

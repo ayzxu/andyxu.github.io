@@ -1199,7 +1199,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
     setPanel(null);
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    if (e.pointerType === 'mouse') lock();
+    // (never at the chess table: the mouse is the board's there)
+    if (e.pointerType === 'mouse') {
+      if (!seated) lock();
+    }
     else {
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
       s.fly.dragging = true;
