@@ -156,7 +156,7 @@ const KEYBOARD: ControlSection[] = [
     rows: [
       { keys: ['A', 'S'], what: 'Thighs: A swings the right one forward and the left back, S the other way' },
       { keys: ['K', 'L'], what: 'Knees: K bends the right and straightens the left, L the other way' },
-      { keys: ['A', 'K'], what: 'Hold two at once, or none: let go and the joints go floppy' },
+      { keys: ['A', 'K'], what: 'A key moves its joints slowly while held; let go and they lock where they are' },
       { keys: ['R'], what: 'Back to the start line (Space too, once you’ve fallen)' },
       { keys: ['T'], what: 'Leave the track' },
     ],
