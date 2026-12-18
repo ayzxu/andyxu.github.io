@@ -17,7 +17,8 @@ export function stepHoopers(dt: number) {
     const giver = (match.phase === 'check' || match.phase === 'intro') && match.poss === 'us' ? match.opp[0] : null;
     for (const w of players()) {
       if (!w.play) continue;
-      const held: Ball | null = b.held === w || (w === giver && !b.held) ? b : null;
+      // (once it's come back to them, till they pass it)
+      const held: Ball | null = b.held === w || (w === giver && b.held === 'script' && !!match.check?.got && !match.toss) ? b : null;
       const incoming = !b.held && f?.kind === 'pass' && f.to === w ? b : null;
       trackMotion(w, dt, held, incoming);
     }
