@@ -45,9 +45,18 @@ function isUnderlined(start: HTMLElement | null, root: HTMLElement): boolean {
   return false;
 }
 
+/** A <br> inside a block becomes a run holding just '\n' (a line break). */
+const LINE_BREAK = '\n';
+
 function collectRuns(node: Node, out: WriteRun[], root: HTMLElement) {
-  if (node.nodeType === Node.TEXT_NODE) {
-    const text = node.textContent ?? '';
+  const isBreak =
+    node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === 'BR';
+  if (isBreak || node.nodeType === Node.TEXT_NODE) {
+    // the page collapses newlines in text (white-space: normal), so only a
+    // <br> is a line break
+    const text = isBreak
+      ? LINE_BREAK
+      : (node.textContent ?? '').replace(/\r\n?|\n/g, ' ');
     if (!text) return;
     const el = node.parentElement;
     const cs = el ? window.getComputedStyle(el) : null;
@@ -96,6 +105,9 @@ export function extractDocument(root: HTMLElement): WriteParagraph[] {
         flushLoose();
         const runs: WriteRun[] = [];
         collectRuns(el, runs, root);
+        // a trailing <br> (e.g. the placeholder in "<div><br></div>") draws
+        // no extra line, so it isn't a break
+        if (runs[runs.length - 1]?.text === LINE_BREAK) runs.pop();
         paras.push({ align: alignOf(el), runs });
         return;
       }
@@ -106,6 +118,26 @@ export function extractDocument(root: HTMLElement): WriteParagraph[] {
 
   if (paras.length === 0) paras.push({ align: 'left', runs: [] });
   return paras;
+}
+
+/* --- text helpers ------------------------------------------------------------ */
+
+/** Escape text for an HTML text/attribute context. */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/* C0 control characters XML 1.0 forbids (tab, LF and CR are allowed). */
+// eslint-disable-next-line no-control-regex -- matching control chars is the point
+const XML_INVALID = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g;
+
+/** Drop characters that would make the .docx's XML unreadable to Word. */
+export function stripXmlInvalid(text: string): string {
+  return text.replace(XML_INVALID, '');
 }
 
 /* --- shared download helper ------------------------------------------------ */
@@ -135,7 +167,7 @@ export function exportHtml(editorHtml: string, name: string) {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>${name}</title>
+<title>${escapeHtml(name)}</title>
 <style>
   body { max-width: 680px; margin: 40px auto; padding: 0 16px;
          font-family: Geneva, Helvetica, Arial, sans-serif; font-size: 16px;
@@ -170,17 +202,26 @@ export async function exportDocx(paras: WriteParagraph[], name: string) {
           (p) =>
             new Paragraph({
               alignment: DOCX_ALIGN[p.align],
-              children: p.runs.map(
-                (r) =>
-                  new TextRun({
-                    text: r.text,
-                    bold: r.bold,
-                    italics: r.italic,
-                    underline: r.underline ? {} : undefined,
-                    font: r.font,
-                    // half-points: px → pt is ×0.75, then ×2
-                    size: Math.round(r.sizePx * 1.5),
-                  }),
+              // each '\n' in a run becomes a line break before the next piece
+              children: p.runs.flatMap((r) =>
+                stripXmlInvalid(r.text)
+                  .split(LINE_BREAK)
+                  .flatMap((text, i) =>
+                    i === 0 && text === ''
+                      ? []
+                      : [
+                          new TextRun({
+                            text,
+                            break: i > 0 ? 1 : undefined,
+                            bold: r.bold,
+                            italics: r.italic,
+                            underline: r.underline ? {} : undefined,
+                            font: r.font,
+                            // half-points: px → pt is ×0.75, then ×2
+                            size: Math.round(r.sizePx * 1.5),
+                          }),
+                        ],
+                  ),
               ),
             }),
         ),
@@ -231,6 +272,8 @@ type PdfSeg = {
   sizePt: number;
   underline: boolean;
   width: number;
+  /** a line break, not text */
+  br?: boolean;
 };
 
 const PAGE_W = 612; // US Letter, points
@@ -289,16 +332,28 @@ export async function exportPdf(paras: WriteParagraph[], name: string) {
     const tokens: Omit<PdfSeg, 'width'>[] = [];
     for (const r of p.runs) {
       const sizePt = r.sizePx * 0.75;
-      for (const piece of r.text.split(/(\s+)/)) {
-        if (piece === '') continue;
-        tokens.push({
-          text: piece,
-          family: pdfFamily(r.font),
-          style: pdfStyle(r),
-          sizePt,
-          underline: r.underline,
-        });
-      }
+      r.text.split(LINE_BREAK).forEach((part, i) => {
+        if (i > 0) {
+          tokens.push({
+            text: LINE_BREAK,
+            family: pdfFamily(r.font),
+            style: pdfStyle(r),
+            sizePt,
+            underline: false,
+            br: true,
+          });
+        }
+        for (const piece of part.split(/(\s+)/)) {
+          if (piece === '') continue;
+          tokens.push({
+            text: piece,
+            family: pdfFamily(r.font),
+            style: pdfStyle(r),
+            sizePt,
+            underline: r.underline,
+          });
+        }
+      });
     }
 
     let line: PdfSeg[] = [];
@@ -317,6 +372,19 @@ export async function exportPdf(paras: WriteParagraph[], name: string) {
     };
 
     for (const tok of tokens) {
+      if (tok.br) {
+        if (line.length > 0) {
+          flush();
+        } else {
+          // an empty line between two breaks
+          y += tok.sizePt * 1.35;
+          if (y > PAGE_H - MARGIN) {
+            doc.addPage();
+            y = MARGIN;
+          }
+        }
+        continue;
+      }
       const isSpace = tok.text.trim() === '';
       const width = measure(tok);
       if (!isSpace && lineW + width > AVAIL && line.length > 0) flush();

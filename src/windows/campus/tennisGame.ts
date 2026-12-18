@@ -426,8 +426,13 @@ export function tennisKeep(x: number, z: number): [number, number] | null {
 
 /* --- One frame --------------------------------------------------------------------------- */
 
+/** The most time one step of the game moves on: a stalled tab or a slow
+    frame doesn't leap the ball through a racket, a net or the fence */
+const MAX_STEP = 0.05;
+
 export function stepTennis(dt: number, you: TennisYou) {
-  if (!tennis.on || dt <= 0) return;
+  if (!tennis.on || !(dt > 0)) return;
+  dt = Math.min(dt, MAX_STEP);
   const w = tennis.opp!;
   if (!people.includes(w)) {
     endTennis();
@@ -452,6 +457,10 @@ export function stepTennis(dt: number, you: TennisYou) {
     if (arena.pose === 'charge') setPose('none');
     arena.face = null;
   }
+  yourAim.x = you.aimX;
+  yourAim.y = you.aimY;
+  yourAim.u = yu;
+  yourAim.v = yv;
   const slow = tennis.pending ? clamp(tennis.pending.t / CHARGE_SLOWING, 0, 1) : 0;
   arena.run = RUN + (CHARGE_RUN - RUN) * slow;
   arena.sprint = SPRINT + (CHARGE_RUN - SPRINT) * slow;
@@ -741,10 +750,8 @@ function serve(by: Side, quality: number, aimX: number, aimY: number) {
   const dir = by === 'you' ? 1 : -1;
   // the box the score says, whichever side of the mark the ball's on
   const box = serveBox();
-  // into the diagonal box: wide or down the middle, deep or short
-  const tu = dir * clamp(SERVICE - 1.1 + aimY * 0.8, 3.4, SERVICE - 0.3);
-  const tv = box * clamp(2.1 + aimX * box * 1.6 * dir, 0.4, HALF_W - 0.3);
-  const err = (1 - quality) * 0.9 + 0.2 + (tennis.faults ? -0.1 : 0);
+  const [tu, tv] = serveTarget(dir, box, aimX, aimY);
+  const err = serveSpread(quality);
   const speed = (tennis.faults ? 20 : 25) + quality * 13;
   launchTo(by, 'serve', u, v, b.y - court.floor, tu + rand(-err, err), tv + rand(-err, err), speed, 0.4, quality, true, box);
   tennis.toss = null;
@@ -755,6 +762,17 @@ function serve(by: Side, quality: number, aimX: number, aimY: number) {
   if (by === 'them') setMove(tennis.opp!, 'serve');
   changed();
 }
+
+/** Where a serve aimed this way is meant to land (court frame), before the miss */
+function serveTarget(dir: number, box: number, aimX: number, aimY: number): [number, number] {
+  // into the diagonal box: wide or down the middle, deep or short
+  const tu = dir * clamp(SERVICE - 1.1 + aimY * 0.8, 3.4, SERVICE - 0.3);
+  const tv = box * clamp(2.1 + aimX * box * 1.6 * dir, 0.4, HALF_W - 0.3);
+  return [tu, tv];
+}
+
+/** How far either way a serve can miss its target, from the toss's quality */
+const serveSpread = (quality: number) => (1 - quality) * 0.9 + 0.2 + (tennis.faults ? -0.1 : 0);
 
 /* --- The ball's flight ----------------------------------------------------------------------- */
 
@@ -794,6 +812,15 @@ function netIn(u0: number, u: number, v: number, h: number): Net | null {
 
 /** The ground's height under the ball, over the court's floor: the court's
     own inside the fence, the world's outside it (gone over the top) */
+/** How far a ball outside the fence is past it (0 inside) */
+function pastFence(f: { u: number; v: number }): number {
+  const b = court.box;
+  return Math.max(b.u0 - f.u, f.u - b.u1, b.v0 - f.v, f.v - b.v1, 0);
+}
+
+/** A dead ball goes no further than this past the fence (m) */
+const DEAD_REACH = 8;
+
 function groundUnder(f: Flight): number {
   const b = court.box;
   if (f.u > b.u0 && f.u < b.u1 && f.v > b.v0 && f.v < b.v1) return 0;
@@ -883,14 +910,16 @@ function stepFlight(dt: number, dead = false) {
       dead = true;
     }
     const ground = outside(f) ? groundUnder(f) : 0;
+    // rolled or rising into ground that steps up outside: up onto it, not into it
+    if (ground && f.h < ground + R && f.vh >= 0) f.h = ground + R;
     if (f.h <= ground + R && f.vh < 0) {
       f.h = ground + R;
       if (ground) {
-        // off the court, over the fence: it just settles
+        // off the court, over the fence: it just settles, in the grass
         f.vh = -f.vh * 0.5;
         if (f.vh < 0.6) f.vh = 0;
-        f.vu *= 0.7;
-        f.vv *= 0.7;
+        f.vu *= 0.5;
+        f.vv *= 0.5;
       } else bounce(f, dead);
       if (tennis.phase !== 'rally') dead = true;
     }
@@ -905,11 +934,18 @@ function stepFlight(dt: number, dead = false) {
   b.wz = -f.vu * 3 * Math.sign(f.spin || 1);
   // over the fence: if it's still live, the point's over
   if (!dead && outside(f) && tennis.phase === 'rally') fenced(f);
-  // a dead ball slows (rolling, a lot)
+  // a dead ball slows: rolling, a lot, and in the air a little. Over the
+  // fence it's lost in the trees and the grass: it slows hard and goes no
+  // further than DEAD_REACH past the chain-link (it used to sail and bounce
+  // on down the bank for 30 to 40 m while the next point waited)
   if (dead || tennis.phase !== 'rally') {
-    const k = Math.exp(-dt * (f.h <= R + 0.01 ? 3 : 0.6));
+    const out = outside(f);
+    const rolling = f.h <= (out ? groundUnder(f) : 0) + R + 0.01;
+    const k = Math.exp(-dt * (out ? (rolling ? 6 : 2.5) : rolling ? 3 : 0.6));
     f.vu *= k;
     f.vv *= k;
+    if (out && pastFence(f) > DEAD_REACH) f.vu = f.vv = 0;
+    if (rolling && Math.hypot(f.vu, f.vv) < 0.15) f.vu = f.vv = 0;
   }
 }
 
@@ -1037,9 +1073,10 @@ function hitYours(p: Pending, yu: number, yv: number, you: TennisYou, auto: bool
   if (shot === 'slice' && you.aimY < -0.5) shot = 'drop';
   if (f.h > 2.3 && shot !== 'lob' && shot !== 'drop') shot = 'smash';
   const charge = auto ? 0 : tennis.charge;
-  // reaching for it: off the sweet spot, less control
-  const off = Math.hypot(f.u - yu, f.v - yv);
-  const stretch = clamp((off - 0.6) / (REACH - 0.6), 0, 1);
+  // reaching for it: off the sweet spot, less control (how wide of you the
+  // ball's line runs, not how far off it is the moment it's in reach, or a
+  // ball coming straight at you would count as a stretch)
+  const stretch = stretchFor(f, yu, yv);
   const forehand = f.v - yv >= 0;
   setPose(shot === 'smash' ? 'serve' : forehand ? 'forehand' : 'backhand');
   hit('you', shot, charge, stretch, you.aimX, you.aimY, f.u, f.v, f.h, auto);
@@ -1054,18 +1091,62 @@ function hitYours(p: Pending, yu: number, yv: number, you: TennisYou, auto: bool
 }
 
 /** A shot off either racket, from (u, v, h) in the court's frame */
+/** Where a shot aimed this way is meant to land, before the miss: how
+    deep (metres past the net, unsigned) and how wide (court frame) */
+function shotTarget(shot: Shot, aimX: number, aimY: number, dir: number): [number, number] {
+  const depth: Record<Shot, number> = { topspin: 8.6, slice: 7.6, flat: 9.6, lob: 10.4, drop: 2.4, comet: 9.8, smash: 7, serve: 5 };
+  return [depth[shot] + aimY * (shot === 'drop' ? 0.8 : 1.6), aimX * 3.2 * dir];
+}
+
+/** How far either way a shot can miss: wider the more you're stretched and
+    the less it's charged */
+const shotSpread = (shot: Shot, charge: number, stretch: number, heavy: boolean) => 0.25 + stretch * 1.4 + (1 - charge) * 0.55 + (shot === 'flat' ? 0.3 : 0) + (heavy ? 0.6 : 0);
+
+/** How far you'd reach for a ball on this line (0 in the middle of your
+    racket, 1 at the end of your reach): how wide of you its line passes */
+function stretchFor(f: { u: number; v: number; vu: number; vv: number }, yu: number, yv: number) {
+  const du = f.u - yu;
+  const dv = f.v - yv;
+  const sp = Math.hypot(f.vu, f.vv);
+  const off = sp < 0.5 ? Math.hypot(du, dv) : Math.abs(du * f.vv - dv * f.vu) / sp;
+  return clamp((off - 0.6) / (REACH - 0.6), 0, 1);
+}
+
+/** The aim you're holding, and where you are (court frame), as of the last frame */
+const yourAim = { x: 0, y: 0, u: 0, v: 0 };
+
+/** Where your next shot is headed if you hit it now, holding the aim you
+    are: the middle of where it'll land (court frame), how far it can miss
+    either way (more if the ball's line runs wide of you), and the shot. Shown once the ball's coming to you (and in
+    your serve, once it's tossed); null otherwise */
+export function tennisAim(): { u: number; v: number; r: number; shot: Shot } | null {
+  if (!tennis.on) return null;
+  if (tennis.phase === 'serve') {
+    if (tennis.server !== 'you' || !tennis.toss) return null;
+    const [u, v] = serveTarget(1, serveBox(), yourAim.x, yourAim.y);
+    return { u, v, r: serveSpread(tossQuality(tennis.toss)), shot: 'serve' };
+  }
+  const f = tennis.flight;
+  if (tennis.phase !== 'rally' || !f || f.by !== 'them') return null;
+  const p = tennis.pending;
+  let shot: Shot = !p ? 'topspin' : p.flat ? (tennis.power.you >= 1 ? 'comet' : 'flat') : p.shot;
+  if (shot === 'slice' && yourAim.y < -0.5) shot = 'drop';
+  const heavy = f.shot === 'comet';
+  const [deep, v] = shotTarget(shot, yourAim.x, yourAim.y, 1);
+  const u = heavy ? 6 : deep;
+  return { u: clamp(u, 1.2, court.L + 1.5), v: clamp(v, -HALF_W - 1.2, HALF_W + 1.2), r: shotSpread(shot, tennis.charge, stretchFor(f, yourAim.u, yourAim.v), heavy), shot };
+}
+
 function hit(by: Side, shot: Shot, charge: number, stretch: number, aimX: number, aimY: number, u: number, v: number, h: number, soft = false) {
   const b = tennis.ball!;
   const dir = by === 'you' ? 1 : -1;
   const before = tennis.flight;
   // returning a comet: it comes back weak
   const heavy = before?.shot === 'comet';
-  const depth: Record<Shot, number> = { topspin: 8.6, slice: 7.6, flat: 9.6, lob: 10.4, drop: 2.4, comet: 9.8, smash: 7, serve: 5 };
   const pace: Record<Shot, number> = { topspin: 19, slice: 15, flat: 25, lob: 9, drop: 7.5, comet: 36, smash: 30, serve: 30 };
   const spins: Record<Shot, number> = { topspin: 1.1, slice: -0.9, flat: 0, lob: 0.3, drop: -1.3, comet: 0, smash: 0.4, serve: 0.4 };
   const boost = 1 + charge * (shot === 'lob' || shot === 'drop' ? 0.1 : 0.4);
-  let tu = depth[shot] + aimY * (shot === 'drop' ? 0.8 : 1.6);
-  let tv = aimX * 3.2 * dir;
+  let [tu, tv] = shotTarget(shot, aimX, aimY, dir);
   // (put back for you, not swung at: a bit softer)
   let speed = pace[shot] * boost * (heavy ? 0.45 : 1) * (1 - stretch * 0.3) * (soft ? 0.8 : 1);
   let spin = spins[shot] * (1 + charge * 0.5);
@@ -1074,8 +1155,7 @@ function hit(by: Side, shot: Shot, charge: number, stretch: number, aimX: number
     tu = 6;
     spin = 0.2;
   }
-  // the miss: wider the more you're stretched and the less it's charged
-  const err = 0.25 + stretch * 1.4 + (1 - charge) * 0.55 + (shot === 'flat' ? 0.3 : 0) + (heavy ? 0.6 : 0);
+  const err = shotSpread(shot, charge, stretch, heavy);
   tu = dir * clamp(tu + rand(-err, err), 1.2, court.L + 1.5);
   tv = clamp(tv + rand(-err, err), -HALF_W - 1.2, HALF_W + 1.2);
   if (shot === 'smash') speed = 30;

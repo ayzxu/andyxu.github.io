@@ -41,20 +41,22 @@
    The ball's bounced in one hand, the other out to keep the defender off:
    whoever has it switches hands, a crossover, to keep it away from the
    nearest defender, and a swipe from the ball side is likelier to strip it
-   than one reaching across. A shove (turbo and F) always lands, but a
-   holder braced for it can ride it out and keep the ball. */
+   than one reaching across. A dunk has its own key (E, or Dunk on a phone).
+   A shove (turbo and F) always lands, but a holder braced for it can ride
+   it out and keep the ball. */
 
 import { Act, knockPerson, people, SHIRTS, type Person } from './crowdSim';
-import { floorAt, PITCHES } from './world';
+import { floorAt, PITCHES, solidAt } from './world';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
 import { balls, ballClock, launch, makeBall, shotAt, type Ball } from './ballPhysics';
-import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo } from './fieldPlay';
+import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo, type Move } from './fieldPlay';
 import { arena, HANG_REACH, leaveArena, POSE_FOR, setPose, settlePose } from './arena';
 import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type PackageId } from './dunks';
 import { crossOver } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
+import { applyBlend, ease, fovToHold, makeBlend, safeFraming, startBlend } from './courtCam';
 
 export const TARGET = 21;
 /** how near a court you need to be to start a game */
@@ -84,6 +86,10 @@ export const SLOWMO = 0.3;
 const SLOW_AFTER = 0.4;
 /** a loose ball nobody's got to in this long is a held ball */
 const STUCK = 8;
+/** stripped or swatted, how long before you can grab it back */
+const SHUT = 0.45;
+/** just caught it: this long before one of them will reach in for it */
+const GRACE = 0.6;
 /** the court camera's field of view, on a wide screen and a tall one */
 const FOV = 52;
 const FOV_TALL = 66;
@@ -108,6 +114,9 @@ export type YouInput = {
   press: boolean;
   pass: boolean;
   turbo: boolean;
+  /** the dunk key (E, or Dunk) held, and just pressed */
+  dunk?: boolean;
+  dunkPress?: boolean;
   /** Space just pressed: skips a scene (as F or Q do) */
   skip?: boolean;
 };
@@ -185,6 +194,15 @@ type Match = {
   celebrate: { who: Who; swing: 1 | -1; cut: boolean; jumps: number; pal: boolean; big: boolean } | null;
   /** the ball's vertical speed last frame (a bounce flips it) */
   lastVy: number;
+  /** whoever just had it knocked away (stripped, swatted): they can't grab
+      it straight back for a moment, or the steal's undone the next frame */
+  shut: { w: Who; t: number } | null;
+  /** the check: the ball on its way (a bounce pass) from whoever's giving
+      it to whoever's taking it, and how far, game seconds */
+  toss: { t: number; from: [number, number, number] } | null;
+  /** an NPC just caught it: from where, and how long ago (the ball eased
+      into the dribble rather than jumping there) */
+  gather: { t: number; from: [number, number, number] } | null;
   banner: { text: string; tone: 'good' | 'bad' | 'info' | 'big'; id: number } | null;
   winner: Side | null;
   version: number;
@@ -237,6 +255,9 @@ export const match: Match = {
   out: null,
   celebrate: null,
   lastVy: 0,
+  shut: null,
+  toss: null,
+  gather: null,
   banner: null,
   winner: null,
   version: 0,
@@ -266,7 +287,7 @@ export function cyclePackage() {
 }
 
 /** Q pressed, from the keys or a button: a pass, or a call for it */
-export const matchInput = { pass: false };
+export const matchInput = { pass: false, dunk: false };
 
 /** The shot in the air: what it'd be worth, and whether it counts */
 export const shotPoints = () => (match.shot && match.shot.dist > frame.arc + 0.15 ? 3 : 2);
@@ -502,6 +523,13 @@ export function startMatch(h: Hoop) {
   match.placeYou = toWorld(frame.arc + 2.2, 0);
   match.out = null;
   enter('intro');
+  // the camera's opening shot, now: the scene draws a frame before the game
+  // steps, and it mustn't be from wherever the last game left the camera
+  // (or the world's origin, inside the hill: a flash of nothing)
+  const [px, pz] = match.placeYou;
+  const py = floorAt(px, pz, frame.floor + 1).y;
+  aim({ x: px, y: py, z: pz, vx: 0, vy: 0, vz: 0, facing: arena.yaw, up: 0, shoot: false, press: false, pass: false, turbo: false }, 0);
+  arena.cut = true;
   say(`2-on-2 · first to ${TARGET}`, 'big');
   sfx('cheer', h.x, h.y, h.z, 0.8);
 }
@@ -519,6 +547,7 @@ export function endMatch() {
   }
   if (match.court) unbench(match.court);
   leaveArena();
+  camBack.on = false;
   sim.rate = 1;
   match.on = false;
   match.mate = null;
@@ -567,6 +596,9 @@ function enter(phase: Phase) {
   match.charge = 0;
   match.held = 0;
   match.lastVy = 0;
+  match.shut = null;
+  match.toss = null;
+  match.gather = null;
   // (hanging off the rim, you stay up there till you drop)
   if (!arena.flight?.hang) {
     arena.flight = null;
@@ -596,7 +628,12 @@ function placeCamera(you: YouInput) {
   const [ba0, bb0] = toLocal(b.x, b.z);
   const ba = clamp(ba0, -1, frame.depth + APRON);
   const bb = clamp(bb0, -frame.halfW - APRON, frame.halfW + APRON);
-  const [ya, yb] = toLocal(you.x, you.z);
+  const [ya0, yb0] = toLocal(you.x, you.z);
+  // a little ahead of you, the way you're running
+  const va = you.vx * match.hoop!.nx + you.vz * match.hoop!.nz;
+  const vb = you.vx * frame.sx + you.vz * frame.sz;
+  const ya = ya0 + clamp(va * LEAD, -2, 2);
+  const yb = yb0 + clamp(vb * LEAD, -2, 2);
   // on a tall screen, further back, higher and wider, so the sidelines fit
   const tall = arena.aspect > 0 && arena.aspect < 1;
   const back = Math.min(Math.max(Math.max(ba, ya) + (tall ? 8.5 : 6.5), tall ? 12 : 10), frame.depth + (tall ? 9 : 7));
@@ -612,10 +649,41 @@ function placeCamera(you: YouInput) {
   c.fov = tall ? FOV_TALL : FOV;
   // up at the rim for a dunk
   c.ly = frame.floor + (arena.flight || match.slam ? 2.9 : 1.9);
+  const h = match.hoop!;
+  // driving at the rim with it: the view leans in on the rim, a little lower
+  if (match.holder === 'you' && match.phase === 'live') {
+    const drive = ease((-va - 1.5) / 4) * ease((10 - ya0) / 4);
+    if (drive > 0) {
+      c.lx += (h.x - c.lx) * 0.35 * drive;
+      c.lz += (h.z - c.lz) * 0.35 * drive;
+      c.ly += 0.5 * drive;
+      c.x += (h.x - c.x) * 0.08 * drive;
+      c.z += (h.z - c.z) * 0.08 * drive;
+      c.y -= 0.8 * drive;
+    }
+  }
+  // wide enough for you and the ball both
+  const head = you.y + 1.9;
+  HOLD[0] = [you.x, you.y + 0.1, you.z];
+  HOLD[1] = [you.x, head, you.z];
+  HOLD[2] = [b.x, b.y, b.z];
+  if (Math.hypot(b.x - h.x, b.z - h.z) < frame.depth + APRON + 4) c.fov = fovToHold(c, HOLD, arena.aspect, c.fov, tall ? FOV_TALL + 12 : FOV + 14);
+  // the opening shot: from high and wide, craning down to the court's
+  const k = match.phase === 'intro' ? ease(match.t / INTRO_CRANE) : 1;
+  if (k < 1) {
+    const [ex, ez] = toWorld(back + 6, across + 5);
+    const [elx, elz] = toWorld(1.2, 0);
+    c.x = ex + (c.x - ex) * k;
+    c.z = ez + (c.z - ez) * k;
+    c.y = frame.floor + 10.5 + (c.y - frame.floor - 10.5) * k;
+    c.lx = elx + (c.lx - elx) * k;
+    c.lz = elz + (c.lz - elz) * k;
+    c.ly = frame.floor + 2.6 + (c.ly - frame.floor - 2.6) * k;
+    c.fov += 6 * (1 - k);
+  }
   // and in slow motion, pushed in on the rim
   const s = slowness();
   if (s > 0) {
-    const h = match.hoop!;
     c.x += (h.x - c.x) * 0.25 * s;
     c.z += (h.z - c.z) * 0.25 * s;
     c.lx += (h.x - c.lx) * 0.6 * s;
@@ -623,6 +691,43 @@ function placeCamera(you: YouInput) {
     c.ly += (h.y + 0.1 - c.ly) * 0.6 * s;
     c.fov *= 1 - 0.25 * s;
   }
+}
+
+/** how far ahead of you (seconds of running) the live camera leads */
+const LEAD = 0.35;
+/** the opening shot's crane down to the court (seconds) */
+const INTRO_CRANE = 2.2;
+/** easing back to the court from a cutscene (seconds) */
+const CAM_BACK = 0.75;
+const HOLD: [number, number, number][] = [
+  [0, 0, 0],
+  [0, 0, 0],
+  [0, 0, 0],
+];
+/** the eased move back from a cutscene's framing */
+const camBack = makeBlend();
+
+/** The camera for this frame: the scene for the phase, eased back from a
+    cutscene's framing if one's just ended, and made safe to draw from (out
+    of the floor and anything solid, and not looking at itself) */
+function aim(you: YouInput, dt: number) {
+  // (a cutscene's own shot is cut to: nothing to ease back from then)
+  if (match.phase === 'out' && match.out) {
+    camBack.on = false;
+    placeOutCamera();
+  } else if (match.celebrate && match.t >= CELEBRATE_CUT) {
+    camBack.on = false;
+    placeCelebrateCamera(you);
+  } else {
+    placeCamera(you);
+    applyBlend(camBack, arena.cam, dt);
+  }
+  safeFraming(arena.cam, solidAt, (x, z) => floorAt(x, z, frame.floor + 1).y);
+}
+
+/** Leave a cutscene: ease from its framing back to the court's */
+function easeBack() {
+  startBlend(camBack, arena.cam, CAM_BACK);
 }
 
 /* --- Slow motion at the rim ---------------------------------------------------------------- */
@@ -730,6 +835,7 @@ export function stepMatch(dt: number, you: YouInput) {
   match.t += dt;
   match.think -= dt;
   match.stealT -= dt;
+  for (const w of players()) calm(w, dt);
   // F let go (in any phase): the next press is a fresh one, a shot if the
   // ball's yours
   if (!you.shoot) match.fHeld = false;
@@ -748,9 +854,6 @@ export function stepMatch(dt: number, you: YouInput) {
   stepSlowmo(dt);
   stepHangs(dt, you);
   settlePose();
-  if (match.phase === 'out') placeOutCamera();
-  else if (match.celebrate && match.t >= CELEBRATE_CUT) placeCelebrateCamera(you);
-  else placeCamera(you);
 
   // turbo: Shift burns it, it comes back slowly; red hot, it never runs out
   const moving = Math.hypot(you.vx, you.vz) > 2;
@@ -780,8 +883,8 @@ export function stepMatch(dt: number, you: YouInput) {
       if (c) stepCelebrate(you);
       const skip = !!c?.cut && match.t > CELEBRATE_CUT + SKIP_AFTER && (you.press || you.pass || !!you.skip);
       if (match.t > (c ? (c.big ? CELEBRATE : CELEBRATE_SHORT) : 1.9) || skip) {
-        // from the scorer, cut straight back to the court
-        if (c?.cut) arena.cut = true;
+        // from the scorer, swing back to the court
+        if (c?.cut) easeBack();
         if (match.winner) {
           enter('over');
           sfx('buzzer', h.x, h.y, h.z);
@@ -805,6 +908,11 @@ export function stepMatch(dt: number, you: YouInput) {
       }
       break;
   }
+  // the camera last, for the phase as it now is: the scene draws the next
+  // frame before the game steps again, so a cut asked for this frame (the
+  // ball gone out, the scene over) lands on the new camera, not this
+  // frame's old one
+  aim(you, dt);
 }
 
 function stepCheck(dt: number, you: YouInput) {
@@ -812,6 +920,7 @@ function stepCheck(dt: number, you: YouInput) {
   const off = match.poss;
   const top = toWorld(frame.arc + 1.3, 0);
   const checker: Who = off === 'us' ? 'you' : match.opp[0];
+  const giver: Who = off === 'us' ? match.opp[0] : 'you';
   const sp = spots();
   for (const w of players()) {
     if (hanging(w)) continue;
@@ -826,19 +935,42 @@ function stepCheck(dt: number, you: YouInput) {
     p.face = yawTo(w.x, w.z, top[0], top[1]);
     steer(w, dt);
     fence(w);
-    setMove(w, p.pace > 0.6 ? 'none' : sideOf(w) === off ? 'ready' : 'defend');
+    // (the giver's arms through the bounce pass)
+    if (!(match.toss && w === giver && p.t < 0.45)) stance(w, sideOf(w) === off ? 'ready' : 'defend', 0.6);
   }
-  const giver: Who = off === 'us' ? match.opp[0] : 'you';
-  if (giver !== 'you') holdAt(b, hands(giver, 0.35, 1.1));
-  else {
+  if (match.toss) {
+    // checked: a bounce pass from the giver's hands into the taker's, on a
+    // script wherever they are (a real pass could go astray, out, and back
+    // the other way for ever), where it used to jump there in a frame
+    const tt = match.toss;
+    const before = tt.t;
+    tt.t += dt;
+    const u = Math.min(1, tt.t / TOSS);
+    const to: [number, number, number] =
+      checker === 'you' ? [you.x - Math.sin(you.facing) * 0.35, you.y + 1.1, you.z - Math.cos(you.facing) * 0.35] : hands(checker, 0.35, 1.1);
+    const x = tt.from[0] + (to[0] - tt.from[0]) * u;
+    const z = tt.from[2] + (to[2] - tt.from[2]) * u;
+    const low = floorAt(x, z, b.y + 0.5).y + b.r;
+    // down to the floor half way, and up into their hands
+    const y = u < 0.5 ? low + (tt.from[1] - low) * (1 - 2 * u) ** 2 : low + (to[1] - low) * (1 - (2 - 2 * u) ** 2);
     b.held = 'script';
-    holdAt(b, [top[0] - match.hoop!.nx * 0.6, floorAt(top[0], top[1]).y + 1.1, top[1] - match.hoop!.nz * 0.6]);
+    holdAt(b, [x, y, z]);
+    if (before < TOSS / 2 && tt.t >= TOSS / 2) sfx('hoopsBounce', x, y, z, 0.5);
+    if (u < 1) return;
+  } else {
+    if (giver !== 'you') holdAt(b, hands(giver, 0.35, 1.1));
+    else {
+      b.held = 'script';
+      holdAt(b, [top[0] - match.hoop!.nx * 0.6, floorAt(top[0], top[1]).y + 1.1, top[1] - match.hoop!.nz * 0.6]);
+    }
+    if (match.phase === 'intro' && match.t < 2.4) return;
+    if (match.t < 1.2) return;
+    if (checker !== 'you' && Math.hypot(checker.x - top[0], checker.z - top[1]) > 1.2 && match.t < 4) return;
+    match.toss = { t: 0, from: [b.x, b.y, b.z] };
+    if (giver !== 'you') setMove(giver, 'pass');
+    else setPose('pass');
+    return;
   }
-  if (match.phase === 'intro' && match.t < 2.4) return;
-  if (match.t < 1.2) return;
-  if (checker !== 'you' && Math.hypot(checker.x - top[0], checker.z - top[1]) > 1.2 && match.t < 4) return;
-  // checked: straight into their hands, wherever they are (a pass could
-  // go astray, out, and back the other way for ever)
   enter('live');
   match.holder = checker;
   match.held = 0;
@@ -846,7 +978,7 @@ function stepCheck(dt: number, you: YouInput) {
   match.wasIn = false;
   b.by = checker;
   b.held = checker;
-  if (checker !== 'you') setMove(checker, 'dribble');
+  if (checker !== 'you') gather(checker);
   sfx('catch', b.x, b.y, b.z, 0.7);
   match.clear = false;
   say(off === 'us' ? 'Your ball' : 'Their ball', 'info');
@@ -900,6 +1032,7 @@ function stepLive(dt: number, you: YouInput) {
   // (its speed up or down the frame before: a bounce in between flips it)
   const prevVy = match.lastVy;
   match.lastVy = b.vy;
+  if (match.shut && (match.shut.t -= dt) <= 0) match.shut = null;
   if (match.holder) match.held += dt;
   if (match.holder && match.holder !== 'you' && knocked(match.holder) && match.slam?.w !== match.holder) fumble(match.holder, 3);
 
@@ -946,13 +1079,18 @@ function stepLive(dt: number, you: YouInput) {
         jumpShot(you);
         return;
       }
-    } else if (you.press && !match.fHeld) {
-      // turbo and F: a dunk, if there's a way to the rim; F alone: a jumper
+    } else if (you.dunkPress) {
+      // the dunk key: up and in, if there's a way to the rim (from further
+      // out with turbo); out of reach, it says why
       const lane = !laneBlocked('us', you.x, you.z, you);
-      if (you.turbo && match.turbo > 0.1 && dist < TURBO_DUNK && (lane || dist < 2)) {
+      const reach = you.turbo && match.turbo > 0.1 ? TURBO_DUNK : DUNK;
+      if (dist < reach && (lane || dist < 2)) {
         startDunk(you, dist);
         return;
       }
+      say(dist < reach ? 'No way through' : dist < TURBO_DUNK ? 'Turbo to dunk from there' : 'Too far to dunk', 'info');
+    } else if (you.press && !match.fHeld) {
+      // F: a jumper
       match.jumper = { t: 0 };
       match.charge = 0;
       setPose('ballUp');
@@ -1091,8 +1229,8 @@ function stepOut(dt: number, you: YouInput) {
   const gone = Math.hypot(b.x - h.x, b.z - h.z) > 70 || b.y < frame.floor - 20;
   if (match.t > OUT_SCENE || skip || settled || gone) {
     enter('check');
-    // back to the court, cut straight there
-    arena.cut = true;
+    // back to the court
+    easeBack();
   }
 }
 
@@ -1105,6 +1243,26 @@ function fence(w: Person) {
   }
 }
 
+/** Lying down after a shove, in a game: this long, then up */
+const DOWN_FOR = 1;
+
+/** A player's in a game, not out for a walk: none of a passer-by's
+    reactions (a wave at you, a fist shaken, a snowball, running off, a
+    dodge), which left them stood out of the play for seconds; and shoved
+    over, they're back up sooner than someone knocked off the path would be */
+function calm(w: Person, dt: number) {
+  // (as if they'd already waved hello)
+  w.met = true;
+  const r = w.react;
+  if (r === Act.Wave || r === Act.Shake || r === Act.Throw || r === Act.Flee || r === Act.Dodge) {
+    w.react = Act.None;
+    w.reactT = 0;
+  } else if (r === Act.Down && w.reactT + dt > DOWN_FOR) {
+    w.react = Act.GetUp;
+    w.reactT = 0;
+  }
+}
+
 /** knocked about (not just up in the air) */
 const knocked = (w: Person) => w.react !== Act.None || w.fall > 0;
 const yawTo2 = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(-(tx - fx), -(tz - fz));
@@ -1113,6 +1271,14 @@ const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const handSide = (x: number, z: number, fx: number, fz: number, ox: number, oz: number): 1 | -1 => ((ox - x) * -fz + (oz - z) * fx >= 0 ? 1 : -1);
 /** a pose that plays out once (a pass, a catch, a swipe…) still going */
 const posing = () => POSE_FOR[arena.pose] !== undefined;
+/** A stance (ready, defend) while they're slow, running ('none') when
+    quicker, with a little give between: a pace right on the line flipped
+    it every frame or two, and the legs and arms twitched between the two */
+function stance(w: Person, still: Move, slow: number, on = true) {
+  const p = w.play!;
+  const limit = p.move === still ? slow * 1.4 + 0.3 : slow;
+  setMove(w, on && p.pace < limit ? still : 'none');
+}
 /** an NPC's one-off move (a swipe, a shove, a pass) still going */
 const busy = (w: Person) => {
   const p = w.play!;
@@ -1229,6 +1395,7 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
       launch(b, rand(-5, 5), 2, rand(-5, 5), g);
       match.holder = null;
       match.flight = { kind: 'loose', t: 0 };
+      match.shut = { w: by, t: SHUT };
       match.shot = null;
       arena.shake = 0.8;
       sfx('rim', h.x, h.y, h.z, 1.5);
@@ -1250,11 +1417,11 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   arena.shake = by === 'you' ? 1.3 : 0.6;
   sfx('rim', h.x, h.y, h.z, 1.6);
   sfx('doink', h.x, h.y, h.z, 0.5);
-  // and hang on the rim after it? You: if F's still down (or now and then
-  // anyway); them, by how the dunk goes
+  // and hang on the rim after it? You: if the dunk key (or F) is still
+  // down (or now and then anyway); them, by how the dunk goes
   if (by === 'you') {
     const f = arena.flight;
-    const held = you.shoot;
+    const held = you.shoot || !!you.dunk;
     if (f && !f.hang && (held || Math.random() < DUNKS[style].hang * 0.4)) {
       // hands on the front of the rim, toward where you came from
       const ax = f.x0 - h.x;
@@ -1295,7 +1462,7 @@ function stepHangs(dt: number, you: YouInput) {
       if (arena.pose === 'hang') setPose('none');
     } else {
       yh.t += dt;
-      if (yh.held && !you.shoot && yh.t > HANG_MIN) f.T = Math.min(f.T, f.t);
+      if (yh.held && !you.shoot && !you.dunk && yh.t > HANG_MIN) f.T = Math.min(f.T, f.t);
     }
   }
   const nh = match.hang;
@@ -1335,6 +1502,36 @@ const hanging = (w: Person) => match.hang?.w === w;
 
 /** A crossover's length, hand to hand (one low bounce) */
 const CROSS_T = 0.3;
+/** a catch eased into the dribbling hand over this long; the check's
+    bounce pass this long */
+const GATHER = 0.16;
+const TOSS = 0.42;
+/** the dribble's bounce: so fast (radians a second) */
+const BOUNCE = 7.5;
+
+/** One of them takes it (a catch, a board, the check): into the dribble
+    at the top of the bounce, in the hand, not down at the floor, and with
+    no crossover left half done from the last time they had it; the ball
+    eased there from where it was caught */
+function gather(w: Person) {
+  const b = match.ball!;
+  const p = w.play!;
+  setMove(w, 'dribble');
+  p.t = Math.PI / 2 / BOUNCE;
+  p.cross = -1;
+  match.gather = { t: 0, from: [b.x, b.y, b.z] };
+}
+
+/** Where the ball goes in their hands this frame: `to`, or just after a
+    catch (or a gather for a shot or a dunk), on its way there */
+function gathered(to: [number, number, number], dt: number): [number, number, number] {
+  const g = match.gather;
+  if (!g) return to;
+  g.t += dt;
+  const u = smooth(g.t / GATHER);
+  if (g.t >= GATHER) match.gather = null;
+  return [g.from[0] + (to[0] - g.from[0]) * u, g.from[1] + (to[1] - g.from[1]) * u, g.from[2] + (to[2] - g.from[2]) * u];
+}
 
 function dribble(w: Person, dt: number, you: YouInput) {
   const b = match.ball!;
@@ -1348,7 +1545,7 @@ function dribble(w: Person, dt: number, you: YouInput) {
   const fz = Math.cos(yaw);
   // the ball kept on the side away from whoever's on them: a crossover
   // to switch, now and then
-  if (p.cross < 0 && p.t > 0.35) {
+  if (p.cross < 0 && p.t > 0.35 && !match.gather) {
     const [foe, foeD] = nearestFoe(sideOf(w), w.x, w.z, you);
     if (foe && foeD < 2.4) {
       const [ox, oz] = posOf(foe, you);
@@ -1372,15 +1569,15 @@ function dribble(w: Person, dt: number, you: YouInput) {
       p.hand = p.hand === 1 ? -1 : 1;
       p.cross = -1;
       // (back up in the new hand, at the top of the bounce)
-      p.t = Math.PI / 2 / 7.5;
+      p.t = Math.PI / 2 / BOUNCE;
     }
     return;
   }
-  const k = Math.abs(Math.sin(p.t * 7.5));
+  const k = Math.abs(Math.sin(p.t * BOUNCE));
   p.bounce = k;
   const at = hands(w, 0.48, 0, 0.18 * p.hand);
-  holdAt(b, [at[0], floorY(at[0], at[2]) + b.r + k * 0.78, at[2]]);
-  if (k < 0.08 && p.t > 0.1 && Math.abs(Math.sin((p.t - 1 / 60) * 7.5)) >= 0.08) sfx('hoopsBounce', b.x, b.y, b.z, 0.45);
+  holdAt(b, gathered([at[0], floorY(at[0], at[2]) + b.r + k * 0.78, at[2]], dt));
+  if (k < 0.08 && p.t > 0.1 && Math.abs(Math.sin((p.t - 1 / 60) * BOUNCE)) >= 0.08) sfx('hoopsBounce', b.x, b.y, b.z, 0.45);
 }
 
 function stepHolder(w: Person, dt: number, you: YouInput) {
@@ -1460,7 +1657,10 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
 
 function windup(w: Person, layup: boolean) {
   const h = match.hoop!;
+  const b = match.ball!;
   match.windup = { w, t: 0, layup };
+  // (up from the bounce into the shooting pocket, not there in a frame)
+  match.gather = { t: 0, from: [b.x, b.y, b.z] };
   setMove(w, 'shoot');
   const p = w.play!;
   if (layup) {
@@ -1502,7 +1702,7 @@ function stepWindup(dt: number, you: YouInput) {
   w.home[2] = yawTo(w.x, w.z, h.x, h.z);
   const T = wu.layup ? 0.32 : 0.42;
   const k = Math.min(1, wu.t / T);
-  holdAt(b, hands(w, 0.32 - 0.1 * k, 1.15 + 1.0 * k + w.hop));
+  holdAt(b, gathered(hands(w, 0.32 - 0.1 * k, 1.15 + 1.0 * k + w.hop), dt));
   b.held = w;
   const side = sideOf(w);
   for (const d of side === 'us' ? match.opp : [match.mate!]) {
@@ -1542,6 +1742,7 @@ function npcDunk(w: Person) {
   const style = pickDunk(pkg, { far: d > 2.6, baseline: la < 1.1 || Math.abs(lb) > la * 1.6, hot: match.hot === w, last: match.lastDunk.get(w), npc: true });
   match.lastDunk.set(w, style);
   match.slam = { w, t: 0, style };
+  match.gather = { t: 0, from: [match.ball!.x, match.ball!.y, match.ball!.z] };
   w.play!.style = style;
   setMove(w, 'dunk');
   // up so their hands are just over the rim as it goes down (a little
@@ -1595,7 +1796,7 @@ function stepSlam(dt: number, you: YouInput) {
   w.home[2] = yawTo(w.x, w.z, h.x, h.z);
   b.held = w;
   // (the dunk's arms over the way up: the slam lands at 0.9 of them)
-  holdAt(b, slamBall(w, sl.style, Math.min(0.9, (sl.t / NPC_SLAM) * 0.9)));
+  holdAt(b, gathered(slamBall(w, sl.style, Math.min(0.9, (sl.t / NPC_SLAM) * 0.9)), dt));
   if (sl.t > NPC_SLAM || (sl.t > 0.2 && w.hop <= 0)) {
     match.slam = null;
     w.spinRate = 0;
@@ -1619,6 +1820,9 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
   match.held = 0;
   match.flight = { kind: 'shot', t: 0, from: by };
   match.shot = { by, side, dist, counts: !match.clear, dunk };
+  // (a shot just let go is still by the shooter's hands: not theirs again
+  // straight off the release, only once it's come off the rim)
+  match.shut = { w: by, t: 0.3 };
   sfx('throw', x, y, z, 0.8);
   const blockers: { w: Who; chance: number }[] = [];
   if (side === 'them' && you.up > 0.4) {
@@ -1638,6 +1842,8 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
       const l = Math.hypot(ax, az) || 1;
       launch(b, (ax / l) * rand(4, 7) + rand(-2, 2), rand(0.5, 3), (az / l) * rand(4, 7) + rand(-2, 2), bl.w);
       match.flight = { kind: 'loose', t: 0 };
+      // (the shooter, still up there, doesn't just catch it again)
+      match.shut = { w: by, t: SHUT };
       match.shot = null;
       arena.shake = 0.5;
       sfx('steal', x, y, z, 1.4);
@@ -1689,7 +1895,7 @@ function tryCatch(you: YouInput): boolean {
     const d = Math.hypot(b.x - x, b.z - z);
     const intended = f?.kind === 'pass' && f.to === w;
     const passer = f?.kind === 'pass' && f.from === w && f.t < 0.4;
-    if (passer) return;
+    if (passer || match.shut?.w === w) return;
     const reach = intended ? 1.4 : w === 'you' ? 0.9 : 0.72;
     if (!intended && Math.hypot(b.vx, b.vz) > 11) return;
     if (d < reach && d - (intended ? 0.5 : 0) < bd) {
@@ -1730,7 +1936,7 @@ function catchBy(w: Who, you: YouInput) {
     sfx('catch', you.x, you.y + 1, you.z, 0.8);
   } else {
     b.held = w;
-    setMove(w, 'dribble');
+    gather(w);
     sfx('catch', b.x, b.y, b.z, 0.6);
   }
   if (side !== match.poss) {
@@ -1747,7 +1953,7 @@ function catchBy(w: Who, you: YouInput) {
   // the lob caught at the rim: straight down with it
   if (oop && side === match.poss && !match.clear) {
     if (w === 'you') {
-      say('Caught it · Shift+F to finish', 'good');
+      say('Caught it · dunk it!', 'good');
     } else {
       npcDunk(w);
       say('—OOP!', side === 'us' ? 'big' : 'bad');
@@ -1785,6 +1991,8 @@ function stolen(from: Who, by: Who, you: YouInput) {
   launch(b, ((bx - fx) / l) * 2.5, 1.2, ((bz - fz) / l) * 2.5, by);
   match.holder = null;
   match.flight = { kind: 'loose', t: 0 };
+  // (it's knocked from right by their hands: not straight back into them)
+  match.shut = { w: from, t: SHUT };
   sfx('steal', b.x, b.y, b.z, 1);
   const name = nameOf(from);
   say(by === 'you' ? 'Stripped!' : from === 'you' ? 'Picked your pocket' : by === match.mate ? `${match.names.mate} with the steal` : `${name} got stripped`, sideOf(by) === 'us' ? 'good' : 'bad');
@@ -1975,7 +2183,9 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
     const [a, c] = match.opp;
     const da = Math.hypot(a.x - you.x, a.z - you.z);
     const dc = Math.hypot(c.x - you.x, c.z - you.z);
-    match.marks.set(w, da < dc ? c : a);
+    // (only once it's clear which: with the two of them about as far from
+    // you, it swapped back and forth, and so did their stance)
+    if (Math.abs(da - dc) > 0.8) match.marks.set(w, da < dc ? c : a);
   }
   if (match.flight?.kind === 'pass' && match.flight.to === w) {
     p.tx = b.x + b.vx * 0.3;
@@ -2031,7 +2241,7 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
     p.tz = at[1];
     p.speed = 5.2;
     p.face = yawTo(w.x, w.z, b.x, b.z);
-    if (!busy(w)) setMove(w, p.pace > 0.6 ? 'none' : 'ready');
+    if (!busy(w)) stance(w, 'ready', 0.6);
   } else {
     const mark = match.marks.get(w) ?? 'you';
     const onBall = mark === match.holder;
@@ -2041,15 +2251,17 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
     p.speed = onBall ? 6.4 : 5.8;
     const [mx, mz] = posOf(mark, you);
     p.face = yawTo(w.x, w.z, mx, mz);
-    if (!busy(w)) setMove(w, onBall && p.pace < 2 ? 'defend' : 'none');
+    if (!busy(w)) stance(w, 'defend', 2, onBall);
     // you up for a shot or a dunk in front of them: they go up too
     if (mark === 'you' && (match.jumper || match.dunking) && free(w) && Math.hypot(mx - w.x, mz - w.z) < 1.6 && Math.random() < dt * 1.2) {
       setMove(w, 'block');
       w.vy = 5;
       w.hop = 0.01;
     }
-    // (nobody strips you on your way up to the rim)
-    if (onBall && match.holder && !match.windup && !match.slam && !match.dunking && free(w)) {
+    // (nobody strips you on your way up to the rim; nor in the moment after
+    // a catch or a steal, which had it ping-ponging back to whoever just
+    // lost it a fraction of a second later)
+    if (onBall && match.holder && match.held > GRACE && !match.windup && !match.slam && !match.dunking && free(w)) {
       const d = Math.hypot(mx - w.x, mz - w.z);
       const standing = mark === 'you' ? Math.hypot(you.vx, you.vz) < 1 : true;
       // (easier at it from the side the ball's on)

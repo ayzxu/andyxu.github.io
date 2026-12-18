@@ -1132,6 +1132,54 @@
   filter: grayscale(1) contrast(1.1);
 }
 
+/* Picking a promoted pawn's piece: a small panel over the board */
+.chess-game-board {
+  position: relative;
+}
+
+.chess-promo {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.chess-promo-title {
+  font-family: "VT323", monospace;
+  font-size: 22px;
+}
+
+.chess-promo-row {
+  display: flex;
+  gap: 6px;
+}
+
+.chess-promo .chess-promo-btn {
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chess-promo-glyph {
+  font-family: "Segoe UI Symbol", "Apple Symbols", "DejaVu Sans", serif;
+  font-size: 36px;
+  line-height: 1;
+  font-variant-emoji: text;
+}
+
+.chess-promo .chess-promo-cancel {
+  font-size: 18px;
+  padding: 2px 12px;
+}
+
 .chess-status {
   font-family: "VT323", monospace;
   font-size: 22px;
@@ -1140,6 +1188,58 @@
   border-top: 2px solid #000000;
   width: clamp(240px, 58cqw, 460px);
   max-width: 100%;
+}
+
+/* Step back and forward through the moves: four small buttons under the
+   board, and the keys for it where there's a keyboard */
+.chess-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  width: clamp(240px, 58cqw, 460px);
+  max-width: 100%;
+}
+
+.chess-nav .chess-nav-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+  height: 30px;
+  padding: 0 8px;
+}
+
+.chess-nav .chess-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.chess-nav-hint {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: "VT323", monospace;
+  font-size: 18px;
+  opacity: 0.6;
+}
+
+/* no keyboard on a phone: no key hint */
+@media (hover: none) {
+  .chess-nav-hint {
+    display: none;
+  }
+}
+
+.chess-status .mac-button {
+  margin-left: 8px;
+  padding: 0 10px;
+  font-size: 18px;
+  line-height: 24px;
+  vertical-align: middle;
 }
 
 .chess-status.over {
@@ -1211,6 +1311,30 @@
 
 .chess-move-san {
   white-space: nowrap;
+}
+
+/* each move is a button that shows the position after it */
+button.chess-move-san {
+  justify-self: start;
+  padding: 0 3px;
+  margin-left: -3px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.chess-move-san:hover {
+  text-decoration: underline;
+}
+
+/* the move on the board, while looking back */
+button.chess-move-san.current {
+  background: #000000;
+  color: #ffffff;
+  text-decoration: none;
 }
 
 /* --- Post-game review ----------------------------------------------------- */
@@ -3528,10 +3652,11 @@
 .campus-chess .chess-app-body {
   display: grid;
   grid-template-columns: var(--board) minmax(170px, 1fr);
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto 1fr auto auto;
   grid-template-areas:
     "board andy"
     "board side"
+    "nav side"
     "status side";
   gap: 6px 16px;
   align-items: start;
@@ -3549,6 +3674,12 @@
 .campus-chess .chess-status {
   grid-area: status;
   width: var(--board);
+}
+
+.campus-chess .chess-nav {
+  grid-area: nav;
+  width: var(--board);
+  margin-top: 0;
 }
 
 .campus-chess .chess-andy {
@@ -3574,10 +3705,10 @@
 @container (max-width: 560px) {
   .campus-chess .chess-app-body {
     grid-template-columns: 1fr;
-    grid-template-areas: "andy" "board" "status" "side";
+    grid-template-areas: "andy" "board" "nav" "status" "side";
   }
 
-  .campus-chess :is(.chess-game-board, .chess-status) {
+  .campus-chess :is(.chess-game-board, .chess-nav, .chess-status) {
     width: 100%;
   }
 }

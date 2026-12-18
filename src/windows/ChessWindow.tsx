@@ -29,6 +29,7 @@ import {
   shareOrDownloadCard,
 } from '../lib/chessCard';
 import { publishChess } from '../lib/chessLive';
+import { isEditable, keyAction, plyLabel, shownPly, stepView, type ReplayAction } from '../chess/replay';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -57,6 +58,8 @@ type BoardPaint = {
   lightNotation?: React.CSSProperties;
   darkNotation?: React.CSSProperties;
   dropSquare?: React.CSSProperties;
+  /** The move that led to a position you've stepped back to */
+  lastMove: React.CSSProperties;
 };
 
 const CLASSIC_PAINT: BoardPaint = {
@@ -65,6 +68,7 @@ const CLASSIC_PAINT: BoardPaint = {
   selected: { boxShadow: 'inset 0 0 0 3px #000000' },
   moveDot: 'radial-gradient(circle, #000000 22%, rgba(0,0,0,0) 24%)',
   premoveMark: 'repeating-linear-gradient(45deg, rgba(0,0,0,0.55) 0 2px, rgba(0,0,0,0) 2px 6px)',
+  lastMove: { boxShadow: 'inset 0 0 0 2px #000000' },
 };
 
 const MODERN_LIGHT = '#dee3e6';
@@ -80,6 +84,7 @@ const MODERN_PAINT: BoardPaint = {
   lightNotation: { color: '#5c717c', fontWeight: 600 },
   darkNotation: { color: '#f4f6f7', fontWeight: 600 },
   dropSquare: { boxShadow: 'inset 0 0 0 3px rgba(0, 122, 255, 0.7)' },
+  lastMove: { boxShadow: 'inset 0 0 0 999px rgba(255, 204, 0, 0.42)' },
 };
 
 /** True for the board's dark squares (a1 is dark). */
@@ -248,6 +253,54 @@ function shareHeadline(statusText: string, fullMoves: number): string {
   return `I played Andy's chess bot`;
 }
 
+/** Whether a key press is the chess app's to take: its desktop window is the
+    front one (or it sits in a panel, as at the campus table), and nothing
+    else has the focus: not another window, a menu, or a field being typed in. */
+function keysAreOurs(root: HTMLElement): boolean {
+  const win = root.closest('.mac-window');
+  if (win && !win.querySelector(':scope > .title-bar.active')) return false;
+  const focus = document.activeElement;
+  if (isEditable(focus)) return false;
+  if (!focus || focus === document.body || focus === document.documentElement) return true;
+  return (win ?? root).contains(focus);
+}
+
+/** The step buttons' glyphs, drawn so they look the same in every font. */
+function StepIcon({ action }: { action: ReplayAction }) {
+  const flip = action === 'start' || action === 'back';
+  const bar = action === 'start' || action === 'live';
+  return (
+    <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden focusable="false">
+      <g transform={flip ? 'matrix(-1 0 0 1 14 0)' : undefined} fill="currentColor">
+        <path d={bar ? 'M2 2 9 7 2 12Z' : 'M4 2 11 7 4 12Z'} />
+        {bar && <rect x="10" y="2" width="2.4" height="10" />}
+      </g>
+    </svg>
+  );
+}
+
+type PromoPiece = 'q' | 'r' | 'b' | 'n';
+const PROMO_CHOICES: { type: PromoPiece; name: string; white: string; black: string }[] = [
+  { type: 'q', name: 'Queen', white: '\u2655', black: '\u265B' },
+  { type: 'r', name: 'Rook', white: '\u2656', black: '\u265C' },
+  { type: 'b', name: 'Bishop', white: '\u2657', black: '\u265D' },
+  { type: 'n', name: 'Knight', white: '\u2658', black: '\u265E' },
+];
+
+/** A pawn move onto the last rank that the rules allow (so it needs a piece). */
+function isPromotion(g: Chess, from: Square, to: Square): boolean {
+  const piece = g.get(from);
+  if (!piece || piece.type !== 'p' || (to[1] !== '8' && to[1] !== '1')) return false;
+  return g.moves({ square: from, verbose: true }).some((m) => m.to === to && !!m.promotion);
+}
+
+const STEP_BUTTONS: { action: ReplayAction; label: string; key: string }[] = [
+  { action: 'start', label: 'Go to the start', key: '↑' },
+  { action: 'back', label: 'Back one move', key: '←' },
+  { action: 'forward', label: 'Forward one move', key: '→' },
+  { action: 'live', label: 'Back to the game', key: '↓' },
+];
+
 export default function ChessWindow() {
   const gameRef = useRef(new Chess());
   const gameIdRef = useRef(0); // bumped on New Game to void in-flight bot moves
@@ -263,6 +316,8 @@ export default function ChessWindow() {
   const [selected, setSelected] = useState<Square | null>(null);
   /* A move queued while Andy thinks, played as soon as he's moved */
   const [premove, setPremove] = useState<Premove | null>(null);
+  /* A pawn reached the last rank: waiting for the player to pick its piece */
+  const [promoting, setPromoting] = useState<Premove | null>(null);
   /* True when the engine failed to produce a move (worker error or no result)
      — surfaces a Retry button instead of soft-locking on "Andy's move". */
   const [engineError, setEngineError] = useState(false);
@@ -280,6 +335,12 @@ export default function ChessWindow() {
   const bookRef = useRef<'none' | 'in' | 'left'>('none');
   /* True if he already said something about the player's last move. */
   const spokeRef = useRef(false);
+  /* Stepping back through the moves (arrow keys, or the buttons under the
+     board): the ply on the board, or null for the live game. Only the board
+     looks back; moves are always played from the live position. */
+  const [viewPly, setViewPly] = useState<number | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const moveListRef = useRef<HTMLDivElement>(null);
 
   const isUserTurn = useCallback(() => {
     const turn = gameRef.current.turn() === 'w' ? 'white' : 'black';
@@ -290,6 +351,7 @@ export default function ChessWindow() {
     const g = gameRef.current;
     setFen(g.fen());
     setHistory(g.history());
+    setViewPly(null); // a new move brings the board back to the game
     if (g.isGameOver()) {
       const outcome = outcomeOf(g, userColor);
       setStatus({ kind: 'over', text: resultText(g, userColor), outcome });
@@ -364,10 +426,12 @@ export default function ChessWindow() {
       setUserColor(color);
       setSelected(null);
       setPremove(null);
+      setPromoting(null);
       setEngineError(false);
       setStatus({ kind: 'playing' });
       setFen(gameRef.current.fen());
       setHistory([]);
+      setViewPly(null);
       prevEvalRef.current = null;
       bookRef.current = 'none';
       spokeRef.current = false;
@@ -393,6 +457,7 @@ export default function ChessWindow() {
             noteAndyMove(mv, res);
             setFen(gameRef.current.fen());
             setHistory(gameRef.current.history());
+            setViewPly(null);
           })
           .catch(() => {
             if (myGameId === gameIdRef.current) setEngineError(true);
@@ -402,18 +467,23 @@ export default function ChessWindow() {
     [requestMove, noteAndyMove],
   );
 
-  /* Attempt a user move from -> to (auto-queen on promotion). Returns success. */
+  /* Attempt a user move from -> to. A pawn reaching the last rank asks which
+     piece it becomes (a premove still makes a queen). Returns success. */
   const tryUserMove = useCallback(
-    (from: Square, to: Square, opts: { premove?: boolean } = {}): boolean => {
+    (from: Square, to: Square, opts: { premove?: boolean; promotion?: PromoPiece } = {}): boolean => {
       // Gated on whose turn it is, not on the worker being busy: a request
       // left over from the previous game must not lock the new one.
       if (status.kind === 'over' || !isUserTurn()) return false;
       const g = gameRef.current;
-      const piece = g.get(from);
-      const promo =
-        piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')
-          ? 'q'
-          : undefined;
+      let promo = opts.promotion;
+      if (!promo && isPromotion(g, from, to)) {
+        if (!opts.premove) {
+          setSelected(null);
+          setPromoting({ from, to });
+          return true;
+        }
+        promo = 'q';
+      }
       let mv: Move;
       try {
         mv = g.move({ from, to, promotion: promo });
@@ -424,6 +494,7 @@ export default function ChessWindow() {
       }
       playChessSound(soundForMove(mv, g, true));
       setSelected(null);
+      setPromoting(null);
       if (!g.isGameOver()) {
         const next = reactToUserMove(mv, g);
         spokeRef.current = next.line !== null;
@@ -441,6 +512,88 @@ export default function ChessWindow() {
   const premoving = status.kind === 'playing' && !isUserTurn();
   /* Andy is thinking about *this* game (not a request left over from the last) */
   const andyThinking = thinking && premoving;
+
+  /* --- Looking back through the moves ------------------------------------ */
+  // Each move with the positions before and after it. `history` is what keeps
+  // this current (gameRef.current isn't reactive), so it stays a dependency.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const moves = useMemo(() => gameRef.current.history({ verbose: true }), [history]);
+  const total = history.length;
+  const shown = shownPly(viewPly, total);
+  const reviewing = shown < total;
+  const shownMove = reviewing && shown > 0 ? moves[shown - 1] : undefined;
+  const shownFen = shown === 0 ? START_FEN : (moves[shown - 1]?.after ?? fen);
+
+  const replay = useCallback(
+    (action: ReplayAction) => {
+      const next = stepView(viewPly, total, action);
+      if (next === viewPly) return;
+      // Stepping forward plays the move's sound, as if it were played again
+      if (action === 'forward') {
+        const mv = moves[shownPly(next, total) - 1];
+        if (mv) playChessSound(soundForMove(mv, new Chess(mv.after), mv.color === myColor));
+      }
+      setSelected(null);
+      setPromoting(null);
+      setViewPly(next);
+    },
+    [viewPly, total, moves, myColor],
+  );
+
+  /** Show the position after this ply (from the move list). */
+  const jumpTo = useCallback(
+    (ply: number) => {
+      setSelected(null);
+      setViewPly(ply >= total ? null : ply);
+    },
+    [total],
+  );
+
+  // The arrow keys, window-wide while this window is the front one (the
+  // board itself never has the focus), unless something else wants them.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const action = keyAction(e.key);
+      if (!action || e.defaultPrevented || e.isComposing) return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const root = rootRef.current;
+      if (!root || !keysAreOurs(root)) return;
+      e.preventDefault();
+      replay(action);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [replay]);
+
+  // Choosing a promotion: Q, R, B or N picks it, Escape takes the pawn back
+  useEffect(() => {
+    if (!promoting) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+      const root = rootRef.current;
+      if (!root || !keysAreOurs(root)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'escape') setPromoting(null);
+      else if (k === 'q' || k === 'r' || k === 'b' || k === 'n') {
+        tryUserMove(promoting.from, promoting.to, { promotion: k });
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [promoting, tryUserMove]);
+
+  // Keep the move on the board in sight in the move list
+  useEffect(() => {
+    const list = moveListRef.current;
+    const cur = list?.querySelector<HTMLElement>('.chess-move-san.current');
+    if (!list || !cur) return;
+    const top = cur.offsetTop - list.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top - 4;
+    else if (top + cur.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top + cur.offsetHeight - list.clientHeight + 4;
+    }
+  }, [shown, reviewing]);
 
   const setPremoveIfPlausible = useCallback(
     (from: Square, to: Square): boolean => {
@@ -478,6 +631,16 @@ export default function ChessWindow() {
 
   const onSquareClick = useCallback(
     ({ square }: { square: string }) => {
+      // Looking back: a click on the board returns to the game
+      if (reviewing) {
+        setViewPly(null);
+        return;
+      }
+      // Choosing a promotion: a click elsewhere on the board takes the pawn back
+      if (promoting) {
+        setPromoting(null);
+        return;
+      }
       if (status.kind === 'over') return;
       const sq = square as Square;
       const g = gameRef.current;
@@ -508,7 +671,7 @@ export default function ChessWindow() {
       // (Re)select if the square holds one of the user's pieces.
       setSelected(mine ? sq : null);
     },
-    [selected, status.kind, premoving, myColor, setPremoveIfPlausible, userColor, tryUserMove],
+    [reviewing, promoting, selected, status.kind, premoving, myColor, setPremoveIfPlausible, userColor, tryUserMove],
   );
 
   /* Highlight the selected square and its legal destinations in the look's
@@ -516,6 +679,14 @@ export default function ChessWindow() {
      the texture is preserved underneath. */
   const squareStyles = useMemo<Record<string, React.CSSProperties>>(() => {
     const styles: Record<string, React.CSSProperties> = {};
+    // Looking back: mark the move that led here, and nothing else
+    if (reviewing) {
+      if (shownMove) {
+        styles[shownMove.from] = paint.lastMove;
+        styles[shownMove.to] = paint.lastMove;
+      }
+      return styles;
+    }
     if (premove) {
       styles[premove.from] = premoveSquareStyle(premove.from, paint);
       styles[premove.to] = premoveSquareStyle(premove.to, paint);
@@ -530,14 +701,14 @@ export default function ChessWindow() {
     // `fen` isn't read directly but must stay: it forces the legal-move dots to
     // recompute whenever the position changes (gameRef.current isn't reactive).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, fen, premove, paint]);
+  }, [selected, fen, premove, paint, reviewing, shownMove]);
 
   const options: ChessboardOptions = useMemo(
     () => ({
       // While a premove waits, it's drawn as if already played.
-      position: premoveFen(fen, premove),
+      position: reviewing ? shownFen : premoveFen(fen, promoting ?? premove),
       boardOrientation: userColor,
-      allowDragging: status.kind === 'playing',
+      allowDragging: status.kind === 'playing' && !reviewing && !promoting,
       canDragPiece,
       onSquareRightClick,
       allowDrawingArrows: false,
@@ -552,7 +723,7 @@ export default function ChessWindow() {
       onPieceDrop,
       onSquareClick,
     }),
-    [fen, premove, userColor, status.kind, squareStyles, onPieceDrop, onSquareClick, canDragPiece, onSquareRightClick, paint],
+    [fen, premove, promoting, reviewing, shownFen, userColor, status.kind, squareStyles, onPieceDrop, onSquareClick, canDragPiece, onSquareRightClick, paint],
   );
 
   /* Andy has moved: play the queued premove straight away, if it's legal now. */
@@ -652,8 +823,11 @@ export default function ChessWindow() {
   }, [review]);
 
   const rows = toRows(history);
-  const turnLabel =
-    status.kind === 'over'
+  const turnLabel = reviewing
+    ? shown === 0
+      ? 'Viewing the start'
+      : `Viewing ${plyLabel(shown)} ${history[shown - 1]}`
+    : status.kind === 'over'
       ? status.text
       : engineError
         ? 'Andy froze up — '
@@ -682,7 +856,7 @@ export default function ChessWindow() {
     status.kind === 'playing' && engineError ? FROZEN_LINE : (reaction?.line ?? null);
 
   return (
-    <div className="chess-app">
+    <div className="chess-app" ref={rootRef}>
       <div className="chess-app-head">
         <div className="win-sub">Andy Chess Bot</div>
         <div className="win-meta">Plays like Andy · ~1900 chess.com rapid</div>
@@ -703,10 +877,61 @@ export default function ChessWindow() {
           </div>
           <div className="chess-game-board">
             <Chessboard options={options} />
+            {promoting && (
+              <div className="chess-promo" role="dialog" aria-label="Promote the pawn">
+                <div className="chess-promo-title">Promote to</div>
+                <div className="chess-promo-row">
+                  {PROMO_CHOICES.map((c) => (
+                    <button
+                      key={c.type}
+                      type="button"
+                      className="mac-button chess-promo-btn"
+                      aria-label={c.name}
+                      title={`${c.name} (${c.type.toUpperCase()})`}
+                      onClick={() => tryUserMove(promoting.from, promoting.to, { promotion: c.type })}
+                    >
+                      <span className="chess-promo-glyph" aria-hidden>
+                        {userColor === 'white' ? c.white : c.black}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="mac-button chess-promo-cancel"
+                  onClick={() => setPromoting(null)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
-          <div className={`chess-status${status.kind === 'over' ? ' over' : ''}`}>
+          <div className="chess-nav" role="group" aria-label="Step through the moves">
+            {STEP_BUTTONS.map(({ action, label, key }) => (
+              <button
+                key={action}
+                type="button"
+                className="mac-button chess-nav-btn"
+                aria-label={label}
+                title={`${label} (${key})`}
+                disabled={action === 'start' || action === 'back' ? shown === 0 : !reviewing}
+                onClick={() => replay(action)}
+              >
+                <StepIcon action={action} />
+              </button>
+            ))}
+            <span className="chess-nav-hint" aria-hidden>
+              ← → to replay
+            </span>
+          </div>
+          <div className={`chess-status${status.kind === 'over' && !reviewing ? ' over' : ''}`}>
             {turnLabel}
-            {status.kind === 'playing' && engineError && (
+            {reviewing && (
+              <button type="button" className="mac-button" onClick={() => setViewPly(null)}>
+                Back to game
+              </button>
+            )}
+            {!reviewing && status.kind === 'playing' && engineError && (
               <button type="button" className="mac-button" onClick={retryAndy}>
                 Retry
               </button>
@@ -825,15 +1050,28 @@ export default function ChessWindow() {
           )}
 
           <div className="win-meta chess-movelist-title">Moves</div>
-          <div className="chess-movelist mac-scroll">
+          <div className="chess-movelist mac-scroll" ref={moveListRef}>
             {rows.length === 0 ? (
               <div className="chess-move-empty">No moves yet.</div>
             ) : (
               rows.map((r) => (
                 <div key={r.n} className="chess-move-row">
                   <span className="chess-move-num">{r.n}.</span>
-                  <span className="chess-move-san">{r.w}</span>
-                  <span className="chess-move-san">{r.b ?? ''}</span>
+                  {[r.w, r.b].map((san, i) => {
+                    const ply = 2 * r.n - 1 + i;
+                    if (san === undefined) return <span key={ply} />;
+                    return (
+                      <button
+                        key={ply}
+                        type="button"
+                        className={`chess-move-san${reviewing && ply === shown ? ' current' : ''}`}
+                        aria-label={`Show the position after ${plyLabel(ply)} ${san}`}
+                        onClick={() => jumpTo(ply)}
+                      >
+                        {san}
+                      </button>
+                    );
+                  })}
                 </div>
               ))
             )}

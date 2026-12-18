@@ -1,6 +1,7 @@
 // End-to-end check of the room, against `wrangler dev` running locally:
 //   npx wrangler dev --port 8787 --var ALLOWED_ORIGINS:http://localhost:5173
 //   node test/e2e.mjs            (or BASE=ws://localhost:8787 node test/e2e.mjs)
+//   IDLE=1 node test/e2e.mjs     also checks that a quiet visitor is let go (about a minute)
 import assert from 'node:assert/strict';
 
 const BASE = process.env.BASE ?? 'ws://localhost:8787';
@@ -8,8 +9,12 @@ const ORIGIN = process.env.ORIGIN ?? 'http://localhost:5173';
 const ROOM_SIZE = 24;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function join(room = 0, origin = ORIGIN) {
-  const ws = new WebSocket(`${BASE}/room/${room}`, { headers: { Origin: origin } });
+// each visitor from an address of its own (the room lets in only a few per address)
+let visitors = 0;
+const nextIp = () => `10.0.${(++visitors >> 8) & 255}.${visitors & 255}`;
+
+function join(room = 0, origin = ORIGIN, ip = nextIp()) {
+  const ws = new WebSocket(`${BASE}/room/${room}`, { headers: { Origin: origin, 'CF-Connecting-IP': ip } });
   const heard = [];
   const c = { ws, heard, closed: null };
   ws.onmessage = (e) => heard.push(JSON.parse(e.data));
@@ -40,6 +45,10 @@ async function main() {
   const stranger = join(0, 'https://evil.example');
   await assert.rejects(stranger.ready);
 
+  // only the plain room numbers: /room/00 is not another room
+  for (const room of ['00', '01', '4', 'x']) await assert.rejects(join(room).ready, `/room/${room}`);
+  assert.equal((await fetch(BASE.replace(/^ws/, 'http') + '/room/00')).status, 404);
+
   // two visitors see each other, and each other's moves
   const a = join(1);
   await a.ready;
@@ -62,11 +71,23 @@ async function main() {
   await sleep(200);
   assert.equal(a.heard.filter((m) => m.t === 's').length, 0);
 
-  // rubbish is ignored, and doesn't disconnect
-  for (const junk of ['{', 'null', '{"s":[1,2]}', JSON.stringify({ s: state(NaN) }), 'x'.repeat(5000), '{"t":"bye","id":1}']) a.ws.send(junk);
-  await sleep(300);
+  // rubbish isn't passed on, and its sender is let go (the page only sends states)
+  for (const [junk, code] of [['{', 1003], ['null', 1003], ['{"s":[1,2]}', 1003], [JSON.stringify({ s: state(NaN) }), 1003], ['x'.repeat(5000), 1009], [new Uint8Array(8), 1003], ['ping', 1003]]) {
+    const j = join(1);
+    await j.ready;
+    const hiJ = await j.next('hi');
+    j.ws.send(junk);
+    const left = await a.next('bye');
+    assert.equal(left.id, hiJ.id);
+    for (let i = 0; i < 100 && j.closed === null; i++) await sleep(10);
+    assert.equal(j.closed, code, `closed for ${String(junk).slice(0, 20)}`);
+    await b.next('join');
+    await b.next('bye');
+  }
+  await sleep(200);
   assert.equal(b.heard.filter((m) => m.t === 's').length, 0);
-  assert.equal(a.closed, null);
+  a.heard.length = 0;
+  b.heard.length = 0;
 
   // a newcomer is told where everyone is
   const c = join(1);
@@ -109,6 +130,43 @@ async function main() {
   await late.ready;
   await late.next('full');
   late.ws.close();
+
+  // no more than three from one address in a room; the fourth is sent on
+  const home = [];
+  for (let i = 0; i < 3; i++) {
+    const v = join(0, ORIGIN, '192.0.2.1');
+    await v.ready;
+    await v.next('hi');
+    home.push(v);
+  }
+  const fourth = join(0, ORIGIN, '192.0.2.1');
+  await fourth.ready;
+  await fourth.next('full');
+  fourth.ws.close();
+  const neighbour = join(0, ORIGIN, '192.0.2.2');
+  await neighbour.ready;
+  await neighbour.next('hi');
+  crowd.push(...home, neighbour);
+
+  // gone quiet: let go after IDLE_SECONDS (30), within another 30 (slow, so only with IDLE=1)
+  if (process.env.IDLE) {
+    const quiet = join(2);
+    await quiet.ready;
+    const hiQuiet = await quiet.next('hi');
+    const chatty = join(2);
+    await chatty.ready;
+    await chatty.next('hi');
+    const tick = setInterval(() => chatty.ws.send(JSON.stringify({ s: state(1) })), 1000);
+    const told = () => chatty.heard.some((m) => m.t === 'bye' && m.id === hiQuiet.id);
+    for (let i = 0; i < 140 && !told(); i++) await sleep(500);
+    clearInterval(tick);
+    assert.ok(told(), 'the others are told the quiet one has gone');
+    assert.ok(quiet.ws.readyState >= 2, 'the quiet one is being closed');
+    // (wrangler dev may not finish the close handshake; Cloudflare does)
+    if (quiet.closed !== null) assert.equal(quiet.closed, 4003, 'let go for going quiet');
+    assert.equal(chatty.closed, null, 'one who keeps talking stays');
+    crowd.push(chatty);
+  }
 
   for (const v of [a, b, ear, ...crowd]) v.ws.close();
   await sleep(200);

@@ -1,8 +1,8 @@
 /* itunesPreview — resolves real 30-second song previews via Apple's public
    iTunes Search API (no key, no auth). The API serves CORS headers
-   (Access-Control-Allow-Origin: *), so we fetch it directly; if that ever
-   fails (CORS hiccup, blocked network), we fall back to the API's officially
-   supported JSONP callback. Results are cached per track for the session. */
+   (Access-Control-Allow-Origin: *), so we fetch it directly; a failed
+   request just means no preview this time. Results are cached per track for
+   the session. */
 
 export type PreviewInfo = {
   previewUrl: string;
@@ -31,65 +31,24 @@ function extractResults(data: unknown): ItunesResult[] {
     : [];
 }
 
-/** JSONP fallback — survives CORS by loading the API's response as a script
-    that calls back into a one-shot global. */
-function jsonp(url: string): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const cb = `__itunes_cb_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-    const w = window as unknown as Record<string, unknown>;
-    const script = document.createElement('script');
-
-    let timer = 0;
-    const cleanup = () => {
-      window.clearTimeout(timer);
-      delete w[cb];
-      script.remove();
-    };
-
-    w[cb] = (data: unknown) => {
-      cleanup();
-      resolve(data);
-    };
-    script.onerror = () => {
-      cleanup();
-      reject(new Error('iTunes request failed'));
-    };
-    timer = window.setTimeout(() => {
-      cleanup();
-      reject(new Error('iTunes request timed out'));
-    }, REQUEST_TIMEOUT_MS);
-
-    script.src = `${url}&callback=${cb}`;
-    document.head.appendChild(script);
-  });
-}
-
-/** Fetch search results: CORS fetch first, JSONP as a fallback. */
+/** Fetch search results with a plain CORS fetch (the iTunes Search API
+    returns Access-Control-Allow-Origin: *). Throws on a network error or a
+    non-OK response, so the caller treats it as a transient miss. */
 async function fetchResults(url: string): Promise<ItunesResult[]> {
-  // Primary: a plain CORS fetch. The iTunes Search API returns
-  // Access-Control-Allow-Origin: *, so this works straight from the browser.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
-      const res = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        signal: controller.signal,
-      });
-      if (res.ok) {
-        // The API sometimes serves the JSON as text/javascript; parse leniently.
-        const text = await res.text();
-        return extractResults(JSON.parse(text));
-      }
-    } finally {
-      window.clearTimeout(timer);
-    }
-  } catch {
-    // CORS rejection, abort, or a network blip — drop to the JSONP fallback.
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`iTunes request failed (${res.status})`);
+    // The API sometimes serves the JSON as text/javascript; parse leniently.
+    const text = await res.text();
+    return extractResults(JSON.parse(text));
+  } finally {
+    window.clearTimeout(timer);
   }
-
-  // Fallback: JSONP via the API's supported callback mechanism.
-  return extractResults(await jsonp(url));
 }
 
 const norm = (s: string) =>

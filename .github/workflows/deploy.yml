@@ -9,17 +9,26 @@ on:
     # makes the song list update on its own — cron times are UTC.
     - cron: '0 */6 * * *'
 
+# Workflow-wide the token can only read the repo. The Pages permissions are
+# granted per job below, and the OIDC token (id-token) only to the deploy job,
+# which runs no npm code.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Setup Pages reads the repo's Pages configuration (read may be
+      # enough; write is kept so a missing scope can't block a deploy).
+      pages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v5
@@ -32,19 +41,22 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
-      - name: Install
-        run: npm ci
-
       # Refresh Andy's top 10 from Spotify into public/data/top-tracks.json.
       # Uses OAuth secrets (the client secret stays server-side, never shipped
       # to the browser). If the secrets aren't set, the script logs a notice and
       # exits 0, so the build still succeeds with the last-good committed JSON.
+      # It runs BEFORE `npm ci` on purpose: the script imports only node:
+      # built-ins, so no dependency code (install scripts included) has run
+      # yet while the Spotify secrets are in the environment.
       - name: Refresh Spotify top tracks
         run: node tools/spotify-data/fetch-top-tracks.mjs
         env:
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
           SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
+
+      - name: Install
+        run: npm ci
 
       # The campus's pure modules (pitch layout, ride physics, the buggy
       # course, skid marks): a failing test stops the deploy
@@ -72,6 +84,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -80,6 +95,8 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
+# Queue rather than cancel, so a scheduled refresh can't cancel a push's
+# deploy halfway through (the same setting as GitHub's Pages starter workflow).
 concurrency:
   group: "pages"
-  cancel-in-progress: true
+  cancel-in-progress: false

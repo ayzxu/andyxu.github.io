@@ -89,7 +89,8 @@ const KEYBOARD: ControlSection[] = [
     title: '2-on-2',
     rows: [
       { keys: ['F'], what: 'Hold for a jumper, let go at the top' },
-      { keys: ['Shift', 'F'], what: 'Near the rim: dunk (keep F down to hang on the rim). On defence: shove' },
+      { keys: ['E'], what: 'Near the rim: dunk (hold it to hang on the rim; with Shift, from further out)' },
+      { keys: ['Shift', 'F'], what: 'On defence: shove' },
       { keys: ['F'], what: 'On defence: swipe' },
       { keys: ['Q'], what: 'Pass, or call for the ball' },
       { keys: ['Shift'], what: 'Turbo' },
@@ -103,7 +104,7 @@ const KEYBOARD: ControlSection[] = [
     id: 'tennis',
     title: 'Tennis',
     rows: [
-      { keys: ['W', 'A', 'S', 'D'], what: 'Run (or the arrow keys). Whichever way you hold as you hit aims the shot: W deep, S short' },
+      { keys: ['W', 'A', 'S', 'D'], what: 'Run (or the arrow keys). Whichever way you hold as you hit aims the shot: W deep, S short. The patch on their side shows where it will land' },
       { keys: ['Space'], what: 'Hit: a topspin drive (F or a click does too)' },
       { keys: ['Q'], what: 'Slice: low and skidding (or a right click). Hold S with it for a drop shot' },
       { keys: ['E'], what: 'Lob, over their head' },
@@ -156,7 +157,7 @@ const KEYBOARD: ControlSection[] = [
     rows: [
       { keys: ['A', 'S'], what: 'Thighs: A swings the right one forward and the left back, S the other way' },
       { keys: ['K', 'L'], what: 'Knees: K bends the right and straightens the left, L the other way' },
-      { keys: ['A', 'K'], what: 'Hold two at once, or none: let go and the joints go floppy' },
+      { keys: ['A', 'K'], what: 'A key moves its joints slowly while held; let go and they lock where they are' },
       { keys: ['R'], what: 'Back to the start line (Space too, once you’ve fallen)' },
       { keys: ['T'], what: 'Leave the track' },
     ],
@@ -223,7 +224,8 @@ const TOUCH: ControlSection[] = [
     rows: [
       { keys: ['Stick'], what: 'Run. Push it all the way for turbo' },
       { keys: ['Shoot'], what: 'Hold for a jumper, let go at the top. On defence: swipe' },
-      { keys: ['Turbo', 'Shoot'], what: 'Near the rim: dunk (keep Shoot down to hang on the rim). On defence: shove' },
+      { keys: ['Dunk'], what: 'Near the rim: dunk (hold it to hang on the rim; with Turbo, from further out)' },
+      { keys: ['Turbo', 'Shoot'], what: 'On defence: shove' },
       { keys: ['Dunks'], what: 'Before a check: tap to change your dunk package' },
       { keys: ['Pass'], what: 'Pass, or call for the ball' },
       { keys: ['Jump'], what: 'Jump to block' },
@@ -234,7 +236,7 @@ const TOUCH: ControlSection[] = [
     id: 'tennis',
     title: 'Tennis',
     rows: [
-      { keys: ['Stick'], what: 'Run. Whichever way you push as you hit aims the shot: up deep, down short' },
+      { keys: ['Stick'], what: 'Run. Whichever way you push as you hit aims the shot: up deep, down short. The patch on their side shows where it will land' },
       { keys: ['Hit'], what: 'A topspin drive. Tap it early and it charges till the ball’s there, but you only shuffle while it does' },
       { keys: ['Slice'], what: 'Low and skidding. With the stick pulled back, a drop shot' },
       { keys: ['Lob'], what: 'Up over their head' },

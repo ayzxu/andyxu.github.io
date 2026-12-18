@@ -54,9 +54,11 @@ import {
   type StartupLayout,
 } from './lib/startupGeometry';
 import {
+  DESK_PAINT,
   POWER_AT,
   WARM_START,
   WELCOME_TEXT,
+  heldStep,
   introFrame,
   type IntroFrame,
   type IntroMode,
@@ -86,6 +88,14 @@ const TITLE_FONT = '450 64px "Geist Variable"';
 const TITLE_FONT_WAIT_MS = 900;
 /** Length of the pulse of light on the cable, as a share of the cable */
 const PULSE_SHARE = 0.09;
+/** The film uncovers the desktop only once its photo is in and decoded, and
+    it has been painting under the boot screen for a moment, so nothing dark
+    ever shows through; it waits on the boot screen up to this long (real ms)
+    before going on regardless (see introTimeline's heldStep) */
+const PICTURE_WAIT_MS = 6000;
+const PAINT_LEAD_MS = 100;
+/** Time constant (ms) of the ease back up to speed after such a wait */
+const RESUME_EASE_MS = 320;
 
 /* GitHub Pages serves the pre-rendered deep links as directories, so the
    browser lands on e.g. /projects/ — drop the trailing slash before matching. */
@@ -99,7 +109,11 @@ function prefersReducedMotion(): boolean {
 
 function initialPhase(): Phase {
   if (normalizedPath() === ORBIT_PATH) return 'orbit';
-  if (DESKTOP_PATHS.includes(normalizedPath())) return 'desktop';
+  // deep links (any path that opens a window, e.g. /paint, /projects/<slug>)
+  // start on the desktop; '/' plays the intro
+  if (DESKTOP_PATHS.includes(normalizedPath()) || windowForRoute(normalizedPath())) {
+    return 'desktop';
+  }
   return prefersReducedMotion() ? 'desktop' : 'intro';
 }
 
@@ -139,6 +153,11 @@ export default function App() {
   const cableRef = useRef<SVGSVGElement>(null);
   const orbitRef = useRef<OrbitHandle>(null);
   const [rig] = useState(() => ({ machine: machineRef, cable: cableRef }));
+  /** The desktop's first photo has loaded and decoded (Desktop says so) */
+  const pictureReady = useRef(false);
+  const markPictureReady = useCallback(() => {
+    pictureReady.current = true;
+  }, []);
   /** The float's clock: runs at 1× through every phase, never fast-forwards,
       so the bob carries on unbroken from film to exterior and back */
   const ambient = useRef(0);
@@ -267,6 +286,14 @@ export default function App() {
     let t = cut ? Infinity : mode === 'warm' ? WARM_START : 0;
     let rate = 1;
     let targetRate = 1;
+    let easeMs = FAST_FORWARD_EASE_MS;
+    /** Real ms the desktop has been painting under the boot screen, and spent
+        waiting for its picture */
+    let paintedFor = 0;
+    let waited = 0;
+    /** The startup films (not shutdown or orbit): they can be skipped, and
+        they hold the reveal for the desktop's picture */
+    const skippable = mode === 'cold' || mode === 'warm';
     let last: number | null = null;
     let running = mode !== 'cold';
     let chimed = !(mode === 'cold' || mode === 'warm');
@@ -287,6 +314,7 @@ export default function App() {
       if (mode === 'orbit-out') {
         flushSync(() => setPhase('orbit'));
       } else if (mode === 'shutdown') {
+        pictureReady.current = false;
         flushSync(() => {
           setPhase('exterior');
           setDesktopMounted(false);
@@ -309,8 +337,21 @@ export default function App() {
       const dt = last === null ? 0 : Math.min(now - last, MAX_STEP_MS);
       ambient.current += dt;
       if (running) {
-        rate += (targetRate - rate) * (1 - Math.exp(-dt / FAST_FORWARD_EASE_MS));
-        t += dt * rate;
+        rate += (targetRate - rate) * (1 - Math.exp(-dt / easeMs));
+        let step = dt * rate;
+        if (t >= DESK_PAINT) paintedFor += dt;
+        const ready = pictureReady.current && paintedFor >= PAINT_LEAD_MS;
+        if (skippable && !ready && waited < PICTURE_WAIT_MS && dt > 0) {
+          const held = heldStep(t, step, dt);
+          if (held < step) {
+            // Carry on from the speed it slowed to, never with a lurch
+            waited += dt;
+            step = held;
+            rate = held / dt;
+            easeMs = RESUME_EASE_MS;
+          }
+        }
+        t += step;
       }
       last = now;
       const f = draw();
@@ -342,10 +383,10 @@ export default function App() {
 
     // Asking to skip speeds the film up; it never cuts. The gesture also
     // unlocks audio, so the chime still lands if the tube isn't on yet.
-    const skippable = mode === 'cold' || mode === 'warm';
     const skip = () => {
       start(document.fonts?.check(TITLE_FONT) ?? false);
       targetRate = FAST_FORWARD;
+      easeMs = FAST_FORWARD_EASE_MS;
     };
     if (skippable) {
       window.addEventListener('pointerdown', skip);
@@ -439,6 +480,7 @@ export default function App() {
               request={request}
               onOrbit={enterOrbit}
               onShutDown={() => setPhase('shutdown')}
+              onPictureReady={markPictureReady}
             />
           </div>
           {phase === 'intro' && (

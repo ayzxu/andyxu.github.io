@@ -9,6 +9,7 @@ import { CHANNELS, Ch, LAWN_LEAD, lawnFrame, type LawnMove } from '../lawnMoves'
 import { blank } from '../crowdSim';
 import { MOVE_BLEND, setMove, sportPose, type Move } from '../fieldPlay';
 import { animateRunner, buildRunner, poseArena } from '../runner';
+import { flowPose, makeFlow } from '../poseFlow';
 
 const DT = 1 / 60;
 const MOVES: LawnMove[] = ['bump', 'set', 'spike', 'slap', 'dive', 'block', 'underhand'];
@@ -23,7 +24,8 @@ function standing(): Pose {
   return o;
 }
 const flat = (o: Pose) => [o.nod, o.turn, o.lean, o.lift, ...[o.legL, o.legR, o.armL, o.armR].flatMap((l) => [l.rx, l.rz, l.bend, l.end])];
-const jump = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+// (a joint a whole turn round is where it was)
+const jump = (a: number[], b: number[]) => Math.max(...a.map((v, i) => Math.abs(Math.atan2(Math.sin(v - b[i]), Math.cos(v - b[i])))));
 
 describe('the lawn moves', () => {
   it('run smoothly from the wind-up to the recovery, elbows never bending back', () => {
@@ -170,7 +172,9 @@ describe('you (poseArena)', () => {
   ];
 
   it('fades from one pose into the next, standing or running, with nothing popping', () => {
+    // (as the scene draws you: posed, then eased in by flowPose)
     const rig = buildRunner();
+    const flow = makeFlow();
     const anim = { phase: 0, time: 0, air: 0, bank: 0 };
     const poses = ['none', 'ready', 'bump', 'set', 'spike', 'slap', 'dive', 'cheer', 'toss', 'serve'];
     for (const speed of [0, 4]) {
@@ -180,6 +184,7 @@ describe('you (poseArena)', () => {
         t += DT;
         animateRunner(rig, anim, speed, false, 0, DT, () => 0);
         poseArena(rig, pose, t);
+        flowPose(rig, flow, { pose, poseT: t, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: DT });
         return joints(rig);
       };
       for (const a of poses)

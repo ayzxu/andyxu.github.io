@@ -13,20 +13,33 @@ campus open sees everyone else walk, jump, jetpack and glide, trails and all.
 - `../../src/windows/campus/online.ts` and `Visitors.tsx`: the page's side.
 
 What the room keeps: each open connection's random id, look and latest
-position, gone when it closes. No names, no addresses, no logs. A connection
-may send 20 messages a second (the page sends 10 while moving, 1 standing
-still); past that the extra are dropped, and after five such seconds it's let
-go. Only pages on the domains in `ALLOWED_ORIGINS` (wrangler.toml) can connect.
+position, and a salted hash of its address, gone when it closes. No names,
+no addresses, no logs. A connection may send 20 messages a second (the page
+sends 10 while moving, 1 standing still); past that the extra are dropped,
+and after five such seconds it's let go. Anything that isn't a state (not
+text, too long, not numbers) closes the connection at once, as does sending
+nothing for 30 seconds (the page sends while it's in view and leaves when
+it's hidden). At most three connections from one address share a room; a
+fourth is sent on to the next room. Only pages on the domains in
+`ALLOWED_ORIGINS` (wrangler.toml) can connect, which keeps other sites out
+but not a script that claims to be one of them: the limits above are what
+stop those from filling the rooms.
 
 ## Cost
 
-It fits Cloudflare's free Workers plan. Durable Objects there are free with
-SQLite storage (which this uses, though it stores nothing), up to 100,000
-requests and 13,000 GB-s a day. Each 20 messages a visitor sends count as one
-request, and messages sent back are free, so that's roughly 50 visitor-hours
-of moving about a day. Past a limit, Cloudflare refuses new work until
-midnight UTC (nothing is charged on the free plan) and the campus simply
-carries on single-player.
+It fits Cloudflare's free Workers plan for light use. Durable Objects there
+are free with SQLite storage (which this uses, though it stores nothing but
+the room's next idle check), up to 100,000 requests and 13,000 GB-s of
+duration a day. Each 20 messages a visitor sends count as one request, and
+messages sent back are free, so requests allow roughly 50 visitor-hours of
+moving about a day. Duration is likely the tighter limit: the page sends at
+least once a second even standing still, so a room with anyone in it never
+gets the quiet it needs to hibernate, and is billed as awake (at 128 MB)
+the whole time. By our estimate that's about 29 room-hours a day: one room
+occupied around the clock, or several for part of the day, however many
+people are in each. Past a limit, Cloudflare refuses new work until midnight
+UTC (nothing is charged on the free plan) and the campus simply carries on
+single-player.
 
 ## Setting it up (once)
 
@@ -54,6 +67,6 @@ redeploy the site.
 ```sh
 npm ci
 npx wrangler dev --port 8787 --var ALLOWED_ORIGINS:http://localhost:5173
-node test/e2e.mjs                     # checks the room end to end
+node test/e2e.mjs                     # checks the room end to end (IDLE=1 also checks the idle timeout, ~1 min)
 # and in the site: VITE_CAMPUS_ONLINE_URL=http://localhost:8787 npm run dev
 ```

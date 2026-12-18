@@ -118,7 +118,7 @@ describe('your dunks', () => {
     for (let seed = 1; seed <= 12; seed++) {
       const bot = yourBall(seed, seed % 2 ? 2 : 4.6);
       match.pkg = PACKAGES[seed % PACKAGES.length].id;
-      stepBot(bot, { press: true, shoot: true, turbo: true });
+      stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
       expect(match.dunking).not.toBeNull();
       const style = match.dunking!.style;
       expect(PACKAGES.find((p) => p.id === match.pkg)!.styles).toContain(style);
@@ -127,7 +127,7 @@ describe('your dunks', () => {
       // let go of F: no hang (now and then one anyway), just the slam
       let scored = false;
       for (let t = 0; t < 4 && !scored; t += DT) {
-        stepBot(bot, { shoot: false });
+        stepBot(bot, { shoot: false, dunk: false });
         if (match.phase === 'scored') scored = true;
       }
       expect(scored).toBe(true);
@@ -140,13 +140,25 @@ describe('your dunks', () => {
     expect(seen.size).toBeGreaterThan(3);
   });
 
+  it('the dunk has its own key: F with turbo is a jumper, and the dunk key out of reach does nothing', () => {
+    const bot = yourBall(3, 2);
+    stepBot(bot, { press: true, shoot: true, turbo: true, dunk: false, dunkPress: false });
+    expect(match.dunking).toBeNull();
+    expect(match.jumper).not.toBeNull();
+    const far = yourBall(3, 7.5);
+    stepBot(far, { press: false, shoot: false, dunkPress: true, dunk: true, turbo: true });
+    expect(match.dunking).toBeNull();
+    expect(match.jumper).toBeNull();
+    expect(match.holder).toBe('you');
+  });
+
   it('keep F down through it and you hang on the rim till you let go', () => {
     const bot = yourBall(4, 2);
     const h = match.hoop!;
-    stepBot(bot, { press: true, shoot: true, turbo: true });
+    stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
     let hung = -1;
     for (let t = 0; t < 2 && hung < 0; t += DT) {
-      stepBot(bot, { shoot: true });
+      stepBot(bot, { dunk: true });
       if (arena.flight?.hang) hung = t;
     }
     expect(hung).toBeGreaterThan(0);
@@ -158,28 +170,28 @@ describe('your dunks', () => {
     // still up there a second later, F still down, and the dunk counted
     let scored = false;
     for (let t = 0; t < 1; t += DT) {
-      stepBot(bot, { shoot: true });
+      stepBot(bot, { dunk: true });
       if (match.phase === 'scored') scored = true;
     }
     expect(arena.flight?.hang).toBe(true);
     expect(scored || match.score.us > 0).toBe(true);
     // let go: down you come, and the arms come down
-    for (let t = 0; t < 0.1; t += DT) stepBot(bot, { shoot: false });
+    for (let t = 0; t < 0.1; t += DT) stepBot(bot, { shoot: false, dunk: false });
     expect(arena.flight).toBeNull();
-    for (let t = 0; t < 1.5; t += DT) stepBot(bot, { shoot: false });
+    for (let t = 0; t < 1.5; t += DT) stepBot(bot, { shoot: false, dunk: false });
     expect(bot.s.y - floorAt(bot.s.x, bot.s.z).y).toBeLessThan(0.05);
     expect(arena.pose).not.toBe('hang');
   });
 
   it('a grip gives out by itself if you hang on too long', () => {
     const bot = yourBall(7, 2);
-    stepBot(bot, { press: true, shoot: true, turbo: true });
-    for (let t = 0; t < 1.5 && !arena.flight?.hang; t += DT) stepBot(bot, { shoot: true });
+    stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
+    for (let t = 0; t < 1.5 && !arena.flight?.hang; t += DT) stepBot(bot, { dunk: true });
     expect(arena.flight?.hang).toBe(true);
     // (in the game's time: a dunk's slow motion stretches it)
     let held = 0;
     while (arena.flight?.hang && held < 5) {
-      stepBot(bot, { shoot: true });
+      stepBot(bot, { dunk: true });
       held += DT * sim.rate;
     }
     expect(held).toBeLessThan(2);

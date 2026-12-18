@@ -6,7 +6,7 @@ import { joinGames } from '../fieldPlay';
 import { clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, postAt, PITCHES } from '../world';
 import { pitchLocal, pitchWorld } from '../pitches';
 import { arena } from '../arena';
-import { CHARGE_RUN, endTennis, serveBox, startTennis, stepTennis, tennis, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
+import { CHARGE_RUN, endTennis, serveBox, startTennis, stepTennis, tennis, tennisAim, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
 
 /* Serving by the rules, the shot buttons doing what they say, and you
    kept on your side of the net and the fence. */
@@ -271,6 +271,112 @@ describe('tennis controls', () => {
     expect(u).toBeCloseTo(-0.5, 3);
     expect(v).toBeCloseTo(1, 3);
     expect(tennisKeep(...pitchWorld(c, -3, 1))).toBeNull();
+    endTennis();
+  });
+});
+
+describe('the aim marker', () => {
+  it('shows where your shot will land as you aim, tightening as it charges', () => {
+    const g = game();
+    until(g.frame, () => tennis.phase === 'serve');
+    expect(tennisAim()).toBeNull();
+    let n = 0;
+    let missU = 0;
+    let missV = 0;
+    for (const [ax, ay, press] of [
+      [0, 0, 'f'],
+      [1, 0, 'f'],
+      [-1, 1, 'f'],
+      [1, -1, 'f'],
+      [-1, 0, 'q'],
+      [0, 1, 'lob'],
+      [1, -1, 'q'],
+      [0, 0, ''],
+    ] as const) {
+      for (let k = 0; k < 6; k++) {
+        g.put(-L, 0);
+        Object.assign(tennis, { phase: 'rally', t: 0, pending: null, charge: 0, plan: null, landing: null });
+        tennis.power.you = 0;
+        tennis.flight = { u: -L + 6, v: 0.4, h: 1, vu: -12, vv: 0, vh: 2.5, spin: 0, shot: 'topspin', by: 'them', charge: 0, bounces: 1, serve: false, box: 0 };
+        Object.assign(g.me, { aimX: ax, aimY: ay });
+        if (press) Object.assign(g.me, { [press]: true });
+        g.frame();
+        // the patch is on their side, and shrinks as the shot charges
+        let a = tennisAim()!;
+        expect(a).not.toBeNull();
+        expect(a.u).toBeGreaterThan(0);
+        const first = a.r;
+        let last = a;
+        until(
+          g.frame,
+          () => {
+            const now = tennisAim();
+            if (now) last = now;
+            return tennis.flight?.by === 'you' || tennis.phase !== 'rally';
+          },
+          1.5,
+        );
+        a = last;
+        if (press) expect(a.r).toBeLessThan(first);
+        expect(tennis.flight?.by).toBe('you');
+        expect(tennis.lastShot).toBe(a.shot);
+        // and the ball lands inside it
+        const land = tennis.landing!;
+        expect(Math.abs(land.u - a.u), `${ax},${ay},${press}`).toBeLessThanOrEqual(a.r + 1e-6);
+        expect(Math.abs(land.v - a.v), `${ax},${ay},${press}`).toBeLessThanOrEqual(a.r + 1e-6);
+        missU += land.u - a.u;
+        missV += land.v - a.v;
+        n++;
+        // gone once the ball's on its way to them
+        expect(tennisAim()).toBeNull();
+      }
+    }
+    // centred on where the shots go, not off to one side
+    expect(Math.abs(missU / n)).toBeLessThan(0.3);
+    expect(Math.abs(missV / n)).toBeLessThan(0.3);
+    // aiming moves it: right is right, deep is deep
+    g.put(-L, 0);
+    Object.assign(tennis, { phase: 'rally', t: 0, pending: null, charge: 0, plan: null, landing: null });
+    tennis.flight = { u: 6, v: 0, h: 1, vu: -12, vv: 0, vh: 1, spin: 0, shot: 'topspin', by: 'them', charge: 0, bounces: 1, serve: false, box: 0 };
+    const at = (aimX: number, aimY: number) => {
+      Object.assign(g.me, { aimX, aimY });
+      g.frame();
+      tennis.flight!.u = 6;
+      return tennisAim()!;
+    };
+    const mid = at(0, 0);
+    expect(at(1, 0).v).toBeGreaterThan(mid.v + 2);
+    expect(at(-1, 0).v).toBeLessThan(mid.v - 2);
+    expect(at(0, 1).u).toBeGreaterThan(mid.u + 1);
+    expect(at(0, -1).u).toBeLessThan(mid.u - 1);
+    endTennis();
+  });
+
+  it('shows where your serve will land once it is tossed, in the box the score says', () => {
+    const g = game();
+    expect(until(g.frame, () => tennis.phase === 'serve')).toBe(true);
+    for (let i = 0; i < 6; i++) {
+      tennis.points = { you: i % 3, them: (i >> 1) % 2 };
+      Object.assign(tennis, { phase: 'serve', server: 'you', t: 0, toss: null, tossAt: null, faults: 0 });
+      until(g.frame, () => tennis.t > 0.25, 1);
+      expect(tennisAim()).toBeNull();
+      g.me.f = true;
+      g.frame();
+      until(g.frame, () => !!tennis.toss && tossQuality(tennis.toss) > 0.97, 3);
+      g.me.aimX = i % 2 ? 1 : -1;
+      const a = tennisAim()!;
+      g.frame();
+      const b = tennisAim()!;
+      expect(a.shot).toBe('serve');
+      expect(Math.sign(b.v)).toBe(serveBox());
+      g.me.f = true;
+      g.frame();
+      const land = tennis.landing!;
+      expect(Math.abs(land.u - b.u)).toBeLessThanOrEqual(b.r + 0.05);
+      expect(Math.abs(land.v - b.v)).toBeLessThanOrEqual(b.r + 0.05);
+      g.me.aimX = 0;
+      until(g.frame, () => tennis.phase === 'serve', 20);
+    }
     endTennis();
   });
 });

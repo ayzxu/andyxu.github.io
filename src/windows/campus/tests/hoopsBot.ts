@@ -48,12 +48,13 @@ export function startBotGame(court = 0, seed = 1): Bot {
   const x = h.x + h.nx * 7.5;
   const z = h.z + h.nz * 7.5;
   Object.assign(s, { x, z, y: floorAt(x, z).y, vx: 0, vz: 0, vy: 0 });
+  // (the game's own dice too, so a run can be repeated: set before the
+  // players are picked and the match starts, since both roll them)
+  Math.random = mulberry(seed * 7919 + 13);
   people.length = 0;
   joinGames();
   startMatch(h);
   const rand = mulberry(seed);
-  // (the game's own dice too, so a run can be repeated)
-  Math.random = mulberry(seed * 7919 + 13);
   return { s, h, plan: null, spot: null, holding: 0, seed, rand };
 }
 
@@ -71,6 +72,8 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   let shoot = false;
   let pass = false;
   let turbo = false;
+  let dunk = false;
+  let dunkPress = false;
   const dist = (x: number, z: number) => Math.hypot(x - h.x, z - h.z);
   if (match.phase === 'live' && !arena.flight) {
     if (match.holder === 'you') {
@@ -98,8 +101,8 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
         tz = h.z + h.nz * 1.5;
         turbo = true;
         if (dist(s.x, s.z) < 3.5) {
-          press = true;
-          shoot = true;
+          dunkPress = true;
+          dunk = true;
         }
       } else {
         [tx, tz] = bot.spot!;
@@ -185,7 +188,7 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   const keep = arena.flight ? null : hoopsKeep(s.x, s.z);
   if (keep) [s.x, s.z] = keep;
   const fl = floorAt(s.x, s.z, s.y + 0.3).y;
-  const you: YouInput = { x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz, facing: s.facing, up: s.y - fl, shoot, press, pass, turbo, ...extra };
+  const you: YouInput = { x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz, facing: s.facing, up: s.y - fl, shoot, press, pass, turbo, dunk, dunkPress, ...extra };
   stepGames(dt, { x: s.x, z: s.z, holding: null });
   stepMatch(dt, you);
   stepBalls(dt, s.x, s.z);

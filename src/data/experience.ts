@@ -41,11 +41,10 @@ export type ExperienceItem = {
 export const intro = {
   heading: "Hi, I'm Andy.",
   body:
-    "I'm a Member of Technical Staff on the Applied AI, Forward Deployed " +
-    'Engineering team at Mercor, and I recently graduated from Carnegie ' +
-    "Mellon. Lately I'm most excited about reinforcement learning and " +
-    'post-training: the work of turning a pretrained model into one that ' +
-    'reliably does what you need.',
+    "I'm a Member of Technical Staff at Mercor, on the Applied AI and " +
+    'Forward Deployed Engineering team, and I graduated from Carnegie ' +
+    "Mellon in 2026. Lately I'm most excited about reinforcement learning " +
+    'and post-training.',
   portrait: pfp,
 };
 

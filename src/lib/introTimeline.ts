@@ -55,7 +55,9 @@ const DIVE = [3100, 6100] as const;
     into it */
 const DESK = [4830, 5080] as const;
 /** The desktop starts painting (still covered) a beat before it's revealed */
-const DESK_PAINT = DESK[0] - 400;
+export const DESK_PAINT = DESK[0] - 400;
+/** The moment the boot screen starts to give way to the desktop */
+export const REVEAL_AT = DESK[0];
 /** Power climbs the cable for this long before the tube switches on */
 const PULSE_MS = 700;
 /** Where a hand-started boot picks the film up: a beat, then the pulse */
@@ -94,6 +96,24 @@ const RISE_IN = 18;
     everything in orbit (natural logs) */
 const PUSH_FROM = -0.07;
 const PUSH_TO = 0.06;
+
+/* --- Holding the reveal ------------------------------------------------------
+   The film can't uncover a desktop that hasn't got its picture yet: the
+   screen behind it would show through dark for a moment (on a slow network,
+   or while a big photo decodes). Until App says it's ready, the clock glides
+   to a stop just short of the reveal: each frame may cover only a share of
+   the time left, so the camera eases to a near standstill on the boot screen
+   rather than halting, and picks up again from there once it's ready. */
+const HOLD_EASE_MS = 260;
+
+/** How far the film clock may advance this frame (`step`, ms of film) while
+    the desktop isn't ready to be shown, `dt` being the frame's real ms */
+export function heldStep(t: number, step: number, dt: number): number {
+  const room = REVEAL_AT - t;
+  // Already uncovering it: never freeze halfway through the fade
+  if (room <= 0) return step;
+  return Math.max(0, Math.min(step, room * (1 - Math.exp(-dt / HOLD_EASE_MS))));
+}
 
 /* --- Easing ---------------------------------------------------------------- */
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -247,8 +267,9 @@ export function introFrame(
     (mode === 'cold' ? ramp(t, ORBIT_EMERGE[0], ORBIT_EMERGE[1]) : 1) * (1 - ramp(landing, 0.6, 0.8));
   const swirl = ramp(landing, FALL[0], FALL[1]);
   const orbit = { appear: present, tracks: present * (1 - ramp(landing, 0, 0.14)), swirl };
-  /** The glass blooms as it swallows the last of them */
-  const gulp = 0.75 * ramp(swirl, 0.82, 1) * (1 - ramp(landing, FALL[1], FALL[1] + 0.16));
+  /* No bloom as the glass swallows the last of them: by then the screen
+     fills most of the view, so any wash of light reads as a white flash
+     (and the intro can hold right there while the desktop's photo loads). */
   const float = { hover, sway, orbit };
 
   if (isOrbit(mode)) {
@@ -261,7 +282,7 @@ export function introFrame(
         squashX: 1,
         squashY: 1,
         opacity: 1,
-        flash: gulp,
+        flash: 0,
       },
       light: 1,
       typed: WELCOME_TEXT.length,
@@ -313,7 +334,7 @@ export function introFrame(
             squashX: 1 - 0.985 * x,
             squashY: 1 - 0.994 * easeInCubic(y),
             opacity: 1 - fade,
-            flash: Math.max(gulp, 0.9 * y),
+            flash: 0.9 * y,
           }
         : { shown: off < 1, squashX: 1, squashY: 1, opacity: 1 - smooth(off), flash: 0 },
       light: (1 - smooth(off)) ** 2,
@@ -340,7 +361,7 @@ export function introFrame(
         squashX: 1,
         squashY: 0.012 + 0.988 * easeOutCubic(clamp01(on / 240)),
         opacity: 1,
-        flash: Math.max(gulp, 0.85 * ramp(on, 0, 60) * (1 - ramp(on, 140, 700))),
+        flash: 0.85 * ramp(on, 0, 60) * (1 - ramp(on, 140, 700)),
       };
   const typing = clamp01((t - TYPE[0]) / (TYPE[1] - TYPE[0]));
   const titleOut = ramp(t, TITLE_OUT[0], TITLE_OUT[1]);

@@ -10,7 +10,7 @@
    Only numbers go out (see onlineProtocol.ts): nobody's name, nothing typed.
 */
 
-import { FLAG, ROOMS, S, STATE_LENGTH, readFromRoom, type State } from './onlineProtocol';
+import { FLAG, IDLE_CLOSE, ROOM_SIZE, ROOMS, S, STATE_LENGTH, readFromRoom, type State } from './onlineProtocol';
 
 /** The room's address, if the site has one */
 export const ONLINE_URL: string = (import.meta.env.VITE_CAMPUS_ONLINE_URL ?? '').trim();
@@ -54,6 +54,8 @@ export type OnlineOptions = {
   later?: (f: () => void, seconds: number) => () => void;
   /** the first room to try (picked at random, so visitors spread) */
   firstRoom?: number;
+  /** 0…1, for spreading out waits (so a dropped room isn't rushed all at once) */
+  random?: () => number;
 };
 
 const OPEN = 1;
@@ -81,6 +83,8 @@ export class CampusOnline {
   private cancelWait: (() => void) | null = null;
   private lastSent = -Infinity;
   private sent: State | null = null;
+  /** let go for going quiet: back in when there's something to send */
+  private idle = false;
 
   constructor(options: OnlineOptions) {
     this.opts = {
@@ -91,6 +95,7 @@ export class CampusOnline {
         return () => clearTimeout(h);
       },
       firstRoom: Math.floor(Math.random() * ROOMS),
+      random: Math.random,
       ...options,
     };
     this.room = ((this.opts.firstRoom % ROOMS) + ROOMS) % ROOMS;
@@ -107,6 +112,7 @@ export class CampusOnline {
   /** Leave, and stop trying */
   stop() {
     this.wanted = false;
+    this.idle = false;
     this.cancelWait?.();
     this.cancelWait = null;
     this.drop();
@@ -120,8 +126,15 @@ export class CampusOnline {
 
   /** Our state, offered every frame: sent when it's time to */
   offer(s: State) {
+    if (this.idle && this.wanted && !this.ws) {
+      this.idle = false;
+      this.connect();
+      return;
+    }
     const ws = this.ws;
     if (!ws || ws.readyState !== OPEN || !this.me) return;
+    // the room lets go of anyone who sends what isn't a state
+    if (!s.every(Number.isFinite)) return;
     const now = this.opts.now();
     const moving =
       s[S.speed] > 0.05 ||
@@ -184,11 +197,17 @@ export class CampusOnline {
       if (this.ws !== ws || typeof e.data !== 'string') return;
       this.hear(e.data);
     };
-    ws.onclose = () => {
+    ws.onclose = (e) => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.me = null;
       this.peers.clear();
+      // let go for sending nothing (the page stopped drawing): wait for the next offer
+      if ((e as { code?: number } | null)?.code === IDLE_CLOSE) {
+        this.idle = true;
+        this.status = 'trying';
+        return;
+      }
       this.retry();
     };
     ws.onerror = () => {};
@@ -212,13 +231,15 @@ export class CampusOnline {
         }
         break;
       case 'join':
-        if (this.me && m.id !== this.me.id) this.peers.set(m.id, { id: m.id, look: m.look, times: [], states: [] });
+        if (this.me && m.id !== this.me.id && this.roomFor(m.id))
+          this.peers.set(m.id, { id: m.id, look: m.look, times: [], states: [] });
         break;
       case 's': {
         if (this.me && m.id === this.me.id) break;
         let p = this.peers.get(m.id);
         if (!p) {
           // (heard before their join: take them in with a plain look)
+          if (!this.roomFor(m.id)) break;
           p = { id: m.id, look: m.id % 8, times: [], states: [] };
           this.peers.set(m.id, p);
         }
@@ -242,6 +263,11 @@ export class CampusOnline {
     }
   }
 
+  /** Whether there's a place for visitor `id` (no more are kept than a room holds) */
+  private roomFor(id: number) {
+    return this.peers.has(id) || this.peers.size < ROOM_SIZE;
+  }
+
   /** This room was full: try the next, then rest if they all were */
   private nextRoom() {
     this.roomsTried++;
@@ -262,10 +288,13 @@ export class CampusOnline {
   private wait(seconds: number) {
     if (!this.wanted) return;
     this.cancelWait?.();
-    this.cancelWait = this.opts.later(() => {
-      this.cancelWait = null;
-      this.connect();
-    }, seconds);
+    this.cancelWait = this.opts.later(
+      () => {
+        this.cancelWait = null;
+        this.connect();
+      },
+      seconds * (0.5 + this.opts.random()),
+    );
   }
 
   private drop() {

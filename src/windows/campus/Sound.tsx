@@ -59,6 +59,8 @@ export function Sound({ player, garage, light, volume: campusVolume }: SoundProp
         scape.current.volume(vol.current);
       }
       if (vol.current > 0 && !document.hidden) void scape.current.synth.ctx.resume();
+      // (a context made while muted or hidden starts out running: hold it)
+      else void scape.current.synth.ctx.suspend();
     };
     const onVisible = () => {
       const s = scape.current;

@@ -15,6 +15,8 @@ import { ballClock, balls, launch, makeBall, returnHome, shotAt, type Ball } fro
 import { sfx } from './sfx';
 import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
 import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
+import { motionOf } from './npcMotion';
+import { sim } from './sim';
 
 export type Move =
   | 'none'
@@ -140,8 +142,24 @@ export function steer(w: Person, dt: number) {
   const pace = dt > 0 ? step / dt : 0;
   p.pace += (pace - p.pace) * Math.min(1, dt * 8);
   // facing the way they go, and where they want to look once they're there
-  w.home[2] = p.pace > 1.2 && d > 0.4 ? Math.atan2(dx, dz) : p.face;
+  const mo = motionOf(w);
+  if (!mo) {
+    w.home[2] = p.pace > 1.2 && d > 0.4 ? Math.atan2(dx, dz) : p.face;
+    return;
+  }
+  // (a basketball player: turned to run only once they're really going
+  // somewhere, and back once they've nearly got there, not flipping round
+  // and back as they speed up and slow down; a defender in their stance
+  // slides and backpedals, still facing their man)
+  if (mo.runFace) mo.runFace = p.pace > 0.9 && d > 0.3;
+  else mo.runFace = p.pace > 1.6 && d > 1.2 && mo.move !== 'defend';
+  w.home[2] = mo.runFace ? Math.atan2(dx, dz) : p.face;
 }
+
+/** A dribble's clock starts here: the ball up in the hand, at the top of
+    its bounce (|sin(t · 7.5)| = 1), so a catch or a check doesn't send it
+    straight to the floor */
+export const DRIBBLE_TOP = Math.PI / 2 / 7.5;
 
 /** A new move starts from the top (fading in from what they were doing);
     the same one again carries on, unless `lead` is given: then it starts
@@ -151,7 +169,7 @@ export function setMove(w: Person, move: Move, lead?: number) {
   const p = w.play!;
   if (p.move !== move || lead !== undefined) {
     p.move = move;
-    p.t = -(lead ?? 0);
+    p.t = move === 'dribble' && lead === undefined ? DRIBBLE_TOP : -(lead ?? 0);
     if (p.poses) {
       // from the pose last drawn
       p.poses.copyWithin(0, POSE_N, POSE_N * 2);
@@ -949,7 +967,14 @@ function poseOut(out: PoseLike, v: Float32Array, at: number) {
 export function sportPose(w: Person, out: PoseLike) {
   const p = w.play;
   if (!p) return;
-  if (p.move !== 'none') movePose(w, p, out);
+  // a basketball player (npcMotion.ts) shows a stance once it's held a
+  // moment, so a flicker between them doesn't twitch
+  const mo = motionOf(w);
+  const move = mo ? mo.move : p.move;
+  if (move !== 'none') movePose(w, p, out, move, mo);
+  // (a basketball player's crossfade is npcMotion's own; this fade is for
+  // everyone else, the lawn games' players among them)
+  if (mo) return;
   if (!p.poses) {
     p.poses = new Float32Array(POSE_N * 2);
     p.fade = MOVE_BLEND;
@@ -988,9 +1013,32 @@ export function sportPose(w: Person, out: PoseLike) {
   poseOut(out, v, POSE_N);
 }
 
-function movePose(w: Person, p: Play, out: PoseLike) {
+function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<typeof motionOf>) {
   const t = p.t;
   const moving = w.gait > 0.15;
+  /** in the air: legs gathered under them by `tuck` (0 … 1), toes down */
+  const airLegs = (tuck: number) => {
+    for (const [l, s] of [
+      [out.legL, 1],
+      [out.legR, -1],
+    ] as const) {
+      l.rx = -0.12 - 0.45 * tuck + s * 0.04;
+      l.rz = s * 0.07;
+      l.bend = 0.12 + 0.95 * tuck;
+      l.end = 0.45;
+    }
+  };
+  /** a step: the right foot ahead by `k`, the left back, feet flat (stood still only) */
+  const lunge = (k: number) => {
+    if (moving || k <= 0) return;
+    out.legR.rx += -0.45 * k;
+    out.legR.bend += 0.35 * k;
+    out.legL.rx += 0.25 * k;
+    out.legL.bend += 0.12 * k;
+    out.legR.end = -(out.legR.rx + out.legR.bend + out.lean);
+    out.legL.end = -(out.legL.rx + out.legL.bend + out.lean);
+    out.lift -= 0.05 * k;
+  };
   const knees = (bend: number, lean: number, wide = 0.12) => {
     if (moving) return;
     for (const [l, s] of [
@@ -1016,28 +1064,85 @@ function movePose(w: Person, p: Play, out: PoseLike) {
     out.nod = f[Ch.Nod];
     out.turn = 0.6 * f[Ch.Twist];
   };
-  switch (p.move) {
+  switch (move) {
     case 'ready':
-      readyFrame(t, lawnF);
-      lawn(lawnF);
+      if (mo) {
+        // (a basketball player's stance, held still, as npcMotion expects)
+        knees(0.55, 0.22);
+        set(out.armL, -0.5, 0.25, -1.0, 0);
+        set(out.armR, -0.5, -0.25, -1.0, 0);
+      } else {
+        readyFrame(t, lawnF);
+        lawn(lawnF);
+      }
       break;
-    case 'defend':
-      // low, wide, hands out
-      knees(0.75, 0.3, 0.22);
-      set(out.armL, -0.7, 0.75, -0.4, 0);
-      set(out.armR, -0.7, -0.75, -0.4, 0);
+    case 'defend': {
+      // low, wide, active hands (one up at the passing lane, one low at the
+      // ball, trading now and then); moving across, a slide: the lead foot
+      // steps out, the other closes, never crossing
+      const yaw = w.yaw + w.spin;
+      const vx = mo?.vx ?? 0;
+      const vz = mo?.vz ?? 0;
+      const across = vx * Math.cos(yaw) - vz * Math.sin(yaw);
+      const ahead = vx * Math.sin(yaw) + vz * Math.cos(yaw);
+      const slide = moving && Math.abs(across) > Math.abs(ahead) * 0.8 && Math.hypot(vx, vz) < 4.5;
+      if (!moving || slide) {
+        const bend = 0.75;
+        const lean = 0.3;
+        const wide = 0.22;
+        for (const [l, sd] of [
+          [out.legL, 1],
+          [out.legR, -1],
+        ] as const) {
+          l.rx = -bend * 0.5;
+          l.rz = sd * wide;
+          l.bend = bend;
+        }
+        if (slide) {
+          const ph = w.phase;
+          const lead = across > 0 ? out.legL : out.legR;
+          const trail = across > 0 ? out.legR : out.legL;
+          const sd = across > 0 ? 1 : -1;
+          lead.rz = sd * (wide + 0.2 * Math.max(0, Math.sin(ph)));
+          trail.rz = -sd * (wide - 0.12 * Math.max(0, -Math.sin(ph)));
+          lead.bend = bend + 0.12 * Math.max(0, Math.sin(ph));
+        }
+        out.legL.end = -(out.legL.rx + out.legL.bend + lean);
+        out.legR.end = -(out.legR.rx + out.legR.bend + lean);
+        out.lean = lean;
+        out.lift = -0.42 * (1 - Math.cos(bend * 0.5)) - 0.01 + (slide ? 0.02 * Math.abs(Math.sin(w.phase)) : 0);
+      }
+      // (on the world's clock: the stance can outlast its own move a moment)
+      const hi = ease(0.5 + 0.9 * Math.sin(sim.time * 1.7 + w.seed * 20));
+      set(out.armL, -0.55 - 0.9 * hi, 0.72 - 0.25 * hi, -0.45, 0);
+      set(out.armR, -0.55 - 0.9 * (1 - hi), -0.72 + 0.25 * (1 - hi), -0.45, 0);
       break;
+    }
     case 'cheer':
       cheerFrame(t, lawnF);
       lawn(lawnF);
       break;
     case 'block':
+      if (mo) {
+        // up with both hands, reached full at the top, coming down after
+        const up = ease(t / 0.14);
+        const down = ease((t - 0.55) / 0.35);
+        const rx = -0.6 - 2.35 * up + 1.0 * down;
+        set(out.armL, rx, 0.15 + 0.15 * down, -0.1 - 0.3 * down, 0);
+        set(out.armR, rx - 0.05, -0.15 - 0.15 * down, -0.1 - 0.3 * down, 0);
+        if (w.hop > 0.02) airLegs(0.35 + 0.25 * up);
+        out.nod = -0.35;
+        break;
+      }
+      lawnFrame('block', t, lawnF);
+      lawn(lawnF);
+      break;
     case 'bump':
     case 'set':
     case 'slap':
     case 'dive':
     case 'underhand':
-      lawnFrame(p.move, t, lawnF);
+      lawnFrame(move, t, lawnF);
       lawn(lawnF);
       break;
     case 'spike': {
@@ -1094,15 +1199,19 @@ function movePose(w: Person, p: Play, out: PoseLike) {
       const a = armsAt(p.style ?? 'power', Math.min(1, t / 0.556));
       put(out.armL, a.arms[0], 1);
       put(out.armR, a.arms[1], -1);
+      // just off the floor the legs are still long from the push, the toes
+      // last to leave; then they come up under them
+      const push = 1 - ease(t / 0.16);
       for (const [l, sd] of [
         [out.legL, 1],
         [out.legR, -1],
       ] as const) {
-        l.rx = -1.1 * a.tuck;
+        l.rx = -1.1 * a.tuck * (1 - push) + (sd === 1 ? -0.25 : 0.15) * push;
         l.rz = sd * (0.06 + 0.3 * a.legsApart);
-        l.bend = 1.5 * a.tuck;
-        l.end = 0.3;
+        l.bend = 1.5 * a.tuck * (1 - push) + 0.15 * push;
+        l.end = 0.3 + 0.35 * push;
       }
+      out.lean = Math.max(out.lean, 0.15 * push);
       out.nod = -0.3;
       break;
     }
@@ -1128,6 +1237,8 @@ function movePose(w: Person, p: Play, out: PoseLike) {
       set(out.armL, rx, 0.1, bend, 0);
       set(out.armR, rx, -0.1, bend, 0);
       out.lean = Math.max(out.lean, 0.3 * go);
+      // driving off the back foot into it
+      lunge(go);
       break;
     }
     case 'swipe': {
@@ -1138,6 +1249,9 @@ function movePose(w: Person, p: Play, out: PoseLike) {
       set(out.armL, -0.7, 0.6, -0.8, 0);
       out.lean = Math.max(out.lean, 0.25 * k * (1 - back));
       out.turn = (-0.4 + 0.85 * k) * (1 - back);
+      // down and in at it, off a step
+      if (!moving) knees(0.55 + 0.25 * k * (1 - back), out.lean, 0.2);
+      lunge(0.8 * k * (1 - back));
       break;
     }
     case 'pass': {
@@ -1145,21 +1259,52 @@ function movePose(w: Person, p: Play, out: PoseLike) {
       const go = ease(t / 0.1) * (1 - ease((t - 0.22) / 0.2));
       set(out.armL, -1.0 - 0.5 * go, -0.38 + 0.33 * go, -1.3 + 1.25 * go, 0);
       set(out.armR, -1.0 - 0.5 * go, 0.38 - 0.33 * go, -1.3 + 1.25 * go, 0);
+      // stepping into it
+      out.lean = Math.max(out.lean, 0.12 * go);
+      lunge(0.7 * go);
       break;
     }
     case 'shoot': {
-      const k = ease(t / 0.5);
-      if (t < 0.5) {
-        knees(0.8 * Math.sin(Math.PI * k), 0.08);
-        set(out.armL, -1.0 - 1.5 * k, 0.15, -1.5 + 0.5 * k, -0.2);
-        set(out.armR, -1.0 - 1.6 * k, -0.15, -1.6 + 0.4 * k, 0.2);
+      const air = w.hop > 0.02;
+      if (mo?.prev === 'dunk' && p.style) {
+        // down off a dunk: the follow-through's arms coming down, the legs
+        // reaching for the floor (npcMotion.ts takes the landing)
+        const a = armsAt(p.style, 1);
+        const k = ease(t / 0.45);
+        for (const [l, arm, sd] of [
+          [out.armL, a.arms[0], 1],
+          [out.armR, a.arms[1], -1],
+        ] as const) {
+          set(l, arm.rx + (-0.45 - arm.rx) * k, sd * (arm.rz + (0.3 - arm.rz) * k), arm.bend + (-0.5 - arm.bend) * k, 0);
+        }
+        if (air) airLegs(0.3 * (1 - k));
+        out.nod = -0.2;
+        break;
+      }
+      if (t < 0.45) {
+        // the gather: the ball brought up from the chest to over the eyes
+        // (npcMotion.ts keeps the hands on it), off the floor already or
+        // dipping into the knees to go
+        const k = ease(t / 0.45);
+        if (air) airLegs(0.15 + 0.25 * k);
+        else knees(0.75 * Math.sin(Math.PI * Math.min(1, t / 0.5)), 0.08);
+        // (going up for a layup on the run, upright: the ball's up the front of them)
+        out.lean = Math.min(out.lean, 0.06);
+        set(out.armL, -1.0 - 1.5 * k, 0.3, -1.4 + 0.5 * k, -0.2);
+        set(out.armR, -1.0 - 1.75 * k, -0.15, -1.6 + 0.3 * k, 0.2);
       } else {
-        // up on the toes, arms up, the wrist snapped through
-        knees(0, 0);
-        const hop = Math.max(0, Math.sin(Math.PI * Math.min(1, (t - 0.45) / 0.35)));
-        out.lift += 0.18 * hop;
-        set(out.armL, -2.6, 0.3, -0.6, 0);
-        set(out.armR, -2.95, -0.1, -0.25 - 0.6 * ease((t - 0.5) / 0.2), 0);
+        // the release: the shooting arm up through it, the wrist snapped
+        // over, held a moment, then down as they come down
+        const ext = ease((t - 0.45) / 0.08);
+        const flick = ease((t - 0.5) / 0.12);
+        const down = ease((t - 0.82) / 0.3);
+        if (air) airLegs(0.4 - 0.25 * down);
+        else {
+          knees(0.75 * Math.sin(Math.PI * Math.min(1, t / 0.5)), 0.08 * (1 - ext));
+          out.lift += 0.18 * Math.max(0, Math.sin(Math.PI * Math.min(1, (t - 0.45) / 0.35)));
+        }
+        set(out.armL, -2.5 - 0.05 * ext + 1.7 * down, 0.3 + 0.05 * ext + 0.1 * down, -0.9 + 0.3 * ext, -0.2 * (1 - ext));
+        set(out.armR, -2.75 - 0.2 * ext + 2.0 * down, -0.15 + 0.05 * ext - 0.15 * down, (-1.3 + 1.15 * ext - 0.75 * flick) * (1 - down) - 0.5 * down, 0.2 * (1 - ext));
       }
       out.nod = -0.25;
       break;
