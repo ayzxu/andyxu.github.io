@@ -104,7 +104,7 @@ const KEYBOARD: ControlSection[] = [
     id: 'tennis',
     title: 'Tennis',
     rows: [
-      { keys: ['W', 'A', 'S', 'D'], what: 'Run (or the arrow keys). Whichever way you hold as you hit aims the shot: W deep, S short' },
+      { keys: ['W', 'A', 'S', 'D'], what: 'Run (or the arrow keys). Whichever way you hold as you hit aims the shot: W deep, S short. The patch on their side shows where it will land' },
       { keys: ['Space'], what: 'Hit: a topspin drive (F or a click does too)' },
       { keys: ['Q'], what: 'Slice: low and skidding (or a right click). Hold S with it for a drop shot' },
       { keys: ['E'], what: 'Lob, over their head' },
@@ -236,7 +236,7 @@ const TOUCH: ControlSection[] = [
     id: 'tennis',
     title: 'Tennis',
     rows: [
-      { keys: ['Stick'], what: 'Run. Whichever way you push as you hit aims the shot: up deep, down short' },
+      { keys: ['Stick'], what: 'Run. Whichever way you push as you hit aims the shot: up deep, down short. The patch on their side shows where it will land' },
       { keys: ['Hit'], what: 'A topspin drive. Tap it early and it charges till the ball’s there, but you only shuffle while it does' },
       { keys: ['Slice'], what: 'Low and skidding. With the stick pulled back, a drop shot' },
       { keys: ['Lob'], what: 'Up over their head' },

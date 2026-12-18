@@ -1,7 +1,9 @@
 /* CourtFx — what a game on a court draws over the world: a ring under each
    player in their team's colour and their name over their head, the
    3-point arc, a red-hot ball's fire; in tennis the ball's shadow and a
-   trail in its shot's colour, where it's going to land, a halo that keeps
+   trail in its shot's colour, where it's going to land, where your shot
+   will go as you aim it (a soft patch the size of the likely miss, which
+   tightens as the shot charges), a halo that keeps
    the ball a few pixels across however far off it is, and the opponent's
    racket. Reads hoopsGame.ts and tennisGame.ts each frame. */
 
@@ -9,7 +11,7 @@ import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { arcRadius, match, nameOf, players, sideOf, toWorld, type Who } from './hoopsGame';
-import { tennis, tennisToWorld } from './tennisGame';
+import { tennis, tennisAim, tennisToWorld } from './tennisGame';
 import { floorAt } from './world';
 import { Contrail } from './contrail';
 import type { PlayerState } from './runner';
@@ -117,6 +119,17 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     const markMat = keep(new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, toneMapped: false }));
     const mark = new THREE.Mesh(keep(new THREE.RingGeometry(0.2, 0.34, 28).rotateX(-Math.PI / 2)), markMat);
     mark.visible = false;
+    // where your shot's headed: a soft patch in its colour, ringed, with a
+    // dot at its heart (unit radius, scaled to the likely miss)
+    const aimMat = keep(new THREE.MeshBasicMaterial({ map: keep(glowTexture()), color: '#ffffff', transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, toneMapped: false }));
+    const aimRingMat = keep(new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, toneMapped: false }));
+    const aim = new THREE.Group();
+    aim.add(new THREE.Mesh(keep(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)), aimMat));
+    aim.add(new THREE.Mesh(keep(new THREE.RingGeometry(0.86, 1, 40).rotateX(-Math.PI / 2)), aimRingMat));
+    const aimDot = new THREE.Mesh(keep(new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2)), aimRingMat);
+    aim.add(aimDot);
+    aim.renderOrder = 3;
+    aim.visible = false;
     // the opponent's racket
     const racket = new THREE.Group();
     const frame = keep(new THREE.MeshStandardMaterial({ color: '#2b2b2f', roughness: 0.4, metalness: 0.5 }));
@@ -130,7 +143,7 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     racket.add(handle, head, face);
     racket.visible = false;
     disposables.push(trail);
-    return { rings, arc, tags, tagGroup, trail, glow, glowMat, halo, shadow, mark, markMat, racket, disposables, arcFor: '' };
+    return { rings, arc, tags, tagGroup, trail, glow, glowMat, halo, shadow, mark, markMat, aim, aimMat, aimRingMat, aimDot, aimAt: new THREE.Vector3(), aimR: 0, racket, disposables, arcFor: '' };
   }, []);
   useEffect(
     () => () => {
@@ -146,7 +159,7 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
 
   const tmp = useMemo(() => ({ m: new THREE.Matrix4(), c: new THREE.Color(), p: new THREE.Vector3() }), []);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const s = player.current;
     const k = kit;
     const fov = (camera as THREE.PerspectiveCamera).fov || 50;
@@ -182,6 +195,8 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     k.halo.visible = false;
     k.mark.visible = false;
     k.racket.visible = false;
+    const aimWas = k.aim.visible;
+    k.aim.visible = false;
 
     if (match.on && match.ball && s) {
       // rings and names
@@ -251,9 +266,30 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
         const [lx, lz] = tennisToWorld(tennis.landing.u, tennis.landing.v);
         k.mark.visible = true;
         k.mark.position.set(lx, fy + 0.025, lz);
-        k.mark.scale.setScalar(Math.max(1, onScreen(16, camera.position.distanceTo(tmp.p.set(lx, fy, lz)), fov) / 0.34));
+        k.mark.scale.setScalar(Math.max(1, onScreen(22, camera.position.distanceTo(tmp.p.set(lx, fy, lz)), fov) / 0.34));
         k.markMat.color.set(SHOT[f.shot] ?? '#ffffff');
       }
+      // where your shot's going as you aim it: eased there, so it glides
+      // between the keys' few aims, and never too small to see
+      const a = tennisAim();
+      if (a) {
+        const [ax, az] = tennisToWorld(a.u, a.v);
+        const ay = floorAt(ax, az, fy + 0.5).y + 0.03;
+        const ease = aimWas ? Math.min(1, delta * 12) : 1;
+        k.aimAt.lerp(tmp.p.set(ax, ay, az), ease);
+        k.aimR += (a.r - k.aimR) * ease;
+        const minR = onScreen(26, camera.position.distanceTo(k.aimAt), fov);
+        const r = Math.max(k.aimR, minR);
+        k.aim.visible = true;
+        k.aim.position.copy(k.aimAt);
+        k.aim.scale.set(r, 1, r);
+        k.aimDot.scale.setScalar(Math.max(0.09, onScreen(5, camera.position.distanceTo(k.aimAt), fov)) / r);
+        const colour = SHOT[a.shot] ?? '#ffffff';
+        k.aimMat.color.set(colour);
+        k.aimRingMat.color.set(colour);
+        k.aimMat.opacity += (0.42 - k.aimMat.opacity) * Math.min(1, delta * 10);
+        k.aimRingMat.opacity += (0.9 - k.aimRingMat.opacity) * Math.min(1, delta * 10);
+      } else k.aimMat.opacity = k.aimRingMat.opacity = 0;
       // the shot's colour streaming behind it
       const live = !!f && tennis.phase !== 'serve';
       trailColour = SHOT[f?.shot ?? 'flat'];
@@ -296,6 +332,7 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       <primitive object={kit.halo} />
       <primitive object={kit.shadow} />
       <primitive object={kit.mark} />
+      <primitive object={kit.aim} />
       <primitive object={kit.racket} />
     </>
   );
