@@ -88,23 +88,25 @@ import { Sports } from './Sports';
 import { Stadium } from './Stadium';
 import { Ballgames, type NearCourt } from './Ballgames';
 import { CourtFx } from './CourtFx';
+import { facadeMaps, facadePatch, roofMembrane } from './facades';
 import { stepTrial, trial, trialInput } from './trialState';
 import { carToTake, carView, jack, stepLeft } from './carjack';
 import {
-  CROWN_SHAPES,
+  barkColour,
+  isConifer,
   leafColour,
   ROOF_COLOURS,
   createGrass,
-  crownGeometry,
-  facadeMaps,
   roofTiles,
   patchGroundMaterial,
+  patchLotMaterial,
+  patchPathMaterial,
   SEASON,
   SNOW,
   snowPatch,
-  trunkGeometry,
   windPatch,
 } from './materials';
+import { CONIFER, CROWN_KINDS, CROWN_SHAPES, TREE_DETAIL, bareCrown, barkPatch, coniferCrown, foliagePatch, leafyCrown, trunkGeometry } from './trees';
 import {
   QUALITY,
   bounce,
@@ -146,9 +148,11 @@ function palettes(modern: boolean) {
   const c = (s: string) => new THREE.Color(s);
   return modern
     ? {
-        ground: { pavement: c('#b2ada1'), lawn: c('#557f34'), lawnDry: c('#728a3f'), woods: c('#3d5a2a') },
-        paths: { road: c('#4d5055'), walk: c('#d3ccbe'), deck: c('#c7c0b2') },
-        lots: { parking: c('#7f8184'), plaza: c('#cbc3b2') },
+        // (the shaders score, mottle and wear these: from the reference's
+        // lawn #5e8a3a, concrete #b8b4ab and asphalt #4a4b4d)
+        ground: { pavement: c('#aea99d'), lawn: c('#5a8538'), lawnDry: c('#78893f'), woods: c('#3d5a2a') },
+        paths: { road: c('#4c4d50'), walk: c('#c6c1b6'), deck: c('#bdb7ab') },
+        lots: { parking: c('#5d5e61'), plaza: c('#c4beb2') },
         concrete: '#a9a49b',
       }
     : {
@@ -251,11 +255,11 @@ export default function CampusScene({
         onNearWheel={onNearWheel}
       />
       <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} quality={quality} player={player} light={light} />
-      <Ground modern={modern} />
+      <Ground modern={modern} fine={quality.ao > 0} />
       <Sports />
       <Stadium modern={modern} light={light} />
-      <Buildings modern={modern} light={light} />
-      <Trees modern={modern} still={reducedMotion} season={season} />
+      <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
+      <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
       <Lamps modern={modern} light={light} player={player} />
       <Landmarks fencePaint={fencePaint} />
@@ -550,7 +554,8 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
 
 /* --- The ground: terrain, car parks and plazas, roads, paths and bridges ------------- */
 
-export function Ground({ modern }: { modern: boolean }) {
+/** `fine`: the ground's smallest detail, off on phones */
+export function Ground({ modern, fine = true }: { modern: boolean; fine?: boolean }) {
   const pal = useMemo(() => palettes(modern), [modern]);
   const terrain = useMemo(() => terrainGeometry(), []);
   const bridges = useMemo(() => bridgeGeometry(), []);
@@ -558,9 +563,27 @@ export function Ground({ modern }: { modern: boolean }) {
   const lots = useMemo(() => lotGeometry(pal.lots), [pal]);
   const groundMat = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ roughness: 1 });
-    patchGroundMaterial(m, pal.ground);
+    patchGroundMaterial(m, pal.ground, modern, fine);
     return m;
-  }, [pal]);
+  }, [pal, modern, fine]);
+  // the paths and lots score, wear and (in winter) clear themselves in the
+  // modern look; flat colours suit the 1-bit one
+  const [pathMat, lotMat] = useMemo(() => {
+    const p = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const l = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    if (modern) {
+      patchPathMaterial(p);
+      patchLotMaterial(l);
+    }
+    return [p, l];
+  }, [modern]);
+  useEffect(
+    () => () => {
+      pathMat.dispose();
+      lotMat.dispose();
+    },
+    [pathMat, lotMat],
+  );
   useEffect(
     () => () => {
       terrain.dispose();
@@ -580,12 +603,8 @@ export function Ground({ modern }: { modern: boolean }) {
   return (
     <>
       <mesh geometry={terrain} material={groundMat} receiveShadow />
-      <mesh geometry={lots} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.95} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
-      </mesh>
-      <mesh geometry={paths} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.9} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
-      </mesh>
+      <mesh geometry={lots} material={lotMat} receiveShadow />
+      <mesh geometry={paths} material={pathMat} receiveShadow />
       <mesh geometry={bridges} castShadow receiveShadow>
         <meshStandardMaterial color={pal.concrete} roughness={0.85} />
       </mesh>
@@ -595,7 +614,7 @@ export function Ground({ modern }: { modern: boolean }) {
 
 /* --- Buildings: brick and stone by day, glass that reflects, windows lit at night ---- */
 
-export function Buildings({ modern, light }: { modern: boolean; light: React.RefObject<Lighting> }) {
+export function Buildings({ modern, light, detail = false }: { modern: boolean; light: React.RefObject<Lighting>; detail?: boolean }) {
   const { gl } = useThree();
   const geometry = useMemo(() => buildingGeometry(), []);
   useEffect(
@@ -610,22 +629,27 @@ export function Buildings({ modern, light }: { modern: boolean; light: React.Ref
   );
   const materials = useMemo(() => {
     const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
+    // finer facades and roofs, and windows with depth, above balanced
+    const size = detail ? 512 : 256;
+    const membrane = roofMembrane(size, aniso);
     return Object.fromEntries(
       STYLES.map((s) => {
-        const maps = facadeMaps(s, aniso);
-        const walls = modern
-          ? new THREE.MeshStandardMaterial({
-              map: maps.map,
-              roughnessMap: maps.orm,
-              metalnessMap: maps.orm,
-              roughness: 1,
-              metalness: 1,
-              emissiveMap: maps.glow,
-              emissive: '#ffffff',
-              emissiveIntensity: 0,
-            })
-          : new THREE.MeshStandardMaterial({ map: maps.map, roughness: 0.88 });
-        const roofs = new THREE.MeshStandardMaterial({ color: ROOF_COLOURS[s], roughness: 0.9 });
+        const maps = facadeMaps(s, aniso, size);
+        let walls: THREE.MeshStandardMaterial;
+        if (modern) {
+          walls = new THREE.MeshStandardMaterial({
+            map: maps.map,
+            roughnessMap: maps.orm,
+            metalnessMap: maps.orm,
+            roughness: 1,
+            metalness: 1,
+            emissiveMap: maps.glow,
+            emissive: '#ffffff',
+            emissiveIntensity: 0,
+          });
+          facadePatch(walls, s, detail);
+        } else walls = new THREE.MeshStandardMaterial({ map: maps.map, roughness: 0.88 });
+        const roofs = new THREE.MeshStandardMaterial({ color: ROOF_COLOURS[s], map: membrane, roughness: 0.9 });
         // pitched roofs: seen from below where they overhang the walls too
         const tiles = new THREE.MeshStandardMaterial({ map: roofTiles(s, aniso), roughness: 0.78, side: THREE.DoubleSide });
         snowPatch(roofs, 'campus-roof-snow');
@@ -633,7 +657,7 @@ export function Buildings({ modern, light }: { modern: boolean; light: React.Ref
         return [s, { walls, roofs, tiles }];
       }),
     ) as Record<BuildingStyle, { walls: THREE.MeshStandardMaterial; roofs: THREE.MeshStandardMaterial; tiles: THREE.MeshStandardMaterial }>;
-  }, [modern, gl]);
+  }, [modern, gl, detail]);
   useEffect(
     () => () => {
       for (const m of Object.values(materials)) {
@@ -676,44 +700,68 @@ function tipOver(q: THREE.Quaternion, axis: THREE.Vector3, f: Fall) {
   return q.setFromAxisAngle(axis.set(f.uz, 0, -f.ux), f.angle);
 }
 
-export function Trees({ modern, still, season }: { modern: boolean; still: boolean; season: Season }) {
+export function Trees({
+  modern,
+  still,
+  season,
+  quality = 'balanced',
+}: {
+  modern: boolean;
+  still: boolean;
+  season: Season;
+  quality?: CampusGraphics['quality'];
+}) {
   const crownRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const trunks = useRef<THREE.InstancedMesh>(null);
   // the ones toppling: the trunk above the stump, and the crown
   const fallTrunks = useRef<THREE.InstancedMesh>(null);
   const fallCrowns = useRef<(THREE.InstancedMesh | null)[]>([]);
-  const crowns = useMemo(() => CROWN_SHAPES.map(crownGeometry), []);
+  const detail = TREE_DETAIL[quality];
+  const winter = season === 'winter';
+  // a crown of each kind in leaf, and bare for winter (the conifers keep theirs)
+  const shapes = useMemo(() => {
+    const conifer = coniferCrown();
+    return {
+      leafy: [...CROWN_SHAPES.map((sh) => leafyCrown(sh, detail.lobes)), conifer],
+      bare: [...CROWN_SHAPES.map((sh) => bareCrown(sh, detail.forks)), conifer],
+    };
+  }, [detail]);
+  const crowns = winter ? shapes.bare : shapes.leafy;
   const trunkGeo = useMemo(() => trunkGeometry(), []);
   const wind = useMemo(() => ({ value: 0 }), []);
-  // 1 in winter: the trees that drop their leaves are bare twigs
-  const bare = useMemo(() => ({ value: 0 }), []);
   const crownMat = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.45 });
     windPatch(m, wind, 0.03, 'campus-crown');
-    snowPatch(m, 'campus-crown', bare);
+    foliagePatch(m, detail);
+    snowPatch(m, `campus-crown-${quality}`);
     return m;
-  }, [wind, bare]);
-  const winter = season === 'winter';
-  useLayoutEffect(() => {
-    bare.value = winter ? 1 : 0;
-  }, [bare, winter]);
-  const trunkMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#4b3d31', roughness: 1 }), []);
+  }, [wind, detail, quality]);
+  const trunkMat = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({ roughness: 1 });
+    barkPatch(m);
+    return m;
+  }, []);
   useEffect(
     () => () => {
-      crowns.forEach((g) => g.dispose());
-      trunkGeo.dispose();
+      new Set([...shapes.leafy, ...shapes.bare]).forEach((g) => g.dispose());
       crownMat.dispose();
+    },
+    [shapes, crownMat],
+  );
+  useEffect(
+    () => () => {
+      trunkGeo.dispose();
       trunkMat.dispose();
     },
-    [crowns, trunkGeo, crownMat, trunkMat],
+    [trunkGeo, trunkMat],
   );
 
-  // which crown shape each tree gets, and its place in that shape's mesh
+  // which kind of crown each tree gets, and its place in that kind's mesh
   const byShape = useMemo(() => {
-    const out: number[][] = CROWN_SHAPES.map(() => []);
+    const out: number[][] = Array.from({ length: CROWN_KINDS }, () => []);
     const slot: [number, number][] = [];
     TREES.forEach(([x, z], i) => {
-      const k = (Math.abs(Math.floor(x * 7 + z * 3)) + i) % CROWN_SHAPES.length;
+      const k = isConifer(i) ? CONIFER : (Math.abs(Math.floor(x * 7 + z * 3)) + i) % CROWN_SHAPES.length;
       slot[i] = [k, out[k].length];
       out[k].push(i);
     });
@@ -731,7 +779,7 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
       sc: new THREE.Vector3(),
       up: new THREE.Vector3(0, 1, 0),
       colour: new THREE.Color(),
-      fallN: CROWN_SHAPES.map(() => 0),
+      fallN: Array.from({ length: CROWN_KINDS }, () => 0),
     }),
     [],
   );
@@ -753,19 +801,26 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
 
   useLayoutEffect(() => {
     const colour = new THREE.Color();
-    TREES.forEach((_, i) => place(i, damage.down.tree.has(i) ? 0 : 1));
+    TREES.forEach((_, i) => {
+      place(i, damage.down.tree.has(i) ? 0 : 1);
+      trunks.current!.setColorAt(i, colour.set(barkColour(i, modern)));
+    });
     byShape.out.forEach((list, k) => {
       const mesh = crownRefs.current[k]!;
       list.forEach((i, j) => mesh.setColorAt(j, colour.set(leafColour(i, modern, season))));
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
+      // (so the falling ones use the same shader from the start)
+      fallCrowns.current[k]!.setColorAt(0, colour);
     });
     trunks.current!.instanceMatrix.needsUpdate = true;
+    trunks.current!.instanceColor!.needsUpdate = true;
     trunks.current!.computeBoundingSphere();
+    fallTrunks.current!.setColorAt(0, colour);
     // place reads only refs and stable memos
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modern, byShape, season]);
+  }, [modern, byShape, season, crowns]);
 
   // knocked down: a stump; grown back: up from the stump
   const seen = useRef(damage.version);
@@ -804,6 +859,7 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
       tipOver(tip, axis, f);
       p.set(x, groundAt(x, z) + STUMP * s, z);
       q.setFromAxisAngle(up, (i * 2.399) % (Math.PI * 2)).premultiply(tip);
+      fallTrunks.current!.setColorAt(n, colour.set(barkColour(i, modern)));
       fallTrunks.current!.setMatrixAt(n++, m.compose(p, q, sc.set(s, s * (1 - STUMP / 3.6), s)));
       const [shape] = byShape.slot[i];
       const mesh = fallCrowns.current[shape]!;
@@ -818,6 +874,7 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
     if (n || fallTrunks.current!.count) {
       fallTrunks.current!.count = n;
       fallTrunks.current!.instanceMatrix.needsUpdate = true;
+      fallTrunks.current!.instanceColor!.needsUpdate = true;
       fallCrowns.current.forEach((mesh, k) => {
         if (!mesh) return;
         mesh.count = fallN[k];
@@ -836,10 +893,12 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
           ref={(el) => {
             crownRefs.current[k] = el;
           }}
-          args={[g, crownMat, byShape.out[k].length]}
-          castShadow={!winter}
+          args={[undefined, undefined, byShape.out[k].length]}
+          geometry={g}
+          material={crownMat}
+          castShadow={k === CONIFER || !winter || detail.branchShadows}
           receiveShadow
-          userData={{ noAO: winter }}
+          userData={{ noAO: winter && k !== CONIFER }}
         />
       ))}
       <instancedMesh ref={fallTrunks} args={[trunkGeo, trunkMat, FALLING]} count={0} frustumCulled={false} castShadow receiveShadow />
@@ -849,12 +908,14 @@ export function Trees({ modern, still, season }: { modern: boolean; still: boole
           ref={(el) => {
             fallCrowns.current[k] = el;
           }}
-          args={[g, crownMat, FALLING]}
+          args={[undefined, undefined, FALLING]}
+          geometry={g}
+          material={crownMat}
           count={0}
           frustumCulled={false}
-          castShadow={!winter}
+          castShadow={k === CONIFER || !winter || detail.branchShadows}
           receiveShadow
-          userData={{ noAO: winter }}
+          userData={{ noAO: winter && k !== CONIFER }}
         />
       ))}
     </>
