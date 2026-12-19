@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CORE, addBuildings, addPaths, clearOfBuildings, floorAt, groundAt, isFree, setOuterGround } from '../world';
-import { COVER, WORLD_ID, chunksNear, outerGroundFrom, outskirts, resetOutskirts, type Manifest } from '../outskirts';
+import { COVER, WORLD_ID, chunkFromRaw, chunksNear, groundFromManifest, outerGroundFrom, outskirts, resetOutskirts, type Manifest } from '../outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, trussGeometry } from '../outskirtsGeometry';
 import * as THREE from 'three';
 
@@ -143,5 +143,78 @@ describe('chunks', () => {
     steel.computeBoundingBox();
     expect(steel.boundingBox!.max.y).toBeGreaterThan(18);
     expect(trussGeometry([])).toBeNull();
+  });
+});
+
+describe('on foot, out to the river', () => {
+  /** The real world round the campus, with the chunks round a point in */
+  const open = (x: number, z: number, rings = 1) => {
+    setOuterGround(groundFromManifest(manifest), manifest.bounds);
+    const [ci, cj] = [Math.floor(x / manifest.chunk), Math.floor(z / manifest.chunk)];
+    for (let i = ci - rings; i <= ci + rings; i++)
+      for (let j = cj - rings; j <= cj + rings; j++) {
+        const key = `${i}_${j}`;
+        if (manifest.chunks.includes(key) && !outskirts.chunks.has(key)) outskirts.chunks.set(key, chunkFromRaw(key, chunkFile(key), manifest));
+      }
+  };
+
+  it('the ground runs from the campus down to the water without a cliff at the seam', () => {
+    setOuterGround(groundFromManifest(manifest), manifest.bounds);
+    for (const x of [-900, -600, -300, 0, 300]) {
+      let last = groundAt(x, CORE.maxZ - 40);
+      for (let z = CORE.maxZ - 40; z <= CORE.maxZ + 160; z += 0.5) {
+        const h = groundAt(x, z);
+        // (Panther Hollow is steep, but nothing a step can't take)
+        expect(Math.abs(h - last), `x ${x}, z ${z}`).toBeLessThan(0.7);
+        last = h;
+      }
+    }
+    // and the river is down there: well below the campus
+    const bank = manifest.places.find((p: { n: string }) => /river/i.test(p.n));
+    expect(groundAt(bank.x, bank.z)).toBeLessThan(groundAt(0, 0) - 30);
+  });
+
+  it('a truss bridge can be walked from one bank to the other', () => {
+    const key = [...manifest.chunks].find((k: string) => (chunkFile(k).p ?? []).some((p: { t?: number; k: string }) => p.t && p.k === 'road'))!;
+    const spans = (chunkFile(key).p as { b?: number; k: string; n?: string; p: number[]; t?: number }[]).filter((p) => p.b && p.k === 'road');
+    const name = spans.find((p) => p.t)!.n;
+    // its ramp, its level span and its other ramp, end to end
+    const line: [number, number][] = [];
+    for (const p of spans.filter((q) => q.n === name)) for (let i = 0; i < p.p.length; i += 2) line.push([p.p[i] / 10, p.p[i + 1] / 10]);
+    open(line[0][0], line[0][1], 2);
+    // a little of the road before it and after it
+    const extend = (a: [number, number], b: [number, number], by: number): [number, number] => {
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      return [a[0] + ((a[0] - b[0]) / l) * by, a[1] + ((a[1] - b[1]) / l) * by];
+    };
+    const route = [extend(line[0], line[1], 15), ...line, extend(line[line.length - 1], line[line.length - 2], 15)];
+    let [x, z] = route[0];
+    let y = floorAt(x, z).y;
+    let onDeck = 0;
+    let highest = -Infinity;
+    let worst = 0;
+    for (let i = 1; i < route.length; i++) {
+      const [bx, bz] = route[i];
+      const steps = Math.max(1, Math.ceil(Math.hypot(bx - x, bz - z) / 0.5));
+      const [ax, az] = [x, z];
+      for (let k = 1; k <= steps; k++) {
+        x = ax + ((bx - ax) * k) / steps;
+        z = az + ((bz - az) * k) / steps;
+        const f = floorAt(x, z, y);
+        // on the bridge and at its two ends nothing is more than a step; the
+        // streets it lands on are steep, and feet simply follow them
+        const onBridge = i > 1 && i < route.length - 1;
+        if (onBridge) worst = Math.max(worst, Math.abs(f.y - y));
+        expect(Math.abs(f.y - y), `a step of ${(f.y - y).toFixed(2)} m at ${x.toFixed(0)}, ${z.toFixed(0)}`).toBeLessThan(onBridge ? 0.7 : 1.5);
+        y = f.y;
+        if (f.deck) onDeck++;
+        highest = Math.max(highest, y - groundAt(x, z));
+        expect(clearOfBuildings(x, z, 0.4, y)).toBe(true);
+      }
+    }
+    // most of the way was on the deck, high over the river's bed
+    expect(onDeck).toBeGreaterThan(200);
+    expect(highest).toBeGreaterThan(10);
+    expect(worst).toBeLessThan(0.7);
   });
 });

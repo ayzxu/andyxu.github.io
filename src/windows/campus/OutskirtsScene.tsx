@@ -1,9 +1,10 @@
 /* OutskirtsScene — draws the world beyond the campus, a chunk at a time.
 
    Like a block game's render distance: the chunks within reach of the camera
-   are fetched (outskirts.ts), meshed one a frame and added; the ones left
-   behind are taken out and their meshes freed. The haze (Atmosphere) ends at
-   the same reach, so chunks arrive and leave inside it.
+   are fetched (outskirts.ts), meshed a step a frame and added; the ones left
+   behind are taken out and their meshes freed. The reach is the render
+   distance, capped at MAX_REACH: nearer than the haze usually ends, so on a
+   clear day chunks can be seen arriving at the edge of what's drawn.
 
    A chunk is a handful of meshes: its ground, its water, its roads and
    bridges, its buildings (one mesh a style, in the campus's own facades) and
@@ -14,7 +15,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { STYLES, bridgeGeometry, buildingGeometry, pathGeometry } from './world';
-import { chunksNear, loadChunk, loadOutskirts, outskirts, type Chunk } from './outskirts';
+import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, type Chunk } from './outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, trussGeometry, type CoverColours } from './outskirtsGeometry';
 import { disposeBuildingMaterials, makeBuildingMaterials } from './buildingMaterials';
 import { palettes } from './palettes';
@@ -122,6 +123,8 @@ export function Outskirts({
 
   useEffect(() => {
     let live = true;
+    // the world reaches past the campus while this scene is up
+    setOutskirtsActive(true);
     const t = window.setTimeout(() => {
       void loadOutskirts().then((m) => {
         if (live && m) state.current.ready = true;
@@ -130,6 +133,7 @@ export function Outskirts({
     return () => {
       live = false;
       window.clearTimeout(t);
+      setOutskirtsActive(false);
     };
   }, []);
 

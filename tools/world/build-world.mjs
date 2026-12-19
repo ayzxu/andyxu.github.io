@@ -23,7 +23,8 @@
      b    buildings: h height, s style, p outline (decimetres), q holes,
           m where a raised part starts, n name
      p    roads and paths: k road|walk, w width, p points; b 1 for a bridge,
-          with y its deck's height at either end, t 1 for a truss
+          with y its deck's height at either end (g: which ends sit on the
+          ground, wherever that is when it's drawn), t 1 for a truss
      t    trees, as decimetre pairs */
 
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -477,26 +478,30 @@ const bridgePlaces = [];
       const top = Math.max(ground[0], ground[1], water + CLEARANCE);
       const ramp = Math.min(70, total * 0.22);
       const truss = run.some(({ r }) => r.t['bridge:structure'] === 'truss');
+      // (g: which ends sit on the ground, to be set on the ground as it is when drawn)
       const spans = [
-        [0, ramp, ground[0], top, false],
-        [ramp, total - ramp, top, top, truss],
-        [total - ramp, total, top, ground[1], false],
+        [0, ramp, ground[0], top, false, [1, 0]],
+        [ramp, total - ramp, top, top, truss, null],
+        [total - ramp, total, top, ground[1], false, [0, 1]],
       ];
       for (const { r } of run) r.spans = [];
-      run[0].r.spans = spans.map(([d0, d1, y0, y1, t]) => ({ pts: cut(line, d0, d1), y: [y0, y1].map((v) => Math.round(v * 10) / 10), t }));
+      run[0].r.spans = spans.map(([d0, d1, y0, y1, t, g]) => ({ pts: cut(line, d0, d1), y: [y0, y1].map((v) => Math.round(v * 10) / 10), t, g }));
       run[0].r.spanChunk = chunkOf(...mid);
       continue;
     }
     const level = Math.abs(ground[0] - ground[1]) > 0.06 * Math.max(total, 1);
     const [ya, yb] = level ? [Math.max(...ground), Math.max(...ground)] : ground;
     let at = 0;
-    for (const { r, forward } of run) {
+    run.forEach(({ r, forward }, k) => {
       const len = lengthOf(r.pts);
       const y0 = ya + ((yb - ya) * at) / (total || 1);
       const y1 = ya + ((yb - ya) * (at + len)) / (total || 1);
       at += len;
       r.deck = (forward ? [y0, y1] : [y1, y0]).map((v) => Math.round(v * 10) / 10);
-    }
+      // the run's own two ends sit on the ground, unless held level above it
+      const g = [k === 0 && ya <= ground[0] + 0.05 ? 1 : 0, k === run.length - 1 && yb <= ground[1] + 0.05 ? 1 : 0];
+      if (g[0] || g[1]) r.deckGround = forward ? g : [g[1], g[0]];
+    });
   }
 }
 
@@ -560,6 +565,7 @@ for (const r of roads) {
     for (const span of r.spans) {
       const p = { ...base, p: flat(span.pts), b: 1, y: span.y };
       if (span.t) p.t = 1;
+      if (span.g) p.g = span.g;
       chunk(r.spanChunk).p.push(p);
       pathCount++;
     }
@@ -570,6 +576,7 @@ for (const r of roads) {
     const [mx, mz] = r.pts[Math.floor(r.pts.length / 2)];
     if (!wanted(mx, mz)) continue;
     const p = { ...base, p: flat(r.pts), b: 1, y: r.deck };
+    if (r.deckGround) p.g = r.deckGround;
     chunk(chunkOf(mx, mz)).p.push(p);
     pathCount++;
     continue;

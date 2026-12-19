@@ -30,7 +30,7 @@ import { foldWings } from './glide';
 import { CHESS_SEAT, CHESS_TABLE, CORE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
 import { ACTIVITIES, activityFor, type ActivityId } from './activities';
-import { loadOutskirts, outskirtPlaces, subscribeOutskirts, type Place } from './outskirts';
+import { outskirtPlaces, readyAt, subscribeOutskirts, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
 import { chessLive } from '../../lib/chessLive';
@@ -465,8 +465,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   useEffect(() => {
     if (!opening || (opening.x > CORE.minX && opening.x < CORE.maxX && opening.z > CORE.minZ && opening.z < CORE.maxZ)) return;
     let live = true;
-    void loadOutskirts().then((m) => {
-      if (live && m) startAt(player.current, opening);
+    void readyAt(opening.x, opening.z).then((ok) => {
+      if (live && ok) startAt(player.current, opening);
     });
     return () => {
       live = false;
@@ -994,12 +994,17 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
   };
 
-  const goTo = (name: string) => {
+  const goTo = (name: string, ready = false) => {
     // a thing to do (where its own button shows), or a landmark (where it's best seen from)
     const activity = activityFor(name);
     const landmark = activity ? undefined : LANDMARKS.find((m) => m.n === name);
     // …or somewhere out beyond the campus: where the world's builder says to stand and look
     const far = name.startsWith(FAR) ? farPlaces.find((p) => p.n === name.slice(FAR.length)) : undefined;
+    // (its chunk first, so its buildings are solid before a spot is picked among them)
+    if (far && !ready) {
+      void readyAt(far.x, far.z).then((ok) => ok && goTo(name, true));
+      return;
+    }
     const v = far
       ? farViewpoint(far)
       : activity
