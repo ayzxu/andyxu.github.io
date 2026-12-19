@@ -37,6 +37,7 @@ import {
   placeNear,
   postAt,
   smash,
+  regionAt,
   solidAt,
   standAt,
   terrainGeometry,
@@ -114,6 +115,8 @@ import {
   easeLighting,
   lightingFor,
   seasonFor,
+  seasonIn,
+  type Climate,
   type CampusGraphics,
   type Lighting,
   type QualitySpec,
@@ -127,6 +130,13 @@ import { SKY_NOW } from './skyNow';
 import { WalkingToTheSky } from './WalkingToTheSky';
 
 const FLY_CENTRE = { x: -150, z: 40 };
+/** What the flyover circles: the campus, or, from one of the worlds set down
+    away from it (outskirts.ts), the middle of that world */
+function flyCentre(s: { x: number; z: number }): { x: number; z: number } {
+  const r = regionAt(s.x, s.z);
+  if (!r || (r.minX <= FLY_CENTRE.x && r.maxX >= FLY_CENTRE.x && r.minZ <= FLY_CENTRE.z && r.maxZ >= FLY_CENTRE.z)) return FLY_CENTRE;
+  return { x: (r.minX + r.maxX) / 2, z: (r.minZ + r.maxZ) / 2 };
+}
 
 /* Running: a jog by default, a sprint with Shift; the world is big */
 const RUN = 6.4;
@@ -211,7 +221,20 @@ export default function CampusScene({
 }: SceneProps) {
   const modern = theme === 'modern';
   const quality = QUALITY[graphics.quality];
-  const season = seasonFor(graphics.season);
+  // the season where you are: the worlds set down away from the campus can
+  // have a climate of their own (no snow in San Jose). Looked up a couple of
+  // times a second; it only changes when you travel.
+  const [climate, setClimate] = useState<Climate | undefined>(undefined);
+  const climateClock = useRef(0);
+  useFrame((_, delta) => {
+    climateClock.current -= delta;
+    if (climateClock.current > 0) return;
+    climateClock.current = 0.5;
+    const s = player.current;
+    const here = s ? regionAt(s.x, s.z)?.climate : undefined;
+    if (here !== climate) setClimate(here);
+  });
+  const season = seasonIn(seasonFor(graphics.season), climate);
   const [initial] = useState(() => lightingFor(modern ? graphics.time : 'afternoon', season));
   const light = useRef<Lighting>(initial);
   const spec = useMemo(() => specFor(garage), [garage]);
@@ -494,7 +517,8 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
     const s = player.current;
     const walking = !!s && s.mode !== 'fly';
     const texel = (2 * quality.shadowSpan) / quality.shadow;
-    focus.set(Math.round((walking ? s.x : FLY_CENTRE.x) / texel) * texel, 0, Math.round((walking ? s.z : FLY_CENTRE.z) / texel) * texel);
+    const over = walking || !s ? FLY_CENTRE : flyCentre(s);
+    focus.set(Math.round((walking ? s.x : over.x) / texel) * texel, 0, Math.round((walking ? s.z : over.z) / texel) * texel);
     focus.y = groundAt(focus.x, focus.z);
     const d = sun.current;
     if (d) {
@@ -2293,9 +2317,10 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       s.lookDX = s.lookDY = 0;
       // the flyover drifts on its own unless reduced motion is asked for
       if (!reducedMotion && !s.fly.dragging && s.lookIdle > 1.5) s.fly.angle += dt * 0.045;
-      const gy = groundAt(FLY_CENTRE.x, FLY_CENTRE.z);
-      camera.position.set(FLY_CENTRE.x + Math.sin(s.fly.angle) * s.fly.radius, gy + s.fly.height, FLY_CENTRE.z + Math.cos(s.fly.angle) * s.fly.radius);
-      camera.lookAt(FLY_CENTRE.x, gy + 25, FLY_CENTRE.z);
+      const over = flyCentre(s);
+      const gy = groundAt(over.x, over.z);
+      camera.position.set(over.x + Math.sin(s.fly.angle) * s.fly.radius, gy + s.fly.height, over.z + Math.cos(s.fly.angle) * s.fly.radius);
+      camera.lookAt(over.x, gy + 25, over.z);
     }
 
     // the garage open: circle the ride, showroom style

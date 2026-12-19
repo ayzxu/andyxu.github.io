@@ -100,6 +100,16 @@ export function seasonFor(setting: SeasonSetting, date = new Date()): Season {
   return m === 11 || m <= 1 ? 'winter' : m <= 4 ? 'spring' : m <= 7 ? 'summer' : 'autumn';
 }
 
+/** A place's weather, where it isn't Pittsburgh's: 'mild' never sees snow */
+export type Climate = 'mild';
+
+/** The season as it looks somewhere with a climate of its own. A mild
+    winter (San Jose's) is a late autumn: no snow, the lawns green, the last
+    leaves turning. */
+export function seasonIn(season: Season, climate?: Climate): Season {
+  return climate === 'mild' && season === 'winter' ? 'autumn' : season;
+}
+
 export const ANISO_LABEL: Record<`${Anisotropy}`, string> = { 1: 'Off', 2: '2×', 4: '4×', 8: '8×', 16: '16×' };
 
 /** The ranges the sliders cover */

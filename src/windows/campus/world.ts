@@ -271,18 +271,26 @@ const BOUNDS = {
 export type Rect = { minX: number; minZ: number; maxX: number; maxZ: number };
 /** The campus's own rectangle: the ground this file knows */
 export const CORE: Readonly<Rect> = BOUNDS;
-/** As far as anyone can go: the campus, until there's ground beyond it */
-const EDGE: Rect = { ...BOUNDS };
+/** A region beyond the campus with ground to stand on, and what the place
+    line calls it */
+export type Region = Rect & { name?: string; climate?: 'mild' };
+const REGIONS: Region[] = [];
 let outerGround: ((x: number, z: number) => number) | null = null;
 
-/** Give the world ground beyond the campus (or, with null, take it away) */
-export function setOuterGround(ground: ((x: number, z: number) => number) | null, bounds?: Rect) {
+/** Give the world ground beyond the campus, and the regions it covers (or,
+    with null, take it away: the world ends at the campus again) */
+export function setOuterGround(ground: ((x: number, z: number) => number) | null, regions: Region[] = []) {
   outerGround = ground;
-  const b = ground && bounds ? bounds : BOUNDS;
-  EDGE.minX = Math.min(BOUNDS.minX, b.minX);
-  EDGE.minZ = Math.min(BOUNDS.minZ, b.minZ);
-  EDGE.maxX = Math.max(BOUNDS.maxX, b.maxX);
-  EDGE.maxZ = Math.max(BOUNDS.maxZ, b.maxZ);
+  REGIONS.length = 0;
+  if (ground) REGIONS.push(...regions);
+}
+
+const within = (r: Rect, x: number, z: number, margin: number) => x >= r.minX + margin && x <= r.maxX - margin && z >= r.minZ + margin && z <= r.maxZ - margin;
+
+/** The region beyond the campus a point is in, if it's off the campus */
+export function regionAt(x: number, z: number): Region | null {
+  if (within(BOUNDS, x, z, 0)) return null;
+  return REGIONS.find((r) => within(r, x, z, 0)) ?? null;
 }
 
 /** Ground height (m) at a point: on the same two triangles per cell that
@@ -1361,7 +1369,8 @@ export function isFree(x: number, z: number, r = 0.45, y = groundAt(x, z), slim 
 
 export function clearOfBuildings(x: number, z: number, r: number, y: number): boolean {
   if (!Number.isFinite(x + z + r + y)) return false;
-  if (x < EDGE.minX + 5 || x > EDGE.maxX - 5 || z < EDGE.minZ + 5 || z > EDGE.maxZ - 5) return false;
+  // (as far as anyone can go: the campus, and whatever regions there's ground for beyond it)
+  if (!within(BOUNDS, x, z, 5) && !REGIONS.some((r) => within(r, x, z, 5))) return false;
   for (let a = -1; a < 8; a++) {
     const px = a < 0 ? x : x + Math.cos((a / 8) * Math.PI * 2) * r;
     const pz = a < 0 ? z : z + Math.sin((a / 8) * Math.PI * 2) * r;
@@ -1825,7 +1834,8 @@ export function placeNear(x: number, z: number): string | null {
       }
     }
   }
-  return best && bestD < bestBD ? best : (bestB ?? best);
+  // (off the campus and nowhere in particular: the region's own name, if it has one)
+  return (best && bestD < bestBD ? best : (bestB ?? best)) ?? regionAt(x, z)?.name ?? null;
 }
 
 export type Viewpoint = { x: number; z: number; yaw: number; pitch: number };

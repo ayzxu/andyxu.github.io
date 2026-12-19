@@ -126,8 +126,8 @@ export function Outskirts({
     // the world reaches past the campus while this scene is up
     setOutskirtsActive(true);
     const t = window.setTimeout(() => {
-      void loadOutskirts().then((m) => {
-        if (live && m) state.current.ready = true;
+      void loadOutskirts().then((ok) => {
+        if (live && ok) state.current.ready = true;
       });
     }, START_AFTER);
     return () => {
@@ -141,7 +141,6 @@ export function Outskirts({
       would drop a frame or two): each adds to `shown`, which is in the scene
       from the first */
   const build = (chunk: Chunk, into: Shown): (() => void)[] => {
-    const m = outskirts.manifest!;
     const { group, geometries } = into;
     const add = (g: THREE.BufferGeometry | null, material: THREE.Material, cast: boolean, receive = true) => {
       if (!g) return;
@@ -156,7 +155,7 @@ export function Outskirts({
     };
     return [
       () => {
-        add(chunkTerrain(chunk, m.bounds, materials.colours), materials.ground, false);
+        add(chunkTerrain(chunk, chunk.region, materials.colours), materials.ground, false);
         add(chunkWater(chunk), materials.water, false, false);
       },
       () => {
