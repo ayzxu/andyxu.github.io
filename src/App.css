@@ -4967,6 +4967,69 @@ button.chess-move-san.current {
   animation: campus-hoops-banner 2.2s ease-out forwards;
 }
 
+/* how your spikeball touch was timed: a quick word above you that pops and fades */
+.campus-spike-timing {
+  position: absolute;
+  top: 44%;
+  left: 50%;
+  margin: 0;
+  font-family: "Press Start 2P", monospace;
+  font-size: 14px;
+  color: #ffffff;
+  text-align: center;
+  white-space: nowrap;
+  text-shadow: 2px 2px 0 #000000, -1px -1px 0 #000000, 1px -1px 0 #000000, -1px 1px 0 #000000;
+  pointer-events: none;
+  animation: campus-spike-timing 0.9s ease-out forwards;
+}
+
+.campus-spike-timing[data-tone="good"] {
+  color: #ffcf3a;
+}
+
+.campus-spike-timing[data-tone="bad"] {
+  color: #ffb0a0;
+}
+
+@keyframes campus-spike-timing {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.8);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.12);
+  }
+  30% {
+    transform: translate(-50%, -2px) scale(1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -14px) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-spike-timing {
+    animation: campus-spike-timing-still 0.9s linear forwards;
+  }
+}
+
+@keyframes campus-spike-timing-still {
+  0%,
+  70% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 0);
+  }
+}
+
 .campus-hoops-banner[data-tone="good"] {
   color: #ffcf3a;
 }

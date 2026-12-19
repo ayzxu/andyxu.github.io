@@ -26,7 +26,7 @@ import { joinLife, LIFE_ROOM } from './campusLife';
 import { joinSpike } from './spikeballGame';
 import { joinVolley } from './volleyGame';
 import { stepHoopers } from './hoopers';
-import { finishPose, type Arms } from './npcMotion';
+import { finishPose, holdHeld, type Arms } from './npcMotion';
 
 /** room for the lawn games' players: four on the volleyball court, four round the spikeball net */
 const LAWN_ROOM = 8;
@@ -464,7 +464,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         if (mo) {
           gx = mo.ox;
           gz = mo.oz;
-        }
+        } else holdHeld(w, pose, size, a);
       }
       // knocked over: tipped about the feet onto the back (or front), lying
       // a body's depth off the ground

@@ -111,6 +111,9 @@ export const arena = {
     [0, 0, 0],
   ] as [number, number, number][],
   handsAt: -1,
+  /** a game running you somewhere (to the ball that's yours): your legs go at
+      this velocity whatever keys are down (they aim instead), while `on` */
+  steer: { on: false, vx: 0, vz: 0 },
 };
 
 /** Hand you back to the ordinary camera and legs */
@@ -126,6 +129,7 @@ export function leaveArena() {
   arena.cross = -1;
   arena.hand = 1;
   arena.handsAt = -1;
+  arena.steer.on = false;
 }
 
 /** A pose that plays once, over: back to none (the scene's clock keeps poseT) */

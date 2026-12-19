@@ -14,6 +14,7 @@ import { Particles } from './particles';
 import type { PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim } from './sim';
+import { arena } from './arena';
 
 const BALLS = 24;
 const SPLATS = 48;
@@ -89,8 +90,8 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
     if (!s || sim.paused) return;
     const dt = Math.min(delta, 0.05);
 
-    /* a throw, if one was asked for (only on foot) */
-    if (s.throwAsk) {
+    /* a throw, if one was asked for (only on foot; in a game, F is the game's) */
+    if (s.throwAsk && !arena.on) {
       s.throwAsk = false;
       if (s.mode === 'walk' && s.throwT > COOLDOWN) {
         s.throwT = 0;

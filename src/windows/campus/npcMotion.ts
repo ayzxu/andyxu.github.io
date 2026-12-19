@@ -511,6 +511,33 @@ function holdBall(o: PoseLike, arms: Arms, bx: number, by: number, bz: number, r
   else reach(o.armR, -1, arms, bx - s, by, bz - r * 0.25, 1);
 }
 
+/** Balls held by people the motion here doesn't track (the lawn games):
+    whoever's in here gets both hands put on theirs as they're drawn */
+export const heldBy = new Map<Person, Ball>();
+
+/**
+ * Both hands on the ball someone's holding (heldBy), for a player this
+ * module isn't tracking: their pose as drawn, the arms reached to either
+ * side of it. True if it did.
+ */
+export function holdHeld(w: Person, o: PoseLike, size: number, arms: Arms): boolean {
+  const b = heldBy.get(w);
+  // (a ball that's somehow left them isn't reached for)
+  if (!b || w.react !== Act.None || w.fall > 0 || Math.hypot(b.x - w.x, b.z - w.z) > 1.2 * size) return false;
+  const yaw = w.yaw + w.spin;
+  const dx = (b.x - w.x) / size;
+  const dy = (b.y - (w.y + w.hop + o.lift * size)) / size;
+  const dz = (b.z - w.z) / size;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  const cl = Math.cos(o.lean);
+  const sl = Math.sin(o.lean);
+  holdBall(o, arms, lx, dy * cl + lz * sl, -dy * sl + lz * cl, b.r / size, false);
+  return true;
+}
+
 /** The hands on the ball (or out for it) */
 function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arms) {
   const p = w.play!;
