@@ -30,7 +30,7 @@ import { foldWings } from './glide';
 import { CHESS_SEAT, CHESS_TABLE, CORE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
 import { ACTIVITIES, activityFor, type ActivityId } from './activities';
-import { outskirtPlaces, readyAt, subscribeOutskirts, type Place } from './outskirts';
+import { loadOutskirts, outskirtPlaces, readyAt, subscribeOutskirts, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
 import { chessLive } from '../../lib/chessLive';
@@ -285,6 +285,7 @@ function farViewpoint(p: Place) {
 
 /** what a Go to… entry for a place beyond the campus starts with */
 const FAR = '__far:';
+const farId = (world: string, place: string) => `${FAR}${world}:${place}`;
 /** the Go to… entry for the chess table (the tour stops there) */
 const CHESS = '__chess' satisfies ActivityId;
 /** Andy Chess, played at the table in a panel over the view (its own chunk) */
@@ -549,7 +550,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const guideOn = useSyncExternalStore(subscribeGuide, () => guide.on && !guide.paused);
   const guideMove = useSyncExternalStore(subscribeGuide, () => (guide.on && !guide.paused && guide.cheer <= 0 ? STEPS[guide.at].id : null));
 
-  /** places out beyond the campus, once its surroundings have loaded */
+  /** places out beyond the campus, a group a world, once they've loaded */
   const farPlaces = useSyncExternalStore(subscribeOutskirts, outskirtPlaces);
 
   const onPlace = useCallback((name: string | null) => setPlace(name), []);
@@ -999,7 +1000,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     const activity = activityFor(name);
     const landmark = activity ? undefined : LANDMARKS.find((m) => m.n === name);
     // …or somewhere out beyond the campus: where the world's builder says to stand and look
-    const far = name.startsWith(FAR) ? farPlaces.find((p) => p.n === name.slice(FAR.length)) : undefined;
+    const far = name.startsWith(FAR) ? outskirtPlaces().flatMap((g) => g.places.map((p) => ({ ...p, id: farId(g.world, p.n) }))).find((p) => p.id === name) : undefined;
     // (its chunk first, so its buildings are solid before a spot is picked among them)
     if (far && !ready) {
       void readyAt(far.x, far.z).then((ok) => ok && goTo(name, true));
@@ -1051,6 +1052,23 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     setMode(riding ? 'ride' : 'walk');
     focusView();
   };
+
+  // a link to one of the worlds (…/cmu/?world=lynbrook) opens there, at its first place
+  const goToRef = useRef(goTo);
+  goToRef.current = goTo;
+  useEffect(() => {
+    const world = launchQuery.get('world');
+    if (!world) return;
+    launchQuery.delete('world');
+    let live = true;
+    void loadOutskirts().then(() => {
+      const first = outskirtPlaces().find((g) => g.world === world)?.places[0];
+      if (live && first) goToRef.current(farId(world, first.n));
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   /* --- Andy's tour ---------------------------------------------------------------- */
   const tourTo = (i: number) => {
@@ -1633,15 +1651,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             </option>
           ))}
         </optgroup>
-        {farPlaces.length > 0 && (
-          <optgroup label="Further out">
-            {farPlaces.map((p) => (
-              <option key={p.n} value={FAR + p.n}>
+        {farPlaces.map((g) => (
+          <optgroup key={g.world} label={g.menu}>
+            {g.places.map((p) => (
+              <option key={p.n} value={farId(g.world, p.n)}>
                 {p.n}
               </option>
             ))}
           </optgroup>
-        )}
+        ))}
       </select>
     </label>
   );

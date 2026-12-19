@@ -1,14 +1,21 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CORE, addBuildings, addPaths, clearOfBuildings, floorAt, groundAt, isFree, setOuterGround } from '../world';
-import { COVER, WORLD_ID, chunkFromRaw, chunksNear, groundFromManifest, outerGroundFrom, outskirts, resetOutskirts, type Manifest } from '../outskirts';
+import { BUILDINGS, CORE, addBuildings, addPaths, clearOfBuildings, floorAt, groundAt, isFree, placeNear, regionAt, setOuterGround } from '../world';
+import { COVER, WORLDS, chunkFromRaw, chunksNear, outerGroundFrom, outskirts, resetOutskirts, setWorlds, worldFromManifest } from '../outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, trussGeometry } from '../outskirtsGeometry';
 import * as THREE from 'three';
 
-const dir = join(process.cwd(), 'public', 'worlds', WORLD_ID);
-const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-const chunkFile = (key: string) => JSON.parse(readFileSync(join(dir, 'chunks', `${key}.json`), 'utf8'));
+const WORLD_ID = 'pittsburgh';
+const worldDir = (id: string) => join(process.cwd(), 'public', 'worlds', id);
+const readManifest = (id: string) => JSON.parse(readFileSync(join(worldDir(id), 'manifest.json'), 'utf8'));
+const readChunk = (id: string, key: string) => JSON.parse(readFileSync(join(worldDir(id), 'chunks', `${key}.json`), 'utf8'));
+const def = (id: string) => WORLDS.find((w) => w.id === id)!;
+const dir = worldDir(WORLD_ID);
+const manifest = readManifest(WORLD_ID);
+const chunkFile = (key: string) => readChunk(WORLD_ID, key);
+/** The world round the campus, as it's loaded */
+const pittsburgh = () => worldFromManifest(manifest, def(WORLD_ID));
 
 afterEach(() => resetOutskirts());
 
@@ -35,7 +42,7 @@ describe('the ground beyond the campus', () => {
   it('opens the world past the campus only once there is ground there', () => {
     const [x, z] = [(CORE.minX + CORE.maxX) / 2, CORE.maxZ + 300];
     expect(clearOfBuildings(x, z, 0.4, groundAt(x, z))).toBe(false);
-    setOuterGround(outerGroundFrom(grid, heights, CORE, groundAt), { minX: -3000, minZ: -3000, maxX: 3000, maxZ: 3000 });
+    setOuterGround(outerGroundFrom(grid, heights, CORE, groundAt), [{ minX: -3000, minZ: -3000, maxX: 3000, maxZ: 3000 }]);
     expect(groundAt(x, z)).toBeCloseTo(slope(x, z), 3);
     expect(clearOfBuildings(x, z, 0.4, groundAt(x, z))).toBe(true);
     // the campus's own ground is untouched
@@ -46,7 +53,7 @@ describe('the ground beyond the campus', () => {
   });
 
   it('makes a chunk’s buildings solid and its roads walkable', () => {
-    setOuterGround(outerGroundFrom(grid, heights, CORE, groundAt), { minX: -3000, minZ: -3000, maxX: 3000, maxZ: 3000 });
+    setOuterGround(outerGroundFrom(grid, heights, CORE, groundAt), [{ minX: -3000, minZ: -3000, maxX: 3000, maxZ: 3000 }]);
     const [x, z] = [CORE.minX - 500, CORE.maxZ + 500];
     const dm = (v: number) => Math.round(v * 10);
     expect(isFree(x, z)).toBe(true);
@@ -105,14 +112,12 @@ describe(`the built world (${WORLD_ID})`, () => {
 });
 
 describe('chunks', () => {
-  const asManifest = (): Manifest => ({ ...manifest, chunks: new Set<string>(manifest.chunks) });
-
   it('are asked for nearest first, within reach', () => {
-    outskirts.manifest = asManifest();
+    setWorlds([pittsburgh()]);
     expect(chunksNear(0, 0, 100)).toEqual([]);
     const near = chunksNear(-1400, 1500, 600);
     expect(near.length).toBeGreaterThan(8);
-    expect(near[0]).toBe(`${Math.floor(-1400 / manifest.chunk)}_${Math.floor(1500 / manifest.chunk)}`);
+    expect(near[0]).toBe(`${WORLD_ID}/${Math.floor(-1400 / manifest.chunk)}_${Math.floor(1500 / manifest.chunk)}`);
     expect(new Set(near).size).toBe(near.length);
   });
 
@@ -127,7 +132,7 @@ describe('chunks', () => {
       cover.fill(raw.c[k], at, at + raw.c[k + 1]);
       at += raw.c[k + 1];
     }
-    const chunk = { key, x0: i * manifest.chunk, z0: j * manifest.chunk, size: manifest.chunk, cover, n, water: raw.wl as number, buildings: [], strips: [], trusses: [], trees: [] };
+    const chunk = { key, x0: i * manifest.chunk, z0: j * manifest.chunk, size: manifest.chunk, region: manifest.bounds, cover, n, water: raw.wl as number, buildings: [], strips: [], trusses: [], trees: [] };
     const c = new THREE.Color();
     const ground = chunkTerrain(chunk, manifest.bounds, { built: c, grass: c, wood: c, parking: c, bed: c })!;
     expect(ground.getIndex()!.count % 6).toBe(0);
@@ -149,17 +154,18 @@ describe('chunks', () => {
 describe('on foot, out to the river', () => {
   /** The real world round the campus, with the chunks round a point in */
   const open = (x: number, z: number, rings = 1) => {
-    setOuterGround(groundFromManifest(manifest), manifest.bounds);
+    const world = pittsburgh();
+    setWorlds([world]);
     const [ci, cj] = [Math.floor(x / manifest.chunk), Math.floor(z / manifest.chunk)];
     for (let i = ci - rings; i <= ci + rings; i++)
       for (let j = cj - rings; j <= cj + rings; j++) {
         const key = `${i}_${j}`;
-        if (manifest.chunks.includes(key) && !outskirts.chunks.has(key)) outskirts.chunks.set(key, chunkFromRaw(key, chunkFile(key), manifest));
+        if (manifest.chunks.includes(key) && !outskirts.chunks.has(key)) outskirts.chunks.set(key, chunkFromRaw(`${WORLD_ID}/${key}`, chunkFile(key), world));
       }
   };
 
   it('the ground runs from the campus down to the water without a cliff at the seam', () => {
-    setOuterGround(groundFromManifest(manifest), manifest.bounds);
+    setWorlds([pittsburgh()]);
     for (const x of [-900, -600, -300, 0, 300]) {
       let last = groundAt(x, CORE.maxZ - 40);
       for (let z = CORE.maxZ - 40; z <= CORE.maxZ + 160; z += 0.5) {
@@ -216,5 +222,65 @@ describe('on foot, out to the river', () => {
     expect(onDeck).toBeGreaterThan(200);
     expect(highest).toBeGreaterThan(10);
     expect(worst).toBeLessThan(0.7);
+  });
+});
+
+describe('a world of its own (lynbrook)', () => {
+  const id = 'lynbrook';
+  const raw = readManifest(id);
+  const both = () => {
+    const worlds = [pittsburgh(), worldFromManifest(raw, def(id))];
+    setWorlds(worlds);
+    return worlds[1];
+  };
+
+  it('is set down well clear of the campus and of what lies round it, on whole chunks', () => {
+    const w = both();
+    expect(Math.abs(def(id).dx % raw.chunk)).toBe(0);
+    expect(Math.abs(def(id).dz % raw.chunk)).toBe(0);
+    const round = pittsburgh().bounds;
+    // further off than the haze and the camera reach
+    const gap = Math.max(round.minX - w.bounds.maxX, w.bounds.minX - round.maxX, round.minZ - w.bounds.maxZ, w.bounds.minZ - round.maxZ);
+    expect(gap).toBeGreaterThan(3300);
+    // and inside what a shared link and the online room will carry
+    for (const v of Object.values(w.bounds)) expect(Math.abs(v)).toBeLessThan(9000);
+  });
+
+  it('has a file for every chunk, and the school to go to first', () => {
+    const files = readdirSync(join(worldDir(id), 'chunks')).map((f) => f.replace('.json', '')).sort();
+    expect(files).toEqual([...raw.chunks].sort());
+    const w = both();
+    expect(w.places[0].n).toBe('Lynbrook High School');
+    expect(w.spawn?.n).toBe('Lynbrook High School');
+    for (const p of w.places) expect(regionAt(p.x, p.z)?.name, p.n).toBe('Lynbrook, San Jose');
+    expect(placeNear(w.bounds.minX + 40, w.bounds.minZ + 40)).toBe('Lynbrook, San Jose');
+  });
+
+  it('can be stood on, with only its own buildings in the way', () => {
+    const w = both();
+    const { x, z } = w.spawn!;
+    // no campus building reaches it, and with its chunk not yet in, nothing does
+    for (const b of BUILDINGS) expect(b.box[3]).toBeGreaterThan(w.bounds.maxZ + 3000);
+    const y = groundAt(x, z);
+    expect(Number.isFinite(y)).toBe(true);
+    expect(clearOfBuildings(x, z, 0.4, y)).toBe(true);
+    // the same spot in its own frame is open ground near the campus's frame too: nothing was filed there
+    const key = `${Math.floor((x - def(id).dx) / raw.chunk)}_${Math.floor((z - def(id).dz) / raw.chunk)}`;
+    const chunk = chunkFromRaw(`${id}/${key}`, readChunk(id, key), w);
+    expect(chunk.buildings.length).toBeGreaterThan(0);
+    // every one of them stands in the world's own place, and they're solid
+    for (const b of chunk.buildings) expect(b.centre[1]).toBeLessThan(w.bounds.maxZ);
+    expect(chunk.buildings.some((b) => !clearOfBuildings(b.centre[0], b.centre[1], 0.4, groundAt(b.centre[0], b.centre[1])))).toBe(true);
+    // its trees are there, on its ground
+    const trees = chunkTrees(chunk);
+    expect(trees.length).toBeGreaterThan(10);
+    for (const t of trees.slice(0, 20)) expect(Math.abs(t.z - z)).toBeLessThan(600);
+  });
+
+  it('closes again with the rest', () => {
+    const w = both();
+    resetOutskirts();
+    expect(clearOfBuildings(w.spawn!.x, w.spawn!.z, 0.4, 0)).toBe(false);
+    expect(regionAt(w.spawn!.x, w.spawn!.z)).toBeNull();
   });
 });

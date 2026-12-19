@@ -203,6 +203,8 @@ function coverKind(t) {
     ['grassland', 'heath', 'wetland'].includes(t.natural)
   )
     return 'grass';
+  // a suburb's house lots are lawn and garden between the houses, where the location says so
+  if (loc.yards && t.landuse === 'residential') return 'yard';
   return null;
 }
 
@@ -211,9 +213,12 @@ const gridZ0 = cj0 * CHUNK;
 const gridW = (ci1 - ci0 + 1) * COVER_N;
 const gridH = (cj1 - cj0 + 1) * COVER_N;
 const cover = new Uint8Array(gridW * gridH);
+/** cells that are house lots; and cells a building or a road stands on */
+const yards = new Uint8Array(gridW * gridH);
+const taken = new Uint8Array(gridW * gridH);
 
 /** Fill a polygon (its rings, even-odd, so holes stay clear) into the raster */
-function paint(rings, value) {
+function paint(rings, value, into = cover) {
   let z0 = Infinity;
   let z1 = -Infinity;
   for (const r of rings) for (const [, z] of r) {
@@ -236,18 +241,21 @@ function paint(rings, value) {
     for (let k = 0; k + 1 < xs.length; k += 2) {
       const c0 = Math.max(0, Math.ceil((xs[k] - gridX0) / COVER_CELL - 0.5));
       const c1 = Math.min(gridW - 1, Math.floor((xs[k + 1] - gridX0) / COVER_CELL - 0.5));
-      for (let c = c0; c <= c1; c++) cover[r * gridW + c] = value;
+      for (let c = c0; c <= c1; c++) into[r * gridW + c] = value;
     }
   }
 }
 
 {
-  const shapes = { grass: [], parking: [], wood: [], water: [] };
+  const shapes = { yard: [], grass: [], parking: [], wood: [], water: [] };
   for (const w of ways.values()) {
     const k = coverKind(w.tags);
     if (!k || w.nodes[0] !== w.nodes[w.nodes.length - 1]) continue;
     const ring = toLocal(w.nodes);
-    if (ring.length >= 4) shapes[k].push([ring]);
+    if (ring.length < 4) continue;
+    shapes[k].push([ring]);
+    // (a pitch or a running track is kept clear of scattered trees)
+    if (['pitch', 'track'].includes(w.tags.leisure)) paint([ring], 1, taken);
   }
   for (const r of relations.values()) {
     const k = coverKind(r.tags);
@@ -256,7 +264,9 @@ function paint(rings, value) {
     if (rings.length) shapes[k].push(rings);
   }
   // later kinds win where they overlap: a pond in a wood in a park
-  for (const k of ['grass', 'parking', 'wood', 'water']) for (const rings of shapes[k]) paint(rings, COVER[k]);
+  for (const k of ['yard', 'grass', 'parking', 'wood', 'water']) for (const rings of shapes[k]) paint(rings, COVER[k === 'yard' ? 'grass' : k]);
+  // (which grass is house lots, for scattering their trees more thickly than a park's)
+  for (const rings of shapes.yard) paint(rings, 1, yards);
 }
 const coverAt = (x, z) => {
   const c = Math.floor((x - gridX0) / COVER_CELL);
@@ -354,6 +364,7 @@ function addBuilding(tags, id, outer, holes = []) {
   footprints.add(key);
   chunk(chunkOf(cx, cz)).b.push(b);
   buildingCount++;
+  paint([ring], 1, taken);
 }
 for (const w of ways.values()) {
   const t = w.tags;
@@ -630,6 +641,74 @@ for (const w of ways.values()) {
   }
 }
 
+/* Where the map marks no trees (most suburbs), a location can ask for them:
+   `scatterTrees` is how many 4 m cells of lawn there are to a tree in a
+   park; house lots get one in a third as many. They keep off buildings and
+   roads, and are the same every build. */
+if (loc.scatterTrees > 0) {
+  // roads and paths, a little wider than they are, as cells nothing grows on
+  for (const r of roads) {
+    const half = r.width / 2 + 1.5;
+    for (let i = 1; i < r.pts.length; i++) {
+      const [ax, az] = r.pts[i - 1];
+      const [bx, bz] = r.pts[i];
+      const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 2));
+      for (let k = 0; k <= steps; k++) {
+        const x = ax + ((bx - ax) * k) / steps;
+        const z = az + ((bz - az) * k) / steps;
+        for (let dx = -half; dx <= half; dx += COVER_CELL / 2)
+          for (let dz = -half; dz <= half; dz += COVER_CELL / 2) {
+            if (dx * dx + dz * dz > half * half) continue;
+            const c = Math.floor((x + dx - gridX0) / COVER_CELL);
+            const q = Math.floor((z + dz - gridZ0) / COVER_CELL);
+            if (c >= 0 && q >= 0 && c < gridW && q < gridH) taken[q * gridW + c] = 1;
+          }
+      }
+    }
+  }
+  const hash = (a, b) => {
+    let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return (h ^ (h >>> 16)) >>> 0;
+  };
+  for (let r = 0; r < gridH; r++) {
+    for (let c = 0; c < gridW; c++) {
+      const k = r * gridW + c;
+      if (cover[k] !== COVER.grass || taken[k]) continue;
+      const h = hash(c + Math.round(gridX0 / COVER_CELL), r + Math.round(gridZ0 / COVER_CELL));
+      const every = yards[k] ? Math.max(1, Math.round(loc.scatterTrees / 3)) : loc.scatterTrees;
+      if (h % every) continue;
+      plant([gridX0 + (c + 0.2 + ((h >>> 4) % 60) / 100) * COVER_CELL, gridZ0 + (r + 0.2 + ((h >>> 12) % 60) / 100) * COVER_CELL]);
+    }
+  }
+}
+
+/* Schools, parks and libraries with names are places worth going to, where a
+   location asks for them (`autoPlaces`): the biggest first, each stood at
+   the corner of its grounds nearest a road, looking in. */
+const autoPlaces = [];
+if (loc.autoPlaces) {
+  const worth = (t) => t?.name && (t.leisure === 'park' || ['school', 'university', 'college', 'library'].includes(t.amenity));
+  const roadPoints = roads.filter((r) => r.kind === 'road').flatMap((r) => r.pts);
+  const add = (t, ring) => {
+    if (ring.length < 4) return;
+    const [cx, cz] = centre(ring);
+    if (!wanted(cx, cz)) return;
+    let best = null;
+    for (const [x, z] of ring) {
+      if (!wanted(x, z)) continue;
+      let d = Infinity;
+      for (const [rx, rz] of roadPoints) d = Math.min(d, Math.hypot(rx - x, rz - z));
+      if (!best || d < best.d) best = { d, x, z };
+    }
+    if (best) autoPlaces.push({ n: t.name, x: best.x, z: best.z, tx: cx, tz: cz, area: Math.abs(signedArea(ring)) });
+  };
+  for (const w of ways.values()) if (worth(w.tags) && w.nodes[0] === w.nodes[w.nodes.length - 1]) add(w.tags, toLocal(w.nodes));
+  for (const r of relations.values()) if (worth(r.tags)) for (const o of assembleRings(memberWays(r, false))) add(r.tags, toLocal(o));
+  const first = loc.autoPlaces.first;
+  autoPlaces.sort((a, b) => Number(b.n === first) - Number(a.n === first) || b.area - a.area);
+}
+
 /* --- Write ----------------------------------------------------------------------- */
 
 rmSync(join(outDir, 'chunks'), { recursive: true, force: true });
@@ -722,6 +801,11 @@ for (const p of loc.places ?? []) {
   if (wanted(x, z)) places.push({ n: p.n, x: round(x), z: round(z), tx: round(tx), tz: round(tz) });
   else console.warn(`place outside the region (or in the excluded part): ${p.n}`);
 }
+for (const a of autoPlaces) {
+  if (places.length >= (loc.autoPlaces.max ?? 8)) break;
+  if (places.some((p) => p.n === a.n)) continue;
+  places.push({ n: a.n, x: round(a.x), z: round(a.z), tx: round(a.tx), tz: round(a.tz) });
+}
 // the longest bridges, unless the location already names one there
 for (const b of bridgePlaces.sort((a, c) => c.length - a.length).slice(0, 4)) {
   if (places.some((p) => Math.hypot(p.x - b.tx, p.z - b.tz) < 400 || p.n === b.n)) continue;
@@ -731,6 +815,8 @@ for (const b of bridgePlaces.sort((a, c) => c.length - a.length).slice(0, 4)) {
 const manifest = {
   id: loc.id,
   name: loc.name ?? loc.id,
+  // where it first sets you down: its first place, or the middle of it
+  spawn: places[0] ?? { n: loc.name ?? loc.id, x: round((bounds.minX + bounds.maxX) / 2), z: round((bounds.minZ + bounds.maxZ) / 2), tx: round((bounds.minX + bounds.maxX) / 2), tz: round(bounds.minZ) },
   origin: [loc.origin.lat, loc.origin.lon],
   generated: new Date().toISOString().slice(0, 10),
   credit: '© OpenStreetMap contributors · Terrain: AWS Terrain Tiles',

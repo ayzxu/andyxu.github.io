@@ -41,6 +41,9 @@ Both need only Node. Rebuilding is deterministic for the same cache; `--force` o
 | `base` | The elevation, in metres above sea level, that y = 0 stands for. Defaults to the lowest ground. |
 | `terrainZoom` | Zoom of the elevation tiles: 14 (default, about 7 m a pixel) or 15. |
 | `cell` | Spacing of the ground grid in metres. Default 16. |
+| `yards` | `true`: treat `landuse=residential` as lawn, for suburbs where the house lots are green. |
+| `scatterTrees` | Where the map marks no trees: how many 4 m cells of lawn there are to a tree in a park (house lots get three times as many). They keep off buildings, roads and pitches. |
+| `autoPlaces` | `{ "first": "<name>", "max": 8 }`: add named schools, parks and libraries to the Go to… menu, the biggest first. |
 | `places` | Named spots for the Go to… menu: `n`, `lat`, `lon`, and either `look: [lat, lon]` or `shore: true` (stand on the nearest bank, facing the water). Long bridges named "… Bridge" are added by themselves. |
 
 ## What the builder decides
@@ -58,6 +61,12 @@ Both need only Node. Rebuilding is deterministic for the same cache; `--force` o
 - `src/windows/campus/OutskirtsScene.tsx` draws the chunks within the render distance, one meshing step a frame.
 - `src/windows/campus/world.ts` has the hooks: `setOuterGround`, `addBuildings`, `addPaths`.
 
+## Adding a world to the site
+
+1. Build it (above) and commit `public/worlds/<id>`.
+2. List it in `WORLDS` in `src/windows/campus/outskirts.ts` with where to set it down. Every world shares the campus's one frame of metres, so a world that isn't round the campus is moved well clear of it, by whole chunks (multiples of 256 m) and further than the haze reaches. `lynbrook` sits 6,144 m north.
+3. It appears in the Go to… menu under its `menu` heading, and `…/cmu/?world=<id>` opens straight onto its first place.
+
 ## Not yet
 
-A built world can only be seen as the surroundings of the campus, which shares its origin. Standing a world up on its own (a hometown, with no campus in the middle) needs the campus scene to run without `campus.json`: its venues, crowd, traffic and tour all assume it.
+A world away from the campus is an island in the campus's own scene: you get there by Go to… or a link, with the same runner, rides, jetpack, photo mode and flyover, but it has no people or traffic, and the season and weather are the campus's. The window is still titled Carnegie Mellon. A viewer with no campus in it at all needs the campus scene to run without `campus.json`.
