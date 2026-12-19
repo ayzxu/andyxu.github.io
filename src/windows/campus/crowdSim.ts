@@ -218,6 +218,9 @@ const playing = new Set<Person>();
 const SEE_TAKEN = 2.5;
 const OFF_EDGE = 0.4;
 const WALK_OFF = 2.4;
+/** how fast someone knocked off their spot goes back to it, m/s; and a game's player */
+const BACK_WALK = 1.6;
+const BACK_JOG = 3.2;
 
 function laneFor(half: number) {
   // keeping right, mostly; on a broad walk, anywhere
@@ -743,7 +746,12 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     // (not while their spot's on ground a game has taken: they wait off it)
     const held = taken && !playing.has(w) && onTaken(w.rx, w.rz, OFF_EDGE);
     if (!out && off > 1e-3 && !held) {
-      const step = Math.min(off * (1 - Math.exp(-dt * (w.kind === 'walk' ? 0.7 : 0.35))), 1.3 * dt);
+      // (at a proper walk, easing up as they get there. A game's player
+      // jogs back from far enough off that their game has stopped moving
+      // them, fieldPlay's `free`; nearer than that it has them again, and
+      // what's left of the shove eases off under it as it always has)
+      const drift = off * (1 - Math.exp(-dt * (w.kind === 'walk' ? 0.7 : 0.35)));
+      const step = Math.min(off, w.play ? Math.max(drift, Math.min(BACK_JOG, (off - 0.45) * 6) * dt) : Math.min(BACK_WALK, 0.2 + off * 4) * dt);
       w.ox *= (off - step) / off;
       w.oz *= (off - step) / off;
       if (off > 0.4 && !w.vx && !w.vz && !w.hop) {
