@@ -20,6 +20,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useSta
 import { Canvas } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useSettings } from '../../lib/settings';
+import { centreOf, switchTheme } from '../../lib/themeSwitch';
 import { launchQuery } from '../../lib/launchQuery';
 import CampusScene, { type HudEls } from './CampusScene';
 import { initialPlayer, parkBeside, type Mode, type PlayerState } from './runner';
@@ -1358,6 +1359,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       case 'KeyU':
         if (!e.repeat) openPanel('closet');
         return;
+      case 'KeyY':
+        // the look, 1984 or today, opening out from the middle of the view
+        if (!e.repeat) switchTheme(theme === 'modern' ? 'classic' : 'modern', centreOf(root.current));
+        return;
       case CONTROLS_KEY:
         if (!e.repeat) openPanel('controls');
         return;
@@ -1737,7 +1742,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       aria-roledescription="3D campus"
       aria-label={
         mode === 'walk'
-          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, M to mute. H opens the controls page with every key; O puts the view in full screen.'
+          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, Y to switch the look between 1984 and today, M to mute. H opens the controls page with every key; O puts the view in full screen.'
           : mode === 'ride'
             ? `Carnegie Mellon campus, ${inCar ? 'driving a car you took' : 'riding'}. W to go, S to brake, A and D to steer; hold Shift while steering to drift and let go to boost. E to ${inCar ? 'get out' : 'get off'}. H for the controls, O for full screen.`
             : 'Carnegie Mellon campus, flyover. Move the mouse to turn and climb; scroll to come closer. H for the controls, O for full screen.'

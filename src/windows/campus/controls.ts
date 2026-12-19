@@ -18,7 +18,7 @@ export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC'
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
-  'KeyT', 'KeyL', 'KeyU',
+  'KeyT', 'KeyL', 'KeyU', 'KeyY',
 ] as const;
 
 /** By the stadium's track: run Tartan Topple, and leave it */
@@ -57,6 +57,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['G'], what: 'Garage' },
       { keys: ['U'], what: 'Closet: your clothes, hair and colours' },
       { keys: ['P'], what: 'Photo mode' },
+      { keys: ['Y'], what: 'The look: 1984 or today' },
       { keys: ['M'], what: 'Sound off or on' },
       { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
