@@ -28,9 +28,9 @@ import { carToTake, jack, leaveCar, resetJack, takeCar } from './carjack';
 import { foldWings } from './glide';
 import { CHESS_SEAT, CHESS_TABLE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
+import { ACTIVITIES, activityFor, type ActivityId } from './activities';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
-import { MIDWAY_ARRIVE } from './carnival';
 import { chessLive } from '../../lib/chessLive';
 import { LOOK_LABEL, PHOTO_FOV, forgetSharedView, photo, readSharedView, shareLink, type Look, type SharedView } from './photo';
 import {
@@ -259,9 +259,8 @@ const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 type Panel = 'settings' | 'garage' | 'closet' | 'paint' | 'controls' | 'menu' | null;
-/** the Go to… entries for the chess table and the carnival */
-const CHESS = '__chess';
-const CARNIVAL = '__carnival';
+/** the Go to… entry for the chess table (the tour stops there) */
+const CHESS = '__chess' satisfies ActivityId;
 /** Andy Chess, played at the table in a panel over the view (its own chunk) */
 const ChessApp = lazy(() => import('../ChessWindow'));
 // (the chess app is loaded while the challenge plays)
@@ -931,32 +930,18 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   };
 
   const goTo = (name: string) => {
-    const l =
-      name === CHESS && CHESS_TABLE
-        ? { n: 'The chess table', x: CHESS_TABLE.x, z: CHESS_TABLE.z }
-        : name === CARNIVAL
-          ? { n: 'Spring Carnival', x: MIDWAY_ARRIVE.x, z: MIDWAY_ARRIVE.z }
-          : LANDMARKS.find((m) => m.n === name);
-    if (!l) return;
+    // a thing to do (where its own button shows), or a landmark (where it's best seen from)
+    const activity = activityFor(name);
+    const landmark = activity ? undefined : LANDMARKS.find((m) => m.n === name);
+    const v = activity ? activity.arrive() : landmark && viewpointFor(landmark.x, landmark.z, landmark.n);
+    if (!v) return;
+    const l = { n: activity ? activity.place : name };
     if (kick.phase !== 'off') endFieldGoal();
     leaveTopple();
     endFerris();
     // (a game or a race doesn't follow you across campus)
     leaveHoops();
     if (trial.phase !== 'off') endRace();
-    // the chess table: a step behind your seat, facing it, in reach of a game
-    const v =
-      name === CHESS && CHESS_TABLE
-        ? {
-            x: CHESS_TABLE.x + Math.sin(CHESS_TABLE.yaw) * (CHESS_SEAT + 1),
-            z: CHESS_TABLE.z + Math.cos(CHESS_TABLE.yaw) * (CHESS_SEAT + 1),
-            yaw: CHESS_TABLE.yaw,
-            pitch: -0.28,
-          }
-        : name === CARNIVAL
-          ? // the west end of the Midway, looking down the aisle between the booths
-            MIDWAY_ARRIVE
-          : viewpointFor(l.x, l.z, l.n);
     const behind = graphics.view === 'behind';
     const floor = floorAt(v.x, v.z);
     const s = player.current;
@@ -1533,13 +1518,20 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         }}
       >
         <option value="">Go to…</option>
-        {LANDMARKS.map((l) => (
-          <option key={l.n} value={l.n}>
-            {l.n}
-          </option>
-        ))}
-        {CHESS_TABLE && <option value={CHESS}>The chess table</option>}
-        <option value={CARNIVAL}>Spring Carnival</option>
+        <optgroup label="Places">
+          {LANDMARKS.map((l) => (
+            <option key={l.n} value={l.n}>
+              {l.n}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="Things to do">
+          {ACTIVITIES.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.label}
+            </option>
+          ))}
+        </optgroup>
       </select>
     </label>
   );
