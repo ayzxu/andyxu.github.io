@@ -77,6 +77,9 @@ const DESKTOP_PATHS = ['/projects', '/fun', '/about', '/resume', '/chess', '/wri
 
 /** How much faster the film runs once the visitor asks to skip */
 const FAST_FORWARD = 3.2;
+/** How fast the startup film plays, against the clock its beats are written
+    on (introTimeline.ts): the whole opening, a fifth quicker */
+const PLAY_RATE = 1.2;
 /** Time constant (ms) of the ease into fast-forward, so the speed-up is felt
     as an acceleration rather than a lurch */
 const FAST_FORWARD_EASE_MS = 90;
@@ -301,9 +304,6 @@ export default function App() {
     // Reduced motion: the orbit moves are cuts, straight to their last frame.
     const cut = inOrbit(phase) && prefersReducedMotion();
     let t = cut ? Infinity : mode === 'warm' ? WARM_START : 0;
-    let rate = 1;
-    let targetRate = 1;
-    let easeMs = FAST_FORWARD_EASE_MS;
     /** Real ms the desktop has been painting under the boot screen, and spent
         waiting for its picture */
     let paintedFor = 0;
@@ -311,6 +311,11 @@ export default function App() {
     /** The startup films (not shutdown or orbit): they can be skipped, and
         they hold the reveal for the desktop's picture */
     const skippable = mode === 'cold' || mode === 'warm';
+    // (shutting down and the orbit moves keep their own pace)
+    const playRate = skippable ? PLAY_RATE : 1;
+    let rate = playRate;
+    let targetRate = playRate;
+    let easeMs = FAST_FORWARD_EASE_MS;
     let last: number | null = null;
     let running = mode !== 'cold';
     let chimed = !(mode === 'cold' || mode === 'warm');
@@ -356,7 +361,7 @@ export default function App() {
       ambient.current += dt;
       if (running) {
         rate += (targetRate - rate) * (1 - Math.exp(-dt / easeMs));
-        if (targetRate > 1) skipped += (1 - skipped) * (1 - Math.exp(-dt / SKIP_DISSOLVE_MS));
+        if (targetRate > playRate) skipped += (1 - skipped) * (1 - Math.exp(-dt / SKIP_DISSOLVE_MS));
         let step = dt * rate;
         if (t >= DESK_PAINT) paintedFor += dt;
         const ready = pictureReady.current && paintedFor >= PAINT_LEAD_MS;
