@@ -30,8 +30,9 @@ export type WorldDef = {
 export const WORLDS: WorldDef[] = [
   // round the campus: it shares the campus's origin, and leaves the campus's own rectangle out
   { id: 'pittsburgh', dx: 0, dz: 0, menu: 'Further out' },
-  // an island 6 km to the north
-  { id: 'lynbrook', dx: 0, dz: -6144, menu: 'Lynbrook, San Jose', label: 'Lynbrook, San Jose' },
+  // an island to the north-east: 3.8 km from the nearest of the above, and
+  // inside what the online room will carry (onlineProtocol.ts's BOUND)
+  { id: 'lynbrook', dx: 4352, dz: -4352, menu: 'Lynbrook, San Jose', label: 'Lynbrook, San Jose' },
 ];
 
 /** Land cover kinds, as the builder numbers them */

@@ -64,7 +64,7 @@ Both need only Node. Rebuilding is deterministic for the same cache; `--force` o
 ## Adding a world to the site
 
 1. Build it (above) and commit `public/worlds/<id>`.
-2. List it in `WORLDS` in `src/windows/campus/outskirts.ts` with where to set it down. Every world shares the campus's one frame of metres, so a world that isn't round the campus is moved well clear of it, by whole chunks (multiples of 256 m) and further than the haze reaches. `lynbrook` sits 6,144 m north.
+2. List it in `WORLDS` in `src/windows/campus/outskirts.ts` with where to set it down. Every world shares the campus's one frame of metres, so a world that isn't round the campus is moved well clear of it, by whole chunks (multiples of 256 m) and further than the haze reaches. `lynbrook` sits 4,352 m east and 4,352 m north, which also keeps it inside the ±6,000 m the online room carries.
 3. It appears in the Go to… menu under its `menu` heading, and `…/cmu/?world=<id>` opens straight onto its first place.
 
 ## Not yet

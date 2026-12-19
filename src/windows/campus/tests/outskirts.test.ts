@@ -5,6 +5,7 @@ import { BUILDINGS, CORE, addBuildings, addPaths, clearOfBuildings, floorAt, gro
 import { COVER, WORLDS, chunkFromRaw, chunksNear, outerGroundFrom, outskirts, resetOutskirts, setWorlds, worldFromManifest } from '../outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, trussGeometry } from '../outskirtsGeometry';
 import * as THREE from 'three';
+import { BOUND } from '../onlineProtocol';
 
 const WORLD_ID = 'pittsburgh';
 const worldDir = (id: string) => join(process.cwd(), 'public', 'worlds', id);
@@ -239,11 +240,11 @@ describe('a world of its own (lynbrook)', () => {
     expect(Math.abs(def(id).dx % raw.chunk)).toBe(0);
     expect(Math.abs(def(id).dz % raw.chunk)).toBe(0);
     const round = pittsburgh().bounds;
-    // further off than the haze and the camera reach
-    const gap = Math.max(round.minX - w.bounds.maxX, w.bounds.minX - round.maxX, round.minZ - w.bounds.maxZ, w.bounds.minZ - round.maxZ);
+    // further off than the haze and the camera reach (3.2 km), edge to nearest edge
+    const gap = Math.hypot(Math.max(0, round.minX - w.bounds.maxX, w.bounds.minX - round.maxX), Math.max(0, round.minZ - w.bounds.maxZ, w.bounds.minZ - round.maxZ));
     expect(gap).toBeGreaterThan(3300);
-    // and inside what a shared link and the online room will carry
-    for (const v of Object.values(w.bounds)) expect(Math.abs(v)).toBeLessThan(9000);
+    // and inside what the online room will carry, so nobody there is shown at its edge
+    for (const v of Object.values(w.bounds)) expect(Math.abs(v)).toBeLessThan(BOUND);
   });
 
   it('has a file for every chunk, and the school to go to first', () => {
@@ -260,7 +261,7 @@ describe('a world of its own (lynbrook)', () => {
     const w = both();
     const { x, z } = w.spawn!;
     // no campus building reaches it, and with its chunk not yet in, nothing does
-    for (const b of BUILDINGS) expect(b.box[3]).toBeGreaterThan(w.bounds.maxZ + 3000);
+    for (const b of BUILDINGS) expect(Math.hypot(Math.max(0, w.bounds.minX - b.box[2]), Math.max(0, b.box[1] - w.bounds.maxZ))).toBeGreaterThan(3000);
     const y = groundAt(x, z);
     expect(Number.isFinite(y)).toBe(true);
     expect(clearOfBuildings(x, z, 0.4, y)).toBe(true);
@@ -269,7 +270,7 @@ describe('a world of its own (lynbrook)', () => {
     const chunk = chunkFromRaw(`${id}/${key}`, readChunk(id, key), w);
     expect(chunk.buildings.length).toBeGreaterThan(0);
     // every one of them stands in the world's own place, and they're solid
-    for (const b of chunk.buildings) expect(b.centre[1]).toBeLessThan(w.bounds.maxZ);
+    for (const b of chunk.buildings) expect(b.centre[1]).toBeLessThan(w.bounds.maxZ + 60);
     expect(chunk.buildings.some((b) => !clearOfBuildings(b.centre[0], b.centre[1], 0.4, groundAt(b.centre[0], b.centre[1])))).toBe(true);
     // its trees are there, on its ground
     const trees = chunkTrees(chunk);

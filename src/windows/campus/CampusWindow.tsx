@@ -1059,11 +1059,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   useEffect(() => {
     const world = launchQuery.get('world');
     if (!world) return;
-    launchQuery.delete('world');
     let live = true;
     void loadOutskirts().then(() => {
+      if (!live) return;
+      // (used up only once it's acted on: in development this effect runs twice)
+      launchQuery.delete('world');
       const first = outskirtPlaces().find((g) => g.world === world)?.places[0];
-      if (live && first) goToRef.current(farId(world, first.n));
+      if (first) goToRef.current(farId(world, first.n));
     });
     return () => {
       live = false;
