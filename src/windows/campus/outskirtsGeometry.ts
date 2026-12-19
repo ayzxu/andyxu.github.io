@@ -31,6 +31,8 @@ export function chunkTerrain(chunk: Chunk, region: Rect, colours: CoverColours):
   const pos = new Float32Array(side * side * 3);
   const col = new Float32Array(side * side * 3);
   const nor = new Float32Array(side * side * 3);
+  // (for a chunk with an aerial photo: the photo is the chunk seen from above, north up)
+  const uv = new Float32Array(side * side * 2);
   const colourOf = [colours.built, colours.grass, colours.wood, colours.bed, colours.parking];
   const inside = new Uint8Array(side * side);
   for (let r = 0; r < side; r++) {
@@ -43,6 +45,8 @@ export function chunkTerrain(chunk: Chunk, region: Rect, colours: CoverColours):
       pos[i * 3] = x;
       pos[i * 3 + 1] = groundAt(x, z) - (core ? UNDER_CORE : 0);
       pos[i * 3 + 2] = z;
+      uv[i * 2] = c / n;
+      uv[i * 2 + 1] = 1 - r / n;
       const k = colourOf[chunk.cover[Math.min(r * COARSER, cells - 1) * cells + Math.min(c * COARSER, cells - 1)]] ?? colours.built;
       col[i * 3] = k.r;
       col[i * 3 + 1] = k.g;
@@ -76,6 +80,7 @@ export function chunkTerrain(chunk: Chunk, region: Rect, colours: CoverColours):
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setIndex(index);
   return g;
 }
@@ -209,4 +214,16 @@ export function trussGeometry(spans: Strip[][]): THREE.BufferGeometry | null {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.computeVertexNormals();
   return g;
+}
+
+/** Give a mesh the aerial photo's view of it: each vertex's place in its
+    chunk, seen from above (for roofs, which wear the photo of themselves) */
+export function photoUv(g: THREE.BufferGeometry, chunk: Chunk) {
+  const pos = g.getAttribute('position');
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uv[i * 2] = (pos.getX(i) - chunk.x0) / chunk.size;
+    uv[i * 2 + 1] = 1 - (pos.getZ(i) - chunk.z0) / chunk.size;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }

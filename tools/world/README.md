@@ -44,6 +44,8 @@ Both need only Node. Rebuilding is deterministic for the same cache; `--force` o
 | `yards` | `true`: treat `landuse=residential` as lawn, for suburbs where the house lots are green. |
 | `scatterTrees` | Where the map marks no trees: how many 4 m cells of lawn there are to a tree in a park (house lots get three times as many). They keep off buildings, roads and pitches. |
 | `autoPlaces` | `{ "first": "<name>", "max": 8 }`: add named schools, parks and libraries to the Go to… menu, the biggest first. |
+| `imagery` | `"naip"`: fetch an aerial photo of each chunk (USDA NAIP through the USGS, public domain, United States only) and wear it on the ground and the roofs. Trees are then planted where the photo shows crowns, instead of scattered. About 45 KB a chunk. |
+| `houses` | `true`: small, nearly rectangular buildings of no stated kind become stucco houses under hipped roofs. |
 | `places` | Named spots for the Go to… menu: `n`, `lat`, `lon`, and either `look: [lat, lon]` or `shore: true` (stand on the nearest bank, facing the water). Long bridges named "… Bridge" are added by themselves. |
 
 ## What the builder decides
@@ -53,6 +55,7 @@ Both need only Node. Rebuilding is deterministic for the same cache; `--force` o
 - **Roads** are graded into the hillside: the ground under and beside a road is levelled to its centre line.
 - **Bridges** mapped as several ways are joined into one run. Over water, the deck climbs from the ground at each end to a level span 13 m above the water. `bridge:structure=truss` gets steel.
 - **Building heights** come from `height`, then `building:levels`, then a default for the kind of building. Nothing is measured from LiDAR, unlike the campus.
+- **Aerial photos** are used only in the modern look; the 1-bit look keeps flat greys. Up close a photo is half a metre a pixel, so the ground adds a grain of its own near the eye.
 - **Left out**: tunnels, pavements mapped beside their road, crossings, driveways and parking aisles, railways.
 
 ## Where it plugs into the site

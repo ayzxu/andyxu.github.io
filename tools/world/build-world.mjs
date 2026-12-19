@@ -21,13 +21,15 @@
           (0 built-up, 1 grass, 2 woods, 3 water, 4 car park)
      wl   the water's level in this chunk, if it has any
      b    buildings: h height, s style, p outline (decimetres), q holes,
-          m where a raised part starts, n name
+          m where a raised part starts, n name; a house has e (its eaves'
+          height) and r (its roof: [1 hipped, four corners, eaves, ridge])
+     ph   1 where there's an aerial photo of the chunk (ground/<i>_<j>.jpg)
      p    roads and paths: k road|walk, w width, p points; b 1 for a bridge,
           with y its deck's height at either end (g: which ends sit on the
           ground, wherever that is when it's drawn), t 1 for a truss
      t    trees, as decimetre pairs */
 
-import { readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHUNK, COVER_CELL, COVER_N, decodePng, frame, here, latToTileY, lonToTileX, readLocation, repo } from './geo.mjs';
 
@@ -337,6 +339,44 @@ function styleOf(tags, id, height) {
   return ['plain', 'concrete', 'limestone'][id % 3];
 }
 
+/** The smallest rectangle round a ring (one side along one of its edges):
+    its four corners in order, its sides, and how much of it the ring fills */
+function boxRound(ring) {
+  let best = null;
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const l = Math.hypot(bx - ax, bz - az);
+    if (l < 0.5) continue;
+    const ux = (bx - ax) / l;
+    const uz = (bz - az) / l;
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const [x, z] of ring) {
+      const u = (x - ax) * ux + (z - az) * uz;
+      const v = -(x - ax) * uz + (z - az) * ux;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    const area = (u1 - u0) * (v1 - v0);
+    if (best && area >= best.area) continue;
+    const at = (u, v) => [ax + ux * u - uz * v, az + uz * u + ux * v];
+    best = { area, long: Math.max(u1 - u0, v1 - v0), short: Math.min(u1 - u0, v1 - v0), corners: [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)] };
+  }
+  return best && { ...best, fill: Math.abs(signedArea(ring)) / best.area };
+}
+
+/** A house's roof, where the location asks for houses: for a small building
+    of no stated kind (or a house, a garage) that is nearly a rectangle, a
+    hipped roof over the rectangle round it, its ridge at the building's
+    height and its eaves a storey up at least */
+function houseRoof(tags, ring, height) {
+  if (!['yes', 'house', 'detached', 'residential', 'semidetached_house', 'terrace', 'garage'].includes(tags.building)) return null;
+  const box = boxRound(ring);
+  if (!box || box.area > 520 || box.short < 4 || box.fill < 0.72) return null;
+  const rise = Math.min(2.4, Math.max(0.8, box.short * 0.22));
+  const eave = Math.max(2.4, height - rise);
+  return { corners: box.corners, eave: Math.round(eave * 10) / 10, ridge: Math.round((eave + rise) * 10) / 10 };
+}
+
 const chunks = new Map();
 const chunk = (key) => {
   let c = chunks.get(key);
@@ -356,6 +396,14 @@ function addBuilding(tags, id, outer, holes = []) {
   const h = heightOf(tags);
   const min = parseFloat(tags.min_height) || (parseFloat(tags['building:min_level']) || 0) * 3.5;
   const b = { h: Math.round(h * 10) / 10, s: styleOf(tags, id, h), p: flat(ring) };
+  const home = loc.houses && houseRoof(tags, ring, h);
+  if (home) {
+    // a house: stucco, under a hipped roof
+    b.s = 'stucco';
+    b.h = home.ridge;
+    b.e = home.eave;
+    b.r = [[1, ...flat(home.corners), dm(home.eave), dm(home.ridge)]];
+  }
   if (inner.length) b.q = inner.map(flat);
   if (min > 0 && min < h) b.m = Math.round(min * 10) / 10;
   if (tags.name) b.n = tags.name;
@@ -645,7 +693,49 @@ for (const w of ways.values()) {
    `scatterTrees` is how many 4 m cells of lawn there are to a tree in a
    park; house lots get one in a third as many. They keep off buildings and
    roads, and are the same every build. */
-if (loc.scatterTrees > 0) {
+const imageryDir = join(cache, 'imagery');
+const hasImagery = !!loc.imagery && existsSync(imageryDir);
+if (loc.imagery && !hasImagery) console.warn(`no imagery fetched: run fetch-world.mjs ${loc.id}`);
+
+/* With an aerial photo on the ground, the trees stand where the photo shows
+   them: wherever a 6 m patch of it is mostly tree crown (dark and green,
+   which summer lawns and roofs aren't), a tree, as big as the crown is
+   solid. Never on a building. */
+if (hasImagery) {
+  const crown = (r, g, b) => {
+    const lum = 0.3 * r + 0.59 * g + 0.11 * b;
+    return g > r + 6 && g > b + 10 && lum < 105 && lum > 25;
+  };
+  const STEP = 6;
+  for (let i = ci0; i <= ci1; i++) {
+    for (let j = cj0; j <= cj1; j++) {
+      const file = join(imageryDir, `${i}_${j}.png`);
+      if (!existsSync(file)) continue;
+      const img = decodePng(readFileSync(file));
+      const sx = img.width / CHUNK;
+      const sy = img.height / CHUNK;
+      for (let a = 0; a < CHUNK; a += STEP) {
+        for (let b = 0; b < CHUNK; b += STEP) {
+          let hit = 0;
+          let n = 0;
+          for (let py = Math.floor(b * sy); py < Math.floor((b + STEP) * sy); py++)
+            for (let px = Math.floor(a * sx); px < Math.floor((a + STEP) * sx); px++) {
+              const o = (py * img.width + px) * img.bpp;
+              n++;
+              if (crown(img.px[o], img.px[o + 1], img.px[o + 2])) hit++;
+            }
+          if (hit < n * 0.42) continue;
+          const x = i * CHUNK + a + STEP / 2;
+          const z = j * CHUNK + b + STEP / 2;
+          const c = Math.floor((x - gridX0) / COVER_CELL);
+          const q = Math.floor((z - gridZ0) / COVER_CELL);
+          if (c < 0 || q < 0 || c >= gridW || q >= gridH || taken[q * gridW + c]) continue;
+          plant([x, z]);
+        }
+      }
+    }
+  }
+} else if (loc.scatterTrees > 0) {
   // roads and paths, a little wider than they are, as cells nothing grows on
   for (const r of roads) {
     const half = r.width / 2 + 1.5;
@@ -714,6 +804,9 @@ if (loc.autoPlaces) {
 rmSync(join(outDir, 'chunks'), { recursive: true, force: true });
 mkdirSync(join(outDir, 'chunks'), { recursive: true });
 
+rmSync(join(outDir, 'ground'), { recursive: true, force: true });
+if (hasImagery) mkdirSync(join(outDir, 'ground'), { recursive: true });
+let photoBytes = 0;
 const keys = [];
 let bytes = 0;
 for (let i = ci0; i <= ci1; i++) {
@@ -745,6 +838,12 @@ for (let i = ci0; i <= ci1; i++) {
     if (c.b.length) out.b = c.b;
     if (c.p.length) out.p = c.p;
     if (c.t.length) out.t = c.t;
+    if (hasImagery && existsSync(join(imageryDir, `${key}.jpg`))) {
+      // ph: this chunk has an aerial photo for its ground and roofs (ground/<key>.jpg)
+      out.ph = 1;
+      copyFileSync(join(imageryDir, `${key}.jpg`), join(outDir, 'ground', `${key}.jpg`));
+      photoBytes += statSync(join(imageryDir, `${key}.jpg`)).size;
+    }
     const json = JSON.stringify(out);
     writeFileSync(join(outDir, 'chunks', `${key}.json`), json);
     bytes += json.length;
@@ -819,7 +918,7 @@ const manifest = {
   spawn: places[0] ?? { n: loc.name ?? loc.id, x: round((bounds.minX + bounds.maxX) / 2), z: round((bounds.minZ + bounds.maxZ) / 2), tx: round((bounds.minX + bounds.maxX) / 2), tz: round(bounds.minZ) },
   origin: [loc.origin.lat, loc.origin.lon],
   generated: new Date().toISOString().slice(0, 10),
-  credit: '© OpenStreetMap contributors · Terrain: AWS Terrain Tiles',
+  credit: `© OpenStreetMap contributors · Terrain: AWS Terrain Tiles${hasImagery ? ' · Aerial imagery: USDA NAIP' : ''}`,
   chunk: CHUNK,
   coverCell: COVER_CELL,
   base,
@@ -836,6 +935,7 @@ const km = ((bounds.maxX - bounds.minX) * (bounds.maxZ - bounds.minZ)) / 1e6;
 console.log(
   `${loc.id}: ${km.toFixed(1)} km², ${keys.length} chunks (${(bytes / 1024).toFixed(0)} KB), manifest ${(manifestJson.length / 1024).toFixed(0)} KB; ` +
     `${buildingCount} buildings, ${pathCount} roads and paths, ${treeCount} trees, ${places.length} places; ` +
+    (hasImagery ? `aerial photos ${(photoBytes / 1e6).toFixed(1)} MB; ` : '') +
     `terrain ${cols}×${rows} @${CELL} m, ${Math.round(base + Math.min(...terrainDm) / 10)}–${Math.round(base + Math.max(...terrainDm) / 10)} m`,
 );
 console.log(`places: ${places.map((p) => p.n).join(', ')}`);

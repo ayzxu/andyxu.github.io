@@ -134,7 +134,7 @@ describe('chunks', () => {
       cover.fill(raw.c[k], at, at + raw.c[k + 1]);
       at += raw.c[k + 1];
     }
-    const chunk = { key, x0: i * manifest.chunk, z0: j * manifest.chunk, size: manifest.chunk, region: manifest.bounds, cover, n, water: raw.wl as number, buildings: [], strips: [], trusses: [], trees: [] };
+    const chunk = { key, x0: i * manifest.chunk, z0: j * manifest.chunk, size: manifest.chunk, region: manifest.bounds, cover, n, water: raw.wl as number, buildings: [], strips: [], trusses: [], trees: [], photo: null };
     const c = new THREE.Color();
     const ground = chunkTerrain(chunk, manifest.bounds, { built: c, grass: c, wood: c, parking: c, bed: c })!;
     expect(ground.getIndex()!.count % 6).toBe(0);
@@ -279,11 +279,47 @@ describe('a world of its own (lynbrook)', () => {
     for (const t of trees.slice(0, 20)) expect(Math.abs(t.z - z)).toBeLessThan(600);
   });
 
+  it('has an aerial photo for every chunk, and houses under hipped roofs', () => {
+    const photos = readdirSync(join(worldDir(id), 'ground')).map((f) => f.replace('.jpg', '')).sort();
+    expect(photos).toEqual([...raw.chunks].sort());
+    let houses = 0;
+    let all = 0;
+    for (const key of raw.chunks) {
+      const c = readChunk(id, key);
+      expect(c.ph, key).toBe(1);
+      for (const b of c.b ?? []) {
+        all++;
+        if (!b.r) continue;
+        houses++;
+        // one hipped wing: its eaves a storey up at least, its ridge above them and at the building's top
+        expect(b.s).toBe('stucco');
+        expect(b.r.length).toBe(1);
+        expect(b.r[0].length).toBe(11);
+        expect(b.r[0][0]).toBe(1);
+        expect(b.e).toBeGreaterThanOrEqual(2.4);
+        expect(b.r[0][10] / 10).toBeGreaterThan(b.e);
+        expect(b.h).toBeCloseTo(b.r[0][10] / 10, 5);
+      }
+    }
+    expect(houses / all).toBeGreaterThan(0.6);
+    // the world round the campus has neither, and is drawn as it was
+    expect(readManifest(WORLD_ID).credit).not.toMatch(/imagery/i);
+    expect(raw.credit).toMatch(/NAIP/);
+    // a house's roof moves with its walls when the world is set down
+    const w = both();
+    const key = raw.chunks.find((k: string) => (readChunk(id, k).b ?? []).some((b: { r?: number[][] }) => b.r))!;
+    const chunk = chunkFromRaw(`${id}/${key}`, readChunk(id, key), w);
+    expect(chunk.photo).toMatch(new RegExp(`worlds/${id}/ground/${key}\\.jpg$`));
+    const roofed = chunk.buildings.find((b) => b.roofs.length)!;
+    expect(Math.hypot(roofed.roofs[0].cx - roofed.centre[0], roofed.roofs[0].cz - roofed.centre[1])).toBeLessThan(6);
+    expect(roofed.eave).toBeLessThan(roofed.top);
+  });
+
   it('has its own weather: no winter there, whatever the campus is having', () => {
     const w = both();
     expect(regionAt(w.spawn!.x, w.spawn!.z)?.climate).toBe('mild');
     expect(regionAt(-1400, 1500)?.climate).toBeUndefined();
-    expect(seasonIn('winter', 'mild')).toBe('autumn');
+    expect(seasonIn('winter', 'mild')).toBe('spring');
     expect(seasonIn('winter')).toBe('winter');
     for (const season of ['spring', 'summer', 'autumn'] as const) expect(seasonIn(season, 'mild')).toBe(season);
     // and so no snow settles there

@@ -34,6 +34,7 @@ const TILINGS: Record<BuildingStyle, Tiling> = {
   zinc: { base: [60, 63, 66], spread: 8, rows: 18, cols: 12, barrel: false },
   glass: { base: [104, 102, 98], spread: 10, rows: 18, cols: 12, barrel: false },
   concrete: { base: [104, 102, 98], spread: 10, rows: 18, cols: 12, barrel: false },
+  stucco: { base: [112, 100, 90], spread: 14, rows: 18, cols: 12, barrel: false },
 };
 
 const tileCache = new Map<BuildingStyle, THREE.CanvasTexture>();
@@ -108,6 +109,7 @@ export const ROOF_COLOURS: Record<BuildingStyle, string> = {
   zinc: '#8e9a6c',
   glass: '#aeb2b4',
   concrete: '#aca69b',
+  stucco: '#8d8479',
 };
 
 /* --- Trees ------------------------------------------------------------------- */

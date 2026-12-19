@@ -78,6 +78,8 @@ export type RawChunk = {
   /** t: a truss; g: which ends of a bridge's deck sit on the ground */
   p?: (Parameters<typeof addPaths>[0][number] & { t?: 1; g?: [number, number] })[];
   t?: number[];
+  /** 1: there's an aerial photo of the chunk (ground/<i>_<j>.jpg) */
+  ph?: 1;
 };
 
 export type Chunk = {
@@ -100,6 +102,8 @@ export type Chunk = {
   trusses: Strip[][];
   /** trees the map marks, as x, z pairs (the woods' own are grown from the cover) */
   trees: number[];
+  /** an aerial photo of the chunk, north up, for its ground and its roofs */
+  photo: string | null;
 };
 
 /* --- The ground out there -------------------------------------------------------- */
@@ -202,7 +206,8 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
   }
   // (the files hold decimetre pairs in the world's own frame)
   const place = (flat: number[]) => (dx || dz ? flat.map((v, k) => v + (k % 2 ? dz : dx) * 10) : flat);
-  const buildings = (raw.b ?? []).map((b) => ({ ...b, p: place(b.p), q: b.q?.map(place) }));
+  // (a roof's wing is [kind, four corners, eaves, ridge]: only the corners move)
+  const buildings = (raw.b ?? []).map((b) => ({ ...b, p: place(b.p), q: b.q?.map(place), r: b.r?.map((w) => [w[0], ...place(w.slice(1, 9)), ...w.slice(9)]) }));
   // a bridge's ends that sit on the ground meet the ground as it is here
   // (the builder's own figure is from the raw elevation, before any grading)
   const paths = (raw.p ?? []).map((p) => {
@@ -225,6 +230,7 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
     strips: strips.flat(),
     trusses: strips.filter((_, k) => paths[k].t === 1),
     trees: place(raw.t ?? []).map((v) => v / 10),
+    photo: raw.ph ? `${import.meta.env.BASE_URL}worlds/${w.def.id}/ground/${i}_${j}.jpg` : null,
   };
 }
 
@@ -246,7 +252,7 @@ export function subscribeOutskirts(fn: () => void) {
   };
 }
 
-export type PlaceGroup = { world: string; menu: string; places: Place[] };
+export type PlaceGroup = { world: string; menu: string; places: Place[]; /** its ground is an aerial photo (to credit) */ imagery: boolean };
 let groups: PlaceGroup[] = [];
 /** The places worth going to out there, a group a world (none until they're in) */
 export const outskirtPlaces = () => groups;
@@ -261,7 +267,7 @@ const apply = () => {
     files themselves), and whether the world's ground reaches out to them */
 export function setWorlds(worlds: World[], on = true) {
   outskirts.worlds = worlds;
-  groups = worlds.filter((w) => w.places.length).map((w) => ({ world: w.def.id, menu: w.def.menu, places: w.places }));
+  groups = worlds.filter((w) => w.places.length).map((w) => ({ world: w.def.id, menu: w.def.menu, places: w.places, imagery: /imagery/i.test(w.credit) }));
   active = on;
   apply();
   for (const fn of listeners) fn();

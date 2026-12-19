@@ -2756,6 +2756,16 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">
             Terrain: AWS Terrain Tiles
           </a>
+          {/* (worlds whose ground is an aerial photo, once they're in) */}
+          {farPlaces.some((g) => g.imagery) && (
+            <>
+              {' '}
+              ·{' '}
+              <a href="https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer" target="_blank" rel="noreferrer">
+                Aerial imagery: USDA NAIP
+              </a>
+            </>
+          )}
         </p>
       </div>
     </div>

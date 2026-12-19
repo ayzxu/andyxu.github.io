@@ -12,5 +12,7 @@
   "autoPlaces": {
     "first": "Lynbrook High School",
     "max": 8
-  }
+  },
+  "imagery": "naip",
+  "houses": true
 }

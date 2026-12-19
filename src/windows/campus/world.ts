@@ -17,8 +17,8 @@ import { smoothTerrain } from './terrain';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
 
-export type BuildingStyle = 'cmu' | 'stone' | 'house' | 'plain' | 'limestone' | 'aluminium' | 'zinc' | 'glass' | 'concrete';
-export const STYLES: BuildingStyle[] = ['cmu', 'stone', 'house', 'plain', 'limestone', 'aluminium', 'zinc', 'glass', 'concrete'];
+export type BuildingStyle = 'cmu' | 'stone' | 'house' | 'plain' | 'limestone' | 'aluminium' | 'zinc' | 'glass' | 'concrete' | 'stucco';
+export const STYLES: BuildingStyle[] = ['cmu', 'stone', 'house', 'plain', 'limestone', 'aluminium', 'zinc', 'glass', 'concrete', 'stucco'];
 
 /** Buildings that don't look like the rest of their kind, by name (from
     photographs: materials.ts paints each) */
@@ -700,6 +700,7 @@ const FINISH: Record<BuildingStyle, 'cornice' | 'coping' | null> = {
   aluminium: 'coping',
   zinc: 'coping',
   house: null,
+  stucco: null,
 };
 
 /** How far from the Cut the town's buildings are finished, metres */

@@ -13,7 +13,7 @@
 
 import { mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { here, readLocation, tileRange } from './geo.mjs';
+import { chunksOf, here, readLocation, tileRange } from './geo.mjs';
 
 const loc = readLocation(process.argv[2]);
 const force = process.argv.includes('--force');
@@ -94,6 +94,52 @@ async function fetchTerrain() {
   console.log(`terrain: ${count} tiles at zoom ${z}`);
 }
 
+/* --- Aerial imagery -------------------------------------------------------------
+   Where a location asks for it (`imagery: "naip"`): one photo a chunk from
+   the USGS's NAIP service (USDA aerial photography of the United States,
+   public domain), as a JPEG to ship and a PNG the builder can read. A chunk
+   is a rectangle in degrees; the service keeps its pixels square in degrees,
+   so the picture is asked for in that shape and covers the chunk exactly. */
+
+const NAIP = 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage';
+
+async function fetchImagery() {
+  if (!loc.imagery) return;
+  if (loc.imagery !== 'naip') throw new Error(`imagery "${loc.imagery}": only "naip" is known`);
+  const dir = join(cache, 'imagery');
+  mkdirSync(dir, { recursive: true });
+  const wide = loc.imagerySize ?? 512;
+  let got = 0;
+  for (const c of chunksOf(loc)) {
+    for (const format of ['jpg', 'png']) {
+      const out = join(dir, `${c.key}.${format}`);
+      if (existsSync(out) && !force) continue;
+      const high = Math.round((wide * (c.north - c.south)) / (c.east - c.west));
+      const q = new URLSearchParams({
+        bbox: `${c.west},${c.south},${c.east},${c.north}`,
+        bboxSR: '4326',
+        imageSR: '4326',
+        size: `${wide},${high}`,
+        format: format === 'png' ? 'png24' : 'jpg',
+        f: 'json',
+      });
+      const res = await fetch(`${NAIP}?${q}`, { headers: { 'User-Agent': UA } });
+      const info = await res.json();
+      const e = info.extent;
+      // (it must be the box that was asked for, or the photo won't sit on the map)
+      const off = e ? Math.max(Math.abs(e.xmin - c.west), Math.abs(e.xmax - c.east), Math.abs(e.ymin - c.south), Math.abs(e.ymax - c.north)) : Infinity;
+      if (!info.href || off > 2e-6) throw new Error(`imagery ${c.key}: ${JSON.stringify(info).slice(0, 200)}`);
+      const img = await fetch(info.href, { headers: { 'User-Agent': UA } });
+      if (!img.ok) throw new Error(`${info.href}: ${img.status}`);
+      writeFileSync(out, Buffer.from(await img.arrayBuffer()));
+      got++;
+      await sleep(120);
+    }
+  }
+  console.log(`imagery: ${got} files fetched, ${chunksOf(loc).length} chunks`);
+}
+
 await fetchOsm();
 await fetchTerrain();
+await fetchImagery();
 console.log(`done; now: node tools/world/build-world.mjs ${loc.id}`);

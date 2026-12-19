@@ -226,12 +226,12 @@ export default function CampusScene({
   // times a second; it only changes when you travel.
   const [climate, setClimate] = useState<Climate | undefined>(undefined);
   const climateClock = useRef(0);
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     climateClock.current -= delta;
     if (climateClock.current > 0) return;
     climateClock.current = 0.5;
-    const s = player.current;
-    const here = s ? regionAt(s.x, s.z)?.climate : undefined;
+    // (where the eye is: in photo mode and from a shared view that's not where you stand)
+    const here = regionAt(camera.position.x, camera.position.z)?.climate;
     if (here !== climate) setClimate(here);
   });
   const season = seasonIn(seasonFor(graphics.season), climate);

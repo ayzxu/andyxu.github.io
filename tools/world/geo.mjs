@@ -103,3 +103,20 @@ export function decodePng(buf) {
   }
   return { width, height, bpp, px };
 }
+
+/** The chunks a location covers: their indices on the lattice (which starts
+    at the origin), and each one's box in degrees */
+export function chunksOf(loc) {
+  const { project, unproject } = frame(loc.origin);
+  const [west, south] = project(loc.bbox.south, loc.bbox.west);
+  const [east, north] = project(loc.bbox.north, loc.bbox.east);
+  const out = [];
+  for (let i = Math.floor(west / CHUNK); i <= Math.floor(east / CHUNK); i++) {
+    for (let j = Math.floor(north / CHUNK); j <= Math.floor(south / CHUNK); j++) {
+      const [n, w] = unproject(i * CHUNK, j * CHUNK);
+      const [s, e] = unproject((i + 1) * CHUNK, (j + 1) * CHUNK);
+      out.push({ key: `${i}_${j}`, i, j, west: w, south: s, east: e, north: n });
+    }
+  }
+  return out;
+}
