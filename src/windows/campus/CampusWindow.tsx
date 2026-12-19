@@ -255,6 +255,9 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   );
 }
 
+/** Esc held this long leaves full screen (ms; a tap pauses) */
+const ESC_HOLD_MS = 450;
+
 const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -1102,10 +1105,31 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   /* --- Keyboard: only while the view itself has focus, so Space, the arrows
      and the letters still work the HUD's buttons, menus and sliders -------- */
+  /** The press of Esc that's down: when, whether it has left full screen
+      yet, and whether it was the press that paused */
+  const escPress = useRef({ at: 0, left: false, paused: false });
   const onKeyDown = (e: React.KeyboardEvent) => {
     // at the chess table, Esc stands you up; nothing else plays meanwhile
     // (sat at the chess table, the window-wide listener has the keys)
     if (seated) return;
+    if (e.key === 'Escape') {
+      const press = escPress.current;
+      if (e.repeat) {
+        // held down: it leaves full screen, once, rather than opening and
+        // closing the menu on every repeat of the key
+        e.preventDefault();
+        if (full && !press.left && e.timeStamp - press.at >= ESC_HOLD_MS) {
+          press.left = true;
+          // (and takes back the pause this same press began)
+          if (press.paused) setPanel(null);
+          // (the cursor is given back by us, so losing it isn't taken for a pause)
+          unlock();
+          void document.exitFullscreen().catch(() => {});
+        }
+        return;
+      }
+      escPress.current = { at: e.timeStamp, left: false, paused: full && !panel && !shooting };
+    }
     if (e.key === 'Escape' && panel) {
       e.preventDefault();
       if (full && panel === 'settings') resume();
@@ -1444,7 +1468,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   // the line along the bottom: only what matters here and now; every key is
   // on the controls page (H)
-  const esc = locked ? (full ? 'Esc pauses' : 'Esc frees the cursor') : '';
+  const esc = locked ? (full ? 'Esc pauses, held leaves full screen' : 'Esc frees the cursor') : '';
   // (muted, say so: nothing else on screen does)
   const helpKey = `${muted ? 'M unmute · ' : ''}${keyLabel(CONTROLS_KEY)} controls`;
   const hintParts =
