@@ -16,7 +16,7 @@
      gathering a shot, reaching out for a pass coming to them, and giving
      with it as they catch it;
    - the knees take a landing (a jumper, a block, a dunk, dropping off the
-     rim), and a shove sends them stumbling back, arms out for balance.
+     rim), and a shove sends them stumbling back, elbows up for balance.
 
    All of it is a little state per player (no allocation per frame). Off
    screen (not posed) it starts afresh. Crowd.tsx calls trackMotion for
@@ -464,7 +464,7 @@ function sink(o: PoseLike, a: number) {
   o.lift += stand(o) - before;
 }
 
-/** Shoved: stumbling the way they were sent, arms out for balance */
+/** Shoved: stumbling the way they were sent, the elbows up for balance */
 function stagger(w: Person, o: PoseLike) {
   const t = w.reactT;
   const k = ease(t / 0.08) * (1 - ease((t - 0.3) / 0.3));
@@ -472,15 +472,18 @@ function stagger(w: Person, o: PoseLike) {
   const sp = Math.hypot(w.vx, w.vz);
   // the way they're sent, ahead (+) or back (−), as a share of it
   const ahead = sp > 0.2 ? (w.vx * Math.sin(yaw) + w.vz * Math.cos(yaw)) / sp : -1;
-  const wave = Math.sin(t * 9);
-  o.armL.rx = -1.0 - 0.3 * wave;
-  o.armL.rz = 0.9 + 0.25 * wave;
-  o.armL.bend = -0.45;
-  o.armL.end = 0;
-  o.armR.rx = -1.0 + 0.3 * wave;
-  o.armR.rz = -0.9 + 0.25 * wave;
-  o.armR.bend = -0.45;
-  o.armR.end = 0;
+  // the elbows up and a little out to catch it, and back down as they do
+  // (eased with the stumble, not held wide)
+  const wave = 0.08 * Math.sin(t * 9);
+  for (const [arm, side] of [
+    [o.armL, 1],
+    [o.armR, -1],
+  ] as const) {
+    arm.rx += (-0.3 - side * wave - arm.rx) * k;
+    arm.rz += (side * 0.5 + wave - arm.rz) * k;
+    arm.bend += (-0.9 - arm.bend) * k;
+    arm.end *= 1 - k;
+  }
   // the top of the body left behind, a foot back (or ahead) to catch it
   o.lean = 0.32 * k * ahead;
   const step = Math.sin(Math.PI * clamp(t / 0.5, 0, 1));

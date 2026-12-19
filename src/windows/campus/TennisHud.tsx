@@ -8,9 +8,11 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { GAMES, pointsText, subscribeTennis, tennis, tennisVersion } from './tennisGame';
 import { TouchHint } from './TouchHint';
 
-type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
+import { CursorFree } from './CursorFree';
 
-export function TennisHud({ touch, onRematch, onLeave }: Props) {
+type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
+
+export function TennisHud({ touch, onRematch, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeTennis, tennisVersion);
   const charge = useRef<HTMLDivElement>(null);
   const power = useRef<HTMLDivElement>(null);
@@ -79,6 +81,7 @@ export function TennisHud({ touch, onRematch, onLeave }: Props) {
       </div>
       {phase === 'over' && (
         <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Match over">
+          <CursorFree free={onOver} />
           <strong data-tone={tennis.winner === 'you' ? 'good' : 'bad'}>{tennis.winner === 'you' ? 'You win' : `${name} wins`}</strong>
           <span className="campus-hoops-final-score">
             {games.you} – {games.them}

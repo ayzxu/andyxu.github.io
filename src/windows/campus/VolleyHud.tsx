@@ -9,9 +9,11 @@ import { useSyncExternalStore } from 'react';
 import { subscribeVolley, volley, volleyVersion } from './volleyGame';
 import { TouchHint } from './TouchHint';
 
-type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
+import { CursorFree } from './CursorFree';
 
-export function VolleyHud({ touch, onRematch, onLeave }: Props) {
+type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
+
+export function VolleyHud({ touch, onRematch, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeVolley, volleyVersion);
   if (!volley.on) return null;
   const { score, banner, phase, serving, touches, to, mate, them, winner } = volley;
@@ -49,6 +51,7 @@ export function VolleyHud({ touch, onRematch, onLeave }: Props) {
       {now && phase !== 'over' && <p className="campus-hoops-clear campus-lawn-clear">{now}</p>}
       {phase === 'over' && (
         <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Match over">
+          <CursorFree free={onOver} />
           <strong data-tone={winner === 'us' ? 'good' : 'bad'}>{winner === 'us' ? `You and ${mate} win` : `${them} win`}</strong>
           <span className="campus-hoops-final-score">
             {score.us} – {score.them}
