@@ -1,22 +1,24 @@
 /* outskirts — the worlds beyond the campus, streamed in chunks.
 
    The campus (world.ts) is one hand-finished map, whole from the start.
-   Everything else is whatever the world engine built (tools/world): for each
-   world a manifest with its whole region's ground, and a file per 256 m
-   chunk with its land cover, buildings, roads and trees. This file fetches
-   them, gives the world its ground out there, and makes each chunk's
-   buildings solid and its roads walkable as it arrives. OutskirtsScene.tsx
-   draws them.
+   Everything else is whatever the world engine built (tools/world): whole
+   cities, as a manifest each (which chunks there are, the ground coarsely,
+   places to go) and a file per 256 m chunk with its ground, land cover,
+   buildings, roads and trees. This file fetches them, gives the world its
+   ground out there, and makes each chunk's buildings solid and its roads
+   walkable while it's in, and takes them out again when it's let go.
+   OutskirtsScene.tsx draws them.
 
    WORLDS lists the built worlds and where each is set down. They all live
    in the campus's one frame of metres, so a world that isn't round the
-   campus is moved well clear of it (further than the haze reaches): an
-   island of its own, reached by Go to… or a link, never by walking. */
+   campus is moved well clear of it: a place of its own, reached by Go to…
+   or a link, never by walking. */
 
-import { CORE, addBuildings, addPaths, groundAt, setOuterGround, type Building, type Rect, type Strip } from './world';
+import { CORE, addBuildings, addPaths, groundAt, removeBuildings, removePaths, setOuterGround, type Building, type Rect, type Strip } from './world';
+import type { Climate } from './graphics';
 
 export type WorldDef = {
-  /** public/worlds/<id> */
+  /** <data>/<id> */
   id: string;
   /** how far its own origin is moved, in metres (whole chunks) */
   dx: number;
@@ -26,32 +28,44 @@ export type WorldDef = {
   /** what the place line calls it when you're nowhere in particular there */
   label?: string;
   /** its weather, where that isn't Pittsburgh's (graphics.ts) */
-  climate?: 'mild';
+  climate?: Climate;
+  /** other names a link may call it by (…/cmu/?world=<name>) */
+  also?: string[];
 };
 
 export const WORLDS: WorldDef[] = [
   // round the campus: it shares the campus's origin, and leaves the campus's own rectangle out
-  { id: 'pittsburgh', dx: 0, dz: 0, menu: 'Further out' },
-  // an island to the north-east: 3.8 km from the nearest of the above, and
-  // inside what the online room will carry (onlineProtocol.ts's BOUND)
-  { id: 'lynbrook', dx: 4352, dz: -4352, menu: 'Lynbrook, San Jose', label: 'Lynbrook, San Jose', climate: 'mild' },
+  { id: 'pittsburgh', dx: 0, dz: 0, menu: 'Pittsburgh', label: 'Pittsburgh' },
+  // set down east of it: its own origin is Lynbrook High School
+  { id: 'sanjose', dx: 16384, dz: 0, menu: 'San Jose', label: 'San Jose', climate: 'mild', also: ['lynbrook'] },
 ];
 
+/** Where the built worlds are served from: a repo of their own, which
+    GitHub Pages serves under this site's address (for work on this machine,
+    public/world-data can be a link to a checkout of it) */
+const DATA = `${import.meta.env.BASE_URL}world-data/`;
+
 /** Land cover kinds, as the builder numbers them */
-export const COVER = { built: 0, grass: 1, wood: 2, water: 3, parking: 4 } as const;
+export const COVER = { built: 0, grass: 1, wood: 2, water: 3, parking: 4, canopy: 5 } as const;
+
+/** Metres between the ground's heights in a chunk, and how many there are a
+    side: the chunk's own 17 and one more ring all round */
+const CELL = 16;
 
 export type Place = { n: string; x: number; z: number; tx: number; tz: number };
 
 export type RawManifest = {
+  v: number;
   id: string;
   name: string;
   credit: string;
   chunk: number;
+  cell: number;
   coverCell: number;
   bounds: Rect;
   exclude: Rect | null;
-  terrain: { cols: number; rows: number; x0: number; z0: number; cell: number; dm: string };
-  chunks: string[];
+  grid: { i0: number; j0: number; cols: number; rows: number; bits: string };
+  coarse: { x0: number; z0: number; cols: number; rows: number; cell: number; dm: string };
   places: Place[];
   spawn?: Place;
 };
@@ -64,16 +78,21 @@ export type World = {
   chunk: number;
   coverCell: number;
   bounds: Rect;
-  /** its chunk files, as "i_j" in its own frame */
-  chunks: Set<string>;
   places: Place[];
   spawn: Place | null;
-  ground: (x: number, z: number) => number;
+  /** whether it has chunk (i, j), in its own frame */
+  has: (i: number, j: number) => boolean;
+  /** the ground anywhere in it, coarsely */
+  coarse: (x: number, z: number) => number;
+  /** its chunks that are in, by (i, j) */
+  loaded: Map<number, Chunk>;
 };
 
 export type RawChunk = {
+  h: string;
   c: number[];
   wl?: number;
+  g?: 1;
   b?: Parameters<typeof addBuildings>[0];
   /** t: a truss; g: which ends of a bridge's deck sit on the ground */
   p?: (Parameters<typeof addPaths>[0][number] & { t?: 1; g?: [number, number] })[];
@@ -83,12 +102,15 @@ export type RawChunk = {
 export type Chunk = {
   /** "<world>/<i>_<j>" */
   key: string;
+  world: World;
+  i: number;
+  j: number;
   /** its corner, and its side (m) */
   x0: number;
   z0: number;
   size: number;
-  /** the region it's part of: nothing of it is drawn outside this */
-  region: Rect;
+  /** its ground: heights every 16 m, with one ring beyond each side */
+  heights: Float32Array;
   /** land cover, `n` × `n` cells, row by row from the north */
   cover: Uint8Array;
   n: number;
@@ -98,9 +120,47 @@ export type Chunk = {
   strips: Strip[];
   /** the level spans of truss bridges, to put the steel on */
   trusses: Strip[][];
-  /** trees the map marks, as x, z pairs (the woods' own are grown from the cover) */
+  /** trees the map marks, as x, z pairs (the rest are grown from the cover) */
   trees: number[];
+  /** a picture of the ground's real colours, a pixel a cover cell, north up */
+  ground: string | null;
 };
+
+/* --- Small things ------------------------------------------------------------------ */
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+const shift = (r: Rect, dx: number, dz: number): Rect => ({ minX: r.minX + dx, minZ: r.minZ + dz, maxX: r.maxX + dx, maxZ: r.maxZ + dz });
+const moved = (p: Place, dx: number, dz: number): Place => ({ n: p.n, x: p.x + dx, z: p.z + dz, tx: p.tx + dx, tz: p.tz + dz });
+/** How far a point is outside a rectangle (0 inside it) */
+const outside = (r: Rect, x: number, z: number) => Math.hypot(x - clamp(x, r.minX, r.maxX), z - clamp(z, r.minZ, r.maxZ));
+
+function bytesOf(base64: string): Uint8Array {
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+const metres = (base64: string) => Float32Array.from(new Int16Array(bytesOf(base64).buffer), (v) => v / 10);
+
+/** A grid of heights as a surface: on the same two triangles a cell as the
+    campus's own ground, so what's stood on is what's drawn */
+function surface(heights: Float32Array, cols: number, rows: number, x0: number, z0: number, cell: number) {
+  return (x: number, z: number) => {
+    const gx = clamp((x - x0) / cell, 0, cols - 1.001);
+    const gz = clamp((z - z0) / cell, 0, rows - 1.001);
+    const c = Math.floor(gx);
+    const r = Math.floor(gz);
+    const fx = gx - c;
+    const fz = gz - r;
+    const i = r * cols + c;
+    const a = heights[i];
+    const b = heights[i + 1];
+    const d = heights[i + cols];
+    if (fx + fz <= 1) return a + (b - a) * fx + (d - a) * fz;
+    const e = heights[i + cols + 1];
+    return e + (d - e) * (1 - fx) + (b - e) * (1 - fz);
+  };
+}
 
 /* --- The ground out there -------------------------------------------------------- */
 
@@ -112,30 +172,8 @@ const BLEND = 72;
     stands on the ground it was made for */
 const BLEND_FROM = 12;
 
-const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
-const shift = (r: Rect, dx: number, dz: number): Rect => ({ minX: r.minX + dx, minZ: r.minZ + dz, maxX: r.maxX + dx, maxZ: r.maxZ + dz });
-const moved = (p: Place, dx: number, dz: number): Place => ({ n: p.n, x: p.x + dx, z: p.z + dz, tx: p.tx + dx, tz: p.tz + dz });
-/** How far a point is outside a rectangle (0 inside it) */
-const outside = (r: Rect, x: number, z: number) => Math.hypot(x - clamp(x, r.minX, r.maxX), z - clamp(z, r.minZ, r.maxZ));
-
-/** A region's ground as a function: the builder's grid, on the same two
-    triangles a cell as the campus uses, eased into the campus at its edge */
-export function outerGroundFrom(t: { cols: number; rows: number; x0: number; z0: number; cell: number }, heights: Float32Array, core: Rect, coreGround: (x: number, z: number) => number) {
-  const sample = (x: number, z: number) => {
-    const gx = clamp((x - t.x0) / t.cell, 0, t.cols - 1.001);
-    const gz = clamp((z - t.z0) / t.cell, 0, t.rows - 1.001);
-    const c = Math.floor(gx);
-    const r = Math.floor(gz);
-    const fx = gx - c;
-    const fz = gz - r;
-    const i = r * t.cols + c;
-    const a = heights[i];
-    const b = heights[i + 1];
-    const d = heights[i + t.cols];
-    if (fx + fz <= 1) return a + (b - a) * fx + (d - a) * fz;
-    const e = heights[i + t.cols + 1];
-    return e + (d - e) * (1 - fx) + (b - e) * (1 - fz);
-  };
+/** A ground eased into the campus's own where the two meet */
+export function easedInto(sample: (x: number, z: number) => number, core: Rect, coreGround: (x: number, z: number) => number) {
   return (x: number, z: number) => {
     const h = sample(x, z);
     const cx = clamp(x, core.minX, core.maxX);
@@ -147,15 +185,68 @@ export function outerGroundFrom(t: { cols: number; rows: number; x0: number; z0:
   };
 }
 
+export const outskirts: { worlds: World[]; chunks: Map<string, Chunk> } = { worlds: [], chunks: new Map() };
+
+/** The chunk whose own ground answers for everything within its apron, while
+    its buildings and roads are being stood on it or its meshes made: a
+    point on its edge is then the same height whichever side asks */
+let pinned: Chunk | null = null;
+
+const chunkSurface = (c: Chunk) => {
+  const side = c.size / CELL + 3;
+  return surface(c.heights, side, side, c.x0 - CELL, c.z0 - CELL, CELL);
+};
+const surfaces = new WeakMap<Chunk, (x: number, z: number) => number>();
+const groundOf = (c: Chunk, x: number, z: number) => {
+  let s = surfaces.get(c);
+  if (!s) surfaces.set(c, (s = chunkSurface(c)));
+  return s(x, z);
+};
+
+const worldAt = (x: number, z: number) => {
+  for (const w of outskirts.worlds) if (x >= w.bounds.minX && x <= w.bounds.maxX && z >= w.bounds.minZ && z <= w.bounds.maxZ) return w;
+  return null;
+};
+const slot = (i: number, j: number) => (j + 32768) * 65536 + (i + 32768);
+
+/** The ground beyond the campus, before it's eased into the campus's: the
+    chunk's own where the chunk is in, the world's coarse grid where it isn't */
+function rawGround(x: number, z: number): number {
+  if (pinned && x >= pinned.x0 - CELL && x <= pinned.x0 + pinned.size + CELL && z >= pinned.z0 - CELL && z <= pinned.z0 + pinned.size + CELL) return groundOf(pinned, x, z);
+  let w = worldAt(x, z);
+  if (!w) {
+    // off every world: the nearest one's edge
+    let near = Infinity;
+    for (const o of outskirts.worlds) {
+      const d = outside(o.bounds, x, z);
+      if (d < near) [near, w] = [d, o];
+    }
+    if (!w) return 0;
+  }
+  const c = w.loaded.get(slot(Math.floor((x - w.def.dx) / w.chunk), Math.floor((z - w.def.dz) / w.chunk)));
+  return c ? groundOf(c, x, z) : w.coarse(x, z);
+}
+
+/** Run something with a chunk's own ground answering round it (see `pinned`) */
+export function onChunk<T>(chunk: Chunk, work: () => T): T {
+  const before = pinned;
+  pinned = chunk;
+  try {
+    return work();
+  } finally {
+    pinned = before;
+  }
+}
+
+/* --- Worlds and chunks from their files ---------------------------------------------- */
+
 /** A world from its manifest as stored, set down where its definition says */
 export function worldFromManifest(raw: RawManifest, def: WorldDef): World {
-  const bin = atob(raw.terrain.dm);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const heights = Float32Array.from(new Int16Array(bytes.buffer), (v) => v / 10);
-  if (heights.length !== raw.terrain.cols * raw.terrain.rows) throw new Error('terrain size');
-  const t = { ...raw.terrain, x0: raw.terrain.x0 + def.dx, z0: raw.terrain.z0 + def.dz };
+  if (raw.v !== 2) throw new Error(`world "${def.id}" is version ${raw.v}; this engine reads 2`);
+  const bits = bytesOf(raw.grid.bits);
+  const { i0, j0, cols, rows } = raw.grid;
   const places = raw.places.map((p) => moved(p, def.dx, def.dz));
+  const k = raw.coarse;
   return {
     def,
     name: raw.name,
@@ -163,36 +254,24 @@ export function worldFromManifest(raw: RawManifest, def: WorldDef): World {
     chunk: raw.chunk,
     coverCell: raw.coverCell,
     bounds: shift(raw.bounds, def.dx, def.dz),
-    chunks: new Set(raw.chunks),
     places,
     spawn: raw.spawn ? moved(raw.spawn, def.dx, def.dz) : (places[0] ?? null),
-    // (the campus's own ground, asked for inside its rectangle, never comes back here)
-    ground: outerGroundFrom(t, heights, CORE, groundAt),
+    has: (i, j) => {
+      if (i < i0 || j < j0 || i >= i0 + cols || j >= j0 + rows) return false;
+      const n = (j - j0) * cols + (i - i0);
+      return (bits[n >> 3] & (1 << (n & 7))) !== 0;
+    },
+    coarse: surface(metres(k.dm), k.cols, k.rows, k.x0 + def.dx, k.z0 + def.dz, k.cell),
+    loaded: new Map(),
   };
 }
 
-/** The ground beyond the campus, over every world that's in: the world a
-    point is in, or the nearest one to it */
-export function groundOver(worlds: World[]): (x: number, z: number) => number {
-  return (x, z) => {
-    let best: World | null = null;
-    let near = Infinity;
-    for (const w of worlds) {
-      const d = outside(w.bounds, x, z);
-      if (d < near) {
-        near = d;
-        best = w;
-      }
-    }
-    return best ? best.ground(x, z) : 0;
-  };
-}
-
-/** A chunk from its file, in its world's place: its buildings solid and its
-    roads walkable from here on */
+/** A chunk from its file, in its world's place: its ground in, its
+    buildings solid and its roads walkable from here on */
 export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
   const [i, j] = key.slice(key.indexOf('/') + 1).split('_').map(Number);
-  const { dx, dz } = w.def;
+  const x0 = i * w.chunk + w.def.dx;
+  const z0 = j * w.chunk + w.def.dz;
   const n = Math.round(w.chunk / w.coverCell);
   const cover = new Uint8Array(n * n);
   let at = 0;
@@ -200,43 +279,55 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
     cover.fill(raw.c[k], at, Math.min(cover.length, at + raw.c[k + 1]));
     at += raw.c[k + 1];
   }
-  // (the files hold decimetre pairs in the world's own frame)
-  const place = (flat: number[]) => (dx || dz ? flat.map((v, k) => v + (k % 2 ? dz : dx) * 10) : flat);
-  const buildings = (raw.b ?? []).map((b) => ({ ...b, p: place(b.p), q: b.q?.map(place) }));
-  // a bridge's ends that sit on the ground meet the ground as it is here
-  // (the builder's own figure is from the raw elevation, before any grading)
-  const paths = (raw.p ?? []).map((p) => {
-    const pts = place(p.p);
-    if (!p.g || !p.y) return { ...p, p: pts };
-    const y: [number, number] = [p.g[0] ? groundAt(pts[0] / 10, pts[1] / 10) : p.y[0], p.g[1] ? groundAt(pts[pts.length - 2] / 10, pts[pts.length - 1] / 10) : p.y[1]];
-    return { ...p, p: pts, y };
+  const heights = metres(raw.h);
+  if (heights.length !== (w.chunk / CELL + 3) ** 2) throw new Error(`${key}: ground size`);
+  const chunk: Chunk = { key, world: w, i, j, x0, z0, size: w.chunk, heights, cover, n, water: raw.wl ?? null, buildings: [], strips: [], trusses: [], trees: [], ground: null };
+  // (the file holds decimetres from the chunk's own corner)
+  const place = (flat: number[]) => flat.map((v, k) => v + (k % 2 ? z0 : x0) * 10);
+  onChunk(chunk, () => {
+    // (a roof's wing is [kind, four corners, eaves, ridge]: only the corners are places)
+    chunk.buildings = addBuildings((raw.b ?? []).map((b) => ({ ...b, p: place(b.p), q: b.q?.map(place), r: b.r?.map((wing) => [wing[0], ...place(wing.slice(1, 9)), ...wing.slice(9)]) })));
+    // a bridge's ends that sit on the ground meet the ground as it is here,
+    // where that's this chunk's to say (near the campus it's eased into the campus's)
+    const mine = (x: number, z: number) => x >= x0 - CELL && x <= x0 + w.chunk + CELL && z >= z0 - CELL && z <= z0 + w.chunk + CELL;
+    const paths = (raw.p ?? []).map((p) => {
+      const pts = place(p.p);
+      if (!p.g || !p.y) return { ...p, p: pts };
+      const end = (k: 0 | 1) => {
+        const [x, z] = k ? [pts[pts.length - 2] / 10, pts[pts.length - 1] / 10] : [pts[0] / 10, pts[1] / 10];
+        return p.g![k] && mine(x, z) ? groundAt(x, z) : p.y![k];
+      };
+      return { ...p, p: pts, y: [end(0), end(1)] as [number, number] };
+    });
+    const strips = addPaths(paths);
+    chunk.strips = strips.flat();
+    chunk.trusses = strips.filter((_, k) => paths[k].t === 1);
   });
-  const strips = addPaths(paths);
-  return {
-    key,
-    x0: i * w.chunk + dx,
-    z0: j * w.chunk + dz,
-    size: w.chunk,
-    region: w.bounds,
-    cover,
-    n,
-    water: raw.wl ?? null,
-    buildings: addBuildings(buildings),
-    strips: strips.flat(),
-    trusses: strips.filter((_, k) => paths[k].t === 1),
-    trees: place(raw.t ?? []).map((v) => v / 10),
-  };
+  chunk.trees = place(raw.t ?? []).map((v) => v / 10);
+  chunk.ground = raw.g ? `${DATA}${w.def.id}/ground/${i}_${j}.png` : null;
+  w.loaded.set(slot(i, j), chunk);
+  outskirts.chunks.set(key, chunk);
+  return chunk;
+}
+
+/** Let a chunk go: its buildings and roads out of the world, its ground with them */
+export function unloadChunk(key: string) {
+  const c = outskirts.chunks.get(key);
+  loading.delete(key);
+  if (!c) return;
+  removeBuildings(c.buildings);
+  removePaths(c.strips);
+  c.world.loaded.delete(slot(c.i, c.j));
+  outskirts.chunks.delete(key);
 }
 
 /* --- Loading --------------------------------------------------------------------- */
 
 async function json<T>(world: string, path: string): Promise<T> {
-  const res = await fetch(`${import.meta.env.BASE_URL}worlds/${world}/${path}`);
+  const res = await fetch(`${DATA}${world}/${path}`);
   if (!res.ok) throw new Error(`${world}/${path}: ${res.status}`);
   return (await res.json()) as T;
 }
-
-export const outskirts: { worlds: World[]; chunks: Map<string, Chunk> } = { worlds: [], chunks: new Map() };
 
 const listeners = new Set<() => void>();
 export function subscribeOutskirts(fn: () => void) {
@@ -246,14 +337,18 @@ export function subscribeOutskirts(fn: () => void) {
   };
 }
 
-export type PlaceGroup = { world: string; menu: string; places: Place[] };
+export type PlaceGroup = { world: string; menu: string; places: Place[]; /** its credit line */ credit: string };
 let groups: PlaceGroup[] = [];
 /** The places worth going to out there, a group a world (none until they're in) */
 export const outskirtPlaces = () => groups;
 
 let active = false;
 const apply = () => {
-  if (active && outskirts.worlds.length) setOuterGround(groundOver(outskirts.worlds), outskirts.worlds.map((w) => ({ ...w.bounds, name: w.def.label, climate: w.def.climate })));
+  if (active && outskirts.worlds.length)
+    setOuterGround(
+      easedInto(rawGround, CORE, groundAt),
+      outskirts.worlds.map((w) => ({ ...w.bounds, name: w.def.label, climate: w.def.climate })),
+    );
   else setOuterGround(null);
 };
 
@@ -261,7 +356,7 @@ const apply = () => {
     files themselves), and whether the world's ground reaches out to them */
 export function setWorlds(worlds: World[], on = true) {
   outskirts.worlds = worlds;
-  groups = worlds.filter((w) => w.places.length).map((w) => ({ world: w.def.id, menu: w.def.menu, places: w.places }));
+  groups = worlds.filter((w) => w.places.length).map((w) => ({ world: w.def.id, menu: w.def.menu, places: w.places, credit: w.credit }));
   active = on;
   apply();
   for (const fn of listeners) fn();
@@ -297,12 +392,15 @@ export function loadOutskirts(): Promise<boolean> {
   return starting;
 }
 
-const worldAt = (x: number, z: number) => outskirts.worlds.find((w) => outside(w.bounds, x, z) === 0) ?? null;
+/** The world a link's name means (its id, or another name it goes by) */
+export const worldNamed = (name: string) => WORLDS.find((w) => w.id === name || w.also?.includes(name))?.id ?? null;
 
-/** The chunk a point is in, as "<world>/<i>_<j>", if it's in a world */
+/** The chunk a point is in, as "<world>/<i>_<j>", if it's in a world that has one there */
 export function chunkKeyAt(x: number, z: number): string | null {
   const w = worldAt(x, z);
-  return w && `${w.def.id}/${Math.floor((x - w.def.dx) / w.chunk)}_${Math.floor((z - w.def.dz) / w.chunk)}`;
+  if (!w) return null;
+  const [i, j] = [Math.floor((x - w.def.dx) / w.chunk), Math.floor((z - w.def.dz) / w.chunk)];
+  return w.has(i, j) ? `${w.def.id}/${i}_${j}` : null;
 }
 
 const loading = new Map<string, Promise<Chunk | null>>();
@@ -312,14 +410,16 @@ const loading = new Map<string, Promise<Chunk | null>>();
 export function loadChunk(key: string): Promise<Chunk | null> {
   const [id, file] = key.split('/');
   const w = outskirts.worlds.find((o) => o.def.id === id);
-  if (!w || !w.chunks.has(file)) return Promise.resolve(null);
+  const [i, j] = (file ?? '').split('_').map(Number);
+  if (!w || !w.has(i, j)) return Promise.resolve(null);
   let p = loading.get(key);
   if (!p) {
     p = (async () => {
       try {
-        const chunk = chunkFromRaw(key, await json<RawChunk>(id, `chunks/${file}.json`), w);
-        outskirts.chunks.set(key, chunk);
-        return chunk;
+        const raw = await json<RawChunk>(id, `chunks/${file}.json`);
+        // (let go while it was on its way)
+        if (loading.get(key) !== p) return null;
+        return chunkFromRaw(key, raw, w);
       } catch (err) {
         console.warn(`campus: chunk ${key} stays empty;`, err);
         return null;
@@ -347,7 +447,7 @@ export function chunksNear(x: number, z: number, reach: number): string[] {
     const { dx, dz } = w.def;
     for (let i = Math.floor((x - dx - reach) / w.chunk); i <= Math.floor((x - dx + reach) / w.chunk); i++) {
       for (let j = Math.floor((z - dz - reach) / w.chunk); j <= Math.floor((z - dz + reach) / w.chunk); j++) {
-        if (!w.chunks.has(`${i}_${j}`)) continue;
+        if (!w.has(i, j)) continue;
         // from the point to the chunk's nearest edge
         const d = Math.hypot(x - clamp(x, i * w.chunk + dx, (i + 1) * w.chunk + dx), z - clamp(z, j * w.chunk + dz, (j + 1) * w.chunk + dz));
         if (d <= reach) out.push({ key: `${w.def.id}/${i}_${j}`, d });
@@ -360,7 +460,7 @@ export function chunksNear(x: number, z: number, reach: number): string[] {
 /** (for tests) Forget everything fetched, and the ground with it */
 export function resetOutskirts() {
   starting = null;
+  for (const key of [...outskirts.chunks.keys()]) unloadChunk(key);
   loading.clear();
-  outskirts.chunks.clear();
   setWorlds([], false);
 }

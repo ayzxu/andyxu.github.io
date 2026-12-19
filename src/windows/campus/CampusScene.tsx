@@ -226,12 +226,12 @@ export default function CampusScene({
   // times a second; it only changes when you travel.
   const [climate, setClimate] = useState<Climate | undefined>(undefined);
   const climateClock = useRef(0);
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     climateClock.current -= delta;
     if (climateClock.current > 0) return;
     climateClock.current = 0.5;
-    const s = player.current;
-    const here = s ? regionAt(s.x, s.z)?.climate : undefined;
+    // (where the eye is: in photo mode and from a shared view that's not where you stand)
+    const here = regionAt(camera.position.x, camera.position.z)?.climate;
     if (here !== climate) setClimate(here);
   });
   const season = seasonIn(seasonFor(graphics.season), climate);
@@ -496,7 +496,7 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
   const focus = useMemo(() => new THREE.Vector3(), []);
   const up = useMemo(() => new THREE.Color(), []);
 
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     const l = light.current;
     if (!l) return;
     target.light.copy(modern && graphics.time === 'night' && SKY_NOW.moonUp ? SKY_NOW.moonlight : presetLight);
@@ -504,6 +504,8 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
     SNOW.amount.value = l.snow;
     SNOW.colour.value.set(modern ? '#f2f5f9' : '#f4f4f4');
 
+    // the sky is a dome round whoever is looking, wherever in the world that is
+    sky.position.set(camera.position.x, 0, camera.position.z);
     const u = sky.material.uniforms;
     u.cloudCoverage.value = graphics.clouds ? l.clouds : 0;
     if (!still) u.time.value = sim.time;

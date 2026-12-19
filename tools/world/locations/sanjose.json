@@ -1,0 +1,64 @@
+{
+  "id": "sanjose",
+  "name": "San Jose",
+  "origin": {
+    "lat": 37.30004,
+    "lon": -122.00398
+  },
+  "bbox": {
+    "south": 37.22,
+    "west": -122.06,
+    "north": 37.43,
+    "east": -121.77
+  },
+  "yards": true,
+  "houses": {
+    "style": "stucco"
+  },
+  "imagery": "naip",
+  "spawn": "Lynbrook High School",
+  "slice": {
+    "south": 37.2775,
+    "west": -122.0322,
+    "north": 37.3225,
+    "east": -121.9758
+  },
+  "places": [
+    {
+      "find": "Lynbrook High School"
+    },
+    {
+      "find": "Rainbow Park"
+    },
+    {
+      "find": "Miller Middle School"
+    },
+    {
+      "find": "De Anza College"
+    },
+    {
+      "find": "Apple Park"
+    },
+    {
+      "find": "Santana Row"
+    },
+    {
+      "find": "Winchester Mystery House"
+    },
+    {
+      "find": "Municipal Rose Garden"
+    },
+    {
+      "find": "SAP Center"
+    },
+    {
+      "find": "San José City Hall"
+    },
+    {
+      "find": "San José State University"
+    },
+    {
+      "find": "PayPal Park"
+    }
+  ]
+}

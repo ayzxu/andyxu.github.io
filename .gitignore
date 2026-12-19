@@ -41,3 +41,6 @@ __pycache__/
 
 # World engine inputs (OpenStreetMap + terrain tiles; tools/world/fetch-world.mjs)
 tools/world/cache
+
+# Built worlds (a repo of their own; this is a link to a local checkout)
+public/world-data

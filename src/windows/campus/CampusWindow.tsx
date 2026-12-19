@@ -29,7 +29,7 @@ import { foldWings } from './glide';
 import { CHESS_SEAT, CHESS_TABLE, CORE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
 import { ACTIVITIES, activityFor, type ActivityId } from './activities';
-import { loadOutskirts, outskirtPlaces, readyAt, subscribeOutskirts, type Place } from './outskirts';
+import { loadOutskirts, outskirtPlaces, readyAt, subscribeOutskirts, worldNamed, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
 import { chessLive } from '../../lib/chessLive';
@@ -1056,7 +1056,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const goToRef = useRef(goTo);
   goToRef.current = goTo;
   useEffect(() => {
-    const world = launchQuery.get('world');
+    const world = worldNamed(launchQuery.get('world') ?? '');
     if (!world) return;
     let live = true;
     void loadOutskirts().then(() => {
@@ -2756,6 +2756,16 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">
             Terrain: AWS Terrain Tiles
           </a>
+          {/* (worlds whose colours come from aerial photography, once they're in) */}
+          {farPlaces.some((g) => /NAIP/.test(g.credit)) && (
+            <>
+              {' '}
+              ·{' '}
+              <a href="https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer" target="_blank" rel="noreferrer">
+                Colours: USDA NAIP
+              </a>
+            </>
+          )}
         </p>
       </div>
     </div>

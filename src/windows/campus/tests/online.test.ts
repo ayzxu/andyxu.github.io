@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CampusOnline, DELAY, roomAddress, stateOf } from '../online';
-import { cleanState, FLAG, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS, S, STATE_LENGTH, type State } from '../onlineProtocol';
+import { BOUND, cleanState, FLAG, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS, S, STATE_LENGTH, type State } from '../onlineProtocol';
 
 const still = (x = 0, z = 0, flags: number = FLAG.shown): State => {
   const s = new Array(STATE_LENGTH).fill(0);
@@ -28,8 +28,8 @@ describe('what the room accepts', () => {
     s[S.open] = 7;
     s[S.facing] = 10;
     const c = cleanState(s)!;
-    expect(c[S.x]).toBe(6000);
-    expect(c[S.z]).toBe(-6000);
+    expect(c[S.x]).toBe(BOUND);
+    expect(c[S.z]).toBe(-BOUND);
     expect(c[S.speed]).toBe(120);
     expect(c[S.flags]).toBe(15);
     expect(c[S.open]).toBe(1);

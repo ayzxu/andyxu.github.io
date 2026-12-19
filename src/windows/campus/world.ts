@@ -17,8 +17,8 @@ import { smoothTerrain } from './terrain';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
 
-export type BuildingStyle = 'cmu' | 'stone' | 'house' | 'plain' | 'limestone' | 'aluminium' | 'zinc' | 'glass' | 'concrete';
-export const STYLES: BuildingStyle[] = ['cmu', 'stone', 'house', 'plain', 'limestone', 'aluminium', 'zinc', 'glass', 'concrete'];
+export type BuildingStyle = 'cmu' | 'stone' | 'house' | 'plain' | 'limestone' | 'aluminium' | 'zinc' | 'glass' | 'concrete' | 'stucco';
+export const STYLES: BuildingStyle[] = ['cmu', 'stone', 'house', 'plain', 'limestone', 'aluminium', 'zinc', 'glass', 'concrete', 'stucco'];
 
 /** Buildings that don't look like the rest of their kind, by name (from
     photographs: materials.ts paints each) */
@@ -59,6 +59,8 @@ type RawWorld = {
     /** a loggia (tools/campus/loggias.py): the way its pillars face, ×1000,
         then the pillars, in decimetres */
     l?: number[];
+    /** its roof's own colour, 0xRRGGBB (the worlds beyond the campus) */
+    c?: number;
   }[];
   /** b: a bridge, with its deck's height at either end in y */
   paths: { k: 'road' | 'walk'; w: number; p: number[]; b?: 1; y?: [number, number]; n?: string }[];
@@ -111,6 +113,20 @@ function grid<T>(cell: number) {
           const list = cells.get(k);
           if (list) list.push(item);
           else cells.set(k, [item]);
+        }
+      }
+    },
+    /** Take an item back out of every cell its box touches (as it was added) */
+    remove(item: T, x0: number, z0: number, x1: number, z1: number) {
+      if (!sane(x0, z0, x1, z1)) return;
+      for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
+        for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
+          const k = `${gx},${gz}`;
+          const list = cells.get(k);
+          if (!list) continue;
+          const at = list.indexOf(item);
+          if (at >= 0) list.splice(at, 1);
+          if (!list.length) cells.delete(k);
         }
       }
     },
@@ -411,6 +427,8 @@ export type Building = {
   style: BuildingStyle;
   name?: string;
   spire?: number;
+  /** its roof's own colour, 0xRRGGBB, where it's known */
+  tint?: number;
   box: [number, number, number, number];
   centre: [number, number];
 };
@@ -468,6 +486,7 @@ function makeBuilding(b: RawBuilding): Building {
     style: (b.n && SKINS[b.n]) || b.s,
     name: b.n,
     spire: b.t,
+    tint: b.c,
     box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)],
     centre: [xs.reduce((a, v) => a + v, 0) / xs.length, zs.reduce((a, v) => a + v, 0) / zs.length],
   };
@@ -477,10 +496,15 @@ export const BUILDINGS: Building[] = data.buildings.map(makeBuilding);
 
 /** Buildings from beyond the campus (outskirts.ts): each stood on the lowest
     ground under its walls, and solid from now on */
-export function addBuildings(raw: Omit<RawBuilding, 'y'>[]): Building[] {
-  const made = raw.map((b) => makeBuilding({ ...b, y: Math.round(lowestAlong(points(b.p)) * 10) / 10 }));
+export function addBuildings(raw: (Omit<RawBuilding, 'y'> & { y?: number })[]): Building[] {
+  const made = raw.map((b) => makeBuilding({ ...b, y: b.y ?? Math.round(lowestAlong(points(b.p)) * 10) / 10 }));
   for (const b of made) buildingGrid.add(b, ...b.box);
   return made;
+}
+
+/** …and taken back out, when their chunk is let go */
+export function removeBuildings(list: Building[]) {
+  for (const b of list) buildingGrid.remove(b, ...b.box);
 }
 
 /* A raised part (OpenStreetMap's min_height) is a skybridge, or an upper
@@ -534,17 +558,31 @@ function topOf(b: Building, x: number, z: number): number {
 
 /** trim: per vertex, how much of it is dressed stone (a cornice, a
     parapet's coping, a plinth: 0 or 1) and how light that stone is */
-type GeometryParts = { pos: number[]; nor: number[]; uv: number[]; trim: number[] };
+type GeometryParts = { pos: number[]; nor: number[]; uv: number[]; trim: number[]; col: number[] };
 
-const parts = (): GeometryParts => ({ pos: [], nor: [], uv: [], trim: [] });
+const parts = (): GeometryParts => ({ pos: [], nor: [], uv: [], trim: [], col: [] });
+
+/** Every vertex so far that has no colour of its own gets this one (r, g, b in 0…1) */
+function padColour(p: GeometryParts, r = 1, g = 1, b = 1) {
+  while (p.col.length < p.pos.length) p.col.push(r, g, b);
+}
 
 /** Every vertex so far that isn't trim is facade */
 function padTrim(p: GeometryParts) {
   while (p.trim.length < (p.pos.length / 3) * 2) p.trim.push(0, 0);
 }
 
-function toGeometry(p: GeometryParts): THREE.BufferGeometry {
+/** `origin`: where the mesh will be placed, so its own numbers stay small
+    (out at a city's far side, single precision would have them twitch) */
+function toGeometry(p: GeometryParts, origin?: [number, number]): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
+  if (origin)
+    for (let i = 0; i < p.pos.length; i += 3) {
+      p.pos[i] -= origin[0];
+      p.pos[i + 2] -= origin[1];
+    }
+  padColour(p);
+  g.setAttribute('color', new THREE.Float32BufferAttribute(p.col, 3));
   g.setAttribute('position', new THREE.Float32BufferAttribute(p.pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(p.nor, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(p.uv, 2));
@@ -700,6 +738,7 @@ const FINISH: Record<BuildingStyle, 'cornice' | 'coping' | null> = {
   aluminium: 'coping',
   zinc: 'coping',
   house: null,
+  stucco: null,
 };
 
 /** How far from the Cut the town's buildings are finished, metres */
@@ -884,7 +923,10 @@ export type BuildingMeshes = { walls: THREE.BufferGeometry; roofs: THREE.BufferG
 
 /** Walls (and the undersides of raised parts), flat roofs and pitched
     roofs per style, merged */
-export function buildingGeometry(list: Building[] = BUILDINGS): Record<BuildingStyle, BuildingMeshes> {
+/** Stucco comes in a few colours down a street: a house's own, by where it stands */
+const STUCCO = ['#ffffff', '#f3e3c8', '#e6d3bd', '#d9dcd2', '#f1d9c9', '#cfd6dd', '#eadfb8'].map((c) => new THREE.Color(c));
+
+export function buildingGeometry(list: Building[] = BUILDINGS, origin?: [number, number]): Record<BuildingStyle, BuildingMeshes> {
   const styles = STYLES;
   const acc = Object.fromEntries(styles.map((s) => [s, { walls: parts(), roofs: parts(), tiles: parts() }])) as Record<
     BuildingStyle,
@@ -900,6 +942,11 @@ export function buildingGeometry(list: Building[] = BUILDINGS): Record<BuildingS
     addWalls(a.walls, b.ring, from, b.eave, b.base, uStart);
     for (const h of b.holes) addWalls(a.walls, h, from, b.eave, b.base, uStart);
     addFinish(a.walls, b, uStart);
+    // (a stucco house's walls: one of a street's few colours)
+    if (b.style === 'stucco') {
+      const c = STUCCO[Math.abs(Math.round(b.centre[0] * 7 + b.centre[1] * 13)) % STUCCO.length];
+      padColour(a.walls, c.r, c.g, c.b);
+    } else padColour(a.walls);
     addCap(a.roofs, b, b.eave, true);
     if (raised) {
       // the ceiling over an arcade or under a bridge, finished in the
@@ -946,9 +993,19 @@ export function buildingGeometry(list: Building[] = BUILDINGS): Record<BuildingS
       }
       addWingRoof(a.tiles, a.walls, w, b.base);
     }
+    // its roofs in their own colour, where that's known (white leaves a material's own)
+    padColour(a.walls);
+    if (b.tint === undefined) {
+      padColour(a.roofs);
+      padColour(a.tiles);
+    } else {
+      const [r, g, bl] = [((b.tint >> 16) & 255) / 255, ((b.tint >> 8) & 255) / 255, (b.tint & 255) / 255].map((v) => Math.pow(v, 2.2));
+      padColour(a.roofs, r, g, bl);
+      padColour(a.tiles, r, g, bl);
+    }
   });
   return Object.fromEntries(
-    styles.map((s) => [s, { walls: toGeometry(acc[s].walls), roofs: toGeometry(acc[s].roofs), tiles: toGeometry(acc[s].tiles) }]),
+    styles.map((s) => [s, { walls: toGeometry(acc[s].walls, origin), roofs: toGeometry(acc[s].roofs, origin), tiles: toGeometry(acc[s].tiles, origin) }]),
   ) as Record<BuildingStyle, BuildingMeshes>;
 }
 
@@ -1026,6 +1083,12 @@ export function addPaths(raw: RawPath[]): Strip[][] {
   });
 }
 
+/** …and taken back out, when their chunk is let go */
+export function removePaths(strips: Strip[]) {
+  for (const s of strips)
+    stripGrid.remove(s, Math.min(s.ax, s.bx) - s.half, Math.min(s.az, s.bz) - s.half, Math.max(s.ax, s.bx) + s.half, Math.max(s.az, s.bz) + s.half);
+}
+
 /** Piers every 24 m along the bridges, wherever the deck is well above the
     ground; `along` is how far into the run of bridges this strip starts */
 function piersOf(s: Strip, along: number) {
@@ -1065,7 +1128,7 @@ export const PATH_KIND = { walk: 0, road: 1, deck: 2 } as const;
     metres across from the middle (signed), metres along its path, the
     half-width, and the kind, so a shader can score slabs, wear the lanes and
     bank the snow. */
-export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS): THREE.BufferGeometry {
+export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, origin: [number, number] = [0, 0]): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   const nor: number[] = [];
@@ -1118,6 +1181,10 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS): TH
       nor.push(nx, 0, nz);
     }
   }
+  for (let i = 0; i < pos.length; i += 3) {
+    pos[i] -= origin[0];
+    pos[i + 2] -= origin[1];
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -1128,7 +1195,7 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS): TH
 
 /** What holds the bridges up: a deck slab under each, a parapet along both
     edges, and the piers */
-export function bridgeGeometry(strips: Strip[] = STRIPS): THREE.BufferGeometry {
+export function bridgeGeometry(strips: Strip[] = STRIPS, origin: [number, number] = [0, 0]): THREE.BufferGeometry {
   const pos: number[] = [];
   const quad = (a: number[], b: number[], c: number[], d: number[]) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
   /** a box from a to b, w wide, between heights a0–a1 at a and b0–b1 at b */
@@ -1164,6 +1231,10 @@ export function bridgeGeometry(strips: Strip[] = STRIPS): THREE.BufferGeometry {
     const g = groundAt(p.x, p.z) - 0.5;
     const top = p.y - 1;
     box(p.x - p.ux * 0.4, p.z - p.uz * 0.4, p.x + p.ux * 0.4, p.z + p.uz * 0.4, p.w, g, top, g, top);
+  }
+  for (let k = 0; k < pos.length; k += 3) {
+    pos[k] -= origin[0];
+    pos[k + 2] -= origin[1];
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
