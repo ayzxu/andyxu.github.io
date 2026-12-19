@@ -10,9 +10,11 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { cyclePackage, match, matchVersion, nameOf, subscribeMatch, SWEET, TARGET } from './hoopsGame';
 import { packageOf } from './dunks';
 
-type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
+import { CursorFree } from './CursorFree';
 
-export function HoopsHud({ touch, onRematch, onLeave }: Props) {
+type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
+
+export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeMatch, matchVersion);
   const meter = useRef<HTMLDivElement>(null);
   const turbo = useRef<HTMLDivElement>(null);
@@ -136,6 +138,7 @@ export function HoopsHud({ touch, onRematch, onLeave }: Props) {
       </div>
       {phase === 'over' && (
         <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Game over">
+          <CursorFree free={onOver} />
           <strong data-tone={match.winner === 'us' ? 'good' : 'bad'}>{match.winner === 'us' ? 'You win' : `${names.opp[0]} & ${names.opp[1]} win`}</strong>
           <span className="campus-hoops-final-score">
             {score.us} – {score.them}

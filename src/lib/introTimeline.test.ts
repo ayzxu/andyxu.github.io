@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DESK_PAINT, REVEAL_AT, heldStep, introFrame, type IntroMode } from './introTimeline';
-import { IPHONE_GEOMETRY, MAC_GEOMETRY, computeStartupLayout } from './startupGeometry';
+import { IPHONE_GEOMETRY, MAC_GEOMETRY, computeStartupLayout, rasterZoom } from './startupGeometry';
 import { WALLPAPERS } from './wallpapers';
 
 const FRAME = 1000 / 60;
@@ -85,5 +85,26 @@ describe('the boot screen giving way to the desktop', () => {
       prev = cover;
     }
     expect(prev).toBe(0);
+  });
+});
+
+describe('the scanlines and grain', () => {
+  it('stay off while the picture is still changing size, and are full on landing', () => {
+    const layout = computeStartupLayout(MAC_GEOMETRY, { w: 1280, h: 800 });
+    for (const mode of ['cold', 'warm', 'orbit-in', 'shutdown', 'orbit-out'] as IntroMode[]) {
+      let landed = false;
+      for (let t = 0; t < 12000; t += FRAME) {
+        const f = introFrame(mode, t, t, layout, true);
+        const z = rasterZoom(f.camera, layout);
+        // a 1px pattern beats against the pixel grid at any scale but 1:1
+        if (z < 0.98) expect(f.fineDetail).toBe(0);
+        if (Math.abs(z - 1) < 1e-6) {
+          expect(f.fineDetail).toBe(1);
+          landed = true;
+        }
+        if (f.done) break;
+      }
+      expect(landed).toBe(true);
+    }
   });
 });

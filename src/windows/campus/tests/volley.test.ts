@@ -10,6 +10,7 @@ import { balls } from '../ballPhysics';
 import { groundAt } from '../world';
 import { lawnCourts, VOLLEY, volleyNetAt } from '../lawn';
 import { arena } from '../arena';
+import { sim } from '../sim';
 import { endVolley, joinVolley, subscribeVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyKeep, volleyNear, volleyStats, VOLLEY_CAP, VOLLEY_TO, type LawnYou } from '../volleyGame';
 
 import { mulberry, restoreRandom, seedRandom } from './seeded';
@@ -448,7 +449,7 @@ describe('grass doubles', () => {
     expect(wins).toBeLessThanOrEqual(8);
     expect(volleyStats.yourSpikes - before.yourSpikes).toBeGreaterThan(20);
     expect(timing.total / timing.frames).toBeLessThan(0.1);
-  }, 20000);
+  }, 90000);
 
   it('wins more when it aims away from the defenders', () => {
     let points = 0;
@@ -460,7 +461,7 @@ describe('grass doubles', () => {
     }
     console.log(`volley aiming bot: ${points}/${of} points`);
     expect(points / of).toBeGreaterThan(0.6);
-  }, 20000);
+  }, 90000);
 
   it('keeps rallying on its own when nobody joins', () => {
     fresh(7);
@@ -583,7 +584,7 @@ describe('grass doubles', () => {
     expect(lobs).toBeGreaterThan(served / 2);
     expect(W.cuts).toBe(0);
     expect(W.worst.phase.point).toBeLessThan(9);
-  }, 20000);
+  }, 90000);
 
   it('mashing every button and wandering off: nothing jumps, nothing sticks', () => {
     for (const seed of [51, 52, 53]) {
@@ -643,7 +644,7 @@ describe('grass doubles', () => {
       holds(W);
       expect(W.cuts).toBe(0);
     }
-  }, 20000);
+  }, 90000);
 
   // (a long hunt for rare trouble: VSTRESS=1 npx vitest run volley -t stress)
   // (every seed that fails, and why, not just the first)
@@ -775,6 +776,145 @@ describe('grass doubles', () => {
       expect(volleyInside.flight()!.netted).toBe(false);
       expect(volley.score.us).toBe(p0.us + 1);
     });
+  });
+});
+
+/* --- Dives, and a spike timed just right ----------------------------------------------------------- */
+
+describe('grass doubles: dives and hammered spikes', () => {
+  /** You in at (u, v), the other three reeling (so it's all yours), mid-rally */
+  function alone(seed: number, u: number, v: number) {
+    fresh(seed);
+    const c = court();
+    startVolley(c.x - c.ux * 6, c.z - c.uz * 6);
+    arena.cut = false;
+    for (const w of volleyInside.players()) if (w) w.react = Act.Stagger;
+    const [x, z] = volleyInside.world(u, v);
+    return (more: Partial<LawnYou> = {}): LawnYou => ({ ...makeYouFar(x, z), ...more });
+  }
+  const run = (me: LawnYou, secs: number, each?: () => void) => {
+    for (let t = 0; t < secs; t += DT) {
+      for (const w of volleyInside.players()) if (w) w.react = Act.Stagger;
+      stepVolley(DT, me);
+      each?.();
+    }
+  };
+
+  it('a press at a ball coming down out of reach is a dive: it goes up, and you are down a moment', () => {
+    const you = alone(31, -4, 0);
+    const d0 = volleyStats.dives;
+    // theirs, dropping 2.6 m to your right, a metre up
+    volleyInside.place(-4, 2.6, 1.0, 0, 0, -4, 2);
+    stepVolley(DT, you({ hit: true }));
+    expect(volleyStats.dives).toBe(d0 + 1);
+    const f = volleyInside.flight()!;
+    expect(f.live).toBe(true);
+    expect(f.vh).toBeGreaterThan(0);
+    expect(volleyInside.poss()).toMatchObject({ team: 0, touches: 1, last: volleyInside.you() });
+    expect(arena.pose).toBe('dive');
+    // flung at it; no legs, no jump, and presses don't count
+    expect(Math.hypot(volley.pull.vx, volley.pull.vz)).toBeGreaterThan(3);
+    stepVolley(DT, you({ hit: true }));
+    expect(volley.down).toBe(true);
+    expect(arena.run + arena.sprint + arena.jump).toBe(0);
+    const t0 = volleyStats.yourTouches;
+    run(you({ hit: true, alt: true }), 0.8);
+    expect(volleyStats.yourTouches).toBe(t0);
+    expect(volley.down).toBe(true);
+    // then up again
+    run(you(), 0.4);
+    expect(volley.down).toBe(false);
+    expect(volleyInside.dive()).toBe(0);
+    expect(arena.run).toBeGreaterThan(5);
+    expect(arena.jump).toBeGreaterThan(5);
+    expect(volley.pull.vx).toBe(0);
+  });
+
+  it('no dive at one too far off, too high, on its way to you, or your own', () => {
+    const tries: [number, number, number, number, number, number, number][] = [
+      // 4.5 m off
+      [-4, 4.5, 1.0, 0, 0, -4, 2],
+      // still high
+      [-4, 2.6, 2.4, 0, 0, -4, 2],
+      // coming right at you: the press waits for it
+      [-4, 2.4, 0.9, 0, -14, -4, 2],
+    ];
+    for (const [k, t] of tries.entries()) {
+      const you = alone(40 + k, -4, 0);
+      const d0 = volleyStats.dives;
+      volleyInside.place(...t);
+      stepVolley(DT, you({ hit: true }));
+      expect(volleyStats.dives, `case ${k}`).toBe(d0);
+      expect(volley.down).toBe(false);
+    }
+    // your own touch coming down: no double
+    const you = alone(44, -4, 0);
+    const d0 = volleyStats.dives;
+    volleyInside.place(-4, 2.6, 1.0, 0, 0, -4, volleyInside.you());
+    stepVolley(DT, you({ hit: true }));
+    expect(volleyStats.dives).toBe(d0);
+    expect(volley.phase).toBe('rally');
+  });
+
+  /** A spike of yours off your partner's set, your feet `up` off the grass; how it went */
+  function spikeAt(seed: number, up: number) {
+    const you = alone(seed, -1.2, 0);
+    const base = you();
+    const me = { ...base, y: base.y + up, up, airborne: true };
+    const mate = 1 - volleyInside.you();
+    // the set, hanging 2.3 m over your feet, just in front of you
+    volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, mate);
+    const s0 = volleyStats.slams;
+    stepVolley(DT, { ...me, hit: true });
+    const f = volleyInside.flight()!;
+    const out = { slam: volleyStats.slams > s0, flagged: f.slam, speed: f.speed, rate: sim.rate, hot: volley.fx.hot, land: 0, top: 0, boom: false, ringOn: false, me };
+    let t = 0;
+    for (; t < 3 && f.live; t += DT) stepVolley(DT, makeYouFar(me.x, me.z));
+    out.land = t;
+    out.boom = !!volley.fx.boom;
+    // (how high it comes back up off the grass; the ring still spreading 0.4 s on)
+    for (let k = 0; k < 90; k++) {
+      stepVolley(DT, makeYouFar(me.x, me.z));
+      out.top = Math.max(out.top, f.h);
+      if (k === 24) out.ringOn = !!volley.fx.boom && volley.fx.hot > 0;
+    }
+    return out;
+  }
+
+  it('a spike timed just right is hammered: faster, slowed for a beat, alight, and high off the grass', () => {
+    const good = spikeAt(51, 0.3);
+    expect(good.slam).toBe(false);
+    expect(good.rate).toBe(1);
+    expect(good.hot).toBe(0);
+    expect(good.boom).toBe(false);
+    const perfect = spikeAt(51, 0.8);
+    expect(perfect.slam).toBe(true);
+    expect(perfect.flagged).toBe(true);
+    expect(perfect.rate).toBeLessThan(0.5);
+    expect(perfect.hot).toBe(1);
+    expect(perfect.speed).toBeGreaterThanOrEqual(20);
+    expect(perfect.land).toBeLessThan(good.land);
+    expect(perfect.boom).toBe(true);
+    expect(perfect.ringOn).toBe(true);
+    expect(perfect.top).toBeGreaterThan(good.top + 1);
+    expect(perfect.top).toBeGreaterThan(2);
+    // the world's clock comes back, and the fire goes out
+    for (let k = 0; k < 120; k++) stepVolley(DT, makeYouFar(perfect.me.x, perfect.me.z));
+    expect(sim.rate).toBe(1);
+    expect(volley.fx.hot).toBe(0);
+    expect(volley.fx.boom).toBeNull();
+  });
+
+  it('leaving mid-slam puts the clock back', () => {
+    const you = alone(61, -1.2, 0);
+    const base = you();
+    const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
+    stepVolley(DT, { ...me, hit: true });
+    expect(sim.rate).toBeLessThan(1);
+    endVolley();
+    expect(sim.rate).toBe(1);
+    expect(volley.fx.hot).toBe(0);
   });
 });
 

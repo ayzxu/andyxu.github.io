@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { Act, knockPerson, type Person } from '../crowdSim';
 import { arena } from '../arena';
 import { launch } from '../ballPhysics';
-import { endMatch, match, TARGET, toWorld } from '../hoopsGame';
+import { endMatch, match, rematch, TARGET, toWorld } from '../hoopsGame';
 import { floorAt } from '../world';
 import { auditGame, sceneCamera } from './hoopsAudit';
 import { DT, restoreRandom, startBotGame, stepBot, type Bot } from './hoopsBot';
@@ -205,6 +205,96 @@ describe('2-on-2: catches and checks', () => {
       expect(worst).toBeLessThan(0.35);
       endMatch();
     }
+  });
+});
+
+describe('2-on-2: the check', () => {
+  /** you, put down somewhere (hoop-local metres), standing */
+  const stand = (bot: Bot, along: number, across: number) => {
+    const [x, z] = toWorld(along, across);
+    Object.assign(bot.s, { x, z, vx: 0, vz: 0 });
+  };
+
+  it('yours to give: the ball is in your hands wherever you stand, not hung at the top of the key', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      const bot = startBotGame(seed % 3, 720 + seed);
+      match.poss = 'them';
+      const b = match.ball!;
+      let held = 0;
+      for (let t = 0; t < 10 && match.phase !== 'live'; t += DT) {
+        // (down in a corner, a long way from the top)
+        stand(bot, 2, -4);
+        const you = stepBot(bot);
+        if (match.check?.got && !match.toss) {
+          held++;
+          expect(Math.hypot(b.x - you.x, b.z - you.z)).toBeLessThan(0.6);
+          expect(Math.abs(b.y - you.y - 1.12)).toBeLessThan(0.3);
+        }
+      }
+      expect(held).toBeGreaterThan(10);
+      expect(match.phase).toBe('live');
+      expect(match.holder).toBe(match.opp[0]);
+      endMatch();
+    }
+  });
+
+  it('yours to take: it waits for you at the top, and a check taken under the rim has to be cleared', () => {
+    for (let seed = 1; seed <= 4; seed++) {
+      let bot = startBotGame(seed % 3, 740 + seed);
+      // out at the top: straight in, nothing to clear
+      for (let t = 0; t < 10 && match.phase !== 'live'; t += DT) stepBot(bot);
+      expect(match.holder).toBe('you');
+      expect(match.clear).toBe(false);
+      expect(match.t).toBeLessThan(0.1);
+      endMatch();
+      // stood under the rim: it waits, says where to go, then comes anyway,
+      // as a pass no faster than a pass, and has to go out
+      bot = startBotGame(seed % 3, 740 + seed);
+      const b = match.ball!;
+      expect(match.poss).toBe('us');
+      let waited = 0;
+      let hint = false;
+      let worst = 0;
+      let last: number[] | null = null;
+      for (let t = 0; t < 10 && match.phase !== 'live'; t += DT) {
+        stand(bot, 1.6, 0);
+        stepBot(bot);
+        if (match.check) waited = match.t;
+        if (match.banner?.text === 'Take it at the top') hint = true;
+        if (last) worst = Math.max(worst, Math.hypot(b.x - last[0], b.y - last[1], b.z - last[2]));
+        last = [b.x, b.y, b.z];
+      }
+      expect(match.phase).toBe('live');
+      expect(waited).toBeGreaterThan(3.9);
+      expect(hint).toBe(true);
+      expect(worst).toBeLessThan(0.4);
+      expect(match.holder).toBe('you');
+      expect(match.clear).toBe(true);
+      // straight up for a dunk: it doesn't count
+      let told = false;
+      for (let t = 0; t < 4 && !told; t += DT) {
+        stepBot(bot, { dunk: true, dunkPress: true });
+        told = !!match.banner?.text.startsWith("Didn't clear it");
+      }
+      expect(told).toBe(true);
+      expect(match.score.us).toBe(0);
+      endMatch();
+    }
+  });
+
+  it('run back after a game: the score wiped, a check at the top, and play again', () => {
+    const bot = startBotGame(0, 760);
+    for (let t = 0; t < 900 && match.phase !== 'over'; t += DT) stepBot(bot);
+    expect(match.phase).toBe('over');
+    rematch();
+    expect(match.phase).toBe('check');
+    expect(match.score).toEqual({ us: 0, them: 0 });
+    expect(match.winner).toBeNull();
+    expect(match.poss).toBe('us');
+    for (let t = 0; t < 6 && match.phase !== 'live'; t += DT) stepBot(bot);
+    expect(match.phase).toBe('live');
+    expect(match.holder).toBe('you');
+    endMatch();
   });
 });
 

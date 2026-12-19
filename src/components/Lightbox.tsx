@@ -10,7 +10,7 @@
    The modern look is a Quick Look panel: window controls, a glass title bar
    and the photo edge to edge beneath it, in full color. */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { WindowControls } from './MacWindow';
 import { useSettings } from '../lib/settings';
 
@@ -55,6 +55,20 @@ export default function Lightbox({ src, alt, onClose }: LightboxProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // Keyboard focus moves to the viewer while it's up (Tab stays in it, since
+  // everything behind is covered), and goes back to the thumbnail after.
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => opener?.focus();
+  }, []);
+  // (the window is hidden until the photo is measured, and a hidden button
+  // can't take the focus, so this waits for that)
+  const measured = natural !== null;
+  useEffect(() => {
+    if (measured) boxRef.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [measured]);
+
   // Refit when the window is resized or the phone rotates
   useEffect(() => {
     const onResize = () => setViewportTick((n) => n + 1);
@@ -88,7 +102,15 @@ export default function Lightbox({ src, alt, onClose }: LightboxProps) {
       }}
     >
       <div
+        ref={boxRef}
         className="mac-window lightbox-window"
+        role="dialog"
+        aria-modal="true"
+        aria-label={alt}
+        // The close control is the only thing to focus in here
+        onKeyDown={(e) => {
+          if (e.key === 'Tab') e.preventDefault();
+        }}
         style={{
           position: 'static',
           // Exactly the image plus its frame; the caption truncates to fit.

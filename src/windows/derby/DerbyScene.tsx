@@ -15,7 +15,7 @@ import type { Theme } from '../../lib/settings';
 import { Atmosphere, Buildings, Ground, Lamps, Landmarks, Trees } from '../campus/CampusScene';
 import { Stadium } from '../campus/Stadium';
 import { Sports } from '../campus/Sports';
-import { Carnival } from '../campus/Carnival';
+import { Carnival } from '../campus/CarnivalScene';
 import { Shatter } from '../campus/Shatter';
 import { ModernEffects, OneBitEffects } from '../campus/Effects';
 import { QUALITY, lightingFor, type CampusGraphics, type Lighting } from '../campus/graphics';

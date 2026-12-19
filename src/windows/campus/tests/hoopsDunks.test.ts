@@ -261,6 +261,8 @@ describe('dribbling', () => {
     bot.s.facing = Math.atan2(-(match.hoop!.x - bot.s.x), -(match.hoop!.z - bot.s.z));
     arena.hand = 1;
     arena.cross = -1;
+    // (the catch off the check over with)
+    arena.pose = 'none';
     match.crossCool = 0;
     const fx = -Math.sin(bot.s.facing);
     const fz = -Math.cos(bot.s.facing);

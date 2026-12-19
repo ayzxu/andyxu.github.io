@@ -19,9 +19,9 @@
 
 import * as THREE from 'three';
 import { groundAt, isFree } from './world';
-import { initialRide, type RideState } from './drive';
+import { initialRide, type Boarding, type RideState } from './drive';
 import type { Body } from './vehicle';
-import { Joint, type HumanCrowd, type Skeleton } from './humans';
+import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, HANG_ARMS, type Arm, type DunkId } from './dunks';
@@ -78,6 +78,8 @@ export type PlayerState = {
   goal: { n: string; x: number; z: number } | null;
   /** the motorcycle (or whatever the garage made it), ridden or parked */
   ride: RideState;
+  /** getting on it (or into a car): the hop up onto the seat, or null */
+  boarding: Boarding | null;
   /** the jetpack: worn or not, fuel 0…1, and how hard it's firing 0…1 */
   jet: { equipped: boolean; fuel: number; thrust: number };
   /** the jetpack's fold-out wings, and a tap of Shift (or Glide) asking
@@ -89,6 +91,8 @@ export type PlayerState = {
   throwT: number;
   /** the garage is open: the camera circles the ride */
   showroom: boolean;
+  /** the closet is open: the camera circles you */
+  dressing: boolean;
 };
 
 /** Hamerschlag Hall, at the far end of the Mall */
@@ -130,12 +134,14 @@ export function initialPlayer(): PlayerState {
     lookIdle: 0,
     goal: null,
     ride: parkBeside(x, z, toward),
+    boarding: null,
     jet: { equipped: false, fuel: 1, thrust: 0 },
     glide: initialGlide(),
     glideAsk: false,
     throwAsk: false,
     throwT: 9,
     showroom: false,
+    dressing: false,
   };
 }
 
@@ -179,6 +185,8 @@ export type Rig = {
   /** the palms, left then right: where a ball held in them goes */
   hands: THREE.Object3D[];
   pack: THREE.Object3D[];
+  /** the straps over the shoulders, the backpack's or the jetpack's */
+  straps: THREE.Object3D[];
   /** the turned shapes of the body itself (not what's carried) */
   figure: THREE.Object3D[];
   /** what's carried on the back: the backpack, its straps, the jetpack */
@@ -230,6 +238,9 @@ function turned(profile: [number, number][], depth: number, segments = 28): THRE
   g.computeVertexNormals();
   return g;
 }
+
+/** How long the runner waits for its real body before the stand-in shows, ms */
+const STAND_IN_AFTER = 4000;
 
 export function buildRunner(): Rig {
   const geometries: THREE.BufferGeometry[] = [];
@@ -565,6 +576,20 @@ export function buildRunner(): Rig {
     a.elbow.add(palm);
     return palm;
   });
+  /* The turned body is only the stand-in for when the real one can't be had,
+     so it isn't shown while that's still being fetched: nobody should watch
+     one body turn into the other. It appears if the figures fail, or are
+     taking long enough that walking about as nobody is the worse of the two. */
+  if (typeof window !== 'undefined') {
+    body.visible = false;
+    const show = () => {
+      body.visible = true;
+    };
+    window.setTimeout(show, STAND_IN_AFTER);
+    void loadHumans().then((set) => {
+      if (!set) show();
+    });
+  }
   return {
     root,
     body,
@@ -585,6 +610,7 @@ export function buildRunner(): Rig {
     racket,
     hands,
     pack: [bagMesh, flapMesh],
+    straps,
     figure,
     carried,
     dispose() {
@@ -779,6 +805,32 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   }
   rig.spine.rotation.set(P.spine + buzz * 2, steer * 0.08, -lean * 0.35);
   rig.neck.rotation.set(P.neck, steer * 0.28, lean * 0.45);
+}
+
+/** Mid-hop, getting on: knees up, arms out for balance */
+const LEAP = { hip: [-0.85, -0.3], knee: [1.4, 0.8], ankle: 0.3, shoulder: -0.75, armSplay: 0.55, elbow: -0.9, spine: 0.14 };
+
+/**
+ * Pose the runner getting onto a ride, `k` 0…1 through the hop: stood up
+ * straight as they leave the ground, tucked in the air, and into the seat
+ * as they come down on it. rig.root is at the hips throughout (as riding).
+ */
+export function poseBoarding(rig: Rig, a: RunnerAnim, body: Body, k: number, dt: number) {
+  poseRider(rig, a, body, 0, 0, 0, dt);
+  const up = smooth(0, 0.3, k);
+  const sit = smooth(0.4, 1, k);
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    const hip = rig.hip[i].rotation;
+    hip.set(mix(LEAP.hip[i] * up, hip.x, sit), 0, mix(side * 0.02, hip.z, sit));
+    rig.knee[i].rotation.x = mix(LEAP.knee[i] * up, rig.knee[i].rotation.x, sit);
+    rig.ankle[i].rotation.x = mix(LEAP.ankle * up, rig.ankle[i].rotation.x, sit);
+    const arm = rig.shoulder[i].rotation;
+    arm.set(mix(LEAP.shoulder * up, arm.x, sit), 0, mix(side * mix(0.09, LEAP.armSplay, up), arm.z, sit));
+    rig.elbow[i].rotation.x = mix(mix(-0.14, LEAP.elbow, up), rig.elbow[i].rotation.x, sit);
+  }
+  rig.spine.rotation.x = mix(LEAP.spine * up, rig.spine.rotation.x, sit);
+  rig.neck.rotation.x = mix(0, rig.neck.rotation.x, sit);
 }
 
 /** Sat at a table, leaning over the board, forearms on the edge */
@@ -1372,8 +1424,18 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
   rig.soles.forEach((m, k) => m.position.set(0, -ankleY, k % 2 ? 0.16 : -0.07));
   rig.neck.position.set(rest.neck.x, rest.neck.y - spineY, rest.neck.z);
   for (const o of rig.figure) o.visible = false;
+  // (what's left is what's carried: shown now there's a body under it)
+  rig.body.visible = true;
+  // (from where each was made, so a change of clothes can fit them again)
   const dz = sk.back - TURNED_BACK - 0.004;
-  for (const o of rig.carried) o.position.z += dz;
+  // and as far down as these shoulders are below the turned body's
+  const dy = sk.shoulder[1] - (spineY + 0.37);
+  for (const o of rig.carried) {
+    o.userData.madeZ ??= o.position.z;
+    o.userData.madeY ??= o.position.y;
+    o.position.z = (o.userData.madeZ as number) + dz;
+    o.position.y = (o.userData.madeY as number) + dy;
+  }
   return rest;
 }
 

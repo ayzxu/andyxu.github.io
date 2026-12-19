@@ -18,7 +18,7 @@ export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC'
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
-  'KeyT', 'KeyL',
+  'KeyT', 'KeyL', 'KeyU',
 ] as const;
 
 /** By the stadium's track: run Tartan Topple, and leave it */
@@ -55,7 +55,9 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['J'], what: 'Jetpack on or off' },
       { keys: ['V'], what: 'View from behind or first person' },
       { keys: ['G'], what: 'Garage' },
+      { keys: ['U'], what: 'Closet: your clothes, hair and colours' },
       { keys: ['P'], what: 'Photo mode' },
+      { keys: ['`'], what: 'The look: 1984 or today (anywhere on the desktop, too)' },
       { keys: ['M'], what: 'Sound off or on' },
       { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
@@ -332,7 +334,7 @@ function touchWindow(canFull: boolean): ControlSection {
     id: 'window',
     title: 'Screen',
     rows: [
-      { keys: ['Menu'], what: 'The ☰ button at the top: Andy’s tour, Go to, the buggy race, the garage, settings, photos and the flyover' },
+      { keys: ['Menu'], what: 'The ☰ button at the top: Andy’s tour, Go to, the buggy race, the garage, the closet, settings, photos and the flyover' },
       canFull
         ? { keys: ['Full screen'], what: 'The corner button fills the screen, and gives it back' }
         : { keys: ['Turn sideways'], what: 'This browser doesn’t let a page fill the screen, so turn the phone for the most room' },

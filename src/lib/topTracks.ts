@@ -18,16 +18,16 @@ export type TopTrack = {
    refreshed on a schedule by GitHub Actions (see tools/spotify-data/). This
    list is only used if that fetch fails, so there are always songs. */
 export const FALLBACK_TRACKS: TopTrack[] = [
-  { title: "DON'T BELIEVE IT", artist: 'John Summit, Absolutely', album: 'CTRL ESCAPE', time: '3:11' },
-  { title: 'Where You Are', artist: 'John Summit, HAYLA', album: 'Comfort In Chaos', time: '3:34' },
-  { title: 'how2fly', artist: 'ISOxo', album: 'kidsgonemad!', time: '3:06' },
-  { title: 'Whisper My Name', artist: 'Drake', album: 'ICEMAN', time: '3:28' },
-  { title: 'Go Back (feat. Julia Church)', artist: 'John Summit, Sub Focus, Julia Church', album: 'Comfort In Chaos', time: '3:42' },
-  { title: 'Shiver', artist: 'John Summit, HAYLA', album: 'Comfort In Chaos', time: '3:47' },
+  { title: "DON'T BELIEVE IT", artist: 'John Summit, Absolutely', album: 'CTRL ESCAPE', time: '3:07' },
+  { title: 'Where You Are', artist: 'John Summit, HAYLA', album: 'Comfort In Chaos', time: '3:56' },
+  { title: 'how2fly', artist: 'ISOxo', album: 'kidsgonemad!', time: '4:01' },
+  { title: 'Whisper My Name', artist: 'Drake', album: 'ICEMAN', time: '3:42' },
+  { title: 'Go Back (feat. Julia Church)', artist: 'John Summit, Sub Focus, Julia Church', album: 'Comfort In Chaos', time: '3:40' },
+  { title: 'Shiver', artist: 'John Summit, HAYLA', album: 'Comfort In Chaos', time: '3:54' },
   { title: 'End of Line', artist: 'Daft Punk', album: 'TRON: Legacy', time: '2:36' },
   { title: 'New Light', artist: 'John Mayer', album: 'Sob Rock', time: '3:37' },
-  { title: "The Man Who Can't Be Moved", artist: 'The Script', album: 'The Script', time: '4:02' },
-  { title: 'Delilah (pull me out of this)', artist: 'Fred again.., Delilah Montagu', album: 'Actual Life 3', time: '3:55' },
+  { title: "The Man Who Can't Be Moved", artist: 'The Script', album: 'The Script', time: '4:01' },
+  { title: 'Delilah (pull me out of this)', artist: 'Fred again.., Delilah Montagu', album: 'Actual Life 3', time: '4:10' },
 ];
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');

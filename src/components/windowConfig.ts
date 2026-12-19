@@ -66,7 +66,8 @@ export const WINDOW_META: Record<StaticWindowId, WindowMeta> = {
   // Two rows of three: every app that isn't on the desktop
   apps: { title: 'Apps', w: 460, h: 440 },
   puzzle: { title: 'Puzzle', w: 320, h: 430 },
-  calc: { title: 'Calculator', w: 252, h: 356 },
+  // Tall enough for the keypad and the hint under it, with no scrollbar
+  calc: { title: 'Calculator', w: 252, h: 410 },
   asteroids: { title: 'Asteroids', w: 720, h: 700 },
   terminal: { title: 'MacTerminal', w: 680, h: 520 },
   aboutmac: { title: 'About This Macintosh', w: 475, h: 300 },
@@ -79,6 +80,44 @@ export const WINDOW_META: Record<StaticWindowId, WindowMeta> = {
   derby: { title: 'Desktop Derby', w: 960, h: 640 },
   dropguard: { title: 'System Notice', w: 440, h: 200 },
 };
+
+/** What's in the Apps folder: every app that isn't on the desktop, by name.
+    The Apps window draws these and MacTerminal's `ls apps` lists them. */
+export const APPS_FOLDER: StaticWindowId[] = [
+  'music',
+  'andywrite',
+  'asteroids',
+  'terminal',
+  'paint',
+  'settings',
+];
+
+/** The names under the desktop icons, by window. (Settings is named for the
+    theme at render time: settingsTitle in lib/settings.) */
+export const DESKTOP_LABELS = {
+  readme: 'Read Me',
+  projects: 'Projects',
+  fun: 'Fun',
+  about: 'About Me',
+  resume: 'Résumé',
+  chess: 'Andy Chess',
+  campus: 'Campus',
+  derby: 'Desktop Derby',
+  writings: 'Writings',
+  settings: 'Control Panel',
+  apps: 'Apps',
+  trash: 'Trash',
+} as const satisfies Partial<Record<StaticWindowId, string>>;
+
+/** The desktop icons that are folders (`ls` marks them with a slash) */
+export const DESKTOP_FOLDERS: ReadonlySet<StaticWindowId> = new Set([
+  'projects',
+  'fun',
+  'about',
+  'writings',
+  'apps',
+  'trash',
+]);
 
 /* Default sizes for the dynamic document windows */
 const PROJECT_WINDOW_SIZE = { w: 760, h: 680 };
@@ -165,13 +204,15 @@ export function windowForRoute(path: string): WindowId | undefined {
   const direct = WINDOW_FOR_STATIC_ROUTE[path];
   if (direct) return direct;
 
+  // A link to a project or essay that isn't there (mistyped, or since
+  // removed) opens the folder it would have been in.
   const projectMatch = /^\/projects\/([\w-]+)$/.exec(path);
-  if (projectMatch && getProject(projectMatch[1])) {
-    return projectWindowId(projectMatch[1]);
+  if (projectMatch) {
+    return getProject(projectMatch[1]) ? projectWindowId(projectMatch[1]) : 'projects';
   }
   const writingMatch = /^\/writings\/([\w-]+)$/.exec(path);
-  if (writingMatch && getWriting(writingMatch[1])) {
-    return writingWindowId(writingMatch[1]);
+  if (writingMatch) {
+    return getWriting(writingMatch[1]) ? writingWindowId(writingMatch[1]) : 'writings';
   }
   return undefined;
 }

@@ -54,7 +54,8 @@ export function crossOver(x: number, z: number) {
 export function placeHeldBall(b: Ball, s: Holder, dt: number) {
   const fx = -Math.sin(s.facing);
   const fz = -Math.cos(s.facing);
-  const fresh = performance.now() - arena.handsAt < 250;
+  // (handsAt −1: not drawn at all, however early in the page's life it is)
+  const fresh = arena.handsAt >= 0 && performance.now() - arena.handsAt < 250;
   const grip = gripOf();
   const [hl, hr] = arena.hands;
   b.vx = s.vx;

@@ -1070,7 +1070,12 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
     out.turn = 0.6 * f[Ch.Twist];
   };
   switch (move) {
-    case 'ready':
+    case 'ready': {
+      // the stance is for standing in (or a shuffled step): walking back to
+      // their spot, their arms swing as anyone's do, not held out in front
+      const walking = ease(Math.min(1, Math.max(0, (w.gait - 0.3) / 0.9)));
+      if (walking >= 1) break;
+      const was = walking > 0 ? [out.armL.rx, out.armL.rz, out.armL.bend, out.armL.end, out.armR.rx, out.armR.rz, out.armR.bend, out.armR.end, out.lean, out.nod, out.turn] : null;
       if (mo) {
         // (a basketball player's stance, held still, as npcMotion expects)
         knees(0.55, 0.22);
@@ -1080,7 +1085,16 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
         readyFrame(t, lawnF);
         lawn(lawnF);
       }
+      if (was) {
+        const back = (now: number, i: number) => now + (was[i] - now) * walking;
+        set(out.armL, back(out.armL.rx, 0), back(out.armL.rz, 1), back(out.armL.bend, 2), back(out.armL.end, 3));
+        set(out.armR, back(out.armR.rx, 4), back(out.armR.rz, 5), back(out.armR.bend, 6), back(out.armR.end, 7));
+        out.lean = back(out.lean, 8);
+        out.nod = back(out.nod, 9);
+        out.turn = back(out.turn, 10);
+      }
       break;
+    }
     case 'defend': {
       // low, wide, active hands (one up at the passing lane, one low at the
       // ball, trading now and then); moving across, a slide: the lead foot

@@ -54,7 +54,7 @@ import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unben
 import { arena, HANG_REACH, leaveArena, POSE_FOR, setPose, settlePose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type PackageId } from './dunks';
-import { crossOver } from './dribble';
+import { crossOver, placeHeldBall } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
 import { applyBlend, ease, fovToHold, makeBlend, safeFraming, startBlend } from './courtCam';
@@ -240,7 +240,16 @@ type Match = {
   shut: { w: Who; t: number } | null;
   /** the check: the ball on its way (a bounce pass) from whoever's giving
       it to whoever's taking it, and how far, game seconds */
-  toss: { t: number; from: [number, number, number] } | null;
+  toss: { t: number; T: number; from: [number, number, number] } | null;
+  /** the check, before that pass: the ball on its way back to whoever's
+      giving it (from where, how far along, how long it takes; T 0 till
+      it's set off), in their hands yet, and whether you've been told
+      where to take it */
+  check: { from: [number, number, number]; t: number; T: number; got: boolean; hinted: boolean } | null;
+  /** a flight of yours carried over a change of phase (the last of a dunk
+      into the basket's scene, your leap out of a scene skipped): arms
+      down once it lands */
+  landing: boolean;
   /** an NPC just caught it: from where, and how long ago (the ball eased
       into the dribble rather than jumping there) */
   gather: { t: number; from: [number, number, number]; off?: [number, number, number] } | null;
@@ -305,6 +314,8 @@ export const match: Match = {
   lastVy: 0,
   shut: null,
   toss: null,
+  check: null,
+  landing: false,
   gather: null,
   banner: null,
   winner: null,
@@ -647,6 +658,7 @@ export function rematch() {
 function enter(phase: Phase) {
   // (a shot still up as play stops, gone out say, missed: not a basket)
   if (phase !== 'scored') missed();
+  const was = match.phase;
   match.phase = phase;
   match.t = 0;
   match.flight = null;
@@ -661,9 +673,15 @@ function enter(phase: Phase) {
   match.lastVy = 0;
   match.shut = null;
   match.toss = null;
+  match.check = null;
   match.gather = null;
-  // (hanging off the rim, you stay up there till you drop)
-  if (!arena.flight?.hang) {
+  // (hanging off the rim, you stay up there till you drop; and a flight
+  // into a basket's scene or out of one, the last of a dunk or your leap
+  // in a scene skipped, carries on to its landing: cut short, you dropped
+  // out of the air and a reverse never turned you round)
+  const f = arena.flight;
+  match.landing = !!f && !f.hang && (phase === 'scored' || was === 'scored');
+  if (!f?.hang && !match.landing) {
     arena.flight = null;
     setPose('none');
     match.youHang = null;
@@ -929,6 +947,11 @@ export function stepMatch(dt: number, you: YouInput) {
   stepSlowmo(dt);
   stepHangs(dt, you);
   settlePose();
+  // (a flight carried over a change of phase, landed: arms down)
+  if (match.landing && !arena.flight) {
+    match.landing = false;
+    if (arena.pose === 'dunk' || arena.pose === 'cheer') setPose('none');
+  }
 
   // turbo: Shift burns it, it comes back slowly; red hot, it never runs out
   const moving = Math.hypot(you.vx, you.vz) > 2;
@@ -1057,7 +1080,7 @@ function stepCheck(dt: number, you: YouInput) {
     const tt = match.toss;
     const before = tt.t;
     tt.t += dt;
-    const u = Math.min(1, tt.t / TOSS);
+    const u = Math.min(1, tt.t / tt.T);
     const to: [number, number, number] =
       checker === 'you' ? [you.x - Math.sin(you.facing) * 0.35, you.y + 1.1, you.z - Math.cos(you.facing) * 0.35] : hands(checker, 0.35, 1.1);
     const x = tt.from[0] + (to[0] - tt.from[0]) * u;
@@ -1067,22 +1090,73 @@ function stepCheck(dt: number, you: YouInput) {
     const y = u < 0.5 ? low + (tt.from[1] - low) * (1 - 2 * u) ** 2 : low + (to[1] - low) * (1 - (2 - 2 * u) ** 2);
     b.held = 'script';
     holdAt(b, [x, y, z]);
-    if (before < TOSS / 2 && tt.t >= TOSS / 2) sfx('hoopsBounce', x, y, z, 0.5);
+    if (before < tt.T / 2 && tt.t >= tt.T / 2) sfx('hoopsBounce', x, y, z, 0.5);
     if (u < 1) return;
   } else {
+    const c = (match.check ??= { from: [b.x, b.y, b.z], t: 0, T: 0, got: false, hinted: false });
+    const youGive = giver === 'you';
+    // (one of them still up on the rim after a dunk: the ball's left to
+    // bounce till they're down)
+    const upThere = giver !== 'you' && hanging(giver) && match.t < 3;
+    if (!c.got) {
+      // back to whoever's giving it, in an arc from wherever it ended up
+      // (through the hoop, out of bounds), where it used to jump there in
+      // a frame
+      if (upThere) {
+        b.held = null;
+        return;
+      }
+      const at: [number, number, number] = giver === 'you' ? [you.x - Math.sin(you.facing) * 0.38, you.y + 1.12, you.z - Math.cos(you.facing) * 0.38] : hands(giver, 0.35, 1.1);
+      if (!c.T) {
+        c.from = [b.x, b.y, b.z];
+        c.T = clamp(Math.hypot(at[0] - b.x, at[1] - b.y, at[2] - b.z) / FETCH_SPEED, 0.3, 1.4);
+      }
+      c.t += dt;
+      const u = Math.min(1, c.t / c.T);
+      const lift = Math.min(1.5, Math.hypot(at[0] - c.from[0], at[2] - c.from[2]) * 0.2) * 4 * u * (1 - u);
+      b.held = 'script';
+      holdAt(b, [c.from[0] + (at[0] - c.from[0]) * u, c.from[1] + (at[1] - c.from[1]) * u + lift, c.from[2] + (at[2] - c.from[2]) * u]);
+      if (u < 1) return;
+      c.got = true;
+      if (youGive) setPose('catch');
+      sfx('catch', b.x, b.y, b.z, 0.5);
+    }
+    // in their hands: one of them holds it out (hoopers.ts has their arms
+    // on it); yours to give, it's in your hands wherever you stand, where
+    // it used to hang in the air at the top of the key
     if (giver !== 'you') holdAt(b, hands(giver, 0.35, 1.1));
     else {
-      b.held = 'script';
-      holdAt(b, [top[0] - match.hoop!.nx * 0.6, floorAt(top[0], top[1]).y + 1.1, top[1] - match.hoop!.nz * 0.6]);
+      if (!posing()) setPose('hold');
+      placeHeldBall(b, { x: you.x, y: you.y, z: you.z, vx: you.vx, vz: you.vz, facing: you.facing, airborne: you.up > 0.05 }, dt);
     }
     if (match.phase === 'intro' && match.t < 2.4) return;
     if (match.t < 1.2) return;
-    if (checker !== 'you' && Math.hypot(checker.x - top[0], checker.z - top[1]) > 1.2 && match.t < 4) return;
-    match.toss = { t: 0, from: [b.x, b.y, b.z] };
+    // whoever's taking it, at the top (out past the arc), and the one
+    // giving it come over: waited for, a while
+    if (match.t < CHECK_WAIT) {
+      if (checker !== 'you') {
+        if (Math.hypot(checker.x - top[0], checker.z - top[1]) > 1.2) return;
+      } else {
+        if (!beyondArc(you.x, you.z) || Math.hypot(you.x - top[0], you.z - top[1]) > 3) {
+          if (!c.hinted && match.t > 1.6) {
+            c.hinted = true;
+            say('Take it at the top', 'info');
+          }
+          return;
+        }
+        if (giver !== 'you' && Math.hypot(giver.x - you.x, giver.z - you.z) > 2.6) return;
+      }
+    }
+    // (a long way still: a longer pass, not a faster one)
+    const [cx, cz] = posOf(checker, you);
+    match.toss = { t: 0, T: clamp(Math.hypot(cx - b.x, cz - b.z) / TOSS_SPEED, TOSS, 0.9), from: [b.x, b.y, b.z] };
     if (giver !== 'you') setMove(giver, 'pass');
     else setPose('pass');
     return;
   }
+  // taken inside the arc (they never came out for it): it has to go out
+  // before a basket counts, as off a rebound
+  const inside = !beyondArc(...posOf(checker, you));
   enter('live');
   match.holder = checker;
   match.held = 0;
@@ -1091,9 +1165,10 @@ function stepCheck(dt: number, you: YouInput) {
   b.by = checker;
   b.held = checker;
   if (checker !== 'you') gather(checker);
+  else setPose('catch');
   sfx('catch', b.x, b.y, b.z, 0.7);
-  match.clear = false;
-  say(off === 'us' ? 'Your ball' : 'Their ball', 'info');
+  match.clear = inside;
+  say(off === 'us' ? (inside ? 'Your ball · clear it' : 'Your ball') : 'Their ball', 'info');
 }
 
 function stepLoiter(dt: number, you: YouInput) {
@@ -1638,6 +1713,12 @@ const CROSS_T = 0.3;
     bounce pass this long */
 const GATHER = 0.16;
 const TOSS = 0.42;
+/** a longer check goes no faster than this (m/s), and the ball comes back
+    to whoever's giving it about this fast; how long the check waits for
+    the two of them to get there, game seconds */
+const TOSS_SPEED = 8;
+const FETCH_SPEED = 9;
+const CHECK_WAIT = 4;
 /** the dribble's bounce: so fast (radians a second) */
 const BOUNCE = 7.5;
 

@@ -32,7 +32,6 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
 import './App.css';
 import Macintosh from './components/Macintosh';
 import Iphone from './components/Iphone';
@@ -42,6 +41,8 @@ import Orbit, { type OrbitHandle } from './components/Orbit';
 import { windowForRoute, type WindowId } from './components/windowConfig';
 import { getViewport, isCompactIcons, isPinchZoomed, type Viewport } from './lib/windowBounds';
 import { playStartupChime } from './lib/sounds';
+import { replacePath } from './lib/address';
+import { themeKeyDown } from './lib/themeSwitch';
 import {
   IPHONE_GEOMETRY,
   MAC_GEOMETRY,
@@ -49,6 +50,7 @@ import {
   hoverPoint,
   hoverTransform,
   rasterTransform,
+  rasterZoom,
   screenCentre,
   stageTransform,
   type StartupLayout,
@@ -76,6 +78,9 @@ const DESKTOP_PATHS = ['/projects', '/fun', '/about', '/resume', '/chess', '/wri
 
 /** How much faster the film runs once the visitor asks to skip */
 const FAST_FORWARD = 3.2;
+/** How fast the startup film plays, against the clock its beats are written
+    on (introTimeline.ts): the whole opening, a fifth quicker */
+const PLAY_RATE = 1.2;
 /** Time constant (ms) of the ease into fast-forward, so the speed-up is felt
     as an acceleration rather than a lurch */
 const FAST_FORWARD_EASE_MS = 90;
@@ -99,6 +104,11 @@ const PICTURE_WAIT_MS = 6000;
 const PAINT_LEAD_MS = 100;
 /** Time constant (ms) of the ease back up to speed after such a wait */
 const RESUME_EASE_MS = 320;
+/** From this zoom up the desktop's picture is held as one texture and scaled,
+    not redrawn (see .screen-layer--film[data-held]). Below it the picture is
+    small enough to redraw cheaply, and shrinking a full-size texture further
+    than half would make its fine patterns sparkle. */
+const HOLD_FROM_ZOOM = 0.5;
 
 /* GitHub Pages serves the pre-rendered deep links as directories, so the
    browser lands on e.g. /projects/ — drop the trailing slash before matching. */
@@ -121,8 +131,6 @@ function initialPhase(): Phase {
 }
 
 export default function App() {
-  const navigate = useNavigate();
-
   // Phones get the iPhone, everything else the Macintosh — chosen once.
   const [compact] = useState(() => isCompactIcons(getViewport()));
   const Device = compact ? Iphone : Macintosh;
@@ -182,9 +190,9 @@ export default function App() {
     const path = normalizedPath();
     const known = path === '/' || path === ORBIT_PATH || DESKTOP_PATHS.includes(path);
     if (!known && !windowForRoute(path)) {
-      navigate('/', { replace: true });
+      replacePath('/');
     }
-  }, [navigate]);
+  }, []);
 
   useLayoutEffect(() => {
     const update = () => {
@@ -265,6 +273,13 @@ export default function App() {
           y: f.raster.squashY,
         });
         screen.style.visibility = f.raster.shown ? 'visible' : 'hidden';
+        // Close up, redrawing every window at a new size each frame is the
+        // costliest thing in the film; hold the picture and let the GPU
+        // scale it (it lands at exactly 1:1, so it is never stretched).
+        screen.toggleAttribute(
+          'data-held',
+          f.raster.shown && rasterZoom(f.camera, lay) >= HOLD_FROM_ZOOM,
+        );
         screen.style.opacity = String(f.raster.opacity);
         screen.style.setProperty('--fine-detail', f.fineDetail.toFixed(3));
       }
@@ -290,9 +305,6 @@ export default function App() {
     // Reduced motion: the orbit moves are cuts, straight to their last frame.
     const cut = inOrbit(phase) && prefersReducedMotion();
     let t = cut ? Infinity : mode === 'warm' ? WARM_START : 0;
-    let rate = 1;
-    let targetRate = 1;
-    let easeMs = FAST_FORWARD_EASE_MS;
     /** Real ms the desktop has been painting under the boot screen, and spent
         waiting for its picture */
     let paintedFor = 0;
@@ -300,6 +312,11 @@ export default function App() {
     /** The startup films (not shutdown or orbit): they can be skipped, and
         they hold the reveal for the desktop's picture */
     const skippable = mode === 'cold' || mode === 'warm';
+    // (shutting down and the orbit moves keep their own pace)
+    const playRate = skippable ? PLAY_RATE : 1;
+    let rate = playRate;
+    let targetRate = playRate;
+    let easeMs = FAST_FORWARD_EASE_MS;
     let last: number | null = null;
     let running = mode !== 'cold';
     let chimed = !(mode === 'cold' || mode === 'warm');
@@ -325,7 +342,7 @@ export default function App() {
           setPhase('exterior');
           setDesktopMounted(false);
         });
-        navigate('/', { replace: true });
+        replacePath('/');
       } else {
         // The last frame already shows the desktop at exactly 1:1; this only
         // hands it the controls and clears away the props around it.
@@ -333,6 +350,7 @@ export default function App() {
         if (screen) {
           screen.style.transform = 'none';
           screen.style.opacity = '';
+          screen.removeAttribute('data-held');
           screen.style.removeProperty('--fine-detail');
         }
         flushSync(() => setPhase('desktop'));
@@ -344,7 +362,7 @@ export default function App() {
       ambient.current += dt;
       if (running) {
         rate += (targetRate - rate) * (1 - Math.exp(-dt / easeMs));
-        if (targetRate > 1) skipped += (1 - skipped) * (1 - Math.exp(-dt / SKIP_DISSOLVE_MS));
+        if (targetRate > playRate) skipped += (1 - skipped) * (1 - Math.exp(-dt / SKIP_DISSOLVE_MS));
         let step = dt * rate;
         if (t >= DESK_PAINT) paintedFor += dt;
         const ready = pictureReady.current && paintedFor >= PAINT_LEAD_MS;
@@ -411,7 +429,7 @@ export default function App() {
       window.removeEventListener('wheel', skip);
       finished = true;
     };
-  }, [phase, film, geometry, compact, navigate]);
+  }, [phase, film, geometry, compact]);
 
   const powerOn = () => {
     setFilm('warm');
@@ -421,9 +439,16 @@ export default function App() {
 
   const live = phase === 'desktop';
 
+  // ` changes the look from anywhere on the desktop, any window included
+  useEffect(() => {
+    if (!live) return;
+    window.addEventListener('keydown', themeKeyDown);
+    return () => window.removeEventListener('keydown', themeKeyDown);
+  }, [live]);
+
   const enterOrbit = () => {
     setPhase('orbit-out');
-    navigate(ORBIT_PATH, { replace: true });
+    replacePath(ORBIT_PATH);
   };
   // Only from a standstill: a second press mid-dive mustn't restart it
   const leaveOrbit = useCallback(

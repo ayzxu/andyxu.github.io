@@ -15,12 +15,12 @@ function live(court: number, seed: number): Bot {
 }
 
 /** a shot by `by` dropping clean through the rim, and stepped till it's in */
-function drop(bot: Bot, by: Who, counts = true, dist = 4) {
+function drop(bot: Bot, by: Who, counts = true, dist = 4, midAir = false) {
   const h = match.hoop!;
   const b = match.ball!;
   match.holder = null;
   match.windup = match.slam = match.jumper = match.dunking = null;
-  arena.flight = null;
+  if (!midAir) arena.flight = null;
   match.flight = { kind: 'shot', t: 0.5 };
   const side = by === 'you' || by === match.mate ? 'us' : 'them';
   match.shot = { by, side, dist, counts, dunk: false };
@@ -145,10 +145,52 @@ describe('2-on-2: a made basket', () => {
       stepBot(bot, key);
       expect(['check', 'live']).toContain(match.phase);
       expect(match.celebrate).toBeNull();
+      // (your leap, if you were in it, carries on to the floor: then arms down)
+      for (let t = 0; t < 1 && arena.flight; t += DT) stepBot(bot);
+      stepBot(bot);
       expect(arena.flight).toBeNull();
-      expect(arena.pose).toBe('none');
+      expect(arena.pose).not.toBe('cheer');
       endMatch();
     });
+  });
+
+  it('skipped in the middle of your leap, you still come down from it', () => {
+    const bot = live(1, 61);
+    drop(bot, 'you', true, 8);
+    for (let t = 0; t < 3 && !(arena.flight && arena.flight.t > 0.3); t += DT) stepBot(bot);
+    const f = arena.flight!;
+    expect(f).toBeTruthy();
+    expect(match.phase).toBe('scored');
+    stepBot(bot, { skip: true });
+    expect(match.phase).toBe('check');
+    // the same leap, carried on to the floor, then arms down
+    expect(arena.flight).toBe(f);
+    let y = bot.s.y;
+    let drop1 = 0;
+    for (let t = 0; t < 1.5 && arena.flight; t += DT) {
+      stepBot(bot);
+      drop1 = Math.max(drop1, y - bot.s.y);
+      y = bot.s.y;
+    }
+    expect(arena.flight).toBeNull();
+    expect(drop1).toBeLessThan(0.15);
+    stepBot(bot);
+    expect(arena.pose).not.toBe('cheer');
+  });
+
+  it('the last of a dunk carries on into the scene, and a reverse lands you turned round', () => {
+    const bot = live(0, 62);
+    const h = match.hoop!;
+    // (mid-air on a reverse, just as the ball drops through)
+    const face = 1;
+    arena.flight = { x0: bot.s.x, y0: bot.s.y, z0: bot.s.z, x1: h.x + h.nx * 0.6, y1: bot.s.y + 1.2, z1: h.z + h.nz * 0.6, peak: 0.4, t: 0.3, T: 1.2, spin: 0.5, flip: 0, face };
+    const f = arena.flight;
+    drop(bot, 'you', true, 4, true);
+    // still in it as the scene starts
+    expect(arena.flight).toBe(f);
+    for (let t = 0; t < 1.5 && arena.flight === f; t += DT) stepBot(bot);
+    expect(arena.flight).not.toBe(f);
+    expect(Math.cos(bot.s.facing - (face + Math.PI))).toBeGreaterThan(0.99);
   });
 
   it("a basket that doesn't count (not cleared) gets no scene", () => {
