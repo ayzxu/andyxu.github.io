@@ -2075,8 +2075,10 @@ function hints(you: LawnYou) {
   } else if (ph === 'rally') {
     const mine = g.side === 0 && !(g.netHits === 0 && g.toNet) && g.plan?.k === 0;
     if (mine) {
-      const f = g.fly;
-      const nearNet = !!f && Math.hypot(f.x - g.cx, f.z - g.cz) < 0.85 && f.y - g.you.y > 0.7;
+      // (where you'll meet it, not where it is now: the line doesn't flick between the two
+      // as the ball goes past the net on its way to you)
+      const pl = g.plan;
+      const nearNet = !!pl && Math.hypot(pl.x - g.cx, pl.z - g.cz) < 0.85 && pl.h > 0.7;
       if (g.touches >= 2 || nearNet) {
         p = 'F just as it reaches you: smash it onto the net';
         tp = 'Hit just as it reaches you: smash it';
@@ -2085,7 +2087,6 @@ function hints(you: LawnYou) {
         tp = 'Hit just as it reaches you: pop it up';
       }
       // (too far to get to on your feet: the button throws you at it)
-      const pl = g.plan;
       if (pl && pl.t < 0.6 && Math.hypot(pl.x - g.you.x, pl.z - g.you.z) > REACH + 0.2) {
         p = 'F to dive for it';
         tp = 'Hit to dive for it';
