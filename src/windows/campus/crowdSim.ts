@@ -524,6 +524,10 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
   const rideV = { x: -Math.sin(r.heading) * r.speed, z: -Math.cos(r.heading) * r.speed };
   const rideFast = Math.abs(r.speed) > 4;
   let respawns = 3;
+  // and a few tries that find nowhere: out past the campus nothing is in
+  // range, and every walker asking again every frame was the slowest thing
+  // in the loop
+  let misses = 3;
   const taken = anyClaimed();
   if (taken) playersOnAreas(playing);
 
@@ -533,13 +537,14 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     const down = floored(w);
 
     /* walkers far off come back nearer, out of sight */
-    if (w.kind === 'walk' && w.far > RECYCLE && s.mode !== 'fly' && respawns > 0) {
+    if (w.kind === 'walk' && w.far > RECYCLE && s.mode !== 'fly' && respawns > 0 && misses > 0) {
       const spot = spotAround(net, px, pz, 45, 220, (q) => unseen(q.x, q.z));
       if (spot) {
         placeWalker(w, net, spot.route, spot.d);
         respawns--;
         continue;
       }
+      misses--;
     }
 
     /* reactions */
