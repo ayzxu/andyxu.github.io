@@ -115,6 +115,8 @@ import {
   easeLighting,
   lightingFor,
   seasonFor,
+  seasonIn,
+  type Climate,
   type CampusGraphics,
   type Lighting,
   type QualitySpec,
@@ -219,7 +221,20 @@ export default function CampusScene({
 }: SceneProps) {
   const modern = theme === 'modern';
   const quality = QUALITY[graphics.quality];
-  const season = seasonFor(graphics.season);
+  // the season where you are: the worlds set down away from the campus can
+  // have a climate of their own (no snow in San Jose). Looked up a couple of
+  // times a second; it only changes when you travel.
+  const [climate, setClimate] = useState<Climate | undefined>(undefined);
+  const climateClock = useRef(0);
+  useFrame((_, delta) => {
+    climateClock.current -= delta;
+    if (climateClock.current > 0) return;
+    climateClock.current = 0.5;
+    const s = player.current;
+    const here = s ? regionAt(s.x, s.z)?.climate : undefined;
+    if (here !== climate) setClimate(here);
+  });
+  const season = seasonIn(seasonFor(graphics.season), climate);
   const [initial] = useState(() => lightingFor(modern ? graphics.time : 'afternoon', season));
   const light = useRef<Lighting>(initial);
   const spec = useMemo(() => specFor(garage), [garage]);

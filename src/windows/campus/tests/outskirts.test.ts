@@ -6,6 +6,7 @@ import { COVER, WORLDS, chunkFromRaw, chunksNear, outerGroundFrom, outskirts, re
 import { chunkTerrain, chunkTrees, chunkWater, trussGeometry } from '../outskirtsGeometry';
 import * as THREE from 'three';
 import { BOUND } from '../onlineProtocol';
+import { lightingFor, seasonIn } from '../graphics';
 
 const WORLD_ID = 'pittsburgh';
 const worldDir = (id: string) => join(process.cwd(), 'public', 'worlds', id);
@@ -276,6 +277,18 @@ describe('a world of its own (lynbrook)', () => {
     const trees = chunkTrees(chunk);
     expect(trees.length).toBeGreaterThan(10);
     for (const t of trees.slice(0, 20)) expect(Math.abs(t.z - z)).toBeLessThan(600);
+  });
+
+  it('has its own weather: no winter there, whatever the campus is having', () => {
+    const w = both();
+    expect(regionAt(w.spawn!.x, w.spawn!.z)?.climate).toBe('mild');
+    expect(regionAt(-1400, 1500)?.climate).toBeUndefined();
+    expect(seasonIn('winter', 'mild')).toBe('autumn');
+    expect(seasonIn('winter')).toBe('winter');
+    for (const season of ['spring', 'summer', 'autumn'] as const) expect(seasonIn(season, 'mild')).toBe(season);
+    // and so no snow settles there
+    expect(lightingFor('afternoon', seasonIn('winter', 'mild')).snow).toBe(0);
+    expect(lightingFor('afternoon', 'winter').snow).toBeGreaterThan(0);
   });
 
   it('closes again with the rest', () => {

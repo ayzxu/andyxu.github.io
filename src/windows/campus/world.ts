@@ -273,7 +273,7 @@ export type Rect = { minX: number; minZ: number; maxX: number; maxZ: number };
 export const CORE: Readonly<Rect> = BOUNDS;
 /** A region beyond the campus with ground to stand on, and what the place
     line calls it */
-export type Region = Rect & { name?: string };
+export type Region = Rect & { name?: string; climate?: 'mild' };
 const REGIONS: Region[] = [];
 let outerGround: ((x: number, z: number) => number) | null = null;
 

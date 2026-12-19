@@ -25,6 +25,8 @@ export type WorldDef = {
   menu: string;
   /** what the place line calls it when you're nowhere in particular there */
   label?: string;
+  /** its weather, where that isn't Pittsburgh's (graphics.ts) */
+  climate?: 'mild';
 };
 
 export const WORLDS: WorldDef[] = [
@@ -32,7 +34,7 @@ export const WORLDS: WorldDef[] = [
   { id: 'pittsburgh', dx: 0, dz: 0, menu: 'Further out' },
   // an island to the north-east: 3.8 km from the nearest of the above, and
   // inside what the online room will carry (onlineProtocol.ts's BOUND)
-  { id: 'lynbrook', dx: 4352, dz: -4352, menu: 'Lynbrook, San Jose', label: 'Lynbrook, San Jose' },
+  { id: 'lynbrook', dx: 4352, dz: -4352, menu: 'Lynbrook, San Jose', label: 'Lynbrook, San Jose', climate: 'mild' },
 ];
 
 /** Land cover kinds, as the builder numbers them */
@@ -251,7 +253,7 @@ export const outskirtPlaces = () => groups;
 
 let active = false;
 const apply = () => {
-  if (active && outskirts.worlds.length) setOuterGround(groundOver(outskirts.worlds), outskirts.worlds.map((w) => ({ ...w.bounds, name: w.def.label })));
+  if (active && outskirts.worlds.length) setOuterGround(groundOver(outskirts.worlds), outskirts.worlds.map((w) => ({ ...w.bounds, name: w.def.label, climate: w.def.climate })));
   else setOuterGround(null);
 };
 
