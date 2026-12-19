@@ -19,7 +19,7 @@
 
 import * as THREE from 'three';
 import { groundAt, isFree } from './world';
-import { initialRide, type RideState } from './drive';
+import { initialRide, type Boarding, type RideState } from './drive';
 import type { Body } from './vehicle';
 import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
@@ -78,6 +78,8 @@ export type PlayerState = {
   goal: { n: string; x: number; z: number } | null;
   /** the motorcycle (or whatever the garage made it), ridden or parked */
   ride: RideState;
+  /** getting on it (or into a car): the hop up onto the seat, or null */
+  boarding: Boarding | null;
   /** the jetpack: worn or not, fuel 0…1, and how hard it's firing 0…1 */
   jet: { equipped: boolean; fuel: number; thrust: number };
   /** the jetpack's fold-out wings, and a tap of Shift (or Glide) asking
@@ -132,6 +134,7 @@ export function initialPlayer(): PlayerState {
     lookIdle: 0,
     goal: null,
     ride: parkBeside(x, z, toward),
+    boarding: null,
     jet: { equipped: false, fuel: 1, thrust: 0 },
     glide: initialGlide(),
     glideAsk: false,
@@ -802,6 +805,32 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   }
   rig.spine.rotation.set(P.spine + buzz * 2, steer * 0.08, -lean * 0.35);
   rig.neck.rotation.set(P.neck, steer * 0.28, lean * 0.45);
+}
+
+/** Mid-hop, getting on: knees up, arms out for balance */
+const LEAP = { hip: [-0.85, -0.3], knee: [1.4, 0.8], ankle: 0.3, shoulder: -0.75, armSplay: 0.55, elbow: -0.9, spine: 0.14 };
+
+/**
+ * Pose the runner getting onto a ride, `k` 0…1 through the hop: stood up
+ * straight as they leave the ground, tucked in the air, and into the seat
+ * as they come down on it. rig.root is at the hips throughout (as riding).
+ */
+export function poseBoarding(rig: Rig, a: RunnerAnim, body: Body, k: number, dt: number) {
+  poseRider(rig, a, body, 0, 0, 0, dt);
+  const up = smooth(0, 0.3, k);
+  const sit = smooth(0.4, 1, k);
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    const hip = rig.hip[i].rotation;
+    hip.set(mix(LEAP.hip[i] * up, hip.x, sit), 0, mix(side * 0.02, hip.z, sit));
+    rig.knee[i].rotation.x = mix(LEAP.knee[i] * up, rig.knee[i].rotation.x, sit);
+    rig.ankle[i].rotation.x = mix(LEAP.ankle * up, rig.ankle[i].rotation.x, sit);
+    const arm = rig.shoulder[i].rotation;
+    arm.set(mix(LEAP.shoulder * up, arm.x, sit), 0, mix(side * mix(0.09, LEAP.armSplay, up), arm.z, sit));
+    rig.elbow[i].rotation.x = mix(mix(-0.14, LEAP.elbow, up), rig.elbow[i].rotation.x, sit);
+  }
+  rig.spine.rotation.x = mix(LEAP.spine * up, rig.spine.rotation.x, sit);
+  rig.neck.rotation.x = mix(0, rig.neck.rotation.x, sit);
 }
 
 /** Sat at a table, leaning over the board, forearms on the edge */

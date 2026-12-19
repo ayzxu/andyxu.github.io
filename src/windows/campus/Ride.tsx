@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { buildVehicle, specFor, type Garage, type Spec, type VehicleRig } from './vehicle';
-import { along, type RideState } from './drive';
+import { along, popScale, type Boarding, type RideState } from './drive';
 import { Particles } from './particles';
 import { SkidMarks } from './skids';
 import { onSnow, SNOW_MARK } from './snowy';
@@ -47,6 +47,7 @@ export function Ride({
   useEffect(() => () => tracks.dispose(), [tracks]);
   const trail = useMemo(() => new RideTrail(sparks, skids, tracks), [sparks, skids, tracks]);
   const clock = useRef(0);
+  const popped = useRef<Boarding | null>(null);
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -58,6 +59,17 @@ export function Ride({
     if (sim.paused) return;
 
     rig.root.position.set(r.x, r.y, r.z);
+    // called up under you as you get on: it pops into being, in a ring of sparks
+    const b = s.mode === 'ride' && !jack.bike && s.boarding?.spawned ? s.boarding : null;
+    rig.root.scale.setScalar(b ? Math.max(0.001, popScale(b.t)) : 1);
+    if (b && popped.current !== b) {
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2;
+        const v = 2.2 + Math.random() * 1.6;
+        sparks.emit(r.x, r.y + 0.25, r.z, Math.sin(a) * v, 0.6 + Math.random() * 1.8, Math.cos(a) * v, TIER[0], modern ? 5 : 2, 0.22 + Math.random() * 0.2);
+      }
+    }
+    popped.current = b;
     rig.root.rotation.set(-r.pitch, r.heading + r.slide + Math.PI, -r.lean, 'YXZ');
     // in a drift the front points back along the way you're going
     const angle = r.drift ? -r.drift * spec.steerAngle * 0.65 + r.steer * 0.12 : r.steer * spec.steerAngle;
