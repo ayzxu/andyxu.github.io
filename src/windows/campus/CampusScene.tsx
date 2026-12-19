@@ -2088,8 +2088,14 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // on the jetpack you can steer in the air, and a bit faster
       const flying = jet.equipped && s.airborne;
       const top = inArena ? (sprint ? arena.sprint : arena.run) : (sprint ? SPRINT : RUN) * (flying ? 1.25 : 1);
-      const tx = (-Math.sin(s.yaw) * fwd + Math.cos(s.yaw) * side) * top;
-      const tz = (-Math.cos(s.yaw) * fwd - Math.sin(s.yaw) * side) * top;
+      let tx = (-Math.sin(s.yaw) * fwd + Math.cos(s.yaw) * side) * top;
+      let tz = (-Math.cos(s.yaw) * fwd - Math.sin(s.yaw) * side) * top;
+      // (a game running you to its ball: the keys aim, your legs go where it says)
+      const steered = inArena && arena.steer.on;
+      if (steered) {
+        tx = arena.steer.vx;
+        tz = arena.steer.vz;
+      }
       // bunny hopping (not with the jetpack on: Space fires it)
       const hop = s.hop;
       const hopping = !jet.equipped && !inArena;
@@ -2101,7 +2107,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       } else if (!s.airborne && hopping && hop.landed <= HOP_WINDOW) {
         // just landed: the ground hasn't got hold of you yet
       } else {
-        const grip = s.airborne ? (flying ? 3.6 : 2.2) : mag > 0 ? 7 : 11;
+        const grip = s.airborne ? (flying ? 3.6 : 2.2) : steered ? 10 : mag > 0 ? 7 : 11;
         s.vx += (tx - s.vx) * Math.min(1, dt * grip);
         s.vz += (tz - s.vz) * Math.min(1, dt * grip);
       }

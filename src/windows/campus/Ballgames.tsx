@@ -211,6 +211,8 @@ const LAWN_YOU: LawnYou = { x: 0, y: 0, z: 0, vx: 0, vz: 0, up: 0, airborne: fal
 const LAWN_BY: LawnYou = { ...LAWN_YOU };
 
 const KINDS: BallKind[] = ['basket', 'soccer', 'tennis', 'volley', 'spike'];
+/** how much bigger the spikeball's drawn than it is */
+const SPIKE_SHOWN = 1.4;
 const MAX = 16;
 
 export function Ballgames({ player, onNearCourt }: { player: React.RefObject<PlayerState>; onNearCourt?: (near: NearCourt) => void }) {
@@ -620,7 +622,8 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
       const m = parts.meshes[b.kind];
       const i = n[b.kind]++;
       if (i >= MAX) continue;
-      tmp.m.compose(tmp.p.set(b.x, b.y, b.z), b.q, tmp.s.setScalar(b.r));
+      // (the little spikeball drawn a size up, so it can be followed in flight)
+      tmp.m.compose(tmp.p.set(b.x, b.y, b.z), b.q, tmp.s.setScalar(b.kind === 'spike' ? b.r * SPIKE_SHOWN : b.r));
       m.setMatrixAt(i, tmp.m);
     }
     for (const k of KINDS) {

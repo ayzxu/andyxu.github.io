@@ -7,7 +7,8 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { people, type Person } from '../crowdSim';
 import { DRIBBLE_TOP, player, setMove, sportPose, steer, type Move } from '../fieldPlay';
-import { finishPose, motionOf, palmOf, reach, tickMotion, trackMotion, TURN, type Arms, type Limb, type PoseLike } from '../npcMotion';
+import { finishPose, heldBy, holdHeld, motionOf, palmOf, reach, tickMotion, trackMotion, TURN, type Arms, type Limb, type PoseLike } from '../npcMotion';
+import { makeBall } from '../ballPhysics';
 import { stepHoopers } from '../hoopers';
 import { match, players } from '../hoopsGame';
 import { sim } from '../sim';
@@ -250,6 +251,33 @@ describe('reaching', () => {
         expect(l.bend).toBeLessThan(0.05);
         expect(Math.abs(l.end)).toBeLessThan(1.4);
       }
+    }
+  });
+
+  it('a ball held in the lawn games has both palms on it, either side', () => {
+    const w = npc();
+    w.yaw = 0.7;
+    // chest high, a little out in front of them (forward is +sin(yaw), +cos(yaw))
+    const b = makeBall('volley', Math.sin(0.7) * 0.32, 1.05, Math.cos(0.7) * 0.32, false);
+    const o = blankPose();
+    expect(holdHeld(w, o, 1, ARMS)).toBe(false);
+    heldBy.set(w, b);
+    try {
+      expect(holdHeld(w, o, 1, ARMS)).toBe(true);
+      const at = [0, 0, 0];
+      for (const [l, side] of [
+        [o.armL, 1],
+        [o.armR, -1],
+      ] as const) {
+        palmOf(l, side, ARMS, at);
+        // on the ball's surface, on its own side of it
+        const lz = 0.32;
+        const d = Math.hypot(at[0], at[1] - 1.05, at[2] - lz);
+        expect(Math.abs(d - b.r)).toBeLessThan(0.05);
+        expect(Math.sign(at[0])).toBe(side);
+      }
+    } finally {
+      heldBy.delete(w);
     }
   });
 
