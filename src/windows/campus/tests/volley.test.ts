@@ -10,6 +10,7 @@ import { balls } from '../ballPhysics';
 import { groundAt } from '../world';
 import { lawnCourts, VOLLEY, volleyNetAt } from '../lawn';
 import { arena } from '../arena';
+import { heldBy } from '../npcMotion';
 import { endVolley, joinVolley, subscribeVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyKeep, volleyNear, volleyStats, VOLLEY_CAP, VOLLEY_TO, type LawnYou } from '../volleyGame';
 
 import { mulberry, restoreRandom, seedRandom } from './seeded';
@@ -486,6 +487,34 @@ describe('grass doubles', () => {
     const t0 = volleyStats.touches;
     for (let t = 0; t < 10; t += DT) stepVolley(DT, makeYouFar(c.x + 400, c.z));
     expect(volleyStats.touches).toBe(t0);
+  });
+
+  it('puts the ball in the hands of whoever holds it, and nobody holds it in play', () => {
+    fresh(11);
+    const c = court();
+    Object.assign(s, { x: c.x + 30, z: c.z + 30 });
+    let held = 0;
+    let worst = 0;
+    // (how long each has held it: the first moments it's still easing into their hands)
+    const since = new Map<object, number>();
+    for (let t = 0; t < 120; t += DT) {
+      stepVolley(DT, makeYouFar(c.x + 30, c.z + 30));
+      world();
+      const b = volley.ball!;
+      expect(heldBy.size).toBeLessThanOrEqual(1);
+      for (const w of [...since.keys()]) if (!heldBy.has(w as never)) since.delete(w);
+      for (const [w, hb] of heldBy) {
+        expect(hb).toBe(b);
+        held++;
+        since.set(w, (since.get(w) ?? 0) + DT);
+        // within arm's reach of the chest, once it's settled there
+        if (since.get(w)! > 0.3) worst = Math.max(worst, Math.hypot(b.x - w.x, b.y - (w.y + 1.25 * w.look.size), b.z - w.z));
+      }
+      // a ball in flight is in nobody's hands
+      if (volley.phase === 'rally' && heldBy.size) expect.fail('held in a rally');
+    }
+    expect(held).toBeGreaterThan(60);
+    expect(worst).toBeLessThan(0.75);
   });
 
   it('starts, ends and rematches cleanly', () => {
