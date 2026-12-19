@@ -46,7 +46,7 @@ Both need only Node. Rebuilding is deterministic for the same cache; `--force` o
 ## What the builder decides
 
 - **Land cover** is a 4 m raster: built-up, grass, woods, water, car park. Woods grow their own trees from it at run time.
-- **Water** sits at the level the elevation data gives it; the ground under it is dug out 1.8 m so there is a bed.
+- **Water** sits at the level the elevation data gives it; the ground under it is dug out a metre, so you wade in up to the waist.
 - **Roads** are graded into the hillside: the ground under and beside a road is levelled to its centre line.
 - **Bridges** mapped as several ways are joined into one run. Over water, the deck climbs from the ground at each end to a level span 13 m above the water. `bridge:structure=truss` gets steel.
 - **Building heights** come from `height`, then `building:levels`, then a default for the kind of building. Nothing is measured from LiDAR, unlike the campus.

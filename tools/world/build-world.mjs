@@ -270,8 +270,9 @@ const tx0 = Math.floor(bounds.minX / CELL) * CELL;
 const tz0 = Math.floor(bounds.minZ / CELL) * CELL;
 const cols = Math.ceil((bounds.maxX - tx0) / CELL) + 1;
 const rows = Math.ceil((bounds.maxZ - tz0) / CELL) + 1;
-/** How far the bed is dug below the water's surface (m) */
-const WATER_DEPTH = 1.8;
+/** How far the bed is dug below the water's surface (m): enough to wade in
+    up to the waist, with your eyes still above it */
+const WATER_DEPTH = 1;
 const heights = new Float64Array(cols * rows);
 let lowest = Infinity;
 for (let r = 0; r < rows; r++) {

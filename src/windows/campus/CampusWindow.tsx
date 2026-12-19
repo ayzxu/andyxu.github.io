@@ -27,10 +27,10 @@ import { initialPlayer, parkBeside, type Mode, type PlayerState } from './runner
 import { dismount, mount, syncRider } from './drive';
 import { carToTake, jack, leaveCar, resetJack, takeCar } from './carjack';
 import { foldWings } from './glide';
-import { CHESS_SEAT, CHESS_TABLE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
+import { CHESS_SEAT, CHESS_TABLE, CORE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
 import { ACTIVITIES, activityFor, type ActivityId } from './activities';
-import { outskirtPlaces, subscribeOutskirts, type Place } from './outskirts';
+import { loadOutskirts, outskirtPlaces, subscribeOutskirts, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
 import { chessLive } from '../../lib/chessLive';
@@ -460,6 +460,18 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     return s;
   });
   const player = useRef<PlayerState>(first);
+  // a link to somewhere out beyond the campus: there's no ground there to
+  // stand on until its surroundings are in, so you're set down there then
+  useEffect(() => {
+    if (!opening || (opening.x > CORE.minX && opening.x < CORE.maxX && opening.z > CORE.minZ && opening.z < CORE.maxZ)) return;
+    let live = true;
+    void loadOutskirts().then((m) => {
+      if (live && m) startAt(player.current, opening);
+    });
+    return () => {
+      live = false;
+    };
+  }, [opening]);
   const [mode, setMode] = useState<Mode>('walk');
   const [jetOn, setJetOn] = useState(false);
   const [locked, setLocked] = useState(false);
