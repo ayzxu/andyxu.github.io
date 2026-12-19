@@ -2,8 +2,9 @@
    the two of them, first to 11 and two clear; a dot by whichever side is serving; in the middle,
    the touches the side with the ball has used of its three (as dots, filled as they go), or who's
    serving between rallies; what just happened (a kill, a rim, a second serve); a line on what to
-   press right now (from spikeballGame's prompt, which follows the ball: 'F to pop it to your mate',
-   'F to smash it onto the net', 'F to dive for it'), whether it's a second serve, and at the end
+   press right now (from spikeballGame's prompt, which follows the ball: 'F just as it reaches you: pop
+   it to your mate', '…: smash it onto the net', 'F to dive for it'), a word on how your last
+   touch was timed (Perfect!, Good, Early, Late), whether it's a second serve, and at the end
    who won, with Rematch and Done. It reads spikeballGame.ts and re-renders only when that bumps
    its version, which it does a few times a rally, not every frame, so nothing here needs drawing
    outside React. It uses the hoops and
@@ -23,7 +24,7 @@ function gamePoint(a: number, b: number): boolean {
 export function SpikeHud({ touch, onRematch, onLeave }: Props) {
   useSyncExternalStore(subscribeSpike, spikeVersion);
   if (!spike.on) return null;
-  const { score, banner, phase, serving, touches, side, mate, them, winner, second } = spike;
+  const { score, banner, phase, serving, touches, side, mate, them, winner, second, timing } = spike;
   const usServe = serving !== 'them';
   const over = phase === 'over';
   // the middle: three dots for the touches in a rally (filled as they're
@@ -46,8 +47,8 @@ export function SpikeHud({ touch, onRematch, onLeave }: Props) {
   // phone a line that fades after the first few times)
   const now = touch ? spike.touchPrompt : spike.prompt;
   const keys = touch
-    ? 'Hit pops it to your partner (or dives for a low one). Smash hits it onto the net now.'
-    : 'F pop it to your mate (smashes on the third, dives for a low one) · Q smash now · Space jump · WASD move, Shift sprint · B leave';
+    ? "You're run to your ball: Hit just as it reaches you (on time hits hardest). The stick aims."
+    : "You're run to your ball: F just as it reaches you (on time hits hardest) · WASD aims: A/D cut, W harder, S dink · Q smash now · Space jump · B leave";
   return (
     <>
       <div
@@ -70,6 +71,11 @@ export function SpikeHud({ touch, onRematch, onLeave }: Props) {
       {banner && !over && (
         <p key={banner.id} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
           {banner.text}
+        </p>
+      )}
+      {timing && phase === 'rally' && (
+        <p key={timing.id} className="campus-spike-timing" data-tone={timing.tone} aria-live="polite">
+          {timing.text}
         </p>
       )}
       {now && !over && <p className="campus-hoops-clear campus-lawn-clear">{now}</p>}
