@@ -15,8 +15,13 @@ import type { PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim } from './sim';
 import { arena } from './arena';
+import { inPalm, yourHand } from './contact';
 
 const BALLS = 24;
+/** A snowball still in your hand (its age till it's let go of) */
+const HELD = -2;
+/** How far into a throw (runner.ts poseThrow) it leaves the hand: the arm over the shoulder, coming through */
+const RELEASE = 0.075;
 const SPLATS = 48;
 const SPEED = 23;
 const GRAVITY = 13;
@@ -26,6 +31,8 @@ const MELT_AT = 9;
 const MELT = 2.5;
 
 const WHITE = new THREE.Color('#ffffff');
+
+const palmAt = [0, 0, 0];
 
 export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) {
   const { camera } = useThree();
@@ -110,7 +117,10 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
         b.v.z += s.vz * 0.6;
         b.v.y += Math.max(0, s.vy) * 0.4;
         b.p.copy(tmp.hand);
-        b.age = 0;
+        // in your hand as the arm comes over, and let go of from it at the
+        // release (poseThrow): not launched from beside you as the arm's
+        // still back
+        b.age = HELD;
         b.by = null;
         sfx('throw', tmp.hand.x, tmp.hand.y, tmp.hand.z);
       }
@@ -121,7 +131,9 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
       const t = throwsBack.pop()!;
       const b = parts.ball[parts.nextBall];
       parts.nextBall = (parts.nextBall + 1) % BALLS;
-      b.p.set(t.x, t.y, t.z);
+      // (from their throwing hand as it was drawn, where it was)
+      if (t.by && inPalm(t.by, -1, 0.1, palmAt)) b.p.set(palmAt[0], palmAt[1], palmAt[2]);
+      else b.p.set(t.x, t.y, t.z);
       b.v.set(t.vx, t.vy, t.vz);
       b.age = 0;
       b.by = t.by;
@@ -130,8 +142,22 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
 
     /* the balls in flight */
     const o = tmp.o;
+    const handNow = performance.now() - yourHand.at < 200;
     for (let i = 0; i < BALLS; i++) {
       const b = parts.ball[i];
+      if (b.age === HELD) {
+        if (handNow) b.p.set(yourHand.x, yourHand.y, yourHand.z);
+        if (s.throwT >= RELEASE || !handNow) {
+          // (thrown from where the hand is, the same speed and aim)
+          b.age = 0;
+        } else {
+          o.position.copy(b.p);
+          o.scale.setScalar(1);
+          o.updateMatrix();
+          parts.balls.setMatrixAt(i, o.matrix);
+          continue;
+        }
+      }
       if (b.age < 0) continue;
       b.age += dt;
       // a wall or a trunk takes a splat; leaves, people and cars just a puff

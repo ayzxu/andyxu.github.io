@@ -56,7 +56,7 @@ import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
+import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -68,6 +68,7 @@ import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
 import { Guide } from './GuideScene';
 import { arena, flightAt, HANG_REACH } from './arena';
+import { footRig, reachRig, strikeWeight, yourHand } from './contact';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
@@ -1449,6 +1450,16 @@ function Runner({
     // (stepping into the wheel's car, its floor's under you)
     animateRunner(rig, anim.current, gait, s.airborne, s.turnRate, dt, onWheel ? () => feet : (x, z) => standAt(x, z, feet).y);
     poseThrow(rig, s.throwT);
+    if (s.throwT < 0.3) {
+      // (where your throwing hand is, for the snowball in it)
+      rig.root.updateMatrixWorld(true);
+      rig.hands[1].getWorldPosition(hipsAt);
+      yourHand.x = hipsAt.x;
+      yourHand.y = hipsAt.y;
+      yourHand.z = hipsAt.z;
+      yourHand.at = performance.now();
+    }
+    if (fieldGoal.phase === 'runup' || fieldGoal.phase === 'flight') kickLeg(rig, fieldGoal.phase === 'runup' ? fieldGoal.t - RUNUP : fieldGoal.t);
     // gliding: laid out flat along the flight, banked into turns, turned
     // about the hips rather than the feet
     const g = s.glide;
@@ -1464,6 +1475,8 @@ function Runner({
     }
     // a game on a court: the racket, the arms, and a dunk's spin and flip
     rig.racket.visible = arena.on && arena.racket;
+    // (a reach's turn of the forearm, contact.ts, is only ever this frame's)
+    rig.elbow[0].rotation.z = rig.elbow[1].rotation.z = 0;
     if (arena.on && s.mode === 'walk') {
       const f = arena.flight;
       poseArena(rig, arena.pose, arena.poseT, {
@@ -1503,6 +1516,14 @@ function Runner({
       }
       // (up off the floor, onto the rim, off it again: from where you were)
       flowRoot(rig, flow, f, dt);
+      // a hand or the racket put on what the game says you're touching
+      const tch = arena.touch;
+      if (tch.w > 0 && performance.now() - tch.at < 150) {
+        rig.root.updateMatrixWorld(true);
+        const i = tch.hand === 1 ? 0 : 1;
+        const tip = tch.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
+        reachRig(rig.shoulder[i], rig.elbow[i], tch.hand, tip, hipsAt.set(tch.x, tch.y, tch.z), tch.w);
+      }
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);
       for (let i = 0; i < 2; i++) {
@@ -1835,8 +1856,9 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
   // soccer style: lined up a couple of steps back and off to the left, then
   // a diagonal run-up to plant beside the ball
   const runup = fieldGoal.phase === 'runup' ? Math.min(1, fieldGoal.t / RUNUP) : fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter' ? 0 : 1;
-  const back = 0.35 + 1.9 * (1 - runup);
-  const side = 0.35 + 1.1 * (1 - runup);
+  // (planted close enough for the kicking foot to reach it: contact.ts footRig)
+  const back = 0.26 + 1.9 * (1 - runup);
+  const side = 0.3 + 1.1 * (1 - runup);
   const was = { x: s.x, z: s.z };
   s.x = ball.x - f.x * back + f.z * side;
   s.z = ball.z - f.z * back - f.x * side;
@@ -1874,6 +1896,41 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
   if (look.lengthSq() === 0 || fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter') look.set(tx, ty, tz);
   else look.lerp(new THREE.Vector3(tx, ty, tz), Math.min(1, dt * 7));
   camera.lookAt(look);
+}
+
+const kickBall = new THREE.Vector3();
+
+/**
+ * Your kicking leg in a field goal, `t` seconds from the moment the ball's
+ * struck (negative on the run-up): drawn back over the last strides, the
+ * knee folded; the instep through the ball on its block as it goes; then
+ * swung on up after it, the knee straight, and down again.
+ */
+function kickLeg(rig: Rig, t: number) {
+  const R = 1;
+  if (t < -0.22 || t > 0.6) return;
+  const leg = (hip: number, knee: number, ankle: number, w: number) => {
+    if (w <= 0) return;
+    rig.hip[R].rotation.x += (hip - rig.hip[R].rotation.x) * w;
+    rig.knee[R].rotation.x += (knee - rig.knee[R].rotation.x) * w;
+    rig.ankle[R].rotation.x += (ankle - rig.ankle[R].rotation.x) * w;
+  };
+  // (on the way back, then up after it)
+  const back = THREE.MathUtils.smoothstep(t, -0.22, -0.1) * (1 - THREE.MathUtils.smoothstep(t, -0.06, 0));
+  leg(0.55, 1.6, 0.4, back);
+  const up = THREE.MathUtils.smoothstep(t, 0, 0.12) * (1 - THREE.MathUtils.smoothstep(t, 0.3, 0.6));
+  leg(-1.45, 0.15, 0.5, up);
+  // the planted foot's knee giving a little under the weight
+  const plant = THREE.MathUtils.smoothstep(t, -0.12, 0) * (1 - THREE.MathUtils.smoothstep(t, 0.15, 0.45));
+  rig.knee[0].rotation.x += (0.35 - rig.knee[0].rotation.x) * plant;
+  // through the ball
+  const w = strikeWeight(t, 0.08, 0.05);
+  if (w > 0) {
+    const h = aimHeading();
+    const g = groundAt(fieldGoal.spot.x, fieldGoal.spot.z);
+    rig.root.updateMatrixWorld(true);
+    footRig(rig.hip[R], rig.knee[R], rig.ankle[R], -1, kickBall.set(fieldGoal.spot.x, g + 0.18, fieldGoal.spot.z), 0.085, -Math.sin(h), -Math.cos(h), w);
+  }
 }
 
 /**

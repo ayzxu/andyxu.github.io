@@ -23,6 +23,7 @@ import { pitchLocal, pitchWorld } from './pitches';
 import { blank, people, type Person } from './crowdSim';
 import { LIFE_T, PAGE_EVERY, YOGA_HOLD, free, player, poseBack, setMove, yawTo, type Move } from './fieldPlay';
 import { sfx } from './sfx';
+import { strikeWeight, touch } from './contact';
 
 export type LifeKind = 'frisbee' | 'football' | 'picnic' | 'yoga' | 'footbag' | 'cornhole' | 'laptops';
 
@@ -518,6 +519,35 @@ function inHand(o: Thing, w: Person, forward: number, up: number, right: number)
   o.z = w.z + fz * forward * k + fx * right * k;
 }
 
+/** How big each thing is to a hand (m): a frisbee's held by its rim */
+const GRIP_R: Record<ThingKind, number> = { disc: 0.125, football: 0.08, footbag: 0.03, bag: 0.07, book: 0.1, laptop: 0.15 };
+
+/** Caught or picked up just now: from where it was taken, brought to where
+    it's carried over a moment (not leapt there) */
+const brought = new WeakMap<Thing, { x: number; y: number; z: number; t: number }>();
+const BRING = 0.45;
+function takenAt(o: Thing) {
+  brought.set(o, { x: o.x, y: o.y, z: o.z, t: 0 });
+}
+/** The thing where it's carried (set already), eased from where it was taken; then the hand on it */
+function carried(o: Thing, w: Person, dt: number, hand: 1 | -1 = -1) {
+  const b = brought.get(o);
+  if (b) {
+    b.t += dt;
+    const k = ease(b.t / BRING);
+    o.x = b.x + (o.x - b.x) * k;
+    o.y = b.y + (o.y - b.y) * k;
+    o.z = b.z + (o.z - b.z) * k;
+    if (b.t >= BRING) brought.delete(o);
+  }
+  touch(w, 'hold', o.x, o.y, o.z, GRIP_R[o.kind], hand);
+}
+/** Reaching down for a thing on the grass, as a bend gets there (LIFE_T.grab) */
+function reachDown(o: Thing, w: Person) {
+  const p = w.play!;
+  if (p.move === 'pickup' && p.t < LIFE_T.grab + 0.05) touch(w, 'hold', o.x, o.y, o.z, GRIP_R[o.kind], -1, strikeWeight(p.t - LIFE_T.grab, 0.3));
+}
+
 /** How long each move that's over in a moment takes: after that, back to
     standing about */
 const LASTS: Partial<Record<Move, number>> = { throwDisc: 1.05, spiral: 1.1, pickup: LIFE_T.picked, footbagL: 0.6, footbagR: 0.6, bagToss: 1.3, cheer: 1.2 };
@@ -615,6 +645,7 @@ function stepCatch(g: Catch, dt: number) {
       if (g.to) m.w.play!.face = yawTo(m.sx, m.sz, g.to.sx, g.to.sz);
       // in the throwing hand, at their side
       inHand(o, w, 0.06, 0.8, 0.27);
+      carried(o, w, dt);
       o.pitch = 0;
       o.roll = 0;
       if (g.wait <= 0 && g.to && free(w) && w.play!.pace < 0.3) {
@@ -628,10 +659,14 @@ function stepCatch(g: Catch, dt: number) {
       const w = m.w;
       const p = w.play!;
       goTo(m, m.sx, m.sz, 0, g.to ? yawTo(m.sx, m.sz, g.to.sx, g.to.sz) : p.face);
-      // drawn back (across to the left hip, or up by the ear), then away
-      const k = ease(p.t / (disc ? 0.28 : 0.36));
-      if (disc) inHand(o, w, 0.06 + 0.18 * k, 0.8 + 0.2 * k, 0.27 - 0.44 * k);
-      else inHand(o, w, 0.06 - 0.21 * k, 0.8 + 0.88 * k, 0.27 + 0.03 * k);
+      // drawn back (across to the left hip, or up by the ear), then away:
+      // carried through in the hand to where it's let go
+      const drawT = disc ? 0.28 : 0.36;
+      const k = ease(p.t / drawT);
+      const out = ease((p.t - drawT) / (release - drawT));
+      if (disc) inHand(o, w, 0.06 + 0.18 * k + (0.37 - 0.24) * out, 0.8 + 0.2 * k + (1.15 - 1.0) * out, 0.27 - 0.44 * k + (0.55 + 0.17) * out);
+      else inHand(o, w, 0.06 - 0.21 * k + (0.42 + 0.15) * out, 0.8 + 0.88 * k + (1.8 - 1.68) * out, 0.27 + 0.03 * k + (0.25 - 0.3) * out);
+      touch(w, 'hold', o.x, o.y, o.z, GRIP_R[o.kind], -1);
       const to = g.to;
       if (!to || !free(to.w)) {
         // nobody to throw to after all
@@ -689,12 +724,14 @@ function stepCatch(g: Catch, dt: number) {
         o.pitch = -Math.atan2(vel.y, Math.hypot(vel.x, vel.z));
         o.roll += dt * 28;
       }
-      // the catcher keeps their eyes on it, hands out as it comes
+      // the catcher keeps their eyes on it, hands out as it comes, closing on it
       to.w.play!.face = yawTo(to.sx, to.sz, o.x, o.z);
       if (a.T - a.t < 0.45 && free(to.w)) setMove(to.w, 'catch');
       else if (to.w.play!.move !== 'catch') setMove(to.w, 'none');
+      if (a.T - a.t < 0.6 && !g.drop) touch(to.w, 'catch', o.x, o.y, o.z, GRIP_R[o.kind], 0, strikeWeight(-(a.T - a.t), 0.5));
       if (k >= 1) {
-        const there = free(to.w) && Math.hypot(to.sx - to.w.play!.tx, to.sz - to.w.play!.tz) < 0.9;
+        // (caught only by someone who's got there: in arm's reach of it)
+        const there = free(to.w) && Math.hypot(o.x - to.sx, o.z - to.sz) < 0.85 * to.w.look.size;
         if (g.drop || !there) {
           // off the fingers: it drops a step or two on
           g.tally.drops++;
@@ -704,6 +741,7 @@ function stepCatch(g: Catch, dt: number) {
         } else {
           g.tally.catches++;
           sfx('catch', o.x, o.y, o.z, disc ? 0.8 : 1);
+          takenAt(o);
           g.holder = to;
           g.to = null;
           g.state = 'hold';
@@ -740,9 +778,11 @@ function stepCatch(g: Catch, dt: number) {
       const sz = o.z - ((o.z - m.sz) / d) * 0.42;
       goTo(m, sx, sz, 2.8, yawTo(m.sx, m.sz, o.x, o.z));
       if (p.move !== 'pickup' && near(m, sx, sz, 0.12) && p.pace < 0.5) setMove(w, 'pickup');
+      reachDown(o, w);
       if (p.move === 'pickup' && p.t >= LIFE_T.grab) {
         g.state = 'hold';
         g.wait = rand(0.5, 1.2);
+        takenAt(o);
       }
       break;
     }
@@ -752,9 +792,6 @@ function stepCatch(g: Catch, dt: number) {
 
 /* footbag */
 
-/** Where someone takes the footbag on their foot (in front, a little to the side) */
-const footAt = (m: Mate, right: boolean, o: Thing) => inHand(o, m.w, 0.1, 0.32, right ? 0.2 : -0.2);
-const spare = { kind: 'footbag', x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, colour: '', shown: false } as Thing;
 
 /** Up off one foot to (or toward) where `to` will meet it */
 function kickTo(g: Footbag, to: Mate, self: boolean) {
@@ -807,6 +844,8 @@ function stepFootbag(g: Footbag, dt: number) {
         restart(to.w, move);
         g.cued = true;
       }
+      // the foot up under it as it comes down onto it
+      if (g.cued && !g.miss) touch(to.w, 'foot', o.x, o.y, o.z, GRIP_R.footbag, g.right ? -1 : 1, strikeWeight(-(a.T - a.t), LIFE_T.footbag + 0.05));
       if (k >= 1) {
         if (g.miss || !free(to.w)) {
           g.tally.drops++;
@@ -816,9 +855,7 @@ function stepFootbag(g: Footbag, dt: number) {
         }
         // kicked up again: to themselves now and then, or on round the circle
         g.tally.kicks++;
-        footAt(to, g.right, spare);
-        o.x = spare.x;
-        o.z = spare.z;
+        // (off the foot, where it's met it: contact.ts puts the foot there)
         sfx('kick', o.x, o.y, o.z, 0.15);
         const self = Math.random() < 0.35;
         const next = self ? to : other(g, to);
@@ -848,9 +885,11 @@ function stepFootbag(g: Footbag, dt: number) {
       const sz = o.z - ((o.z - m.sz) / d) * 0.4;
       goTo(m, sx, sz, 1.8, yawTo(m.sx, m.sz, o.x, o.z));
       if (p.move !== 'pickup' && near(m, sx, sz, 0.12) && p.pace < 0.5) setMove(m.w, 'pickup');
+      reachDown(o, m.w);
       if (p.move === 'pickup' && p.t >= LIFE_T.grab) {
         g.state = 'hold';
         g.wait = rand(0.8, 1.4);
+        takenAt(o);
       }
       break;
     }
@@ -859,6 +898,7 @@ function stepFootbag(g: Footbag, dt: number) {
       const m = g.holder!;
       goTo(m, m.hx, m.hz, 1.4, yawTo(m.hx, m.hz, s.x, s.z));
       inHand(o, m.w, 0.3, 0.95, 0.15);
+      carried(o, m.w, dt);
       g.wait -= dt;
       if (g.wait <= 0 && near(m, m.hx, m.hz, 0.3) && free(m.w)) {
         const to = other(g, m);
@@ -1021,6 +1061,7 @@ function stepCornhole(g: Cornhole, dt: number) {
         stackBags(g);
       }
       swingHand(g.bag.th, w, 0);
+      touch(w, 'hold', g.bag.th.x, g.bag.th.y, g.bag.th.z, GRIP_R.bag, -1);
       if (g.wait <= 0 && near(m, m.hx, m.hz, 0.2)) {
         setMove(w, 'bagToss');
         g.state = 'toss';
@@ -1032,6 +1073,7 @@ function stepCornhole(g: Cornhole, dt: number) {
       const p = w.play!;
       // the pendulum: back, then through and up (as fieldPlay poses it)
       swingHand(bag.th, w, Math.min(p.t, LIFE_T.toss));
+      touch(w, 'hold', bag.th.x, bag.th.y, bag.th.z, GRIP_R.bag, -1);
       if (!free(w)) {
         bag.at = 'stack';
         g.bag = null;

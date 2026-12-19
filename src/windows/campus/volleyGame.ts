@@ -52,6 +52,7 @@ import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './field
 import { LAWN_END } from './lawnMoves';
 import { arena, leaveArena, setPose, type ArenaPose } from './arena';
 import { heldBy } from './npcMotion';
+import { followThrough, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
 import { claimArea, releaseArea } from './keepOff';
 import { fovFor } from './tennisGame';
 import { sfx } from './sfx';
@@ -1232,7 +1233,10 @@ function stepServe(dt: number, you: LawnYou) {
   b.x = hx;
   b.y = toss.y;
   b.z = hz;
+  // the palm up to meet it at the top of the toss
+  reachFor(w, 'palm', b.x, b.y, b.z, b.r, -1, strikeWeight(-Math.max(0, (toss.vh - 0.25) / G)));
   if (toss.vh < 0.25) {
+    struck(w, 'palm', b.x, b.y, b.z, b.r, -1);
     const K = skillOf(i);
     const q = rand(0.55, 1);
     const fault = Math.random() < K.fault ? pick(['net', 'long'] as const) : null;
@@ -2228,12 +2232,16 @@ function setCue(u: number, v: number, at: number, who: Who) {
 
 /* --- The players at it -------------------------------------------------------------------------- */
 
+/** Which part of them meets the ball, for each touch */
+const ARMS_FOR: Record<Touch, TouchKind> = { pass: 'forearms', set: 'fingers', spike: 'palm', tip: 'fingers', over: 'forearms', serve: 'palm', block: 'palm' };
+
 function stepNpcs(dt: number) {
   const f = S.f!;
   for (const [i, sl] of S.slots.entries()) {
     const w = sl.w;
     if (!w || i === S.you) continue;
     if (knocked(w)) continue;
+    followThrough(w, dt);
     const p = sl.plan;
     if (!p || p.done) {
       walkTo(i, sl.spot[0], sl.spot[1], 4.6, dt);
@@ -2241,6 +2249,12 @@ function stepNpcs(dt: number) {
     }
     const s = side(sl.team);
     const left = p.at - f.t;
+    // the arms to the ball as it comes: the flat of the forearms for a pass,
+    // the fingers over it for a set, the palm for a spike
+    if (p.kind !== 'block' && p.kind !== 'leave' && !p.miss && left < 0.3 && left > -0.05 && volley.ball) {
+      const b = volley.ball;
+      reachFor(w, ARMS_FOR[p.kind], b.x, b.y, b.z, b.r, -1, strikeWeight(-left));
+    }
     if (p.kind === 'spike') {
       if (p.jumped) {
         // up: carried on a little toward the net by the run in
@@ -2298,6 +2312,8 @@ function stepNpcs(dt: number) {
       continue;
     }
     scrambled = sl.dove;
+    const b0 = volley.ball;
+    if (b0) struck(w, ARMS_FOR[p.kind], b0.x, b0.y, b0.z, b0.r, -1);
     npcTouch(i, p.kind);
     scrambled = false;
     if (f.gen !== S.planGen) replan();

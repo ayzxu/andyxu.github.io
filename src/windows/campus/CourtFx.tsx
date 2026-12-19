@@ -4,8 +4,9 @@
    trail in its shot's colour, where it's going to land, where your shot
    will go as you aim it (a soft patch the size of the likely miss, which
    tightens as the shot charges), a halo that keeps
-   the ball a few pixels across however far off it is, and the opponent's
-   racket. Reads hoopsGame.ts and tennisGame.ts each frame. */
+   the ball a few pixels across however far off it is. (The opponent's
+   racket is in their hand, Crowd.tsx.) Reads hoopsGame.ts and
+   tennisGame.ts each frame. */
 
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
@@ -133,20 +134,8 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     aim.add(aimDot);
     aim.renderOrder = 3;
     aim.visible = false;
-    // the opponent's racket
-    const racket = new THREE.Group();
-    const frame = keep(new THREE.MeshStandardMaterial({ color: '#2b2b2f', roughness: 0.4, metalness: 0.5 }));
-    const strings = keep(new THREE.MeshStandardMaterial({ color: '#e6ec6a', transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
-    const handle = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.015, 0.017, 0.22, 8)), frame);
-    handle.position.y = -0.11;
-    const head = new THREE.Mesh(keep(new THREE.TorusGeometry(0.13, 0.012, 6, 20).scale(0.85, 1.12, 1)), frame);
-    head.position.y = -0.36;
-    const face = new THREE.Mesh(keep(new THREE.CircleGeometry(0.125, 18).scale(0.85, 1.12, 1)), strings);
-    face.position.y = -0.36;
-    racket.add(handle, head, face);
-    racket.visible = false;
     disposables.push(trail);
-    return { rings, arc, tags, tagGroup, trail, glow, glowMat, halo, shadow, mark, markMat, aim, aimMat, aimRingMat, aimDot, aimAt: new THREE.Vector3(), aimR: 0, racket, disposables, arcFor: '' };
+    return { rings, arc, tags, tagGroup, trail, glow, glowMat, halo, shadow, mark, markMat, aim, aimMat, aimRingMat, aimDot, aimAt: new THREE.Vector3(), aimR: 0, disposables, arcFor: '' };
   }, []);
   useEffect(
     () => () => {
@@ -198,7 +187,6 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     k.shadow.visible = false;
     k.halo.visible = false;
     k.mark.visible = false;
-    k.racket.visible = false;
     const aimWas = k.aim.visible;
     k.aim.visible = false;
 
@@ -314,17 +302,6 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       k.glow.position.set(b.x, b.y, b.z);
       if (f?.shot === 'comet') k.glowMat.color.set('#ff7a1a');
       else k.glowMat.color.set(trailColour);
-      // their racket, in the right hand, swung through on a shot
-      const p = w.play!;
-      const swing = p.move === 'swing' ? Math.min(1, p.t / 0.35) : p.move === 'serve' ? Math.min(1, p.t / 0.6) : 0;
-      const fx = Math.sin(w.yaw);
-      const fz = Math.cos(w.yaw);
-      const sz = w.look.size;
-      // (their right hand is to the left of their facing, as the crowd draws them)
-      k.racket.position.set(w.x + fx * 0.35 * sz - fz * 0.38 * sz, w.y + w.hop + 1.05 * sz, w.z + fz * 0.35 * sz + fx * 0.38 * sz);
-      const along = p.move === 'serve' ? -2.6 + swing * 3.4 : -1.2 + swing * 2.2;
-      k.racket.rotation.set(Math.PI / 2 + 0.3, w.yaw + along, 0, 'YXZ');
-      k.racket.visible = true;
     }
 
     if (!match.on && !tennis.on) k.trail.push(0, -1000, 0, 0);
@@ -350,7 +327,6 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       <primitive object={kit.shadow} />
       <primitive object={kit.mark} />
       <primitive object={kit.aim} />
-      <primitive object={kit.racket} />
     </>
   );
 }
