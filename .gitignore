@@ -38,3 +38,6 @@ tools/campus/cache
 # TypeScript incremental build info
 *.tsbuildinfo
 __pycache__/
+
+# World engine inputs (OpenStreetMap + terrain tiles; tools/world/fetch-world.mjs)
+tools/world/cache

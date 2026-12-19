@@ -90,8 +90,8 @@ export function readSharedView(q: URLSearchParams): SharedView | null {
   const isPhoto = q.get('photo') === '1';
   if (!at || at.length !== 5 || at.some((n) => !Number.isFinite(n))) return null;
   const [x, y, z, yaw, pitch] = at;
-  // somewhere on (or over) campus
-  if (Math.abs(x) > 4000 || Math.abs(z) > 4000 || Math.abs(y) > 3000) return null;
+  // somewhere on (or over) the campus, or one of the worlds set down round it (outskirts.ts)
+  if (Math.abs(x) > 9000 || Math.abs(z) > 9000 || Math.abs(y) > 3000) return null;
   return {
     x,
     y,

@@ -1,6 +1,5 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter } from 'react-router-dom'
 
 // Pixel fonts — "Press Start 2P" for chrome/headings, "VT323" for body text
 import '@fontsource/press-start-2p'
@@ -32,9 +31,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {/* the last resort: if the desktop itself fails, say so and offer a reload */}
     <ErrorBoundary fallback={(crash) => <SiteCrash {...crash} />}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
+      <App />
     </ErrorBoundary>
   </StrictMode>,
 )

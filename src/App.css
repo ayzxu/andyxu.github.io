@@ -2473,7 +2473,8 @@ button.chess-move-san.current {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 12px;
+  /* clear of the size box in the window's corner */
+  padding: 7px 26px 7px 12px;
   border-top: 1px solid #000000;
   background: #ffffff;
   flex-wrap: wrap;
@@ -2989,17 +2990,6 @@ button.chess-move-san.current {
   will-change: transform;
 }
 
-/* But not once the camera dives: Chrome rasters a will-change layer at the
-   zoom it first saw and then only stretches it, so the case would smear and
-   flicker beige as it grows 8×. Diving, the stage is held on its own layer by
-   a 3D transform instead (set with the camera), which Chrome re-rasters at
-   each new zoom, and the parts inside are painted into it. */
-.startup-stage--composited[data-diving],
-.startup-stage--composited[data-diving] .scene-machine,
-.startup-stage--composited[data-diving] .scene-cable {
-  will-change: auto;
-}
-
 /* The raster: a viewport-sized layer the camera maps onto the glass */
 .crt-screen.screen-layer {
   position: absolute;
@@ -3012,6 +3002,14 @@ button.chess-move-san.current {
 .screen-layer--film {
   visibility: hidden;
   pointer-events: none;
+}
+
+/* Held (App sets this while the camera is close): Chrome draws a will-change
+   layer once, at full size or the size it first appears if that's larger, and
+   only scales it after that. Without it the whole desktop, every window and
+   pattern in it, is redrawn at a new size on every frame of the dive. */
+.screen-layer--film[data-held] {
+  will-change: transform;
 }
 
 .screen-desktop {
@@ -4159,6 +4157,13 @@ button.chess-move-san.current {
   font-size: 18px;
 }
 
+/* A choice that wraps to a second row fills it, rather than sitting alone
+   at the left of an empty box */
+.campus-segmented > label {
+  flex: 1 1 auto;
+  text-align: center;
+}
+
 .campus-panel input[type="radio"] {
   position: absolute;
   opacity: 0;
@@ -4495,6 +4500,7 @@ button.chess-move-san.current {
 
 .campus-settings,
 .campus-garage,
+.campus-closet,
 .campus-controls,
 .campus-tour {
   width: 300px;

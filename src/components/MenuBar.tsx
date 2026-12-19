@@ -442,7 +442,8 @@ export default function MenuBar({
           type="button"
           className="menu-sfx menu-theme"
           onClick={(e) => switchTheme(modern ? 'classic' : 'modern', centreOf(e.currentTarget))}
-          title={modern ? 'Switch to the Classic look' : 'Switch to the Modern look'}
+          title={modern ? 'Switch to the Classic look (`)' : 'Switch to the Modern look (`)'}
+          aria-keyshortcuts="`"
           aria-label={modern ? 'Switch to the Classic look' : 'Switch to the Modern look'}
         >
           {modern ? <ModernAppearanceGlyph /> : <ClassicAppearanceGlyph />}

@@ -37,11 +37,11 @@ import {
   placeNear,
   postAt,
   smash,
+  regionAt,
   solidAt,
   standAt,
   terrainGeometry,
   STYLES,
-  type BuildingStyle,
   type Fall,
 } from './world';
 import { carAt, outOfCars } from './trafficSim';
@@ -55,49 +55,50 @@ import { sfx } from './sfx';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
+import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
-import { HumanCrowd, loadHumans } from './humans';
+import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
+import { FITS, HAIRS, type Baked, type Closet } from './closet';
 import { airSteer, HOP_WINDOW, strafeGain } from './hop';
 import { cameraFits, cameraRoom, CAM_CLEAR, nearFor, viewSides } from './camera';
 import { feetOn } from './terrain';
 import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from './glide';
 import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
-import { Guide } from './Guide';
+import { Guide } from './GuideScene';
 import { arena, flightAt, HANG_REACH } from './arena';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
 import { ChessTable } from './ChessTable';
-import { Carnival } from './Carnival';
+import { Carnival } from './CarnivalScene';
 import { aboard, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWheel, wheel, wheelSolid } from './ferris';
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
-import { along, stepRide, syncRider, type RideInput } from './drive';
+import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
 import { specFor, type Garage, type Spec } from './vehicle';
 import { Ride } from './Ride';
 import { Snowballs } from './Snowballs';
 import { Trial } from './Trial';
 import { FieldGoal } from './FieldGoal';
-import { Topple } from './Topple';
+import { Topple } from './ToppleScene';
 import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
 import { P as PIECE } from './topple';
 import { RUNUP, aimBy, aimHeading, fieldAt, kick as fieldGoal, leaveKick, stepKick } from './kicking';
 import { Sports } from './Sports';
+import { Outskirts } from './OutskirtsScene';
+import { palettes } from './palettes';
+import { disposeBuildingMaterials, makeBuildingMaterials } from './buildingMaterials';
 import { Stadium } from './Stadium';
 import { Ballgames, type NearCourt } from './Ballgames';
 import { CourtFx } from './CourtFx';
-import { facadeMaps, facadePatch, roofMembrane } from './facades';
 import { stepTrial, trial, trialInput } from './trialState';
 import { carToTake, carView, jack, stepLeft } from './carjack';
 import {
   barkColour,
   isConifer,
   leafColour,
-  ROOF_COLOURS,
   createGrass,
-  roofTiles,
   patchGroundMaterial,
   patchLotMaterial,
   patchPathMaterial,
@@ -114,19 +115,28 @@ import {
   easeLighting,
   lightingFor,
   seasonFor,
+  seasonIn,
+  type Climate,
   type CampusGraphics,
   type Lighting,
   type QualitySpec,
   type Season,
 } from './graphics';
 import { ModernEffects, OneBitEffects } from './Effects';
-import { NightSky } from './NightSky';
-import { CampusLife } from './CampusLife';
+import { NightSky } from './NightSkyScene';
+import { CampusLife } from './CampusLifeScene';
 import { LawnProps } from './LawnProps';
 import { SKY_NOW } from './skyNow';
 import { WalkingToTheSky } from './WalkingToTheSky';
 
 const FLY_CENTRE = { x: -150, z: 40 };
+/** What the flyover circles: the campus, or, from one of the worlds set down
+    away from it (outskirts.ts), the middle of that world */
+function flyCentre(s: { x: number; z: number }): { x: number; z: number } {
+  const r = regionAt(s.x, s.z);
+  if (!r || (r.minX <= FLY_CENTRE.x && r.maxX >= FLY_CENTRE.x && r.minZ <= FLY_CENTRE.z && r.maxZ >= FLY_CENTRE.z)) return FLY_CENTRE;
+  return { x: (r.minX + r.maxX) / 2, z: (r.minZ + r.maxZ) / 2 };
+}
 
 /* Running: a jog by default, a sprint with Shift; the world is big */
 const RUN = 6.4;
@@ -143,26 +153,6 @@ const JET_CEILING = 180;
 const BODY = 0.25;
 /* Radians of turn per pixel of mouse (the window scales it by sensitivity) */
 const LOOK = 0.0042;
-
-function palettes(modern: boolean) {
-  const c = (s: string) => new THREE.Color(s);
-  return modern
-    ? {
-        // (the shaders score, mottle and wear these: from the reference's
-        // lawn #5e8a3a, concrete #b8b4ab and asphalt #4a4b4d)
-        ground: { pavement: c('#aea99d'), lawn: c('#5a8538'), lawnDry: c('#78893f'), woods: c('#3d5a2a') },
-        paths: { road: c('#4c4d50'), walk: c('#c6c1b6'), deck: c('#bdb7ab') },
-        lots: { parking: c('#5d5e61'), plaza: c('#c4beb2') },
-        concrete: '#a9a49b',
-      }
-    : {
-        // greys chosen so each surface dithers to its own density
-        ground: { pavement: c('#dcdcdc'), lawn: c('#9c9c9c'), lawnDry: c('#a9a9a9'), woods: c('#5c5c5c') },
-        paths: { road: c('#474747'), walk: c('#f4f4f4'), deck: c('#ececec') },
-        lots: { parking: c('#8a8a8a'), plaza: c('#e6e6e6') },
-        concrete: '#c4c4c4',
-      };
-}
 
 /* --- The scene ------------------------------------------------------------------ */
 
@@ -189,6 +179,7 @@ type SceneProps = {
   reducedMotion: boolean;
   player: React.RefObject<PlayerState>;
   garage: Garage;
+  closet: Closet;
   hud: React.RefObject<HudEls>;
   fencePaint: FencePaint;
   /** 0…1, 0 when muted */
@@ -214,6 +205,7 @@ export default function CampusScene({
   reducedMotion,
   player,
   garage,
+  closet,
   hud,
   fencePaint,
   volume,
@@ -229,7 +221,20 @@ export default function CampusScene({
 }: SceneProps) {
   const modern = theme === 'modern';
   const quality = QUALITY[graphics.quality];
-  const season = seasonFor(graphics.season);
+  // the season where you are: the worlds set down away from the campus can
+  // have a climate of their own (no snow in San Jose). Looked up a couple of
+  // times a second; it only changes when you travel.
+  const [climate, setClimate] = useState<Climate | undefined>(undefined);
+  const climateClock = useRef(0);
+  useFrame((_, delta) => {
+    climateClock.current -= delta;
+    if (climateClock.current > 0) return;
+    climateClock.current = 0.5;
+    const s = player.current;
+    const here = s ? regionAt(s.x, s.z)?.climate : undefined;
+    if (here !== climate) setClimate(here);
+  });
+  const season = seasonIn(seasonFor(graphics.season), climate);
   const [initial] = useState(() => lightingFor(modern ? graphics.time : 'afternoon', season));
   const light = useRef<Lighting>(initial);
   const spec = useMemo(() => specFor(garage), [garage]);
@@ -259,6 +264,7 @@ export default function CampusScene({
       <Sports />
       <Stadium modern={modern} light={light} />
       <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
+      <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} />
       <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
       <Lamps modern={modern} light={light} player={player} />
@@ -266,7 +272,7 @@ export default function CampusScene({
       <ChessTable />
       <Carnival light={light} />
       <Ride player={player} garage={garage} seat={seat} modern={modern} />
-      <Runner player={player} view={graphics.view} seat={seat} body={garage.body} />
+      <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} />
       <Visitors player={player} hud={hud} />
       <Guide player={player} garage={garage} touch={touch} modern={modern} />
       <Ballgames player={player} onNearCourt={onNearCourt} />
@@ -511,7 +517,8 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
     const s = player.current;
     const walking = !!s && s.mode !== 'fly';
     const texel = (2 * quality.shadowSpan) / quality.shadow;
-    focus.set(Math.round((walking ? s.x : FLY_CENTRE.x) / texel) * texel, 0, Math.round((walking ? s.z : FLY_CENTRE.z) / texel) * texel);
+    const over = walking || !s ? FLY_CENTRE : flyCentre(s);
+    focus.set(Math.round((walking ? s.x : over.x) / texel) * texel, 0, Math.round((walking ? s.z : over.z) / texel) * texel);
     focus.y = groundAt(focus.x, focus.z);
     const d = sun.current;
     if (d) {
@@ -627,47 +634,8 @@ export function Buildings({ modern, light, detail = false }: { modern: boolean; 
     },
     [geometry],
   );
-  const materials = useMemo(() => {
-    const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    // finer facades and roofs, and windows with depth, above balanced
-    const size = detail ? 512 : 256;
-    const membrane = roofMembrane(size, aniso);
-    return Object.fromEntries(
-      STYLES.map((s) => {
-        const maps = facadeMaps(s, aniso, size);
-        let walls: THREE.MeshStandardMaterial;
-        if (modern) {
-          walls = new THREE.MeshStandardMaterial({
-            map: maps.map,
-            roughnessMap: maps.orm,
-            metalnessMap: maps.orm,
-            roughness: 1,
-            metalness: 1,
-            emissiveMap: maps.glow,
-            emissive: '#ffffff',
-            emissiveIntensity: 0,
-          });
-          facadePatch(walls, s, detail);
-        } else walls = new THREE.MeshStandardMaterial({ map: maps.map, roughness: 0.88 });
-        const roofs = new THREE.MeshStandardMaterial({ color: ROOF_COLOURS[s], map: membrane, roughness: 0.9 });
-        // pitched roofs: seen from below where they overhang the walls too
-        const tiles = new THREE.MeshStandardMaterial({ map: roofTiles(s, aniso), roughness: 0.78, side: THREE.DoubleSide });
-        snowPatch(roofs, 'campus-roof-snow');
-        snowPatch(tiles, 'campus-tiles-snow');
-        return [s, { walls, roofs, tiles }];
-      }),
-    ) as Record<BuildingStyle, { walls: THREE.MeshStandardMaterial; roofs: THREE.MeshStandardMaterial; tiles: THREE.MeshStandardMaterial }>;
-  }, [modern, gl, detail]);
-  useEffect(
-    () => () => {
-      for (const m of Object.values(materials)) {
-        m.walls.dispose();
-        m.roofs.dispose();
-        m.tiles.dispose();
-      }
-    },
-    [materials],
-  );
+  const materials = useMemo(() => makeBuildingMaterials(Math.min(8, gl.capabilities.getMaxAnisotropy()), modern, detail), [modern, gl, detail]);
+  useEffect(() => () => disposeBuildingMaterials(materials), [materials]);
 
   useFrame(() => {
     if (!modern) return;
@@ -1326,16 +1294,22 @@ function Scotty({ x, z }: { x: number; z: number }) {
 
 /* --- The runner: posed each frame where the player is; hidden in first person ------------- */
 
+/** The closet's open and the camera can circle you: on foot, with nothing
+    else (a game, a seat, the wheel, a photo) holding the view */
+const dressingNow = (s: PlayerState) => s.dressing && s.mode === 'walk' && !arena.on && !s.seat && !aboard() && fieldGoal.phase === 'off' && !topple.on && !photo.on;
+
 function Runner({
   player,
   view,
   seat,
   body,
+  closet,
 }: {
   player: React.RefObject<PlayerState>;
   view: CampusGraphics['view'];
   seat: React.RefObject<THREE.Object3D | null>;
   body: Garage['body'];
+  closet: Closet;
 }) {
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
@@ -1354,27 +1328,39 @@ function Runner({
   // a move of yours at the chess table: the reach out to the board
   const chessSeen = useRef(chessLive.version);
   const chessReach = useRef(1);
-  // the same MakeHuman body as the people, once it's here
-  const [figure, setFigure] = useState<{ human: HumanCrowd; model: number; rest: FigureRest } | null>(null);
+  // the same MakeHuman bodies as the people, once they're here: yours is
+  // the outfit the closet picked, under the hair it picked
+  const [people, setPeople] = useState<HumanSet | null>(null);
   useEffect(() => {
     let live = true;
-    let made: HumanCrowd | null = null;
-    loadHumans().then((set) => {
-      if (!live || !set) return;
-      made = new HumanCrowd(set, 1);
-      const model = Math.max(
-        0,
-        set.models.findIndex((m) => m.name === 'jacket' && m.sex === 'male'),
-      );
-      const rest = fitRig(rig, set.models[model].skeleton);
-      made.colours(0, new THREE.Color('#c8977a'), new THREE.Color('#1c1613'), new THREE.Color('#a01b2e'), new THREE.Color('#2e4164'), 0.15);
-      setFigure({ human: made, model, rest });
+    void loadHumans().then((set) => {
+      if (live) setPeople(set);
     });
     return () => {
       live = false;
-      made?.dispose();
     };
-  }, [rig]);
+  }, []);
+  const [figure, setFigure] = useState<{ human: HumanCrowd; rest: FigureRest } | null>(null);
+  useEffect(() => {
+    if (!people) return;
+    const find = (b: Baked) => people.models.find((m) => m.name === b.model && (m.sex === 'male') === (b.build === 'm'));
+    const worn = find(FITS[closet.fit]) ?? people.models[0];
+    const donor = find(HAIRS[closet.hair]) ?? worn;
+    const spliced = donor === worn ? null : withHair(worn, donor);
+    const human = new HumanCrowd({ models: [{ ...worn, lods: [spliced ?? worn.lods[0]] }], atlas: people.atlas }, 1);
+    // (in its colours before it's ever drawn)
+    human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
+    setFigure({ human, rest: fitRig(rig, worn.skeleton) });
+    return () => {
+      human.dispose();
+      spliced?.dispose();
+    };
+    // (a change of colour alone is the next effect's)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rig, people, closet.fit, closet.hair]);
+  useEffect(() => {
+    figure?.human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
+  }, [figure, closet.skin, closet.hairColour, closet.top, closet.bottom]);
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -1383,8 +1369,10 @@ function Runner({
     const dt = Math.min(delta, 0.05) * sim.rate;
     printClock.current += dt;
     prints.tick(printClock.current);
-    // (lying inside a buggy, nobody sees them; lining up a kick, the camera's behind them)
-    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && !(s.mode === 'ride' && body === 'buggy') && !jack.car && !topple.on;
+    // (lying inside a buggy, nobody sees them, nor in a car, once they're
+    // in; lining up a kick, the camera's behind them)
+    const boarding = s.mode === 'ride' && !!s.boarding;
+    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && (boarding || (!(s.mode === 'ride' && body === 'buggy') && !jack.car)) && !topple.on;
     // on the Ferris wheel: in your car as it goes round (even in a photo,
     // if the wheel's still turning), getting in and out
     const onWheel = wheel.ride && s.mode === 'walk' ? riderPose(wheel.ride) : null;
@@ -1401,7 +1389,8 @@ function Runner({
 
     // the jetpack in place of the backpack, its flames as hard as it fires
     rig.jet.visible = s.jet.equipped;
-    for (const p of rig.pack) p.visible = !s.jet.equipped;
+    for (const p of rig.pack) p.visible = !s.jet.equipped && closet.pack;
+    for (const p of rig.straps) p.visible = s.jet.equipped || closet.pack;
     const t = s.jet.thrust;
     for (let i = 0; i < rig.flames.length; i++) {
       const f = rig.flames[i];
@@ -1420,6 +1409,26 @@ function Runner({
       rig.root.position.set(s.seat.x, groundAt(s.seat.x, s.seat.z) + SEAT_HIPS, s.seat.z);
       rig.root.rotation.set(0, s.seat.facing + Math.PI, 0);
       poseSeated(rig, anim.current, dt, chessReach.current, 0);
+      return;
+    }
+    if (s.mode === 'ride' && s.boarding && (jack.car || seat.current)) {
+      // getting on: up off the ground where you stood, round to face the
+      // way the ride does, and down onto its seat (or in at a car's door)
+      if (jack.car) {
+        // (the driver's seat: where their eyes are along it, a bus's right up front)
+        const to = along(s.ride.heading);
+        const d = jack.spec?.eye[1] ?? 0;
+        hipsAt.set(s.ride.x + to.x * d, s.ride.y + (jack.spec?.seat[1] ?? 0.8), s.ride.z + to.z * d);
+        seatTurn.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.ride.heading + Math.PI);
+      } else {
+        seat.current!.getWorldPosition(hipsAt);
+        seat.current!.getWorldQuaternion(seatTurn);
+      }
+      const [x, y, z, k] = boardingAt(s.boarding, hipsAt.x, hipsAt.y, hipsAt.z);
+      rig.root.position.set(x, y, z);
+      wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.boarding.facing + Math.PI);
+      rig.root.quaternion.slerpQuaternions(wheelYaw, seatTurn, THREE.MathUtils.smoothstep(k, 0.1, 0.9));
+      poseBoarding(rig, anim.current, jack.car ? 'kart' : body, k, dt);
       return;
     }
     if (s.mode === 'ride' && seat.current) {
@@ -1533,12 +1542,12 @@ function Runner({
   // after the pose: the figure follows the rig's joints
   useFrame(() => {
     if (!figure) return;
-    const { human, model, rest } = figure;
+    const { human, rest } = figure;
     human.begin();
     if (rig.root.visible) {
       rig.root.updateMatrixWorld(true);
       poseFigure(rig, rest, human, 0);
-      human.draw(model, 0, 0);
+      human.draw(0, 0, 0);
     }
     human.end();
   });
@@ -1549,7 +1558,7 @@ function Runner({
       <primitive object={prints.mesh} />
       <primitive object={trails[0].mesh} />
       <primitive object={trails[1].mesh} />
-      {figure && <primitive object={figure.human.meshes[figure.model][0]} />}
+      {figure && <primitive object={figure.human.meshes[0][0]} />}
     </>
   );
 }
@@ -1569,6 +1578,7 @@ function fitNear(cam: THREE.PerspectiveCamera, fov: number): number {
 }
 const hipsAt = new THREE.Vector3();
 const wheelYaw = new THREE.Quaternion();
+const seatTurn = new THREE.Quaternion();
 const wheelAxle = new THREE.Vector3();
 const seatCam = new THREE.Vector3();
 
@@ -1914,8 +1924,10 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
   /** view bobbing: the step's phase, and how much of it shows */
   const bob = useRef({ phase: 0, amount: 0 });
   const show = useRef({ angle: 0.9, time: 0 });
+  // and the closet's, round you
+  const dress = useRef({ angle: 0, on: false });
 
-  useFrame((_, delta) => {
+  useFrame(({ size }, delta) => {
     const s = player.current;
     if (!s) return;
     // in a car you took, it drives as that car does
@@ -1948,7 +1960,11 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
 
     // the ride runs whether or not it's ridden: left at speed, it coasts to a stop
     const riding = s.mode === 'ride';
-    const input = riding ? rideInput(s) : null;
+    // (getting on, the keys aren't the ride's yet: all but the drift
+    // button, so one held through it isn't a fresh press after. Through
+    // your own eyes there's no hop to wait for: they're the ride's at once)
+    if (s.boarding && (!riding || (s.boarding.t += dt) >= s.boarding.T)) s.boarding = null;
+    const input = !riding ? null : s.boarding && graphics.view !== 'eyes' ? { ...rideInput(s), throttle: 0, brake: 0, steer: 0 } : rideInput(s);
     // in a buggy, the race says when the pushers may push
     stepRide(s.ride, spec, input && spec.roll ? trialInput(input, s.ride) : input, dt, jack.car);
     // and a car you got out of rolls to a stop
@@ -2185,6 +2201,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         hop.landed = hop.pressed = Infinity;
         sfx('jump', s.x, s.y, s.z);
       };
+      // (a game that's taken your jump away for now: down on the grass after a dive)
+      if (inArena && arena.jump <= 0) s.jump = false;
       if (s.jump && !s.airborne) takeOff(hop.landed <= HOP_WINDOW);
       // pressed in the air: held for the landing, if it comes soon enough
       else if (s.jump) hop.pressed = 0;
@@ -2305,9 +2323,10 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       s.lookDX = s.lookDY = 0;
       // the flyover drifts on its own unless reduced motion is asked for
       if (!reducedMotion && !s.fly.dragging && s.lookIdle > 1.5) s.fly.angle += dt * 0.045;
-      const gy = groundAt(FLY_CENTRE.x, FLY_CENTRE.z);
-      camera.position.set(FLY_CENTRE.x + Math.sin(s.fly.angle) * s.fly.radius, gy + s.fly.height, FLY_CENTRE.z + Math.cos(s.fly.angle) * s.fly.radius);
-      camera.lookAt(FLY_CENTRE.x, gy + 25, FLY_CENTRE.z);
+      const over = flyCentre(s);
+      const gy = groundAt(over.x, over.z);
+      camera.position.set(over.x + Math.sin(s.fly.angle) * s.fly.radius, gy + s.fly.height, over.z + Math.cos(s.fly.angle) * s.fly.radius);
+      camera.lookAt(over.x, gy + 25, over.z);
     }
 
     // the garage open: circle the ride, showroom style
@@ -2330,6 +2349,29 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       camera.lookAt(r.x - (fz / len) * shift, r.y + (wide ? 0.55 : 0.05), r.z + (fx / len) * shift);
       kick = 0;
     }
+    // the closet open: circle you instead, starting from the front
+    const dressing = dressingNow(s);
+    if (dressing) {
+      const dr = dress.current;
+      if (!dr.on) dr.angle = 0.35;
+      else if (!reducedMotion) dr.angle += dt * 0.3;
+      const d = 3.3;
+      const a = s.facing + dr.angle;
+      const cx = s.x - Math.sin(a) * d;
+      const cz = s.z - Math.cos(a) * d;
+      camera.position.set(cx, Math.max(s.y + 1.3, groundAt(cx, cz) + 0.4), cz);
+      // keep clear of the panel: down the right of the view (so you stand
+      // in the middle of what's left of it), or all across a narrow one
+      const beside = size.width > 520;
+      const aside = beside ? Math.min(0.55, 320 / size.width) : 0;
+      const shift = aside * Math.tan((cam.fov * Math.PI) / 360) * cam.aspect * d;
+      const fx = s.x - cx;
+      const fz = s.z - cz;
+      const len = Math.hypot(fx, fz) || 1;
+      camera.lookAt(s.x - (fz / len) * shift, s.y + (beside ? 0.9 : 0.5), s.z + (fx / len) * shift);
+      kick = 0;
+    }
+    dress.current.on = dressing;
 
     const fov = arena.on && arena.cam.fov ? arena.cam.fov : graphics.fov + kick * effects;
     // (a game's camera opening up to keep you in: quickly, or you're out of it)

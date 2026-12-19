@@ -14,14 +14,16 @@ import { useSyncExternalStore } from 'react';
 import { SPIKE_TO, spike, spikeVersion, subscribeSpike } from './spikeballGame';
 import { TouchHint } from './TouchHint';
 
-type Props = { touch: boolean; onRematch: () => void; onLeave: () => void };
+import { CursorFree } from './CursorFree';
+
+type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
 /** One side at game point: ahead, at 10 or more (or one off the cap), and a point from winning */
 function gamePoint(a: number, b: number): boolean {
   return (a >= SPIKE_TO - 1 && a - b >= 1) || a === 14;
 }
 
-export function SpikeHud({ touch, onRematch, onLeave }: Props) {
+export function SpikeHud({ touch, onRematch, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeSpike, spikeVersion);
   if (!spike.on) return null;
   const { score, banner, phase, serving, touches, side, mate, them, winner, second, timing } = spike;
@@ -81,6 +83,7 @@ export function SpikeHud({ touch, onRematch, onLeave }: Props) {
       {now && !over && <p className="campus-hoops-clear campus-lawn-clear">{now}</p>}
       {over && (
         <div className="campus-panel campus-hoops-final" role="dialog" aria-label="Game over">
+          <CursorFree free={onOver} />
           <strong data-tone={winner === 'us' ? 'good' : 'bad'}>{winner === 'us' ? `You and ${mate} win` : `${them} win`}</strong>
           <span className="campus-hoops-final-score">
             {score.us} – {score.them}

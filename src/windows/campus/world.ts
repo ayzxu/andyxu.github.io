@@ -261,12 +261,45 @@ const BOUNDS = {
   maxZ: T.z0 + (T.rows - 1) * T.cell,
 };
 
+/* --- Beyond the map: the outskirts (outskirts.ts) -------------------------------
+   This file is the campus, built by hand and whole from the start. The
+   streets, park and river round it come from the world engine, a chunk at a
+   time as you near them; these are the few places it plugs in: the ground
+   out there, how far anyone may go, and (further down) its buildings and
+   roads, made solid and walkable as they arrive. */
+
+export type Rect = { minX: number; minZ: number; maxX: number; maxZ: number };
+/** The campus's own rectangle: the ground this file knows */
+export const CORE: Readonly<Rect> = BOUNDS;
+/** A region beyond the campus with ground to stand on, and what the place
+    line calls it */
+export type Region = Rect & { name?: string; climate?: 'mild' };
+const REGIONS: Region[] = [];
+let outerGround: ((x: number, z: number) => number) | null = null;
+
+/** Give the world ground beyond the campus, and the regions it covers (or,
+    with null, take it away: the world ends at the campus again) */
+export function setOuterGround(ground: ((x: number, z: number) => number) | null, regions: Region[] = []) {
+  outerGround = ground;
+  REGIONS.length = 0;
+  if (ground) REGIONS.push(...regions);
+}
+
+const within = (r: Rect, x: number, z: number, margin: number) => x >= r.minX + margin && x <= r.maxX - margin && z >= r.minZ + margin && z <= r.maxZ - margin;
+
+/** The region beyond the campus a point is in, if it's off the campus */
+export function regionAt(x: number, z: number): Region | null {
+  if (within(BOUNDS, x, z, 0)) return null;
+  return REGIONS.find((r) => within(r, x, z, 0)) ?? null;
+}
+
 /** Ground height (m) at a point: on the same two triangles per cell that
     terrainGeometry draws (split along the (c+1, r)–(c, r+1) diagonal), so
     feet, wheels and the grass sit exactly on the ground you see. Bilinear
     would be smoother but disagrees with the mesh by up to a metre and a half
     on the steep slopes. */
 export function groundAt(x: number, z: number): number {
+  if (outerGround && (x < BOUNDS.minX || x > BOUNDS.maxX || z < BOUNDS.minZ || z > BOUNDS.maxZ)) return outerGround(x, z);
   const gx = Math.min(T.cols - 1.001, Math.max(0, (x - T.x0) / T.cell));
   const gz = Math.min(T.rows - 1.001, Math.max(0, (z - T.z0) / T.cell));
   const c = Math.floor(gx);
@@ -414,7 +447,9 @@ function lowestAlong(ring: [number, number][]): number {
   return low;
 }
 
-export const BUILDINGS: Building[] = data.buildings.map((b) => {
+type RawBuilding = RawWorld['buildings'][number];
+
+function makeBuilding(b: RawBuilding): Building {
   const ring = points(b.p);
   const holes = (b.q ?? []).map(points);
   const xs = ring.map((p) => p[0]);
@@ -436,7 +471,17 @@ export const BUILDINGS: Building[] = data.buildings.map((b) => {
     box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)],
     centre: [xs.reduce((a, v) => a + v, 0) / xs.length, zs.reduce((a, v) => a + v, 0) / zs.length],
   };
-});
+}
+
+export const BUILDINGS: Building[] = data.buildings.map(makeBuilding);
+
+/** Buildings from beyond the campus (outskirts.ts): each stood on the lowest
+    ground under its walls, and solid from now on */
+export function addBuildings(raw: Omit<RawBuilding, 'y'>[]): Building[] {
+  const made = raw.map((b) => makeBuilding({ ...b, y: Math.round(lowestAlong(points(b.p)) * 10) / 10 }));
+  for (const b of made) buildingGrid.add(b, ...b.box);
+  return made;
+}
 
 /* A raised part (OpenStreetMap's min_height) is a skybridge, or an upper
    storey over a lower one. A wide one with nothing under it is a building
@@ -839,13 +884,13 @@ export type BuildingMeshes = { walls: THREE.BufferGeometry; roofs: THREE.BufferG
 
 /** Walls (and the undersides of raised parts), flat roofs and pitched
     roofs per style, merged */
-export function buildingGeometry(): Record<BuildingStyle, BuildingMeshes> {
+export function buildingGeometry(list: Building[] = BUILDINGS): Record<BuildingStyle, BuildingMeshes> {
   const styles = STYLES;
   const acc = Object.fromEntries(styles.map((s) => [s, { walls: parts(), roofs: parts(), tiles: parts() }])) as Record<
     BuildingStyle,
     { walls: GeometryParts; roofs: GeometryParts; tiles: GeometryParts }
   >;
-  BUILDINGS.forEach((b, n) => {
+  list.forEach((b, n) => {
     const a = acc[b.style];
     const raised = b.bottom > b.base;
     const from = raised ? b.bottom : b.foot;
@@ -927,10 +972,13 @@ export function solidAt(x: number, y: number, z: number): boolean {
 
 /** A stretch of road or path short enough to follow the hill: its ends, its
     half-width, and the height of its surface at each end */
-type Strip = { ax: number; az: number; bx: number; bz: number; half: number; ya: number; yb: number; bridge: boolean; road: boolean; at: number };
+export type Strip = { ax: number; az: number; bx: number; bz: number; half: number; ya: number; yb: number; bridge: boolean; road: boolean; at: number };
 
-const STRIPS: Strip[] = [];
-for (const p of data.paths) {
+type RawPath = RawWorld['paths'][number];
+
+/** A road or path as the strips it's drawn and walked on */
+function stripsOf(p: RawPath): Strip[] {
+  const out: Strip[] = [];
   const pts = points(p.p);
   const dense: [number, number][] = [pts[0]];
   for (let i = 1; i < pts.length; i++) {
@@ -955,14 +1003,27 @@ for (const p of data.paths) {
     const at = run;
     run += Math.hypot(bx - ax, bz - az);
     const next = heightAt(bx, bz);
-    STRIPS.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b, road: p.k === 'road', at });
+    out.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b, road: p.k === 'road', at });
     prev = next;
   }
+  return out;
 }
 
+const STRIPS: Strip[] = data.paths.flatMap(stripsOf);
+
 const stripGrid = grid<Strip>(16);
-for (const s of STRIPS) {
+const fileStrip = (s: Strip) =>
   stripGrid.add(s, Math.min(s.ax, s.bx) - s.half, Math.min(s.az, s.bz) - s.half, Math.max(s.ax, s.bx) + s.half, Math.max(s.az, s.bz) + s.half);
+for (const s of STRIPS) fileStrip(s);
+
+/** Roads and paths from beyond the campus (outskirts.ts), walkable from now
+    on: each one's strips, in the order given */
+export function addPaths(raw: RawPath[]): Strip[][] {
+  return raw.map((p) => {
+    const strips = stripsOf(p);
+    for (const s of strips) fileStrip(s);
+    return strips;
+  });
 }
 
 /** Piers every 24 m along the bridges, wherever the deck is well above the
@@ -981,16 +1042,18 @@ function piersOf(s: Strip, along: number) {
   return out;
 }
 
-const PIERS = (() => {
+function piersFor(strips: Strip[]) {
   const out: ReturnType<typeof piersOf> = [];
   let along = 0;
-  for (const s of STRIPS) {
+  for (const s of strips) {
     if (!s.bridge) continue;
     out.push(...piersOf(s, along));
     along += Math.hypot(s.bx - s.ax, s.bz - s.az);
   }
   return out;
-})();
+}
+
+const PIERS = piersFor(STRIPS);
 
 export type PathPalette = { road: THREE.Color; walk: THREE.Color; deck: THREE.Color };
 
@@ -1002,13 +1065,13 @@ export const PATH_KIND = { walk: 0, road: 1, deck: 2 } as const;
     metres across from the middle (signed), metres along its path, the
     half-width, and the kind, so a shader can score slabs, wear the lanes and
     bank the snow. */
-export function pathGeometry(palette: PathPalette): THREE.BufferGeometry {
+export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   const nor: number[] = [];
   const att: number[] = [];
   // roads first, then walks on top of them where they cross
-  const ordered = [...STRIPS].sort((a, b) => Number(b.road) - Number(a.road));
+  const ordered = [...strips].sort((a, b) => Number(b.road) - Number(a.road));
   const kerbs: { s: Strip; side: number; c: THREE.Color; kind: number; nx: number; nz: number; len: number }[] = [];
   for (const s of ordered) {
     const c = s.bridge ? palette.deck : s.road ? palette.road : palette.walk;
@@ -1065,7 +1128,7 @@ export function pathGeometry(palette: PathPalette): THREE.BufferGeometry {
 
 /** What holds the bridges up: a deck slab under each, a parapet along both
     edges, and the piers */
-export function bridgeGeometry(): THREE.BufferGeometry {
+export function bridgeGeometry(strips: Strip[] = STRIPS): THREE.BufferGeometry {
   const pos: number[] = [];
   const quad = (a: number[], b: number[], c: number[], d: number[]) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
   /** a box from a to b, w wide, between heights a0–a1 at a and b0–b1 at b */
@@ -1086,7 +1149,7 @@ export function bridgeGeometry(): THREE.BufferGeometry {
     quad([R[0], a1, R[1]], [R[0], a0, R[1]], [L[0], a0, L[1]], [L[0], a1, L[1]]);
     quad([Lb[0], b1, Lb[1]], [Lb[0], b0, Lb[1]], [Rb[0], b0, Rb[1]], [Rb[0], b1, Rb[1]]);
   };
-  for (const s of STRIPS) {
+  for (const s of strips) {
     if (!s.bridge) continue;
     const thick = s.road ? 1.2 : 0.7;
     box(s.ax, s.az, s.bx, s.bz, s.half * 2, s.ya - thick, s.ya, s.yb - thick, s.yb);
@@ -1097,7 +1160,7 @@ export function bridgeGeometry(): THREE.BufferGeometry {
       box(s.ax + ox, s.az + oz, s.bx + ox, s.bz + oz, 0.24, s.ya, s.ya + 1.05, s.yb, s.yb + 1.05);
     }
   }
-  for (const p of PIERS) {
+  for (const p of strips === STRIPS ? PIERS : piersFor(strips)) {
     const g = groundAt(p.x, p.z) - 0.5;
     const top = p.y - 1;
     box(p.x - p.ux * 0.4, p.z - p.uz * 0.4, p.x + p.ux * 0.4, p.z + p.uz * 0.4, p.w, g, top, g, top);
@@ -1306,7 +1369,8 @@ export function isFree(x: number, z: number, r = 0.45, y = groundAt(x, z), slim 
 
 export function clearOfBuildings(x: number, z: number, r: number, y: number): boolean {
   if (!Number.isFinite(x + z + r + y)) return false;
-  if (x < BOUNDS.minX + 5 || x > BOUNDS.maxX - 5 || z < BOUNDS.minZ + 5 || z > BOUNDS.maxZ - 5) return false;
+  // (as far as anyone can go: the campus, and whatever regions there's ground for beyond it)
+  if (!within(BOUNDS, x, z, 5) && !REGIONS.some((r) => within(r, x, z, 5))) return false;
   for (let a = -1; a < 8; a++) {
     const px = a < 0 ? x : x + Math.cos((a / 8) * Math.PI * 2) * r;
     const pz = a < 0 ? z : z + Math.sin((a / 8) * Math.PI * 2) * r;
@@ -1770,7 +1834,8 @@ export function placeNear(x: number, z: number): string | null {
       }
     }
   }
-  return best && bestD < bestBD ? best : (bestB ?? best);
+  // (off the campus and nowhere in particular: the region's own name, if it has one)
+  return (best && bestD < bestBD ? best : (bestB ?? best)) ?? regionAt(x, z)?.name ?? null;
 }
 
 export type Viewpoint = { x: number; z: number; yaw: number; pitch: number };

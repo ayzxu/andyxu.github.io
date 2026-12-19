@@ -26,11 +26,12 @@ import { initialPlayer, parkBeside, type Mode, type PlayerState } from './runner
 import { dismount, mount, syncRider } from './drive';
 import { carToTake, jack, leaveCar, resetJack, takeCar } from './carjack';
 import { foldWings } from './glide';
-import { CHESS_SEAT, CHESS_TABLE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
+import { CHESS_SEAT, CHESS_TABLE, CORE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
+import { ACTIVITIES, activityFor, type ActivityId } from './activities';
+import { loadOutskirts, outskirtPlaces, readyAt, subscribeOutskirts, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
-import { MIDWAY_ARRIVE } from './carnival';
 import { chessLive } from '../../lib/chessLive';
 import { LOOK_LABEL, PHOTO_FOV, forgetSharedView, photo, readSharedView, shareLink, type Look, type SharedView } from './photo';
 import {
@@ -100,6 +101,8 @@ import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, ride
 import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
 import { ToppleHud } from './ToppleHud';
 import { ControlsPanel } from './ControlsPanel';
+import { CursorFree } from './CursorFree';
+import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_LABEL, SKIN_TONES, TOP_COLOURS, fitsFor, loadCloset, saveCloset, type Build, type Closet, type Fit, type Hair, type Swatch } from './closet';
 import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
 import { GuideCard } from './GuideCard';
 
@@ -153,6 +156,34 @@ function useMedia(query: string): boolean {
 }
 
 /** A row of choices, Mac segmented-control style */
+/** A row of colours to pick one from; with `any`, the browser's own picker
+    as one more */
+function Swatches({ label, value, options, any, onChange }: { label: string; value: string; options: Swatch[]; any?: boolean; onChange: (hex: string) => void }) {
+  const named = options.find(([hex]) => hex === value);
+  return (
+    <fieldset className="campus-setting">
+      <legend>
+        {label}
+        {named ? ` · ${named[1]}` : ''}
+      </legend>
+      <div className="campus-swatches" role="radiogroup" aria-label={label}>
+        {options.map(([hex, name]) => (
+          <label key={hex} className={value === hex ? 'is-selected' : ''} title={name}>
+            <input type="radio" name={`campus-closet-${label}`} checked={value === hex} onChange={() => onChange(hex)} />
+            <span className="campus-swatch" style={{ background: hex }} />
+            <span className="campus-visually-hidden">{name}</span>
+          </label>
+        ))}
+        {any && (
+          <label className={named ? '' : 'is-selected'} title="Any colour">
+            <input type="color" value={value} onChange={(e) => onChange(e.target.value)} aria-label={`${label}: any colour`} />
+          </label>
+        )}
+      </div>
+    </fieldset>
+  );
+}
+
 function Segmented<T extends string>({
   label,
   value,
@@ -226,13 +257,36 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   );
 }
 
+/** Esc held this long leaves full screen (ms; a tap pauses) */
+const ESC_HOLD_MS = 450;
+
 const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-type Panel = 'settings' | 'garage' | 'paint' | 'controls' | 'menu' | null;
-/** the Go to… entries for the chess table and the carnival */
-const CHESS = '__chess';
-const CARNIVAL = '__carnival';
+type Panel = 'settings' | 'garage' | 'closet' | 'paint' | 'controls' | 'menu' | null;
+/** Where to stand at a place beyond the campus: where its builder says, or
+    the nearest clear ground to that if a building has it (its chunk may
+    have arrived since), looking the way it says */
+function farViewpoint(p: Place) {
+  let [x, z] = [p.x, p.z];
+  search: for (let ring = 0; ring <= 10 && !isFree(x, z, 0.6); ring++) {
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const [cx, cz] = [p.x + Math.cos(a) * ring * 6, p.z + Math.sin(a) * ring * 6];
+      if (isFree(cx, cz, 0.6)) {
+        [x, z] = [cx, cz];
+        break search;
+      }
+    }
+  }
+  return { x, z, yaw: Math.atan2(-(p.tx - x), -(p.tz - z)), pitch: -0.08 };
+}
+
+/** what a Go to… entry for a place beyond the campus starts with */
+const FAR = '__far:';
+const farId = (world: string, place: string) => `${FAR}${world}:${place}`;
+/** the Go to… entry for the chess table (the tour stops there) */
+const CHESS = '__chess' satisfies ActivityId;
 /** Andy Chess, played at the table in a panel over the view (its own chunk) */
 const ChessApp = lazy(() => import('../ChessWindow'));
 // (the chess app is loaded while the challenge plays)
@@ -406,6 +460,18 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     return s;
   });
   const player = useRef<PlayerState>(first);
+  // a link to somewhere out beyond the campus: there's no ground there to
+  // stand on until its surroundings are in, so you're set down there then
+  useEffect(() => {
+    if (!opening || (opening.x > CORE.minX && opening.x < CORE.maxX && opening.z > CORE.minZ && opening.z < CORE.maxZ)) return;
+    let live = true;
+    void readyAt(opening.x, opening.z).then((ok) => {
+      if (live && ok) startAt(player.current, opening);
+    });
+    return () => {
+      live = false;
+    };
+  }, [opening]);
   const [mode, setMode] = useState<Mode>('walk');
   const [jetOn, setJetOn] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -459,6 +525,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     });
   const [panel, setPanel] = useState<Panel>(null);
   const [garage, setGarage] = useState<Garage>(loadGarage);
+  const [closet, setCloset] = useState<Closet>(loadCloset);
   const [muted, setMuted] = useState(false);
   const [shooting, setShooting] = useState(() => !!opening?.photo);
   const [frozen, setFrozen] = useState(true);
@@ -481,6 +548,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** Kit's guide to the controls: on, and the move she's showing (none while she cheers) */
   const guideOn = useSyncExternalStore(subscribeGuide, () => guide.on && !guide.paused);
   const guideMove = useSyncExternalStore(subscribeGuide, () => (guide.on && !guide.paused && guide.cheer <= 0 ? STEPS[guide.at].id : null));
+
+  /** places out beyond the campus, a group a world, once they've loaded */
+  const farPlaces = useSyncExternalStore(subscribeOutskirts, outskirtPlaces);
 
   const onPlace = useCallback((name: string | null) => setPlace(name), []);
   const onNearFence = useCallback((near: boolean) => setNearFence(near), []);
@@ -525,6 +595,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   }, []);
 
   useEffect(() => saveGarage(garage), [garage]);
+  useEffect(() => saveCloset(closet), [closet]);
 
   /* --- Opening on a shared view; photo mode's state lives outside React ---- */
   useEffect(() => {
@@ -580,6 +651,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   // with the garage open, the camera circles the ride
   useEffect(() => {
     player.current.showroom = panel === 'garage';
+    // and with the closet open, you
+    player.current.dressing = panel === 'closet';
   }, [panel]);
 
   /* --- Pointer lock: click in, and the mouse turns the view --------------- */
@@ -626,6 +699,19 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (document.pointerLockElement !== root.current) return;
     selfUnlock.current = true;
     document.exitPointerLock();
+  };
+  // a game's over and its result is up, with buttons to click: the cursor
+  // back for them, and the mouse taken again once one's picked
+  const relock = useRef(false);
+  const freeCursor = () => {
+    if (document.pointerLockElement !== root.current) return;
+    relock.current = true;
+    unlock();
+  };
+  const backToView = () => {
+    if (!relock.current) return;
+    relock.current = false;
+    lock();
   };
   // Esc in full screen: the cursor free, and the settings, with a way out
   const pause = () => {
@@ -679,10 +765,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /* --- Modes: on foot, riding, the flyover; the jetpack -------------------- */
   const focusView = () => root.current?.focus();
 
-  /** Off the ride, or out of a car you took */
-  const getOff = (s: PlayerState) => {
-    if (jack.car) leaveCar(s);
-    else dismount(s);
+  /** Off the ride, or out of a car you took: with `jump`, in a leap (E,
+      or the button); otherwise stood beside it at once */
+  const getOff = (s: PlayerState, jump = false) => {
+    if (jack.car) leaveCar(s, jump);
+    else dismount(s, jump);
     setInCar(false);
   };
 
@@ -702,7 +789,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       return;
     }
     if (s.mode === 'ride') {
-      getOff(s);
+      // (still getting on: not yet)
+      if (s.boarding) return;
+      getOff(s, true);
       setMode('walk');
     } else if (car) {
       takeCar(s, car);
@@ -752,7 +841,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (onLawn && s.mode === 'walk') return;
     if (kick.phase !== 'off') endFieldGoal();
     if (s.mode === 'ride') {
-      getOff(s);
+      if (s.boarding) return;
+      getOff(s, true);
       setMode('walk');
     } else if (s.mode === 'walk') {
       mount(s, specFor(garage));
@@ -858,6 +948,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     endVolley();
     endSpike();
     focusView();
+    backToView();
+  };
+  /** A rematch, from the result's button */
+  const again = (rematchIt: () => void) => () => {
+    rematchIt();
+    focusView();
+    backToView();
   };
   const inGame = hooping || playingTennis || onLawn;
 
@@ -897,33 +994,30 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
   };
 
-  const goTo = (name: string) => {
-    const l =
-      name === CHESS && CHESS_TABLE
-        ? { n: 'The chess table', x: CHESS_TABLE.x, z: CHESS_TABLE.z }
-        : name === CARNIVAL
-          ? { n: 'Spring Carnival', x: MIDWAY_ARRIVE.x, z: MIDWAY_ARRIVE.z }
-          : LANDMARKS.find((m) => m.n === name);
-    if (!l) return;
+  const goTo = (name: string, ready = false) => {
+    // a thing to do (where its own button shows), or a landmark (where it's best seen from)
+    const activity = activityFor(name);
+    const landmark = activity ? undefined : LANDMARKS.find((m) => m.n === name);
+    // …or somewhere out beyond the campus: where the world's builder says to stand and look
+    const far = name.startsWith(FAR) ? outskirtPlaces().flatMap((g) => g.places.map((p) => ({ ...p, id: farId(g.world, p.n) }))).find((p) => p.id === name) : undefined;
+    // (its chunk first, so its buildings are solid before a spot is picked among them)
+    if (far && !ready) {
+      void readyAt(far.x, far.z).then((ok) => ok && goTo(name, true));
+      return;
+    }
+    const v = far
+      ? farViewpoint(far)
+      : activity
+        ? activity.arrive()
+        : landmark && viewpointFor(landmark.x, landmark.z, landmark.n);
+    if (!v) return;
+    const l = { n: far ? far.n : activity ? activity.place : name };
     if (kick.phase !== 'off') endFieldGoal();
     leaveTopple();
     endFerris();
     // (a game or a race doesn't follow you across campus)
     leaveHoops();
     if (trial.phase !== 'off') endRace();
-    // the chess table: a step behind your seat, facing it, in reach of a game
-    const v =
-      name === CHESS && CHESS_TABLE
-        ? {
-            x: CHESS_TABLE.x + Math.sin(CHESS_TABLE.yaw) * (CHESS_SEAT + 1),
-            z: CHESS_TABLE.z + Math.cos(CHESS_TABLE.yaw) * (CHESS_SEAT + 1),
-            yaw: CHESS_TABLE.yaw,
-            pitch: -0.28,
-          }
-        : name === CARNIVAL
-          ? // the west end of the Midway, looking down the aisle between the booths
-            MIDWAY_ARRIVE
-          : viewpointFor(l.x, l.z, l.n);
     const behind = graphics.view === 'behind';
     const floor = floorAt(v.x, v.z);
     const s = player.current;
@@ -957,6 +1051,25 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     setMode(riding ? 'ride' : 'walk');
     focusView();
   };
+
+  // a link to one of the worlds (…/cmu/?world=lynbrook) opens there, at its first place
+  const goToRef = useRef(goTo);
+  goToRef.current = goTo;
+  useEffect(() => {
+    const world = launchQuery.get('world');
+    if (!world) return;
+    let live = true;
+    void loadOutskirts().then(() => {
+      if (!live) return;
+      // (used up only once it's acted on: in development this effect runs twice)
+      launchQuery.delete('world');
+      const first = outskirtPlaces().find((g) => g.world === world)?.places[0];
+      if (first) goToRef.current(farId(world, first.n));
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   /* --- Andy's tour ---------------------------------------------------------------- */
   const tourTo = (i: number) => {
@@ -1084,10 +1197,31 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   /* --- Keyboard: only while the view itself has focus, so Space, the arrows
      and the letters still work the HUD's buttons, menus and sliders -------- */
+  /** The press of Esc that's down: when, whether it has left full screen
+      yet, and whether it was the press that paused */
+  const escPress = useRef({ at: 0, left: false, paused: false });
   const onKeyDown = (e: React.KeyboardEvent) => {
     // at the chess table, Esc stands you up; nothing else plays meanwhile
     // (sat at the chess table, the window-wide listener has the keys)
     if (seated) return;
+    if (e.key === 'Escape') {
+      const press = escPress.current;
+      if (e.repeat) {
+        // held down: it leaves full screen, once, rather than opening and
+        // closing the menu on every repeat of the key
+        e.preventDefault();
+        if (full && !press.left && e.timeStamp - press.at >= ESC_HOLD_MS) {
+          press.left = true;
+          // (and takes back the pause this same press began)
+          if (press.paused) setPanel(null);
+          // (the cursor is given back by us, so losing it isn't taken for a pause)
+          unlock();
+          void document.exitFullscreen().catch(() => {});
+        }
+        return;
+      }
+      escPress.current = { at: e.timeStamp, left: false, paused: full && !panel && !shooting };
+    }
     if (e.key === 'Escape' && panel) {
       e.preventDefault();
       if (full && panel === 'settings') resume();
@@ -1288,6 +1422,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       case 'KeyG':
         if (!e.repeat) openPanel('garage');
         return;
+      case 'KeyU':
+        if (!e.repeat) openPanel('closet');
+        return;
       case CONTROLS_KEY:
         if (!e.repeat) openPanel('controls');
         return;
@@ -1366,7 +1503,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /* --- Touch: a stick in the corner to run or ride (push it to the edge to
      sprint), and buttons for the rest ------------------------------------- */
   const stick = useRef<HTMLDivElement>(null);
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  /* The knob is moved by hand, not through state: a thumb on the stick
+     reports dozens of times a second, and each would re-render this whole
+     window while the game is running. */
+  const knob = useRef<HTMLSpanElement>(null);
+  const setJoy = (x: number, y: number) => {
+    player.current.joy = { x, y };
+    if (knob.current) knob.current.style.transform = `translate(${x * 26}px, ${y * 26}px)`;
+  };
   const onStick = (e: React.PointerEvent) => {
     if (e.type === 'pointerdown') (e.target as HTMLElement).setPointerCapture(e.pointerId);
     if (e.type !== 'pointerdown' && !(e.buttons & 1)) return;
@@ -1378,18 +1522,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       x /= m;
       y /= m;
     }
-    player.current.joy = { x, y };
-    setKnob({ x, y });
+    setJoy(x, y);
   };
-  const releaseStick = () => {
-    player.current.joy = { x: 0, y: 0 };
-    setKnob({ x: 0, y: 0 });
-  };
+  const releaseStick = () => setJoy(0, 0);
   // (the stick goes on the Ferris wheel: let go of it)
   useEffect(() => {
-    if (!onFerris) return;
-    player.current.joy = { x: 0, y: 0 };
-    setKnob({ x: 0, y: 0 });
+    if (onFerris) setJoy(0, 0);
   }, [onFerris]);
   /** A button held down, as a key. The pad's buttons are the same DOM nodes
       from one layout to the next, so a finger lets go of the key it pressed
@@ -1422,7 +1560,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   // the line along the bottom: only what matters here and now; every key is
   // on the controls page (H)
-  const esc = locked ? (full ? 'Esc pauses' : 'Esc frees the cursor') : '';
+  const esc = locked ? (full ? 'Esc pauses, held leaves full screen' : 'Esc frees the cursor') : '';
   // (muted, say so: nothing else on screen does)
   const helpKey = `${muted ? 'M unmute · ' : ''}${keyLabel(CONTROLS_KEY)} controls`;
   const hintParts =
@@ -1496,13 +1634,29 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         }}
       >
         <option value="">Go to…</option>
-        {LANDMARKS.map((l) => (
-          <option key={l.n} value={l.n}>
-            {l.n}
-          </option>
+        <optgroup label="Places">
+          {LANDMARKS.map((l) => (
+            <option key={l.n} value={l.n}>
+              {l.n}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="Things to do">
+          {ACTIVITIES.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.label}
+            </option>
+          ))}
+        </optgroup>
+        {farPlaces.map((g) => (
+          <optgroup key={g.world} label={g.menu}>
+            {g.places.map((p) => (
+              <option key={p.n} value={farId(g.world, p.n)}>
+                {p.n}
+              </option>
+            ))}
+          </optgroup>
         ))}
-        {CHESS_TABLE && <option value={CHESS}>The chess table</option>}
-        <option value={CARNIVAL}>Spring Carnival</option>
       </select>
     </label>
   );
@@ -1560,6 +1714,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const garageButton = (
     <button type="button" className="mac-button" aria-expanded={panel === 'garage'} aria-controls="campus-garage" onClick={() => openPanel('garage')}>
       Garage
+    </button>
+  );
+  const closetButton = (
+    <button type="button" className="mac-button" aria-expanded={panel === 'closet'} aria-controls="campus-closet" onClick={() => openPanel('closet')}>
+      Closet
     </button>
   );
   const settingsButton = (
@@ -1654,7 +1813,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       aria-roledescription="3D campus"
       aria-label={
         mode === 'walk'
-          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, V to switch between the view from behind and first person, P for photo mode, M to mute. H opens the controls page with every key; O puts the view in full screen.'
+          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, ` to switch the look between 1984 and today, M to mute. H opens the controls page with every key; O puts the view in full screen.'
           : mode === 'ride'
             ? `Carnegie Mellon campus, ${inCar ? 'driving a car you took' : 'riding'}. W to go, S to brake, A and D to steer; hold Shift while steering to drift and let go to boost. E to ${inCar ? 'get out' : 'get off'}. H for the controls, O for full screen.`
             : 'Carnegie Mellon campus, flyover. Move the mouse to turn and climb; scroll to come closer. H for the controls, O for full screen.'
@@ -1689,6 +1848,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           reducedMotion={reducedMotion}
           player={player}
           garage={race === 'off' ? garage : BUGGY}
+          closet={closet}
           hud={hud}
           fencePaint={fence}
           volume={muted || (shooting && frozen) ? 0 : graphics.volume}
@@ -1794,6 +1954,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     {gotoSelect}
                     {raceButton}
                     {garageButton}
+                    {closetButton}
                     {settingsButton}
                     {photoButton}
                     {mode !== 'fly' && flyButton}
@@ -1815,6 +1976,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 {toppleButton}
                 {raceButton}
                 {garageButton}
+                {closetButton}
                 {settingsButton}
                 {photoButton}
                 {flyButton}
@@ -1945,6 +2107,37 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                       focusView();
                     }}
                   >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {panel === 'closet' && (
+              <div className="campus-panel campus-closet" id="campus-closet" role="dialog" aria-label="Closet">
+                <p className="campus-panel-title">Closet</p>
+                <Segmented<Build>
+                  label="Body"
+                  value={FITS[closet.fit].build}
+                  options={BUILD_LABEL}
+                  onChange={(build) => setCloset((c) => (FITS[c.fit].build === build ? c : { ...c, fit: Object.keys(fitsFor(build))[0] as Fit }))}
+                />
+                <Segmented<Fit> label="Fit" value={closet.fit} options={fitsFor(FITS[closet.fit].build) as Record<Fit, string>} onChange={(fit) => setCloset((c) => ({ ...c, fit }))} />
+                <Swatches label="Top" value={closet.top} options={TOP_COLOURS} any onChange={(top) => setCloset((c) => ({ ...c, top }))} />
+                <Swatches label="Bottom" value={closet.bottom} options={BOTTOM_COLOURS} any onChange={(bottom) => setCloset((c) => ({ ...c, bottom }))} />
+                <Segmented<Hair> label="Hair" value={closet.hair} options={HAIR_LABEL} onChange={(hair) => setCloset((c) => ({ ...c, hair }))} />
+                <Swatches label="Hair colour" value={closet.hairColour} options={HAIR_COLOURS} any onChange={(hairColour) => setCloset((c) => ({ ...c, hairColour }))} />
+                <Swatches label="Skin" value={closet.skin} options={SKIN_TONES} onChange={(skin) => setCloset((c) => ({ ...c, skin }))} />
+                <label className="campus-toggle">
+                  Backpack
+                  <input type="checkbox" checked={closet.pack} onChange={(e) => setCloset((c) => ({ ...c, pack: e.target.checked }))} />
+                </label>
+                <p className="campus-panel-note">Only you see this: to other visitors you’re still in the look the room gave you.</p>
+                <div className="campus-tour-buttons">
+                  <button type="button" className="mac-button" onClick={() => setCloset({ ...DEFAULT_CLOSET })}>
+                    Reset
+                  </button>
+                  <button type="button" className="mac-button default" onClick={() => setPanel(null)}>
                     Done
                   </button>
                 </div>
@@ -2271,6 +2464,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         )}
         {race === 'done' && !shooting && trial.result && (
           <div className="campus-panel campus-race-done" role="dialog" aria-label="Buggy race result">
+            <CursorFree free={freeCursor} />
             <p className="campus-panel-title">{trial.result.record ? 'New record!' : 'Finished'}</p>
             <p className="campus-race-final">{formatTime(trial.result.time)}</p>
             <p className="campus-race-note">
@@ -2281,20 +2475,34 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   : `Your best is ${formatTime(trial.result.previous)}, ${(trial.result.time - trial.result.previous).toFixed(2)} s faster.`}
             </p>
             <div className="campus-race-buttons">
-              <button type="button" className="mac-button default" onClick={startRace}>
+              <button
+                type="button"
+                className="mac-button default"
+                onClick={() => {
+                  startRace();
+                  backToView();
+                }}
+              >
                 Race again
               </button>
-              <button type="button" className="mac-button" onClick={endRace}>
+              <button
+                type="button"
+                className="mac-button"
+                onClick={() => {
+                  endRace();
+                  backToView();
+                }}
+              >
                 Done
               </button>
             </div>
           </div>
         )}
 
-        {hooping && !shooting && <HoopsHud touch={touch} onRematch={rematch} onLeave={leaveHoops} />}
-        {playingTennis && !shooting && <TennisHud touch={touch} onRematch={rematchTennis} onLeave={leaveHoops} />}
-        {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={rematchVolley} onLeave={leaveHoops} />}
-        {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={rematchSpike} onLeave={leaveHoops} />}
+        {hooping && !shooting && <HoopsHud touch={touch} onRematch={again(rematch)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {playingTennis && !shooting && <TennisHud touch={touch} onRematch={again(rematchTennis)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={again(rematchVolley)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onLeave={leaveHoops} onOver={freeCursor} />}
 
         {mode === 'walk' && jetOn && !shooting && (
           <div
@@ -2354,7 +2562,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   onPointerUp={releaseStick}
                   onPointerCancel={releaseStick}
                 >
-                  <span className="campus-stick-knob" style={{ transform: `translate(${knob.x * 26}px, ${knob.y * 26}px)` }} />
+                  <span ref={knob} className="campus-stick-knob" />
                 </div>
               )}
               {/* the pad, by the right thumb: the main button big in the

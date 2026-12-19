@@ -2,7 +2,7 @@
    (lane 4, from the 100 m start round the bend to the real finish line),
    which side the camera watches from, the run that's on, your best, and
    the noises it makes. The physics is in topple.ts; the scene draws it
-   (Topple.tsx) and the window holds the keys and the panel. */
+   (ToppleScene.tsx) and the window holds the keys and the panel. */
 
 import { trackLoop, pitchLocal, type Track } from './pitches';
 import { TRACK, groundAt } from './world';

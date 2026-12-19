@@ -223,17 +223,29 @@ function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
   const jig = (k: number) => Math.sin(t * k + seed);
   switch (w.react) {
     case Act.Dodge:
-    case Act.Stagger:
-      // arms up and out
-      set(armL, -0.3, 1.7 + 0.3 * jig(17), -0.5 + 0.3 * jig(11), 0);
-      set(armR, -0.3, -(1.7 + 0.3 * jig(15)), -0.5 + 0.3 * jig(13), 0);
+    case Act.Stagger: {
+      // caught off balance: the elbows come up and a little out, the weight
+      // rocks back, and it all settles again (eased in and out of whatever
+      // they were doing, not flung wide)
+      const k = Math.sin(Math.PI * Math.min(1, w.reactT / (w.react === Act.Dodge ? 0.9 : 0.6)));
+      const sway = 0.07 * Math.sin(w.reactT * 8 + seed);
+      const to = (l: Limb, rx: number, rz: number, bend: number) => {
+        l.rx += (rx - l.rx) * k;
+        l.rz += (rz - l.rz) * k;
+        l.bend += (bend - l.bend) * k;
+        l.end *= 1 - k;
+      };
+      to(armL, -0.2, 0.5 + sway, -0.95);
+      to(armR, 0.15, -(0.42 - sway), -0.8);
       if (w.hop > 0.03) {
         set(legL, -0.55, 0.06, 0.9, 0);
         set(legR, 0.2, -0.06, 0.6, 0);
       }
-      out.nod = -0.15;
-      out.turn = 0;
+      out.lean -= 0.07 * k;
+      out.nod += (-0.12 - out.nod) * k;
+      out.turn *= 1 - k;
       break;
+    }
     case Act.Shake:
       set(armR, -2.2 + 0.18 * jig(22), -0.12, -0.95, 0);
       break;

@@ -12,7 +12,7 @@
    by 22 m, square to the campus grid, which runs some 15 degrees off
    east-west. Its north side runs from (−8.4, 113.2) to (68.7, 134.2), its
    south side along CFA's north wall to (65.1, 156). Pure layout (no
-   Three.js): world.ts makes them solid, Carnival.tsx builds and lights
+   Three.js): world.ts makes them solid, CarnivalScene.tsx builds and lights
    them. */
 
 /** The lot's long axis (x east, z south: east-southeast) and the way across

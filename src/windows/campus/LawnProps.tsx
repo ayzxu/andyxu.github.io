@@ -3,7 +3,9 @@
    it, the spikeball set (a yellow rim on its legs, the black net in it), and,
    while you play, the ring on the grass where the ball's coming down: in
    your colour when it's yours, your partner's or theirs when it isn't, and
-   tightening as the ball drops. lawn.ts says where; volleyGame.ts and
+   tightening as the ball drops; and a hammered spike's fire (the ball
+   alight, a streak behind it, a ring bursting out over the grass where it
+   hits: volleyGame.ts `fx`). lawn.ts says where; volleyGame.ts and
    spikeballGame.ts say where the ball's going. A few plain meshes, set out
    once; only the two rings move. */
 
@@ -14,6 +16,7 @@ import { SPIKE, VOLLEY, lawnCourts, volleyNetAt, type LawnCourt } from './lawn';
 import { pitchWorld } from './pitches';
 import { spike } from './spikeballGame';
 import { volley } from './volleyGame';
+import { Contrail } from './contrail';
 import { groundAt } from './world';
 
 /** The ring's colour by who's to play it */
@@ -104,6 +107,22 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   return out;
+}
+
+/** A soft round glow that fades to nothing at its edge */
+function glowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  const r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  r.addColorStop(0, 'rgba(255,255,255,1)');
+  r.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+  r.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
 
 /** The volleyball court: its poles, the net between them, the ropes holding
@@ -262,11 +281,69 @@ export function LawnProps() {
     },
     [ringGeo, ringMats],
   );
+  // a hammered spike: the ball alight (a glow on it, a streak behind it), and
+  // two rings bursting out over the grass where it hits
+  const slam = useMemo(() => {
+    const trail = new Contrail(36, '#ff8a1a');
+    const glowMap = glowTexture();
+    const glowMat = new THREE.SpriteMaterial({ map: glowMap, color: '#ff9a2a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const glow = new THREE.Sprite(glowMat);
+    glow.renderOrder = 5;
+    glow.visible = false;
+    const boomGeo = new THREE.RingGeometry(0.8, 1, 48);
+    boomGeo.rotateX(-Math.PI / 2);
+    const boomMats = [0, 1].map(() => new THREE.MeshBasicMaterial({ color: '#ffe9b0', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+    const booms = boomMats.map((m) => {
+      const mesh = new THREE.Mesh(boomGeo, m);
+      mesh.visible = false;
+      mesh.renderOrder = 3;
+      mesh.userData.noAO = true;
+      return mesh;
+    });
+    return { trail, glowMap, glowMat, glow, boomGeo, boomMats, booms };
+  }, []);
+  useEffect(
+    () => () => {
+      slam.trail.dispose();
+      slam.glowMap.dispose();
+      slam.glowMat.dispose();
+      slam.boomGeo.dispose();
+      for (const m of slam.boomMats) m.dispose();
+    },
+    [slam],
+  );
   const rings = useRef<(THREE.Mesh | null)[]>([null, null]);
   // the spikeball net gives under the ball, and springs back
   const tramp = useRef<THREE.Mesh | null>(null);
-  useFrame(() => {
+  useFrame(({ camera }) => {
     if (tramp.current) tramp.current.position.y = -spike.dip;
+    // the hammered ball's fire, and the burst where it lands
+    const vb = volley.ball;
+    const hot = volley.on && vb ? volley.fx.hot : 0;
+    if (vb) slam.trail.push(vb.x, vb.y, vb.z, hot);
+    slam.trail.update(camera.position, 0.3);
+    slam.glow.visible = hot > 0.02 && !!vb;
+    if (vb && slam.glow.visible) {
+      slam.glow.position.set(vb.x, vb.y, vb.z);
+      slam.glow.scale.setScalar(0.7 + 0.9 * hot);
+      slam.glowMat.opacity = 0.85 * hot;
+    }
+    const boom = volley.on ? volley.fx.boom : null;
+    for (let i = 0; i < 2; i++) {
+      const m = slam.booms[i];
+      // (the second ring a beat behind the first, and smaller)
+      const k = boom ? (boom.t - i * 0.09) / 0.55 : -1;
+      m.visible = k > 0 && k < 1;
+      if (!m.visible || !boom) continue;
+      const out = 1 - (1 - k) * (1 - k);
+      const r = (i === 0 ? 2.6 : 1.7) * out + 0.25;
+      // (flat, so lifted to the highest ground under its edge: the lawn's not level)
+      const e = r * 0.9;
+      const top = Math.max(boom.y, groundAt(boom.x + e, boom.z), groundAt(boom.x - e, boom.z), groundAt(boom.x, boom.z + e), groundAt(boom.x, boom.z - e));
+      m.position.set(boom.x, top + 0.05, boom.z);
+      m.scale.set(r, 1, r);
+      slam.boomMats[i].opacity = 0.9 * (1 - k) * (1 - k);
+    }
     const games = [volley, spike];
     for (let i = 0; i < 2; i++) {
       const m = rings.current[i];
@@ -308,6 +385,11 @@ export function LawnProps() {
           <mesh geometry={kit.s.zone} material={kit.mats.zone} />
         </group>
       )}
+      <primitive object={slam.trail.mesh} />
+      <primitive object={slam.glow} />
+      {slam.booms.map((m, i) => (
+        <primitive key={i} object={m} />
+      ))}
       {[0, 1].map((i) => (
         <mesh
           key={i}

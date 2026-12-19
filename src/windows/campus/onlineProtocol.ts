@@ -66,7 +66,7 @@ export const IDLE_SECONDS = 30;
 export const IDLE_CLOSE = 4003;
 
 /** how far from the middle of campus anyone can be, metres */
-const BOUND = 6000;
+export const BOUND = 6000;
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
