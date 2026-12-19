@@ -6,7 +6,7 @@ import { joinGames } from '../fieldPlay';
 import { clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, postAt, PITCHES } from '../world';
 import { pitchLocal, pitchWorld } from '../pitches';
 import { arena } from '../arena';
-import { CHARGE_RUN, endTennis, serveBox, startTennis, stepTennis, tennis, tennisAim, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
+import { CHARGE_HOLD, CHARGE_RUN, endTennis, serveBox, startTennis, stepTennis, tennis, tennisAim, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
 
 /* Serving by the rules, the shot buttons doing what they say, and you
    kept on your side of the net and the fence. */
@@ -257,6 +257,44 @@ describe('tennis controls', () => {
     expect(tennis.charge).toBe(0);
     expect(arena.run).toBe(7);
     expect(arena.sprint).toBe(8.2);
+    endTennis();
+  });
+
+  it("lets a charge go when it isn't used: held too long, or the ball gone past", () => {
+    const g = game();
+    until(g.frame, () => tennis.phase === 'serve');
+    g.put(-L, 0);
+    Object.assign(tennis, { phase: 'rally', t: 0, pending: null, charge: 0, plan: null, landing: null });
+    // a ball that never comes: wound up, full, and then gone, with your legs back
+    const far = () => {
+      tennis.flight = { u: 6, v: 0, h: 1.5, vu: 0, vv: 0, vh: 0, spin: 0, shot: 'topspin', by: 'them', charge: 0, bounces: 1, serve: false, box: 0 };
+    };
+    far();
+    press(g, { f: true });
+    let full = false;
+    let held = 0;
+    for (let i = 0; i < 600 && tennis.pending; i++) {
+      far();
+      g.frame();
+      if (tennis.charge >= 1) full = true;
+      if (full && tennis.pending) held += 1 / 60;
+    }
+    expect(full).toBe(true);
+    expect(tennis.pending).toBeNull();
+    expect(tennis.charge).toBe(0);
+    expect(held).toBeGreaterThan(CHARGE_HOLD - 0.3);
+    expect(held).toBeLessThan(CHARGE_HOLD + 0.3);
+    expect(arena.pose).not.toBe('charge');
+    far();
+    g.frame();
+    expect(arena.run).toBe(7);
+    // wound up again, and the ball goes by wide of you: gone at once
+    press(g, { f: true });
+    expect(tennis.pending).not.toBeNull();
+    tennis.flight = { u: -L - 3, v: 4, h: 1, vu: -10, vv: 0, vh: 0, spin: 0, shot: 'topspin', by: 'them', charge: 0, bounces: 1, serve: false, box: 0 };
+    g.frame();
+    expect(tennis.pending).toBeNull();
+    expect(tennis.charge).toBe(0);
     endTennis();
   });
 
