@@ -456,12 +456,7 @@ export function stepTennis(dt: number, you: TennisYou) {
   // your speed: charging a shot slows you to a shuffle (over a moment, so a
   // press just as the ball arrives costs nothing), and there's no sprinting
   // with a shot wound up; drop the charge to run again
-  if (you.cancel && tennis.pending) {
-    tennis.pending = null;
-    tennis.charge = 0;
-    if (arena.pose === 'charge') setPose('none');
-    arena.face = null;
-  }
+  if (you.cancel && tennis.pending) dropCharge();
   yourAim.x = you.aimX;
   yourAim.y = you.aimY;
   yourAim.u = yu;
@@ -1019,6 +1014,18 @@ const SPRINT = 8.2;
 /** charging a shot: your top speed, reached this many seconds into the charge */
 export const CHARGE_RUN = 1.6;
 const CHARGE_SLOWING = 0.25;
+/** a shot is fully charged this long after the press, and a full charge
+    you don't swing with is only held this much longer before it's gone */
+const CHARGE_FULL = 1.05;
+export const CHARGE_HOLD = 2;
+
+/** The wound-up shot let go, unswung: your legs back, the meter empty */
+function dropCharge() {
+  tennis.pending = null;
+  tennis.charge = 0;
+  if (arena.pose === 'charge') setPose('none');
+  arena.face = null;
+}
 /** Hit and Slice this close together count as both at once: flat */
 const FLAT_BEAT = 0.15;
 /** Pressing nothing, a ball this close (or going past you in reach) is put back for you */
@@ -1038,9 +1045,15 @@ function stepYou(dt: number, you: TennisYou, yu: number, yv: number) {
       pd.flat = false;
     }
   }
+  // a charge you don't use doesn't keep: it goes once the ball you wound up
+  // for is past you and out of reach, or after a while held full
+  if (tennis.pending && !now) {
+    const past = f.by === 'them' && f.vu < 0 && f.u < yu - REACH;
+    if (past || tennis.pending.t > CHARGE_FULL + CHARGE_HOLD) dropCharge();
+  }
   if (tennis.pending) {
     tennis.pending.t += dt;
-    tennis.charge = clamp((tennis.pending.t - 0.15) / 0.9, 0, 1);
+    tennis.charge = clamp((tennis.pending.t - 0.15) / (CHARGE_FULL - 0.15), 0, 1);
     setPose('charge');
     arena.face = arena.yaw;
   } else {
