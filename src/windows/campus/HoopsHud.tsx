@@ -69,6 +69,7 @@ export function HoopsHud({ touch, onRematch, onLeave }: Props) {
   const clear = match.clear && phase === 'live' && match.poss === 'us' && (yours || match.holder === match.mate);
   const point = (n: number) => n >= TARGET - 3 && n < TARGET;
   const hot = match.hot ? nameOf(match.hot) : '';
+  const cold = [...match.cold];
   // a scene: a ball gone out followed, or a made basket's scorer up close
   const out = phase === 'out' || (phase === 'scored' && !!match.celebrate?.cut);
   return (
@@ -93,10 +94,20 @@ export function HoopsHud({ touch, onRematch, onLeave }: Props) {
         <span>Turbo</span>
         <i />
       </div>
-      {hot && (
-        <p className="campus-hoops-hot" data-side={match.hot === 'you' || match.hot === match.mate ? 'us' : 'them'}>
-          {hot === 'You' ? 'You’re' : `${hot} is`} red hot
-        </p>
+      {/* who's red hot, and who's ice cold */}
+      {(hot || cold.length > 0) && (
+        <div className="campus-hoops-streaks">
+          {hot && (
+            <p className="campus-hoops-hot" data-side={match.hot === 'you' || match.hot === match.mate ? 'us' : 'them'}>
+              {hot === 'You' ? 'You’re' : `${hot} is`} red hot
+            </p>
+          )}
+          {cold.map((w) => (
+            <p key={nameOf(w)} className="campus-hoops-hot" data-cold data-side={w === 'you' || w === match.mate ? 'us' : 'them'}>
+              {w === 'you' ? 'You’re' : `${nameOf(w)} is`} ice cold
+            </p>
+          ))}
+        </div>
       )}
       {clear && <p className="campus-hoops-clear">Take it back past the arc</p>}
       {/* (between points, and on the final screen, where the pointer's free to click it) */}

@@ -5270,11 +5270,19 @@ button.chess-move-san.current {
   bottom: 76px;
 }
 
-.campus-hoops-hot {
+.campus-hoops-streaks {
   position: absolute;
   top: 18%;
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.campus-hoops-hot {
   margin: 0;
   padding: 3px 12px;
   background: linear-gradient(90deg, #ff3d00, #ffb300);
@@ -5287,8 +5295,16 @@ button.chess-move-san.current {
   animation: campus-hoops-pulse 0.5s ease-in-out infinite alternate;
 }
 
+/* (theirs: still on fire, with their team's blue down the side) */
 .campus-hoops-hot[data-side="them"] {
-  background: linear-gradient(90deg, #36598a, #5ad1ff);
+  box-shadow: inset 4px 0 0 #36598a;
+}
+
+/* ice cold: frosty, and still (no pulse) */
+.campus-hoops-hot[data-cold] {
+  background: linear-gradient(90deg, #e6f8ff, #8fdcff);
+  color: #0b3a55;
+  animation: none;
 }
 
 .campus-hoops-banner[data-tone="big"] {
