@@ -1,0 +1,6 @@
+{
+  "id": "example",
+  "name": "Example: the Madison isthmus, between two lakes",
+  "bbox": { "south": 43.068, "west": -89.395, "north": 43.082, "east": -89.375 },
+  "places": [{ "n": "Lake Mendota shore", "lat": 43.0785, "lon": -89.386, "shore": true }]
+}

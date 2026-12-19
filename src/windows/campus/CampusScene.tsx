@@ -41,7 +41,6 @@ import {
   standAt,
   terrainGeometry,
   STYLES,
-  type BuildingStyle,
   type Fall,
 } from './world';
 import { carAt, outOfCars } from './trafficSim';
@@ -86,19 +85,19 @@ import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './t
 import { P as PIECE } from './topple';
 import { RUNUP, aimBy, aimHeading, fieldAt, kick as fieldGoal, leaveKick, stepKick } from './kicking';
 import { Sports } from './Sports';
+import { Outskirts } from './OutskirtsScene';
+import { palettes } from './palettes';
+import { disposeBuildingMaterials, makeBuildingMaterials } from './buildingMaterials';
 import { Stadium } from './Stadium';
 import { Ballgames, type NearCourt } from './Ballgames';
 import { CourtFx } from './CourtFx';
-import { facadeMaps, facadePatch, roofMembrane } from './facades';
 import { stepTrial, trial, trialInput } from './trialState';
 import { carToTake, carView, jack, stepLeft } from './carjack';
 import {
   barkColour,
   isConifer,
   leafColour,
-  ROOF_COLOURS,
   createGrass,
-  roofTiles,
   patchGroundMaterial,
   patchLotMaterial,
   patchPathMaterial,
@@ -144,26 +143,6 @@ const JET_CEILING = 180;
 const BODY = 0.25;
 /* Radians of turn per pixel of mouse (the window scales it by sensitivity) */
 const LOOK = 0.0042;
-
-function palettes(modern: boolean) {
-  const c = (s: string) => new THREE.Color(s);
-  return modern
-    ? {
-        // (the shaders score, mottle and wear these: from the reference's
-        // lawn #5e8a3a, concrete #b8b4ab and asphalt #4a4b4d)
-        ground: { pavement: c('#aea99d'), lawn: c('#5a8538'), lawnDry: c('#78893f'), woods: c('#3d5a2a') },
-        paths: { road: c('#4c4d50'), walk: c('#c6c1b6'), deck: c('#bdb7ab') },
-        lots: { parking: c('#5d5e61'), plaza: c('#c4beb2') },
-        concrete: '#a9a49b',
-      }
-    : {
-        // greys chosen so each surface dithers to its own density
-        ground: { pavement: c('#dcdcdc'), lawn: c('#9c9c9c'), lawnDry: c('#a9a9a9'), woods: c('#5c5c5c') },
-        paths: { road: c('#474747'), walk: c('#f4f4f4'), deck: c('#ececec') },
-        lots: { parking: c('#8a8a8a'), plaza: c('#e6e6e6') },
-        concrete: '#c4c4c4',
-      };
-}
 
 /* --- The scene ------------------------------------------------------------------ */
 
@@ -262,6 +241,7 @@ export default function CampusScene({
       <Sports />
       <Stadium modern={modern} light={light} />
       <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
+      <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} />
       <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
       <Lamps modern={modern} light={light} player={player} />
@@ -630,47 +610,8 @@ export function Buildings({ modern, light, detail = false }: { modern: boolean; 
     },
     [geometry],
   );
-  const materials = useMemo(() => {
-    const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
-    // finer facades and roofs, and windows with depth, above balanced
-    const size = detail ? 512 : 256;
-    const membrane = roofMembrane(size, aniso);
-    return Object.fromEntries(
-      STYLES.map((s) => {
-        const maps = facadeMaps(s, aniso, size);
-        let walls: THREE.MeshStandardMaterial;
-        if (modern) {
-          walls = new THREE.MeshStandardMaterial({
-            map: maps.map,
-            roughnessMap: maps.orm,
-            metalnessMap: maps.orm,
-            roughness: 1,
-            metalness: 1,
-            emissiveMap: maps.glow,
-            emissive: '#ffffff',
-            emissiveIntensity: 0,
-          });
-          facadePatch(walls, s, detail);
-        } else walls = new THREE.MeshStandardMaterial({ map: maps.map, roughness: 0.88 });
-        const roofs = new THREE.MeshStandardMaterial({ color: ROOF_COLOURS[s], map: membrane, roughness: 0.9 });
-        // pitched roofs: seen from below where they overhang the walls too
-        const tiles = new THREE.MeshStandardMaterial({ map: roofTiles(s, aniso), roughness: 0.78, side: THREE.DoubleSide });
-        snowPatch(roofs, 'campus-roof-snow');
-        snowPatch(tiles, 'campus-tiles-snow');
-        return [s, { walls, roofs, tiles }];
-      }),
-    ) as Record<BuildingStyle, { walls: THREE.MeshStandardMaterial; roofs: THREE.MeshStandardMaterial; tiles: THREE.MeshStandardMaterial }>;
-  }, [modern, gl, detail]);
-  useEffect(
-    () => () => {
-      for (const m of Object.values(materials)) {
-        m.walls.dispose();
-        m.roofs.dispose();
-        m.tiles.dispose();
-      }
-    },
-    [materials],
-  );
+  const materials = useMemo(() => makeBuildingMaterials(Math.min(8, gl.capabilities.getMaxAnisotropy()), modern, detail), [modern, gl, detail]);
+  useEffect(() => () => disposeBuildingMaterials(materials), [materials]);
 
   useFrame(() => {
     if (!modern) return;

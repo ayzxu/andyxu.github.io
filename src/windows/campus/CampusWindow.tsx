@@ -30,6 +30,7 @@ import { foldWings } from './glide';
 import { CHESS_SEAT, CHESS_TABLE, LANDMARKS, floorAt, isFree, viewpointFor } from './world';
 import ChessIntro from './ChessIntro';
 import { ACTIVITIES, activityFor, type ActivityId } from './activities';
+import { outskirtPlaces, subscribeOutskirts, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
 import { chessLive } from '../../lib/chessLive';
@@ -264,6 +265,26 @@ const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 type Panel = 'settings' | 'garage' | 'closet' | 'paint' | 'controls' | 'menu' | null;
+/** Where to stand at a place beyond the campus: where its builder says, or
+    the nearest clear ground to that if a building has it (its chunk may
+    have arrived since), looking the way it says */
+function farViewpoint(p: Place) {
+  let [x, z] = [p.x, p.z];
+  search: for (let ring = 0; ring <= 10 && !isFree(x, z, 0.6); ring++) {
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const [cx, cz] = [p.x + Math.cos(a) * ring * 6, p.z + Math.sin(a) * ring * 6];
+      if (isFree(cx, cz, 0.6)) {
+        [x, z] = [cx, cz];
+        break search;
+      }
+    }
+  }
+  return { x, z, yaw: Math.atan2(-(p.tx - x), -(p.tz - z)), pitch: -0.08 };
+}
+
+/** what a Go to… entry for a place beyond the campus starts with */
+const FAR = '__far:';
 /** the Go to… entry for the chess table (the tour stops there) */
 const CHESS = '__chess' satisfies ActivityId;
 /** Andy Chess, played at the table in a panel over the view (its own chunk) */
@@ -515,6 +536,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** Kit's guide to the controls: on, and the move she's showing (none while she cheers) */
   const guideOn = useSyncExternalStore(subscribeGuide, () => guide.on && !guide.paused);
   const guideMove = useSyncExternalStore(subscribeGuide, () => (guide.on && !guide.paused && guide.cheer <= 0 ? STEPS[guide.at].id : null));
+
+  /** places out beyond the campus, once its surroundings have loaded */
+  const farPlaces = useSyncExternalStore(subscribeOutskirts, outskirtPlaces);
 
   const onPlace = useCallback((name: string | null) => setPlace(name), []);
   const onNearFence = useCallback((near: boolean) => setNearFence(near), []);
@@ -962,9 +986,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     // a thing to do (where its own button shows), or a landmark (where it's best seen from)
     const activity = activityFor(name);
     const landmark = activity ? undefined : LANDMARKS.find((m) => m.n === name);
-    const v = activity ? activity.arrive() : landmark && viewpointFor(landmark.x, landmark.z, landmark.n);
+    // …or somewhere out beyond the campus: where the world's builder says to stand and look
+    const far = name.startsWith(FAR) ? farPlaces.find((p) => p.n === name.slice(FAR.length)) : undefined;
+    const v = far
+      ? farViewpoint(far)
+      : activity
+        ? activity.arrive()
+        : landmark && viewpointFor(landmark.x, landmark.z, landmark.n);
     if (!v) return;
-    const l = { n: activity ? activity.place : name };
+    const l = { n: far ? far.n : activity ? activity.place : name };
     if (kick.phase !== 'off') endFieldGoal();
     leaveTopple();
     endFerris();
@@ -1586,6 +1616,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             </option>
           ))}
         </optgroup>
+        {farPlaces.length > 0 && (
+          <optgroup label="Further out">
+            {farPlaces.map((p) => (
+              <option key={p.n} value={FAR + p.n}>
+                {p.n}
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
     </label>
   );

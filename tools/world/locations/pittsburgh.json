@@ -1,0 +1,48 @@
+{
+  "id": "pittsburgh",
+  "name": "Pittsburgh: Oakland, Schenley Park and the Monongahela",
+  "origin": {
+    "lat": 40.4432,
+    "lon": -79.9428
+  },
+  "bbox": {
+    "south": 40.4215,
+    "west": -79.967,
+    "north": 40.4497,
+    "east": -79.9358
+  },
+  "exclude": {
+    "south": 40.4378,
+    "west": -79.9562,
+    "north": 40.4497,
+    "east": -79.9358
+  },
+  "base": 240,
+  "terrainZoom": 15,
+  "places": [
+    {
+      "n": "Hot Metal Bridge",
+      "lat": 40.4296,
+      "lon": -79.9597,
+      "look": [
+        40.4284,
+        -79.9606
+      ]
+    },
+    {
+      "n": "Monongahela riverbank",
+      "lat": 40.4283,
+      "lon": -79.9564,
+      "shore": true
+    },
+    {
+      "n": "Schenley Park",
+      "lat": 40.4352,
+      "lon": -79.9462,
+      "look": [
+        40.4338,
+        -79.9455
+      ]
+    }
+  ]
+}
