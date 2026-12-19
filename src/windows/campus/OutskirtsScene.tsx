@@ -18,7 +18,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { STYLES, bridgeGeometry, buildingGeometry, pathGeometry } from './world';
-import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, unloadChunk, type Chunk } from './outskirts';
+import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, groundLook, trussGeometry, type CoverColours } from './outskirtsGeometry';
 import { disposeBuildingMaterials, makeBuildingMaterials } from './buildingMaterials';
 import { palettes } from './palettes';
@@ -141,13 +141,17 @@ export function Outskirts({
     let live = true;
     // the world reaches past the campus while this scene is up
     setOutskirtsActive(true);
-    const t = window.setTimeout(() => {
-      void loadOutskirts().then((ok) => {
-        if (live && ok) state.current.ready = true;
-      });
-    }, START_AFTER);
+    // (they may be in already, or come in sooner than this asks: a link that
+    // opens on one of them fetches them at once, and then there's no waiting)
+    const arrived = () => {
+      if (live && outskirts.worlds.length) state.current.ready = true;
+    };
+    arrived();
+    const off = subscribeOutskirts(arrived);
+    const t = window.setTimeout(() => void loadOutskirts().then(arrived), START_AFTER);
     return () => {
       live = false;
+      off();
       window.clearTimeout(t);
       setOutskirtsActive(false);
       // (and everything it fetched goes with it)

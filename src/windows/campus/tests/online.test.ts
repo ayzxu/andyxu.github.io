@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CampusOnline, DELAY, roomAddress, stateOf } from '../online';
-import { BOUND, cleanState, FLAG, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS, S, STATE_LENGTH, type State } from '../onlineProtocol';
+import { BOUND, cleanState, FLAG, MAX_MESSAGE, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS, S, STATE_LENGTH, type State } from '../onlineProtocol';
 
 const still = (x = 0, z = 0, flags: number = FLAG.shown): State => {
   const s = new Array(STATE_LENGTH).fill(0);
@@ -11,6 +11,19 @@ const still = (x = 0, z = 0, flags: number = FLAG.shown): State => {
 };
 
 describe('what the room accepts', () => {
+  it('takes a state from the far corner of the furthest world, as it is sent', () => {
+    // every number at its longest: the cities set down round the campus reach tens of kilometres
+    const s = new Array(STATE_LENGTH).fill(-1234.56);
+    s[S.x] = -BOUND + 0.01;
+    s[S.z] = -BOUND + 0.01;
+    s[S.y] = -499.99;
+    const text = JSON.stringify({ s: s.map((v: number) => Math.round(v * 100) / 100) });
+    expect(text.length).toBeLessThan(MAX_MESSAGE);
+    s[S.flags] = FLAG.shown;
+    const back = readFromVisitor(JSON.stringify({ s }));
+    expect(back?.[S.x]).toBeCloseTo(-BOUND + 0.01, 2);
+  });
+
   it('takes a good state, rounded', () => {
     const s = still(1.23456, -7.891);
     expect(cleanState(s)).toEqual([1.23, 0, -7.89, 0, 0, 0, FLAG.shown, 0, 0, 0, 0, 0, 0]);
