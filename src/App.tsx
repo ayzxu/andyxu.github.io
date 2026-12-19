@@ -42,6 +42,7 @@ import { windowForRoute, type WindowId } from './components/windowConfig';
 import { getViewport, isCompactIcons, isPinchZoomed, type Viewport } from './lib/windowBounds';
 import { playStartupChime } from './lib/sounds';
 import { replacePath } from './lib/address';
+import { themeKeyDown } from './lib/themeSwitch';
 import {
   IPHONE_GEOMETRY,
   MAC_GEOMETRY,
@@ -437,6 +438,13 @@ export default function App() {
   };
 
   const live = phase === 'desktop';
+
+  // ` changes the look from anywhere on the desktop, any window included
+  useEffect(() => {
+    if (!live) return;
+    window.addEventListener('keydown', themeKeyDown);
+    return () => window.removeEventListener('keydown', themeKeyDown);
+  }, [live]);
 
   const enterOrbit = () => {
     setPhase('orbit-out');

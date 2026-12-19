@@ -58,3 +58,25 @@ export function switchTheme(next: Theme, from?: { x: number; y: number }): void 
     .catch(() => {})
     .finally(() => root.classList.remove('theme-switching'));
 }
+
+/** The key that changes the look from anywhere on the desktop: ` (grave),
+    top left of the keyboard, which nothing else here answers to */
+export const THEME_KEY = 'Backquote';
+
+/** Whether a key press is that key, pressed on its own and not typed into
+    something: a ` in the terminal or a document is just a ` */
+export function isThemeKey(e: KeyboardEvent): boolean {
+  if (e.code !== THEME_KEY || e.repeat || e.defaultPrevented) return false;
+  // with ⌘ or Ctrl it's the system's (⌘` goes round an app's windows)
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const t = e.target as (Partial<HTMLElement> & object) | null;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? ''))) return false;
+  return true;
+}
+
+/** For a keydown listener on the window: ` flips the look, opening out from
+    the menu bar's own switch where there is one */
+export function themeKeyDown(e: KeyboardEvent): void {
+  if (!isThemeKey(e)) return;
+  switchTheme(getSettings().theme === 'modern' ? 'classic' : 'modern', centreOf(document.querySelector('.menu-theme')));
+}
