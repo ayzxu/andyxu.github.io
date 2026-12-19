@@ -387,12 +387,14 @@ export class HumanCrowd {
 
   /** After writing them */
   end() {
+    let any = false;
     this.meshes.forEach((byLod, mi) =>
       byLod.forEach((mesh, li) => {
         const n = this.counts[mi][li];
         mesh.visible = n > 0;
         mesh.geometry.instanceCount = n;
         if (n) {
+          any = true;
           const rows = this.rows[mi][li];
           rows.clearUpdateRanges();
           rows.addUpdateRange(0, n);
@@ -400,7 +402,9 @@ export class HumanCrowd {
         }
       }),
     );
-    this.bones.needsUpdate = true;
+    // with nobody drawn (the guide or the chess player far off, no one
+    // online) the bones aren't read, so they needn't go to the GPU again
+    if (any) this.bones.needsUpdate = true;
   }
 
   dispose() {

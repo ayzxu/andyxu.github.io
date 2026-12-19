@@ -6,7 +6,7 @@
       which search engines refuse to index). Each copy gets a route-specific
       <title>, canonical and og:url so the indexed pages aren't duplicates. */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
@@ -34,6 +34,39 @@ const ROUTES = {
 const distPath = join(__dirname, 'dist');
 const indexHtmlPath = join(distPath, 'index.html');
 
+/* Routes that open straight into a big window: the page asks for that
+   window's code (and the people's files) at once, alongside the site's own,
+   instead of only once the site has loaded and started. Saves a phone a
+   round of waiting on a direct visit; changes nothing else. */
+const WARM = {
+  cmu: 'src/windows/campus/CampusWindow.tsx',
+  derby: 'src/windows/derby/DerbyWindow.tsx',
+};
+const PEOPLE = ['campus/people.bin.gz', 'campus/people.webp'];
+
+const manifestPath = join(distPath, '.vite', 'manifest.json');
+const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
+
+/** The <link>s that start a lazily loaded module and everything it imports */
+function warmLinks(entry) {
+  if (!manifest || !manifest[entry]) return '';
+  const loaded = new Set();
+  // what the page loads anyway
+  const page = manifest['index.html'];
+  const skip = new Set([page?.file, ...(page?.imports ?? []).map((k) => manifest[k]?.file)]);
+  const walk = (key) => {
+    const chunk = manifest[key];
+    if (!chunk || loaded.has(chunk.file)) return;
+    loaded.add(chunk.file);
+    for (const k of chunk.imports ?? []) walk(k);
+  };
+  walk(entry);
+  const base = '/';
+  const js = [...loaded].filter((f) => !skip.has(f)).map((f) => `<link rel="modulepreload" crossorigin href="${base}${f}">`);
+  const people = PEOPLE.map((f) => `<link rel="preload" as="fetch" crossorigin href="${base}${f}">`);
+  return [...js, ...people].join('\n    ');
+}
+
 try {
   const indexHtml = readFileSync(indexHtmlPath, 'utf8');
 
@@ -56,11 +89,15 @@ try {
         /<meta property="og:title" content="[^"]*"/,
         `<meta property="og:title" content="${title}"`,
       );
+    const warm = WARM[route] ? warmLinks(WARM[route]) : '';
+    if (WARM[route] && !warm) throw new Error(`no manifest entry for ${WARM[route]}`);
+    const page = warm ? html.replace('</head>', `    ${warm}\n  </head>`) : html;
     const dir = join(distPath, route);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'index.html'), html, 'utf8');
-    console.log(`✓ Pre-rendered /${route}/index.html`);
+    writeFileSync(join(dir, 'index.html'), page, 'utf8');
+    console.log(`✓ Pre-rendered /${route}/index.html${warm ? ' (its window starts loading at once)' : ''}`);
   }
+  rmSync(join(distPath, '.vite'), { recursive: true, force: true });
 } catch (error) {
   console.error('Error in postbuild (copy-404.js):', error);
   process.exit(1);

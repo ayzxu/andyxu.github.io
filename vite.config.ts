@@ -9,6 +9,11 @@ export default defineConfig({
     tailwindcss(), 
   ],
   base: "/",
+  build: {
+    // read by copy-404.js to start the campus's code early on /cmu and
+    // /derby (then deleted, so it isn't published)
+    manifest: true,
+  },
   test: {
     // Some suites (physics sims, chess) run for seconds; on a busy CI runner
     // vitest's 5 s default can time them out and block a deploy.
