@@ -100,6 +100,7 @@ import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, ride
 import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
 import { ToppleHud } from './ToppleHud';
 import { ControlsPanel } from './ControlsPanel';
+import { CursorFree } from './CursorFree';
 import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_LABEL, SKIN_TONES, TOP_COLOURS, fitsFor, loadCloset, saveCloset, type Build, type Closet, type Fit, type Hair, type Swatch } from './closet';
 import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
 import { GuideCard } from './GuideCard';
@@ -662,6 +663,19 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     selfUnlock.current = true;
     document.exitPointerLock();
   };
+  // a game's over and its result is up, with buttons to click: the cursor
+  // back for them, and the mouse taken again once one's picked
+  const relock = useRef(false);
+  const freeCursor = () => {
+    if (document.pointerLockElement !== root.current) return;
+    relock.current = true;
+    unlock();
+  };
+  const backToView = () => {
+    if (!relock.current) return;
+    relock.current = false;
+    lock();
+  };
   // Esc in full screen: the cursor free, and the settings, with a way out
   const pause = () => {
     unlock();
@@ -893,6 +907,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     endVolley();
     endSpike();
     focusView();
+    backToView();
+  };
+  /** A rematch, from the result's button */
+  const again = (rematchIt: () => void) => () => {
+    rematchIt();
+    focusView();
+    backToView();
   };
   const inGame = hooping || playingTennis || onLawn;
 
@@ -2363,6 +2384,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         )}
         {race === 'done' && !shooting && trial.result && (
           <div className="campus-panel campus-race-done" role="dialog" aria-label="Buggy race result">
+            <CursorFree free={freeCursor} />
             <p className="campus-panel-title">{trial.result.record ? 'New record!' : 'Finished'}</p>
             <p className="campus-race-final">{formatTime(trial.result.time)}</p>
             <p className="campus-race-note">
@@ -2373,20 +2395,34 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   : `Your best is ${formatTime(trial.result.previous)}, ${(trial.result.time - trial.result.previous).toFixed(2)} s faster.`}
             </p>
             <div className="campus-race-buttons">
-              <button type="button" className="mac-button default" onClick={startRace}>
+              <button
+                type="button"
+                className="mac-button default"
+                onClick={() => {
+                  startRace();
+                  backToView();
+                }}
+              >
                 Race again
               </button>
-              <button type="button" className="mac-button" onClick={endRace}>
+              <button
+                type="button"
+                className="mac-button"
+                onClick={() => {
+                  endRace();
+                  backToView();
+                }}
+              >
                 Done
               </button>
             </div>
           </div>
         )}
 
-        {hooping && !shooting && <HoopsHud touch={touch} onRematch={rematch} onLeave={leaveHoops} />}
-        {playingTennis && !shooting && <TennisHud touch={touch} onRematch={rematchTennis} onLeave={leaveHoops} />}
-        {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={rematchVolley} onLeave={leaveHoops} />}
-        {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={rematchSpike} onLeave={leaveHoops} />}
+        {hooping && !shooting && <HoopsHud touch={touch} onRematch={again(rematch)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {playingTennis && !shooting && <TennisHud touch={touch} onRematch={again(rematchTennis)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={again(rematchVolley)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onLeave={leaveHoops} onOver={freeCursor} />}
 
         {mode === 'walk' && jetOn && !shooting && (
           <div
