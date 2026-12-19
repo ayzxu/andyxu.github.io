@@ -15,7 +15,7 @@
    it: you do, with the ride's physics, and it's copied over each frame. */
 
 import { BUS, CAR_TYPES, carAt, cars, type Car } from './trafficSim';
-import { initialRide, stepRide, syncRider, type RideState } from './drive';
+import { initialRide, startBoarding, stepRide, syncRider, type RideState } from './drive';
 import type { Spec } from './vehicle';
 import type { PlayerState } from './runner';
 import { isFree, standAt } from './world';
@@ -160,14 +160,21 @@ export function takeCar(s: PlayerState, c: Car) {
   jack.spec = carSpec(c.type);
   jack.bike = s.ride;
   s.ride = ride;
+  // (in from where you stood: a hop at the door)
+  s.boarding = startBoarding(s, false);
   Object.assign(s, { mode: 'ride', vx: 0, vz: 0, vy: 0, airborne: false, jump: false, seat: null });
   s.jet.thrust = 0;
   syncRider(s);
 }
 
+/** How hard you jump out of a car: up, and away from it, m/s */
+const LEAP_UP = 4.6;
+const LEAP_OUT = 2.8;
+
 /** Get out of the car you're driving: out of the driver's door (or
-    wherever there's room), the car left to roll to a stop */
-export function leaveCar(s: PlayerState) {
+    wherever there's room), the car left to roll to a stop. With `jump`,
+    you leap out, clear of it, and land on your feet. */
+export function leaveCar(s: PlayerState, jump = false) {
   const c = jack.car;
   const spec = jack.spec;
   if (!c || !spec || !jack.bike) return;
@@ -202,7 +209,30 @@ export function leaveCar(s: PlayerState) {
   Object.assign(r, { drift: 0, tier: 0, driftTime: 0, boost: 0, held: false });
   s.ride = jack.bike;
   jack.car = jack.spec = jack.bike = null;
+  s.boarding = null;
   const fl = standAt(x, z, r.y + 0.5);
+  if (jump) {
+    // out of the door and into the air, away from the car and along with it
+    const ox = x - c.x;
+    const oz = z - c.z;
+    const ol = Math.hypot(ox, oz) || 1;
+    Object.assign(s, {
+      mode: 'walk',
+      x,
+      z,
+      y: Math.max(fl.y, r.y) + 0.2,
+      onDeck: fl.deck,
+      vx: (ox / ol) * LEAP_OUT - Math.sin(r.heading) * r.speed * 0.35,
+      vz: (oz / ol) * LEAP_OUT - Math.cos(r.heading) * r.speed * 0.35,
+      vy: LEAP_UP,
+      airborne: true,
+      jump: false,
+      facing: r.heading,
+    });
+    sfx('door', c.x, c.y + 1, c.z);
+    sfx('jump', x, s.y, z);
+    return;
+  }
   Object.assign(s, {
     mode: 'walk',
     x,

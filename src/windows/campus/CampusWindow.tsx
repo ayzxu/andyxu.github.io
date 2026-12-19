@@ -711,10 +711,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /* --- Modes: on foot, riding, the flyover; the jetpack -------------------- */
   const focusView = () => root.current?.focus();
 
-  /** Off the ride, or out of a car you took */
-  const getOff = (s: PlayerState) => {
-    if (jack.car) leaveCar(s);
-    else dismount(s);
+  /** Off the ride, or out of a car you took: with `jump`, in a leap (E,
+      or the button); otherwise stood beside it at once */
+  const getOff = (s: PlayerState, jump = false) => {
+    if (jack.car) leaveCar(s, jump);
+    else dismount(s, jump);
     setInCar(false);
   };
 
@@ -734,7 +735,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       return;
     }
     if (s.mode === 'ride') {
-      getOff(s);
+      // (still getting on: not yet)
+      if (s.boarding) return;
+      getOff(s, true);
       setMode('walk');
     } else if (car) {
       takeCar(s, car);
@@ -784,7 +787,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (onLawn && s.mode === 'walk') return;
     if (kick.phase !== 'off') endFieldGoal();
     if (s.mode === 'ride') {
-      getOff(s);
+      if (s.boarding) return;
+      getOff(s, true);
       setMode('walk');
     } else if (s.mode === 'walk') {
       mount(s, specFor(garage));
