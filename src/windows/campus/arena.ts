@@ -114,7 +114,23 @@ export const arena = {
   /** a game running you somewhere (to the ball that's yours): your legs go at
       this velocity whatever keys are down (they aim instead), while `on` */
   steer: { on: false, vx: 0, vz: 0 },
+  /** what your hand's on, a game says (contact.ts): a racket's face on the
+      ball (`racket`), or a palm (`hand` 1 left, −1 right), at (x, y, z),
+      `w` of the way from the pose; asked for each frame (game clock `at`) */
+  touch: { racket: false, hand: -1 as 1 | -1, x: 0, y: 0, z: 0, w: 0, at: -1 },
 };
+
+/** Your hand (or racket) on a thing at (x, y, z) this frame, `w` of the way */
+export function touchYou(x: number, y: number, z: number, w: number, racket: boolean, hand: 1 | -1 = -1) {
+  const t = arena.touch;
+  t.x = x;
+  t.y = y;
+  t.z = z;
+  t.w = w;
+  t.racket = racket;
+  t.hand = hand;
+  t.at = performance.now();
+}
 
 /** Hand you back to the ordinary camera and legs */
 export function leaveArena() {
@@ -130,6 +146,7 @@ export function leaveArena() {
   arena.hand = 1;
   arena.handsAt = -1;
   arena.steer.on = false;
+  arena.touch.w = 0;
 }
 
 /** A pose that plays once, over: back to none (the scene's clock keeps poseT) */

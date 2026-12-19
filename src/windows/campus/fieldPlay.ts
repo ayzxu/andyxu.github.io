@@ -16,6 +16,7 @@ import { sfx } from './sfx';
 import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
 import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
 import { motionOf } from './npcMotion';
+import { rackets, strikeWeight, touch } from './contact';
 import { sim } from './sim';
 
 export type Move =
@@ -309,6 +310,8 @@ export function joinGames() {
     const L = c.len / 2;
     const a = player(...pitchWorld(c, -L - 1, 0), 0);
     const b = player(...pitchWorld(c, L + 1, 0), 0);
+    rackets.add(a);
+    rackets.add(b);
     const [x, z] = pitchWorld(c, -L - 1, 0);
     const ball = makeBall('tennis', x, floorAt(x, z).y + 1, z, false);
     balls.push(ball);
@@ -572,7 +575,9 @@ function stepRallyBench(g: Rally, dt: number) {
     if (p.move !== 'cheer') setMove(w, p.pace < 0.3 ? 'ready' : 'none');
   });
   g.ball.held = 'script';
-  holdAt(g.ball, hands(g.players[0], 0.3, 0.95, 0.2));
+  // (in the hand that isn't holding the racket)
+  holdAt(g.ball, hands(g.players[0], 0.3, 0.95, -0.2));
+  touch(g.players[0], 'hold', g.ball.x, g.ball.y, g.ball.z, g.ball.r, 1);
 }
 
 /** Where the watchers stand: along the near sideline of the half in play */
@@ -728,6 +733,10 @@ function stepRally(g: Rally, dt: number) {
     const k = Math.min(1, g.t / 0.8);
     const at = hands(w, 0.35, 1.5, -0.15);
     holdAt(b, [at[0], at[1] + 1.4 * Math.sin(Math.PI * Math.min(1, k * 0.9)), at[2]]);
+    // let go of from the left hand as it goes up; the racket's face meets
+    // it on its way down
+    if (g.t < 0.14) touch(w, 'hold', b.x, b.y, b.z, b.r, 1, 1 - g.t / 0.14);
+    else touch(w, 'racket', b.x, b.y, b.z, b.r, -1, strikeWeight(g.t - 0.8));
     if (g.t >= 0.8) {
       sfx('racket', b.x, b.y, b.z, 1.2);
       g.path = rallyPath(g, i, b.x, b.y + 0.3, b.z, true, g.limit <= 1);
@@ -775,8 +784,10 @@ function stepRally(g: Rally, dt: number) {
   const ri = g.hitter === 0 ? 1 : 0;
   const fx = Math.sin(faceNet(ri as 0 | 1));
   const fz = Math.cos(faceNet(ri as 0 | 1));
-  rp.tx = path.x1 + fz * right;
-  rp.tz = path.z1 - fx * right;
+  // (and a step behind where it's met, so it's met out in front)
+  const front = 0.45;
+  rp.tx = path.x1 + fz * right - fx * front;
+  rp.tz = path.z1 - fx * right - fz * front;
   rp.speed = 5;
   rp.face = faceNet(ri as 0 | 1);
   if (t > path.t1 + path.t2 - 0.3) setMove(recv, 'swing');
@@ -792,6 +803,10 @@ function stepRally(g: Rally, dt: number) {
   if (hp.move === 'serve' && hp.t > 1.2) setMove(hit, 'none');
   if (hp.move === 'none' && hp.pace < 0.4) setMove(hit, 'ready');
   steer(hit, dt);
+  // the racket's face on the ball as it gets there, and through it after
+  const until = path.t1 + path.t2 - t;
+  if (!path.net && until < 0.3) touch(recv, 'racket', b.x, b.y, b.z, b.r, -1, strikeWeight(-until));
+  if (t < 0.2) touch(hit, 'racket', path.x0, path.y0, path.z0, b.r, -1, strikeWeight(t));
 
   if (t >= path.t1 + path.t2) {
     // struck back (or, now and then, into the net)
@@ -805,6 +820,9 @@ function stepRally(g: Rally, dt: number) {
 }
 
 /* soccer: passing it round a ring */
+
+/** When in a kick (seconds, movePose 'kick') the foot's through the ball */
+const KICK_HIT = 0.24;
 
 /** How fast to roll a ball for it to run about `d` metres on grass */
 const passSpeed = (d: number) => Math.min(16, 1.2 + Math.sqrt(2 * 0.55 * d) * 1.25 + d * 0.18);
@@ -826,6 +844,11 @@ function stepKick(g: Kickabout, dt: number, you: Watcher) {
   if (g.lost > 10) {
     g.lost = 0;
     returnHome(b);
+    // (brought back fresh: whoever kicked it last can stop it again, and
+    // whoever was about to kick it hasn't got it)
+    b.by = null;
+    g.state = 'loose';
+    g.holder = null;
   }
 
   // the nearest free player to the ball, and whoever's being passed to
@@ -849,14 +872,22 @@ function stepKick(g: Kickabout, dt: number, you: Watcher) {
       // behind the ball, facing who it's going to
       const tgt = g.target ?? g.players.find((o) => o !== w)!;
       const aim = yawTo(b.x, b.z, tgt.x, tgt.z);
-      p.tx = b.x - Math.sin(aim) * 0.45;
-      p.tz = b.z - Math.cos(aim) * 0.45;
+      // behind it, and a hip's width to its left, so it's in front of the
+      // right foot that kicks it
+      const ax = Math.sin(aim);
+      const az = Math.cos(aim);
+      p.tx = b.x - ax * 0.42 + az * 0.1;
+      p.tz = b.z - az * 0.42 - ax * 0.1;
       p.speed = 2;
       p.face = aim;
       b.vx *= 1 - Math.min(1, dt * 6);
       b.vz *= 1 - Math.min(1, dt * 6);
-      if (g.t > g.wait && p.move !== 'kick') setMove(w, 'kick');
-      if (p.move === 'kick' && p.t > 0.22) {
+      // (once they're up to it)
+      if (g.t > g.wait && p.move !== 'kick' && Math.hypot(w.x - p.tx, w.z - p.tz) < 0.3) setMove(w, 'kick');
+      // the foot through it: on it as it goes, then on through
+      if (p.move === 'kick') touch(w, 'foot', b.x, b.y, b.z, b.r, -1, strikeWeight(p.t - KICK_HIT, 0.14, 0.05));
+      else if (g.t < 0.3) touch(w, 'foot', b.x, b.y, b.z, b.r, -1, 1 - g.t / 0.3);
+      if (p.move === 'kick' && p.t > KICK_HIT) {
         // a pass along the ground, or now and then in the air
         const d = Math.hypot(tgt.x - b.x, tgt.z - b.z);
         const air = Math.random() < 0.25;
@@ -907,8 +938,14 @@ function stepKick(g: Kickabout, dt: number, you: Watcher) {
       }
       setMove(w, p.pace > 0.6 ? 'none' : 'ready');
       steer(w, dt);
+      // a foot out to take it as it gets to them
+      if (w === tgt && low && !yours && free(w)) {
+        const gap = Math.hypot(w.x - b.x, w.z - b.z) - 0.7;
+        if (gap < 1.2) touch(w, 'foot', b.x, b.y, b.z, b.r, -1, strikeWeight(-Math.max(0, gap) / Math.max(1.5, speed), 0.25));
+      }
       // at their feet and slow enough to stop: trapped
-      if (free(w) && !yours && low && Math.hypot(w.x - b.x, w.z - b.z) < 0.7 && speed < 8 && (w === tgt || speed < 2.5) && b.by !== w) {
+      // (not by whoever's just kicked it, as it leaves their foot)
+      if (free(w) && !yours && low && Math.hypot(w.x - b.x, w.z - b.z) < 0.7 && speed < 8 && (w === tgt || speed < 2.5) && (b.by !== w || ballClock() - b.byT > 1)) {
         b.vx *= 0.1;
         b.vz *= 0.1;
         b.by = w;

@@ -80,11 +80,12 @@
 import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { balls, makeBall, type Ball } from './ballPhysics';
-import { free, player, setMove, yawTo, type Move } from './fieldPlay';
+import { free, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END, SPIKE_HIT } from './lawnMoves';
 import { arena, leaveArena, setPose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { sfx } from './sfx';
+import { followThrough, inPalm, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
 import { lawnCourts, SPIKE, type LawnCourt } from './lawn';
 
 /** You, as the lawn games see you */
@@ -118,6 +119,8 @@ const G = 9.81;
 const DRAG = 0.05;
 /** the ball's radius (ballPhysics.ts's spikeball) */
 const R = 0.05;
+/** How much bigger the ball's drawn than it is (Ballgames.tsx), for a hand round it */
+const SHOWN = 1.4;
 /** the net's springy part, out to just inside the rim; the rim's tube */
 const NET_R = SPIKE.rim - 0.04;
 const TUBE = 0.02;
@@ -243,6 +246,8 @@ type Plan = {
   ox: number;
   oz: number;
   lunged: boolean;
+  /** (an NPC's mind made up ahead: which touch it'll be, smash or pop, 0 … 1) */
+  roll: number;
 };
 
 export const spike = {
@@ -360,7 +365,19 @@ const g = {
 /** The ball between points: rolling loose (`k` to fetch it, once chosen), picked up by slot `k`
     (eased from where it was, x0…, to their hands), or tossed by them to the server; `t` seconds
     into this stage, `T` how long a toss takes, `h` how high it goes over the line */
-type Hand = { stage: 'loose' | 'held' | 'toss'; k: number; t: number; T: number; x0: number; y0: number; z0: number; h: number; to: number };
+type Hand = {
+  stage: 'loose' | 'held' | 'toss';
+  k: number;
+  t: number;
+  T: number;
+  x0: number;
+  y0: number;
+  z0: number;
+  h: number;
+  to: number;
+  /** (picked up off the grass: when it came up into the hand) */
+  up?: number;
+};
 
 const listeners = new Set<() => void>();
 export function subscribeSpike(f: () => void) {
@@ -677,7 +694,7 @@ function handOf(k: number): [number, number, number] {
 }
 
 /** Fetching the ball: slot k, jogging over to it (the rest walk to their spots) */
-const fetching = (k: number) => !!g.hand && g.hand.stage === 'loose' && g.hand.k === k;
+const fetching = (k: number) => !!g.hand && g.hand.k === k && (g.hand.stage === 'loose' || (g.hand.stage === 'held' && g.hand.up === undefined));
 
 /** Who goes for a loose ball: whoever of them is nearest it (the server, if they're about as near) */
 function fetcher(): number {
@@ -730,6 +747,7 @@ function stepHand(dt: number) {
       setMove(w, b.y - w.y < 0.5 ? 'pickup' : 'catch');
       h.stage = 'held';
       h.t = 0;
+      h.up = undefined;
       h.x0 = b.x;
       h.y0 = b.y;
       h.z0 = b.z;
@@ -737,18 +755,52 @@ function stepHand(dt: number) {
     return;
   }
   if (h.stage === 'held') {
-    // eased up into their hands
-    const at = handOf(h.k);
-    const u = ease(h.t / 0.35);
+    const npc = isYou(h.k) ? null : g.npc[h.k];
+    // picked up off the grass: a step to it and a bend down, the hand to
+    // it where it lies; only then does it come up, in the hand
+    // (one lying in under the net's frame is just taken out from under it)
+    if (h.up === undefined && Math.hypot(h.x0 - g.cx, h.z0 - g.cz) < SPIKE.rim + 0.15) h.up = h.t;
+    if (npc && h.y0 - npc.y < 0.5 && h.up === undefined) {
+      const p = npc.play!;
+      b.x = h.x0;
+      b.y = h.y0;
+      b.z = h.z0;
+      // (a step or two up to it first, if it's not at their feet)
+      const dx = h.x0 - npc.x;
+      const dz = h.z0 - npc.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d > 0.55 && h.t < 2) {
+        walk(h.k, h.x0 - (dx / d) * 0.42, h.z0 - (dz / d) * 0.42, 2.4, dt);
+        npc.play!.face = yawTo(npc.x, npc.z, h.x0, h.z0);
+        if (p.move === 'pickup' && p.t < LIFE_T.grab * 0.6) setMove(npc, 'none');
+        return;
+      }
+      if (p.move !== 'pickup') setMove(npc, 'pickup');
+      reachFor(npc, 'hold', b.x, b.y, b.z, R * SHOWN, -1, strikeWeight(p.t - LIFE_T.grab, 0.35));
+      // got it: in the hand (or, past a moment, taken however it's lying)
+      // (scooped into the palm from as far as a hand's width or two off it)
+      // (off screen, nobody's hand to wait for: taken as the bend gets there)
+      const seen = inPalm(npc, -1, R * SHOWN, HAND);
+      const inHand = !seen || Math.hypot(HAND[0] - b.x, HAND[1] - b.y, HAND[2] - b.z) < 0.35;
+      if ((p.move === 'pickup' && p.t >= LIFE_T.grab && inHand) || h.t > 2.6) h.up = h.t;
+      return;
+    }
+    const bend = h.up ?? 0;
+    // into their hands (in the palm of the hand as it's drawn, if it is:
+    // it's carried there, not floated beside them)
+    const at = npc && inPalm(npc, -1, R * SHOWN, HAND) ? HAND : handOf(h.k);
+    // (quick from the palm it's in; at no more than a walking pace from further)
+    const u = ease((h.t - bend) / Math.max(bend ? 0.08 : 0.3, Math.hypot(at[0] - h.x0, at[1] - h.y0, at[2] - h.z0) / (bend ? 4 : 2.5)));
     b.x = h.x0 + (at[0] - h.x0) * u;
     b.y = h.y0 + (at[1] - h.y0) * u;
     b.z = h.z0 + (at[2] - h.z0) * u;
     offRim(b);
+    if (npc) reachFor(npc, 'hold', b.x, b.y, b.z, R * SHOWN, -1);
     if (h.k === g.server) {
       if (u >= 1 && spike.phase === 'serve') handed();
       return;
     }
-    if (h.t < 0.5) return;
+    if (h.t < bend + 0.5) return;
     // and an underhand toss across to the server
     tossTo(h, b);
     const w = g.npc[h.k];
@@ -765,6 +817,8 @@ function stepHand(dt: number) {
   b.y = h.y0 + (at[1] - h.y0) * u + h.h * 4 * u * (1 - u);
   b.z = h.z0 + (at[2] - h.z0) * u;
   offRim(b);
+  // the server's hands out to take it
+  if (!isYou(g.server) && u > 0.45) reachFor(g.npc[g.server], 'catch', b.x, b.y, b.z, R * SHOWN, 0, strikeWeight(-(1 - u) * h.T, 0.3));
   if (u >= 1) {
     if (isYou(g.server)) {
       setPose('catch');
@@ -774,6 +828,11 @@ function stepHand(dt: number) {
     h.stage = 'held';
     h.k = g.server;
     h.t = 1;
+    h.up = 0;
+    // (in their hands now: carried from there)
+    h.x0 = b.x;
+    h.y0 = b.y;
+    h.z0 = b.z;
     if (spike.phase === 'serve') handed();
   }
 }
@@ -1162,6 +1221,7 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     g.faceT = 0.45;
   } else {
     const w = g.npc[k];
+    struck(w, armsFor(kind, hb), P.x, P.y, P.z, R, -1);
     // (a dig at full stretch plays out, back up onto the feet: the touch doesn't cut it off)
     if (!(w.play!.move === 'dive' && w.play!.t < 0.6)) setMove(w, move);
     // (the spike's clock is set at the strike, so the arm's whipping through now;
@@ -1389,6 +1449,7 @@ function replan() {
     ox: Math.cos(ma) * miss,
     oz: Math.sin(ma) * miss,
     lunged: false,
+    roll: (ma * 7.31) % 1,
   };
   if (spike.on) spike.cue = { x: PX[i], z: PZ[i], y: groundAt(PX[i], PZ[i]), t, T: t, who: whoOf(k) };
 }
@@ -1817,6 +1878,7 @@ function stepServe(dt: number, you: LawnYou) {
     b.x = at[0];
     b.y = at[1];
     b.z = at[2];
+    reachFor(w, 'hold', b.x, b.y, b.z, R * SHOWN, -1);
     const ready = Math.hypot(w.x - hx, w.z - hz) < 0.3 && w.play!.pace < 0.4;
     // (and you about where you should be, or it's been long enough)
     let youReady = !spike.on || g.t > 3.5;
@@ -1842,6 +1904,9 @@ function stepServe(dt: number, you: LawnYou) {
   b.x = w.x + ox + (fx * 0.35 - ox) * u;
   b.z = w.z + oz + (fz * 0.35 - oz) * u;
   b.y = w.y + toss.h;
+  // off the hand as it goes up, then the palm down on it as it falls
+  if (toss.t < 0.12) reachFor(w, 'hold', b.x, b.y, b.z, R * SHOWN, -1, 1 - toss.t / 0.12);
+  else reachFor(w, 'palm', b.x, b.y, b.z, R * SHOWN, -1, strikeWeight(-Math.max(0, (toss.vh + 1.4) / G)));
   if (toss.vh < -1.4) serve(k, rand(0.55, 1), rand(-0.6, 0.6), rand(-0.5, 0.6));
 }
 
@@ -1868,7 +1933,10 @@ function serve(k: number, q: number, aimX: number, aimY: number) {
     setPose('slap');
     g.poseT = 0;
     g.sinceYou = 0;
-  } else setMove(g.npc[k], 'slap');
+  } else {
+    setMove(g.npc[k], 'slap');
+    struck(g.npc[k], 'palm', P.x, P.y, P.z, R * SHOWN, -1);
+  }
   syncScore();
   replan();
   changed();
@@ -2205,6 +2273,7 @@ function stepPeople(dt: number) {
   for (let k = 0; k < 4; k++) {
     if (isYou(k)) continue;
     const w = g.npc[k];
+    followThrough(w, dt);
     if (plan && plan.k === k) {
       // going for it: a beat to read it (on their toes, a half step), then flat out
       const tx = plan.x + plan.ox;
@@ -2223,6 +2292,11 @@ function stepPeople(dt: number) {
         plan.lunged = true;
         dive(k, tx, tz, plan.t);
       }
+      // the arms to it as it comes: the forearms under a low one, the
+      // fingers over a set, the palm on one to be slapped down
+      // (how soon: the plan's moment, or sooner if it's already right there)
+      const soon = Math.min(plan.t, Math.max(0, d - 0.4) / Math.max(2, Math.hypot(f.vx, f.vy, f.vz)));
+      if (plan.get && soon < 0.3 && plan.react <= 0) reachFor(w, armsFor(npcKind(k, f.x, f.z, hb, plan.roll), hb), f.x, f.y, f.z, R, -1, strikeWeight(-Math.max(0, soon)));
       if (plan.get) {
         if (d <= reach && hb > 0.04 && hb < 2.4 && (plan.t <= 0.02 || (d < 0.4 && hb < plan.h + 0.3)) && offNet(f) && (free(w) || diving)) npcTouch(k, d);
       } else if (!plan.lunged && plan.t < 0.25) {
@@ -2297,19 +2371,29 @@ function dive(k: number, tx: number, tz: number, t: number) {
 }
 
 /** One of them plays the ball: what touch it should be */
+/** The touch an NPC will make of a ball `hb` up off their feet at (x, z),
+    their mind made up by `roll` */
+function npcKind(k: number, x: number, z: number, hb: number, roll: number): 'pop' | 'set' | 'smash' {
+  const nearNet = Math.hypot(x - g.cx, z - g.cz) < 0.9 && hb > 0.7 && hb < 1.6;
+  if (g.touches >= 2) return 'smash';
+  // (your mate: sets you up, yours being the next touch, and smashes the third)
+  if (spike.on && k === 1) return 'set';
+  if (g.touches === 0) return nearNet && roll < 0.6 ? 'smash' : 'pop';
+  return roll < (nearNet ? 0.8 : 0.5) ? 'smash' : 'pop';
+}
+
+/** Which part of them meets the ball for that touch, as touch() picks the arms */
+function armsFor(kind: 'pop' | 'set' | 'smash', hb: number): TouchKind {
+  if (kind === 'smash') return 'palm';
+  return hb < 1.0 ? 'forearms' : 'fingers';
+}
+
 function npcTouch(k: number, d: number) {
   const f = g.fly!;
   const stretch = clamp((d - 0.4) / (NPC_REACH - 0.4), 0, 1);
   const o: Touch = { stretch, q: 0.8, aimX: 0, aimY: 0, jump: false, auto: false };
   const hb = f.y - g.npc[k].y;
-  const nearNet = Math.hypot(f.x - g.cx, f.z - g.cz) < 0.9 && hb > 0.7 && hb < 1.6;
-  let kind: 'pop' | 'set' | 'smash';
-  if (g.touches >= 2) kind = 'smash';
-  else if (spike.on && k === 1) kind = 'set';
-  // (your mate: sets you up, yours being the next touch, and smashes the third)
-  else if (g.touches === 0) kind = nearNet && Math.random() < 0.6 ? 'smash' : 'pop';
-  else kind = Math.random() < (nearNet ? 0.8 : 0.5) ? 'smash' : 'pop';
-  touch(k, kind, o);
+  touch(k, npcKind(k, f.x, f.z, hb, g.plan?.k === k ? g.plan.roll : Math.random()), o);
 }
 
 /* --- For the tests ------------------------------------------------------------------------------- */
