@@ -229,8 +229,11 @@ export function Crowd({ player, walkers, near, still }: Props) {
       return dx * tmp.fwd.x + dz * tmp.fwd.z < -8 || Math.hypot(dx, dz) > 240;
     };
     if (dt > 0) stepCrowd(dt, s, unseen);
-    // the basketball players: turns, nudges, landings, the ball in hand (npcMotion.ts)
-    stepHoopers(dt);
+    // the basketball players: turns, nudges, landings, the ball in hand
+    // (npcMotion.ts); held as they are while the world's stopped for a
+    // photo, hands still on the ball (contact.ts asks for them each frame
+    // the games run)
+    if (dt > 0) stepHoopers(dt);
 
     tmp.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     tmp.frustum.setFromProjectionMatrix(tmp.pv);
