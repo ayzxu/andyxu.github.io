@@ -18,11 +18,13 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeMatch, matchVersion);
   const meter = useRef<HTMLDivElement>(null);
   const turbo = useRef<HTMLDivElement>(null);
+  const dunk = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     let raf = 0;
     let shown = false;
     let fuel = '';
+    let reach = -1;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const el = meter.current;
@@ -35,6 +37,21 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
           el.dataset.zone = c > SWEET ? 'green' : '';
         }
       }
+      // in reach of a dunk with the ball: say so, by the rim and on the
+      // phone's Dunk button
+      const r = match.on && match.phase === 'live' && match.holder === 'you' ? match.canDunk : 0;
+      if (r !== reach) {
+        reach = r;
+        const p = dunk.current;
+        if (p) {
+          p.hidden = !r;
+          p.dataset.turbo = String(r === 2);
+          p.textContent = r === 2 ? (touch ? 'Hold Turbo, tap Dunk' : 'Shift + E to dunk') : touch ? 'Dunk!' : 'E to dunk';
+        }
+      }
+      // (looked up each frame: the phone's buttons come and go with the game)
+      const ready = String(r === 1);
+      for (const b of document.querySelectorAll<HTMLElement>('.campus-pad-dunk')) if (b.dataset.ready !== ready) b.dataset.ready = ready;
       const t = turbo.current;
       if (t) {
         const f = match.turbo.toFixed(2);
@@ -46,7 +63,7 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [touch]);
 
   if (!match.on) return null;
   const { score, names, poss, phase, banner } = match;
@@ -54,6 +71,7 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
   const clear = match.clear && phase === 'live' && match.poss === 'us' && (yours || match.holder === match.mate);
   const point = (n: number) => n >= TARGET - 3 && n < TARGET;
   const hot = match.hot ? nameOf(match.hot) : '';
+  const cold = [...match.cold];
   // a scene: a ball gone out followed, or a made basket's scorer up close
   const out = phase === 'out' || (phase === 'scored' && !!match.celebrate?.cut);
   return (
@@ -78,10 +96,20 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
         <span>Turbo</span>
         <i />
       </div>
-      {hot && (
-        <p className="campus-hoops-hot" data-side={match.hot === 'you' || match.hot === match.mate ? 'us' : 'them'}>
-          {hot === 'You' ? 'You’re' : `${hot} is`} red hot
-        </p>
+      {/* who's red hot, and who's ice cold */}
+      {(hot || cold.length > 0) && (
+        <div className="campus-hoops-streaks">
+          {hot && (
+            <p className="campus-hoops-hot" data-side={match.hot === 'you' || match.hot === match.mate ? 'us' : 'them'}>
+              {hot === 'You' ? 'You’re' : `${hot} is`} red hot
+            </p>
+          )}
+          {cold.map((w) => (
+            <p key={nameOf(w)} className="campus-hoops-hot" data-cold data-side={w === 'you' || w === match.mate ? 'us' : 'them'}>
+              {w === 'you' ? 'You’re' : `${nameOf(w)} is`} ice cold
+            </p>
+          ))}
+        </div>
       )}
       {clear && <p className="campus-hoops-clear">Take it back past the arc</p>}
       {/* (between points, and on the final screen, where the pointer's free to click it) */}
@@ -103,6 +131,7 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
           {banner.text}
         </p>
       )}
+      <p ref={dunk} className="campus-hoops-dunk" hidden aria-hidden />
       <div ref={meter} className="campus-hoops-meter" hidden aria-hidden>
         <i />
         <span style={{ bottom: `${SWEET * 100}%` }} />
@@ -124,7 +153,7 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
           </div>
         </div>
       )}
-      {out && <p className="campus-hoops-skip" data-touch={touch}>{touch ? 'Tap Shoot or Pass to skip' : 'F, Q or Space to skip'}</p>}
+      {out && <p className="campus-hoops-skip" data-touch={touch}>{touch ? 'Tap Shoot, Pass or Dunk to skip' : 'F, Q, E or Space to skip'}</p>}
       {!touch && phase !== 'over' && !out && (
         <p className="campus-hoops-keys" aria-hidden>
           {yours

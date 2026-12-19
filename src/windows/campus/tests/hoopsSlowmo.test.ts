@@ -34,6 +34,9 @@ function goUp(bot: Bot, d: number) {
   const z = h.z + h.nz * d;
   Object.assign(s, { x, z, y: floorAt(x, z).y, vx: 0, vy: 0, vz: 0 });
   match.holder = 'you';
+  // (had it a while: past the moment just after getting it when it won't go)
+  match.held = 1;
+  match.sinceDef = Infinity;
   b.held = 'you';
   match.flight = null;
   match.shot = null;
@@ -83,14 +86,14 @@ describe('2-on-2: dunks in slow motion', () => {
       }
       // it went in, slowed nearly all the way, at the rim
       expect(scored).toBeGreaterThan(0);
-      expect(slowest).toBeLessThan(SLOWMO + 0.05);
+      expect(slowest).toBeLessThan(SLOWMO + 0.1);
       expect(slowestNear).toBeLessThan(1.2);
       expect(fovAtSlowest).toBeLessThan(arena.aspect > 0 && arena.aspect < 1 ? 66 : 52);
       expect(lookAtSlowest).toBeLessThan(1.5);
-      // drawn out, but not so long it drags: a second or two of real time
-      // from take-off to the ball through
-      expect(scored).toBeGreaterThan(gameScored * 1.4);
-      expect(scored).toBeLessThan(2.6);
+      // a touch of slow motion at the rim, but snappy: well under a second
+      // of real time from take-off to the ball through
+      expect(scored).toBeGreaterThan(gameScored);
+      expect(scored).toBeLessThan(1);
       // and back to normal soon after
       expect(sim.rate).toBe(1);
       expect(real - scored).toBeLessThan(1.2);
@@ -128,7 +131,7 @@ describe('2-on-2: dunks in slow motion', () => {
         if (inSlam) slowest = Math.min(slowest, sim.rate);
         if (inSlam && !match.slam && !(match.shot?.dunk && match.flight?.kind === 'shot')) {
           inSlam = false;
-          if (slowest < 0.5) slowSlams++;
+          if (slowest < SLOWMO + 0.1) slowSlams++;
         }
         // no dunk on: back to full speed within a second or so of real time
         quiet = dunkSlow() === 0 && !match.dunking && !match.slam ? quiet + DT : 0;

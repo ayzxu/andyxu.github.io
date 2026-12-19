@@ -122,7 +122,8 @@ export function armsAt(id: DunkId, k: number): DunkArms {
       // the ball cocked far back behind the head in the right hand, the left
       // up in front for balance, then chopped down
       const up = smooth(0.1, 0.6, k);
-      const r = finish(arm(mix(-1.0, -3.5, up), mix(-0.2, 0.15, up), mix(-1.4, -1.9, up)));
+      // (cocked as far back as the chop down can come through in a few frames)
+      const r = finish(arm(mix(-1.0, -3.3, up), mix(-0.2, 0.15, up), mix(-1.4, -1.9, up)));
       const l = finish(arm(mix(-1.0, -2.3, up), 0.35, -0.3));
       return { arms: [l, r], ball: up > 0.2 ? 'right' : 'both', tuck: 0.6 * up, legsApart: 0.3 * up };
     }

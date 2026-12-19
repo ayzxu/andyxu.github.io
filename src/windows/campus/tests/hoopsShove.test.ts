@@ -93,8 +93,14 @@ describe('a shove never fires a shot', () => {
       for (; i < 120 && match.phase === 'live' && match.holder !== 'you'; i++) stepBot(bot, { press: false, shoot: true, turbo: false });
       if (match.holder !== 'you' || match.phase !== 'live') continue;
       tried++;
-      // F up for a frame, then a fresh press
+      // F up for a frame, then a fresh press: too soon after the shove (a
+      // mashed key), it doesn't go
       stepBot(bot, { press: false, shoot: false, turbo: false });
+      stepBot(bot, { press: true, shoot: true, turbo: false });
+      expect(shooting()).toBe(false);
+      // a moment later, F up and pressed again: you shoot
+      for (let k = 0; k < 40 && match.holder === 'you'; k++) stepBot(bot, { press: false, shoot: false, turbo: false });
+      if (match.holder !== 'you' || match.phase !== 'live') continue;
       stepBot(bot, { press: true, shoot: true, turbo: false });
       expect(shooting()).toBe(true);
     }
@@ -139,6 +145,10 @@ describe('F let go between plays', () => {
     match.flight = null;
     match.poss = 'us';
     match.clear = false;
+    // (the stop took a while; then the ball in your hands a moment)
+    match.sinceDef = 3;
+    match.held = 0;
+    for (let k = 0; k < 15; k++) stepBot(bot, { press: false, shoot: false, turbo: false });
     stepBot(bot, { press: true, shoot: true, turbo: false });
     expect(shooting()).toBe(true);
   });

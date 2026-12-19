@@ -382,3 +382,47 @@ describe('the ball in their hands, through a real game', () => {
     if (receives) expect(reachOut).toBeGreaterThan(0.3);
   });
 });
+
+describe('the ball in their hands, not floating by them', () => {
+  it('held up in the air, gathering a shot or slamming it home, a palm is on the ball', { timeout: 60000 }, () => {
+    const o = blankPose();
+    const at = [0, 0, 0];
+    let air = 0;
+    let slams = 0;
+    let worstAir = 0;
+    let worstSlam = 0;
+    for (const seed of [3, 11]) {
+      const bot = startBotGame(seed % 2, seed);
+      for (let f = 0; f < 60 * 40 && match.phase !== 'over'; f++) {
+        stepBot(bot);
+        stepHoopers(DT * sim.rate);
+        for (const w of players()) {
+          const mo = motionOf(w);
+          if (!mo) continue;
+          rawPose(w, o);
+          finishPose(w, o, DT * sim.rate, w.look.size, ARMS);
+          const b = match.ball!;
+          if (b.held !== w || w.react !== 0) continue;
+          const gap = Math.min(
+            ...([1, -1] as const).map((side) => {
+              palmOf(side === 1 ? o.armL : o.armR, side, ARMS, at);
+              const [x, y, z] = toWorld(w, o, w.look.size, at);
+              return Math.hypot(x - b.x, y - b.y, z - b.z) - b.r;
+            }),
+          );
+          // (once it's settled in: a slam's first beat gathers it up)
+          if (mo.move === 'dunk' && match.slam?.w === w && match.slam.t > 0.1) {
+            slams++;
+            worstSlam = Math.max(worstSlam, gap);
+          } else if (mo.move === 'dribble' && w.hop > 0.05 && mo.k >= 1) {
+            air++;
+            worstAir = Math.max(worstAir, gap);
+          }
+        }
+      }
+    }
+    expect(slams).toBeGreaterThan(10);
+    expect(worstSlam).toBeLessThan(0.1);
+    if (air) expect(worstAir).toBeLessThan(0.05);
+  });
+});
