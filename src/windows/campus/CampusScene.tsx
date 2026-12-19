@@ -110,6 +110,7 @@ import {
   windPatch,
 } from './materials';
 import { CONIFER, CROWN_KINDS, CROWN_SHAPES, TREE_DETAIL, bareCrown, barkPatch, coniferCrown, foliagePatch, leafyCrown, trunkGeometry } from './trees';
+import { CulledInstances, SHADOW_ONLY_LAYER, shadowFrustum, shadowLight, viewFrustum } from './instanceCull';
 import {
   QUALITY,
   bounce,
@@ -670,6 +671,19 @@ function tipOver(q: THREE.Quaternion, axis: THREE.Vector3, f: Fall) {
   return q.setFromAxisAngle(axis.set(f.uz, 0, -f.ux), f.angle);
 }
 
+/** Seen only by the sun's shadow camera */
+const SHADOW_LAYERS = (() => {
+  const l = new THREE.Layers();
+  l.set(SHADOW_ONLY_LAYER);
+  return l;
+})();
+
+/** A geometry's bounding sphere placed by `m` */
+function sphereOf(geometry: THREE.BufferGeometry, m: THREE.Matrix4) {
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  return { sphere: geometry.boundingSphere!, matrix: m };
+}
+
 export function Trees({
   modern,
   still,
@@ -681,8 +695,14 @@ export function Trees({
   season: Season;
   quality?: CampusGraphics['quality'];
 }) {
+  // each kind of crown, and the trunks, is drawn by two meshes: one holding
+  // just the trees in view, one (seen only by the sun) just those in the
+  // shadow box; all the trees are kept in `sets` (see instanceCull.ts)
   const crownRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
+  const crownShadowRefs = useRef<(THREE.InstancedMesh | null)[]>([]);
   const trunks = useRef<THREE.InstancedMesh>(null);
+  const trunkShadows = useRef<THREE.InstancedMesh>(null);
+  const scene = useThree((s) => s.scene);
   // the ones toppling: the trunk above the stump, and the crown
   const fallTrunks = useRef<THREE.InstancedMesh>(null);
   const fallCrowns = useRef<(THREE.InstancedMesh | null)[]>([]);
@@ -737,6 +757,10 @@ export function Trees({
     });
     return { out, slot };
   }, []);
+  const sets = useMemo(
+    () => ({ crowns: byShape.out.map((list) => new CulledInstances(list.length)), trunks: new CulledInstances(TREES.length) }),
+    [byShape],
+  );
 
   const tmp = useMemo(
     () => ({
@@ -753,40 +777,37 @@ export function Trees({
     }),
     [],
   );
-  /** Place tree i, grown `k` of the way (0 a stump, 1 whole) */
-  const place = (i: number, k: number) => {
+  /** Place tree i, grown `k` of the way (0 a stump, 1 whole); `bounds`
+      takes its bounding spheres from this placing (do so whole-grown) */
+  const place = (i: number, k: number, bounds = false) => {
     const { m, q, p, sc, up } = tmp;
     const [x, z, s] = TREES[i];
     const g = groundAt(x, z);
     q.setFromAxisAngle(up, (i * 2.399) % (Math.PI * 2));
     const tall = 0.09 + 0.91 * k;
     m.compose(p.set(x, g, z), q, sc.set(s * (0.6 + 0.4 * k), s * tall, s * (0.6 + 0.4 * k)));
-    trunks.current!.setMatrixAt(i, m);
+    sets.trunks.setMatrix(i, m, bounds ? sphereOf(trunkGeo, m) : undefined);
     const [shape, j] = byShape.slot[i];
     q.setFromAxisAngle(up, (i * 1.7) % (Math.PI * 2));
     const c = 3.1 * s * k;
     m.compose(p.set(x, g + 5.4 * s * tall, z), q, sc.set(c, c, c));
-    crownRefs.current[shape]!.setMatrixAt(j, m);
+    sets.crowns[shape].setMatrix(j, m, bounds ? sphereOf(crowns[shape], m) : undefined);
   };
 
   useLayoutEffect(() => {
     const colour = new THREE.Color();
     TREES.forEach((_, i) => {
-      place(i, damage.down.tree.has(i) ? 0 : 1);
-      trunks.current!.setColorAt(i, colour.set(barkColour(i, modern)));
+      place(i, 1, true);
+      if (damage.down.tree.has(i)) place(i, 0);
+      sets.trunks.setColour(i, colour.set(barkColour(i, modern)));
     });
     byShape.out.forEach((list, k) => {
-      const mesh = crownRefs.current[k]!;
-      list.forEach((i, j) => mesh.setColorAt(j, colour.set(leafColour(i, modern, season))));
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
-      // (so the falling ones use the same shader from the start)
-      fallCrowns.current[k]!.setColorAt(0, colour);
+      list.forEach((i, j) => sets.crowns[k].setColour(j, colour.set(leafColour(i, modern, season))));
+      // (each mesh gets its colours, so the same shader, from the start)
+      for (const mesh of [crownRefs.current[k], crownShadowRefs.current[k], fallCrowns.current[k]]) mesh?.setColorAt(0, colour);
     });
-    trunks.current!.instanceMatrix.needsUpdate = true;
-    trunks.current!.instanceColor!.needsUpdate = true;
-    trunks.current!.computeBoundingSphere();
+    trunks.current!.setColorAt(0, colour);
+    trunkShadows.current!.setColorAt(0, colour);
     fallTrunks.current!.setColorAt(0, colour);
     // place reads only refs and stable memos
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -797,12 +818,10 @@ export function Trees({
   const growing = useRef(new Set<number>());
   useFrame(() => {
     if (!still) wind.value = sim.time;
-    let dirty = false;
     if (seen.current !== damage.version) {
       seen.current = damage.version;
       for (const i of damage.down.tree.keys()) place(i, 0);
       for (const i of damage.back.tree.keys()) growing.current.add(i);
-      dirty = true;
     }
     for (const i of growing.current) {
       const since = damage.back.tree.get(i);
@@ -812,12 +831,8 @@ export function Trees({
         growing.current.delete(i);
         damage.back.tree.delete(i);
       }
-      dirty = true;
     }
-    if (dirty) {
-      trunks.current!.instanceMatrix.needsUpdate = true;
-      for (const mesh of crownRefs.current) if (mesh) mesh.instanceMatrix.needsUpdate = true;
-    }
+    // (placing marks the sets changed: their meshes are written at the next render)
 
     // toppling: turned about the top of the stump, the way it was hit
     const { m, part, q, tip, axis, p, sc, up, colour, fallN } = tmp;
@@ -854,9 +869,52 @@ export function Trees({
     }
   });
 
+  // before each render (the main one, the occlusion pass's, the shadow map's
+  // comes inside the main one): the trees in this camera's view into the
+  // meshes it sees, the trees in the shadow box into the sun's
+  useEffect(() => {
+    const prev = scene.onBeforeRender;
+    const view = new THREE.Frustum();
+    let sun: THREE.DirectionalLight | null = null;
+    let lookFor = 0;
+    scene.onBeforeRender = function (renderer, sc, camera, target, material, group) {
+      prev.call(this, renderer, sc, camera, target, material, group);
+      if (!sun && lookFor-- <= 0) {
+        sun = shadowLight(scene, null);
+        lookFor = 60;
+      } else if (sun) sun = shadowLight(scene, sun);
+      const inView = viewFrustum(camera, view);
+      const inShadow = sun ? shadowFrustum(sun) : null;
+      sets.crowns.forEach((set, k) => {
+        const main = crownRefs.current[k];
+        const shade = crownShadowRefs.current[k];
+        if (main) set.fill(main, inView);
+        if (shade && inShadow && shade.castShadow) set.fill(shade, inShadow);
+      });
+      if (trunks.current) sets.trunks.fill(trunks.current, inView);
+      if (trunkShadows.current && inShadow) sets.trunks.fill(trunkShadows.current, inShadow);
+    };
+    return () => {
+      scene.onBeforeRender = prev;
+    };
+  }, [scene, sets]);
+  // a mesh made anew (a change of season) starts empty: fill it in full next time
+  useLayoutEffect(() => {
+    sets.crowns.forEach((set) => set.touch());
+    sets.trunks.touch();
+  }, [sets, crowns, crownMat]);
+
   return (
     <>
-      <instancedMesh ref={trunks} args={[trunkGeo, trunkMat, TREES.length]} castShadow receiveShadow />
+      <instancedMesh ref={trunks} args={[trunkGeo, trunkMat, TREES.length]} frustumCulled={false} receiveShadow />
+      <instancedMesh
+        ref={trunkShadows}
+        args={[trunkGeo, trunkMat, TREES.length]}
+        count={0}
+        frustumCulled={false}
+        castShadow
+        layers={SHADOW_LAYERS}
+      />
       {crowns.map((g, k) => (
         <instancedMesh
           key={k}
@@ -866,9 +924,26 @@ export function Trees({
           args={[undefined, undefined, byShape.out[k].length]}
           geometry={g}
           material={crownMat}
-          castShadow={k === CONIFER || !winter || detail.branchShadows}
+          frustumCulled={false}
           receiveShadow
           userData={{ noAO: winter && k !== CONIFER }}
+        />
+      ))}
+      {crowns.map((g, k) => (
+        <instancedMesh
+          key={`shadow${k}`}
+          ref={(el) => {
+            crownShadowRefs.current[k] = el;
+          }}
+          args={[undefined, undefined, byShape.out[k].length]}
+          geometry={g}
+          material={crownMat}
+          count={0}
+          frustumCulled={false}
+          castShadow={k === CONIFER || !winter || detail.branchShadows}
+          visible={k === CONIFER || !winter || detail.branchShadows}
+          layers={SHADOW_LAYERS}
+          userData={{ noAO: true }}
         />
       ))}
       <instancedMesh ref={fallTrunks} args={[trunkGeo, trunkMat, FALLING]} count={0} frustumCulled={false} castShadow receiveShadow />
