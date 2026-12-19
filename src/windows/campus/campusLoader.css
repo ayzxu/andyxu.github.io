@@ -1,0 +1,634 @@
+/* The campus's loading screen (CampusLoader.tsx).
+
+   Everything that moves is a transform or an opacity: the browser keeps
+   those going while the page is busy fetching the code, building the world
+   and compiling shaders, so the screen never looks stuck. */
+
+/* The window's full-bleed area, holding the campus and the screen over it.
+   It takes the sizing .campus-content has on its own (App.css and
+   modern-glass.css), and the campus fills it. */
+.campus-boot {
+  position: relative;
+  margin: calc(-1 * var(--win-pad-y)) calc(-1 * var(--win-pad-x));
+  height: calc(100% + 2 * var(--win-pad-y));
+  min-height: 0;
+  overflow: hidden;
+}
+
+.campus-boot > .campus-content {
+  margin: 0;
+  height: 100%;
+}
+
+:root[data-theme="modern"] .campus-boot {
+  margin-top: calc(-1 * (var(--win-pad-y) + var(--m-titlebar-h)));
+  height: calc(100% + 2 * var(--win-pad-y) + var(--m-titlebar-h));
+}
+
+:root[data-theme="modern"] .campus-boot > .campus-content {
+  margin: 0;
+  height: 100%;
+}
+
+.campus-loader {
+  /* as wide as the window, or on a tall narrow phone taller than that, its
+     ends cut off; never more than a third of the height */
+  --sky-h: clamp(64px, min(34cqh, max(16.67cqw, 20cqh)), 210px);
+  --u: calc(var(--sky-h) / 200);
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --red: #c41230;
+  --gold: #ffc861;
+  --ink: #0b0f22;
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #ffffff;
+  font-family: var(--m-font, system-ui, sans-serif);
+  background:
+    radial-gradient(120% 70% at 50% 108%, rgba(255, 168, 112, 0.75) 0%, rgba(255, 168, 112, 0) 60%),
+    linear-gradient(180deg, #0c1533 0%, #1e2456 38%, #4a3270 66%, #a2507a 86%, #f08a68 100%);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* the sky: twinkling stars and now and then a shooting one */
+.cl-sky {
+  position: absolute;
+  inset: 0 0 25% 0;
+  pointer-events: none;
+}
+
+.cl-star {
+  position: absolute;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.8);
+  opacity: 0.3;
+  animation: cl-twinkle 3.2s ease-in-out infinite alternate;
+}
+
+@keyframes cl-twinkle {
+  from {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.cl-shooting {
+  position: absolute;
+  top: 12%;
+  left: 16%;
+  width: 90px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), #ffffff);
+  opacity: 0;
+  animation: cl-shoot 7.5s linear 1.6s infinite;
+}
+
+@keyframes cl-shoot {
+  0%,
+  86% {
+    opacity: 0;
+    transform: rotate(14deg) translateX(0);
+  }
+  88% {
+    opacity: 1;
+  }
+  95%,
+  100% {
+    opacity: 0;
+    transform: rotate(14deg) translateX(min(320px, 55cqw));
+  }
+}
+
+/* the middle: where it's up to, and the course the buggy rolls down */
+.cl-card {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: min(380px, 82cqw);
+  margin-bottom: calc(var(--sky-h) * 0.55);
+  text-align: center;
+  animation: cl-in 520ms var(--ease) 120ms both;
+}
+
+.cl-card p {
+  margin: 0;
+}
+
+.cl-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.cl-stage {
+  font-size: clamp(16px, 4.6cqw, 24px);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-shadow: 0 1px 12px rgba(12, 21, 51, 0.6);
+}
+
+.cl-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  margin-top: 22px;
+}
+
+.cl-bar {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.cl-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 50%;
+  transform: scaleX(var(--p));
+  transition: transform var(--dur) var(--ease);
+  background: linear-gradient(90deg, var(--red), #ef6b4a 55%, var(--gold));
+  box-shadow: 0 0 14px rgba(255, 180, 90, 0.7);
+}
+
+/* a glint running down the bar */
+.cl-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
+  animation: cl-glint 1.6s ease-in-out infinite;
+}
+
+@keyframes cl-glint {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+/* where each stage begins: lit once it's reached */
+.cl-tick {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+  transition: background-color 300ms, transform 300ms;
+}
+
+.cl-tick.is-done {
+  background: var(--gold);
+  transform: scale(1.35);
+  box-shadow: 0 0 8px var(--gold);
+}
+
+/* the buggy, its nose on how far it's got */
+.cl-rider {
+  position: absolute;
+  inset: -17px 0 auto 0;
+  height: 18px;
+  transform: translateX(calc(var(--p) * 100%));
+  transition: transform var(--dur) var(--ease);
+  pointer-events: none;
+}
+
+.cl-buggy {
+  display: block;
+  margin-left: -42px;
+  overflow: visible;
+  animation: cl-bob 0.32s ease-in-out infinite alternate;
+}
+
+.cl-buggy-body {
+  fill: var(--red);
+}
+
+.cl-buggy-glass {
+  fill: #bfe3ff;
+}
+
+.cl-buggy-wheel {
+  fill: #111111;
+  stroke: #ffffff;
+  stroke-width: 0.8;
+}
+
+.cl-buggy-trail {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.75);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  animation: cl-flicker 0.24s steps(2) infinite;
+}
+
+@keyframes cl-bob {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-1.2px);
+  }
+}
+
+@keyframes cl-flicker {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* little touches, one at a time */
+.cl-ticker {
+  position: relative;
+  width: 100%;
+  height: 1.4em;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+.cl-ticker span {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  animation: cl-ticker 15.6s ease-in-out infinite both;
+}
+
+@keyframes cl-ticker {
+  0% {
+    opacity: 0;
+    transform: translateY(0.5em);
+  }
+  2.5%,
+  14% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  16.6%,
+  100% {
+    opacity: 0;
+    transform: translateY(-0.5em);
+  }
+}
+
+/* the campus along the bottom */
+.cl-ground {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: var(--sky-h);
+  pointer-events: none;
+  animation: cl-rise 720ms var(--ease) both;
+}
+
+/* ground past the ends of the drawing, in a short wide window */
+.cl-ground::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: calc(4 * var(--u));
+  background: var(--ink);
+}
+
+.cl-skyline {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: calc(var(--sky-h) * 6);
+  height: var(--sky-h);
+  transform: translateX(-50%);
+}
+
+.cl-bldg {
+  fill: var(--ink);
+}
+
+.cl-lit {
+  fill: #ffcf73;
+  opacity: 0.85;
+}
+
+.cl-lit .cl-fin {
+  opacity: 0.4;
+}
+
+.cl-fence-a {
+  fill: var(--red);
+}
+
+.cl-fence-b {
+  fill: var(--gold);
+}
+
+.cl-fence-post {
+  fill: var(--ink);
+}
+
+/* Walking to the Sky: a pole leaning up out of the campus, people climbing it */
+.cl-pole {
+  position: absolute;
+  bottom: calc(4 * var(--u));
+  left: calc(50% + (404 - 600) * var(--u));
+  width: calc(160 * var(--u));
+  height: calc(2.6 * var(--u));
+  transform-origin: 0 100%;
+  transform: rotate(-58deg);
+  background: var(--ink);
+  border-radius: 2px;
+}
+
+.cl-walker {
+  position: absolute;
+  inset: auto 0 100% 0;
+  height: calc(16 * var(--u));
+  opacity: 0;
+  animation: cl-walk 9s linear infinite;
+}
+
+.cl-walker svg {
+  display: block;
+  width: calc(8 * var(--u));
+  height: calc(16 * var(--u));
+  transform: rotate(58deg);
+  transform-origin: 50% 100%;
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+@keyframes cl-walk {
+  0% {
+    opacity: 0;
+    transform: translateX(4%);
+  }
+  8%,
+  86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(94%);
+  }
+}
+
+/* coming in, and lifting off once the campus is ready: the town sinks,
+   the card floats up, and the sky clears like the camera climbing out */
+@keyframes cl-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes cl-rise {
+  from {
+    transform: translateY(22%);
+  }
+}
+
+.campus-loader.is-leaving {
+  pointer-events: none;
+  animation: cl-leave 760ms var(--ease) both;
+}
+
+.campus-loader.is-leaving .cl-card {
+  animation: cl-card-out 480ms ease-in both;
+}
+
+.campus-loader.is-leaving .cl-ground {
+  animation: cl-sink 700ms cubic-bezier(0.5, 0, 0.75, 0) both;
+}
+
+.campus-loader.is-leaving .cl-sky {
+  animation: cl-sky-out 760ms var(--ease) both;
+}
+
+@keyframes cl-leave {
+  0%,
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cl-card-out {
+  to {
+    opacity: 0;
+    transform: translateY(-16px) scale(1.04);
+  }
+}
+
+@keyframes cl-sink {
+  to {
+    transform: translateY(105%);
+  }
+}
+
+@keyframes cl-sky-out {
+  to {
+    transform: scale(1.12);
+  }
+}
+
+/* Classic: the night in one bit, After-Dark style */
+:root[data-theme="classic"] .campus-loader {
+  --ink: #000000;
+  background: #000000;
+  font-family: "Press Start 2P", monospace;
+}
+
+:root[data-theme="classic"] .cl-star {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:root[data-theme="classic"] .cl-shooting {
+  height: 2px;
+  border-radius: 0;
+}
+
+:root[data-theme="classic"] .cl-kicker {
+  font-size: 8px;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+}
+
+:root[data-theme="classic"] .cl-stage {
+  font-size: clamp(10px, 2.6cqw, 14px);
+  font-weight: 400;
+  line-height: 1.5;
+  text-shadow: none;
+}
+
+:root[data-theme="classic"] .cl-track {
+  height: 14px;
+}
+
+:root[data-theme="classic"] .cl-bar {
+  border: 2px solid #ffffff;
+  border-radius: 0;
+  background: #000000;
+  box-shadow: none;
+}
+
+:root[data-theme="classic"] .cl-fill {
+  inset: 2px;
+  background: repeating-linear-gradient(135deg, #ffffff 0 4px, #000000 4px 8px);
+  box-shadow: none;
+}
+
+:root[data-theme="classic"] .cl-fill::after {
+  display: none;
+}
+
+:root[data-theme="classic"] .cl-tick {
+  display: none;
+}
+
+:root[data-theme="classic"] .cl-rider {
+  inset: -19px 0 auto 0;
+}
+
+:root[data-theme="classic"] .cl-buggy-body,
+:root[data-theme="classic"] .cl-buggy-glass {
+  fill: #ffffff;
+}
+
+:root[data-theme="classic"] .cl-buggy-glass {
+  fill: #000000;
+}
+
+:root[data-theme="classic"] .cl-buggy-wheel {
+  fill: #000000;
+  stroke: #ffffff;
+  stroke-width: 1.4;
+}
+
+:root[data-theme="classic"] .cl-ticker {
+  font-size: 8px;
+  color: #ffffff;
+  opacity: 0.75;
+}
+
+:root[data-theme="classic"] .cl-bldg {
+  fill: #000000;
+  stroke: #ffffff;
+  stroke-width: 3;
+  stroke-linejoin: miter;
+}
+
+:root[data-theme="classic"] .cl-lit,
+:root[data-theme="classic"] .cl-fence-a {
+  fill: #ffffff;
+  opacity: 1;
+}
+
+:root[data-theme="classic"] .cl-lit .cl-fin {
+  opacity: 0.5;
+}
+
+:root[data-theme="classic"] .cl-fence-b,
+:root[data-theme="classic"] .cl-fence-post {
+  fill: #000000;
+}
+
+:root[data-theme="classic"] .cl-ground::before {
+  background: #ffffff;
+  height: calc(3 * var(--u));
+}
+
+:root[data-theme="classic"] .cl-pole {
+  background: #ffffff;
+  border-radius: 0;
+}
+
+:root[data-theme="classic"] .cl-walker svg {
+  fill: #ffffff;
+  stroke: #ffffff;
+}
+
+/* Less motion: nothing drifts or twinkles; the bar still fills, and the
+   screen fades off instead of flying */
+@media (prefers-reduced-motion: reduce) {
+  .cl-star,
+  .cl-buggy,
+  .cl-buggy-trail,
+  .cl-fill::after,
+  .cl-card,
+  .cl-ground {
+    animation: none;
+  }
+
+  .cl-shooting {
+    display: none;
+  }
+
+  .cl-ticker span {
+    animation: none;
+  }
+
+  .cl-ticker span:first-child {
+    opacity: 1;
+  }
+
+  .cl-walker {
+    animation: none;
+    opacity: 1;
+  }
+
+  .cl-walker:nth-child(1) {
+    transform: translateX(14%);
+  }
+
+  .cl-walker:nth-child(2) {
+    transform: translateX(38%);
+  }
+
+  .cl-walker:nth-child(3) {
+    transform: translateX(62%);
+  }
+
+  .cl-walker:nth-child(4) {
+    transform: translateX(84%);
+  }
+
+  .campus-loader.is-leaving {
+    animation: cl-leave-plain 260ms linear both;
+  }
+
+  .campus-loader.is-leaving .cl-card,
+  .campus-loader.is-leaving .cl-ground,
+  .campus-loader.is-leaving .cl-sky {
+    animation: none;
+  }
+
+  @keyframes cl-leave-plain {
+    to {
+      opacity: 0;
+    }
+  }
+}
