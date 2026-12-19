@@ -113,10 +113,50 @@ export function initialRide(x: number, z: number, heading: number): RideState {
 /** The unit vector a heading points along, over the ground */
 export const along = (h: number) => ({ x: -Math.sin(h), z: -Math.cos(h) });
 
-/** Get on. If the ride is far off, it's brought to where you stand. */
+/** Getting on: you leave the ground where you stood and come down on the
+    seat, the keys not yet the ride's. `spawned` is the ride appearing
+    under you as you go up (rather than one already stood beside you). */
+export type Boarding = { t: number; T: number; from: [number, number, number]; facing: number; spawned: boolean };
+
+/** Seconds from the ground to the seat, and for a ride to pop into being */
+export const BOARD_TIME = 0.5;
+const POP_TIME = 0.26;
+/** How far over the straight line to the seat the hop arcs, metres */
+const BOARD_PEAK = 0.5;
+/** Height of the hips over the feet, standing (as runner.ts builds them) */
+const HIPS = 0.95;
+/** Any nearer than this, you hop onto the ride where it stands */
+const BOARD_REACH = 2.5;
+/** Jumping off: up, and out to the side, m/s; and how much of the ride's
+    own speed you keep */
+const LEAP_UP = 5.2;
+const LEAP_OUT = 3.4;
+const LEAP_KEEP = 0.35;
+
+/** Start getting on from where you stand now */
+export const startBoarding = (s: PlayerState, spawned: boolean): Boarding => ({ t: 0, T: BOARD_TIME, from: [s.x, s.y, s.z], facing: s.facing, spawned });
+
+/** How big a ride that's just appeared is drawn, `t` seconds in: up from
+    nothing, a little past full size, and back */
+export function popScale(t: number) {
+  const u = clamp(t / POP_TIME, 0, 1) - 1;
+  return 1 + 2.70158 * u * u * u + 1.70158 * u * u;
+}
+
+/** Where your hips are, getting on, with the seat at (x, y, z); and how
+    far through, 0…1 */
+export function boardingAt(b: Boarding, x: number, y: number, z: number): [number, number, number, number] {
+  const k = clamp(b.t / b.T, 0, 1);
+  const u = k * k * (3 - 2 * k);
+  return [b.from[0] + (x - b.from[0]) * u, b.from[1] + HIPS + (y - b.from[1] - HIPS) * u + BOARD_PEAK * 4 * u * (1 - u), b.from[2] + (z - b.from[2]) * u, k];
+}
+
+/** Get on: a hop up onto the seat. Unless the ride is right beside you,
+    it appears where you stand, under you. */
 export function mount(s: PlayerState, spec: Spec) {
   const r = s.ride;
-  const far = Math.hypot(r.x - s.x, r.z - s.z) > 6 || Math.abs(r.y - s.y) > 2.5;
+  const far = Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH || Math.abs(r.y - s.y) > 2.5;
+  s.boarding = startBoarding(s, far);
   if (far) {
     let x = s.x;
     let z = s.z;
@@ -142,24 +182,50 @@ export function mount(s: PlayerState, spec: Spec) {
   Object.assign(r, { drift: 0, tier: 0, driftTime: 0, slide: 0, steer: 0, held: true, bump: 0 });
   Object.assign(s, { mode: 'ride', vx: 0, vz: 0, vy: 0, airborne: false, jump: false });
   s.jet.thrust = 0;
+  sfx('jump', s.x, s.y, s.z);
   syncRider(s);
 }
 
-/** Get off, to the left (or the right, or wherever there's room) */
-export function dismount(s: PlayerState) {
+/** Get off, to the left (or the right, or wherever there's room). With
+    `jump`, you leap off it that way (straight up, with no room either
+    side) and land on your feet; without, you're stood beside it at once. */
+export function dismount(s: PlayerState, jump = false) {
   const r = s.ride;
   const left = { x: -Math.cos(r.heading), z: Math.sin(r.heading) };
   let x = r.x;
   let z = r.z;
+  let out = 0;
   for (const side of [0.95, -0.95, 1.6, -1.6]) {
     if (isFree(r.x + left.x * side, r.z + left.z * side, 0.38, r.y, 0.26)) {
       x = r.x + left.x * side;
       z = r.z + left.z * side;
+      out = Math.sign(side);
       break;
     }
   }
-  const f = standAt(x, z, r.y + 0.5);
   const v = along(r.heading);
+  s.boarding = null;
+  if (jump) {
+    // off the seat and into the air, from where the ride is (in the air
+    // itself, if it is): the ground's found on the way down
+    Object.assign(s, {
+      mode: 'walk',
+      x: r.x,
+      z: r.z,
+      y: r.y + 0.2,
+      onDeck: r.onDeck,
+      vx: left.x * out * LEAP_OUT + v.x * r.speed * LEAP_KEEP,
+      vz: left.z * out * LEAP_OUT + v.z * r.speed * LEAP_KEEP,
+      vy: LEAP_UP + Math.max(0, r.vy),
+      airborne: true,
+      jump: false,
+      facing: r.heading,
+    });
+    Object.assign(r, { drift: 0, tier: 0, driftTime: 0, boost: 0, held: false });
+    sfx('jump', s.x, s.y, s.z);
+    return;
+  }
+  const f = standAt(x, z, r.y + 0.5);
   Object.assign(s, {
     mode: 'walk',
     x,

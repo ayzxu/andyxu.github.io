@@ -55,7 +55,7 @@ import { sfx } from './sfx';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
+import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -75,7 +75,7 @@ import { Carnival } from './CarnivalScene';
 import { aboard, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWheel, wheel, wheelSolid } from './ferris';
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
-import { along, stepRide, syncRider, type RideInput } from './drive';
+import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
 import { specFor, type Garage, type Spec } from './vehicle';
 import { Ride } from './Ride';
 import { Snowballs } from './Snowballs';
@@ -1404,8 +1404,10 @@ function Runner({
     const dt = Math.min(delta, 0.05) * sim.rate;
     printClock.current += dt;
     prints.tick(printClock.current);
-    // (lying inside a buggy, nobody sees them; lining up a kick, the camera's behind them)
-    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && !(s.mode === 'ride' && body === 'buggy') && !jack.car && !topple.on;
+    // (lying inside a buggy, nobody sees them, nor in a car, once they're
+    // in; lining up a kick, the camera's behind them)
+    const boarding = s.mode === 'ride' && !!s.boarding;
+    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && (boarding || (!(s.mode === 'ride' && body === 'buggy') && !jack.car)) && !topple.on;
     // on the Ferris wheel: in your car as it goes round (even in a photo,
     // if the wheel's still turning), getting in and out
     const onWheel = wheel.ride && s.mode === 'walk' ? riderPose(wheel.ride) : null;
@@ -1442,6 +1444,26 @@ function Runner({
       rig.root.position.set(s.seat.x, groundAt(s.seat.x, s.seat.z) + SEAT_HIPS, s.seat.z);
       rig.root.rotation.set(0, s.seat.facing + Math.PI, 0);
       poseSeated(rig, anim.current, dt, chessReach.current, 0);
+      return;
+    }
+    if (s.mode === 'ride' && s.boarding && (jack.car || seat.current)) {
+      // getting on: up off the ground where you stood, round to face the
+      // way the ride does, and down onto its seat (or in at a car's door)
+      if (jack.car) {
+        // (the driver's seat: where their eyes are along it, a bus's right up front)
+        const to = along(s.ride.heading);
+        const d = jack.spec?.eye[1] ?? 0;
+        hipsAt.set(s.ride.x + to.x * d, s.ride.y + (jack.spec?.seat[1] ?? 0.8), s.ride.z + to.z * d);
+        seatTurn.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.ride.heading + Math.PI);
+      } else {
+        seat.current!.getWorldPosition(hipsAt);
+        seat.current!.getWorldQuaternion(seatTurn);
+      }
+      const [x, y, z, k] = boardingAt(s.boarding, hipsAt.x, hipsAt.y, hipsAt.z);
+      rig.root.position.set(x, y, z);
+      wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.boarding.facing + Math.PI);
+      rig.root.quaternion.slerpQuaternions(wheelYaw, seatTurn, THREE.MathUtils.smoothstep(k, 0.1, 0.9));
+      poseBoarding(rig, anim.current, jack.car ? 'kart' : body, k, dt);
       return;
     }
     if (s.mode === 'ride' && seat.current) {
@@ -1591,6 +1613,7 @@ function fitNear(cam: THREE.PerspectiveCamera, fov: number): number {
 }
 const hipsAt = new THREE.Vector3();
 const wheelYaw = new THREE.Quaternion();
+const seatTurn = new THREE.Quaternion();
 const wheelAxle = new THREE.Vector3();
 const seatCam = new THREE.Vector3();
 
@@ -1972,7 +1995,11 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
 
     // the ride runs whether or not it's ridden: left at speed, it coasts to a stop
     const riding = s.mode === 'ride';
-    const input = riding ? rideInput(s) : null;
+    // (getting on, the keys aren't the ride's yet: all but the drift
+    // button, so one held through it isn't a fresh press after. Through
+    // your own eyes there's no hop to wait for: they're the ride's at once)
+    if (s.boarding && (!riding || (s.boarding.t += dt) >= s.boarding.T)) s.boarding = null;
+    const input = !riding ? null : s.boarding && graphics.view !== 'eyes' ? { ...rideInput(s), throttle: 0, brake: 0, steer: 0 } : rideInput(s);
     // in a buggy, the race says when the pushers may push
     stepRide(s.ride, spec, input && spec.roll ? trialInput(input, s.ride) : input, dt, jack.car);
     // and a car you got out of rolls to a stop
