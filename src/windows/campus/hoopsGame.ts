@@ -328,7 +328,8 @@ export const match: Match = {
 
 /* --- Your dunk package (kept between visits) ------------------------------------------ */
 
-const PKG_KEY = 'campus-dunk-package';
+// (v2: the package you start with is all of them now, whatever was kept before)
+const PKG_KEY = 'campus-dunk-package-v2';
 function loadPackage(): PackageId {
   try {
     const v = globalThis.localStorage?.getItem(PKG_KEY);
@@ -336,7 +337,7 @@ function loadPackage(): PackageId {
   } catch {
     /* (no storage: the default) */
   }
-  return 'flyer';
+  return 'all';
 }
 /** On to the next package (the HUD's button) */
 export function cyclePackage() {
@@ -566,7 +567,9 @@ export function startMatch(h: Hoop) {
   match.spike = null;
   match.seenScore = ball.scoredT;
   // a dunk package each for them
-  const pk = () => PACKAGES[Math.floor(Math.random() * PACKAGES.length)].id;
+  // (one of the three with a style to them: the mix of everything is yours)
+  const theirs = PACKAGES.filter((p) => p.id !== 'all');
+  const pk = () => theirs[Math.floor(Math.random() * theirs.length)].id;
   match.pkgs = new Map([
     [mate, pk()],
     [opp[0], pk()],
