@@ -31,13 +31,15 @@ export type WorldDef = {
   climate?: Climate;
   /** other names a link may call it by (…/cmu/?world=<name>) */
   also?: string[];
+  /** a western town: stucco, low roofs, a garage on every front (city.ts) */
+  west?: boolean;
 };
 
 export const WORLDS: WorldDef[] = [
   // round the campus: it shares the campus's origin, and leaves the campus's own rectangle out
   { id: 'pittsburgh', dx: 0, dz: 0, menu: 'Pittsburgh', label: 'Pittsburgh' },
   // set down east of it: its own origin is Lynbrook High School
-  { id: 'sanjose', dx: 16384, dz: 0, menu: 'San Jose', label: 'San Jose', climate: 'mild', also: ['lynbrook'] },
+  { id: 'sanjose', dx: 16384, dz: 0, menu: 'San Jose', label: 'San Jose', climate: 'mild', also: ['lynbrook'], west: true },
 ];
 
 /** Where the built worlds are served from: a repo of their own, which

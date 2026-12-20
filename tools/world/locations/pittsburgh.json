@@ -81,5 +81,17 @@
     "west": -79.975,
     "north": 40.465,
     "east": -79.915
-  }
+  },
+  "heights": {
+    "home": 8.4,
+    "flats": 12,
+    "shop": 7.5,
+    "office": 14,
+    "works": 9,
+    "school": 12,
+    "civic": 13,
+    "parking": 12,
+    "minor": 3.2
+  },
+  "yards": true
 }

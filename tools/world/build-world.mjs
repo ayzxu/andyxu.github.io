@@ -135,6 +135,8 @@ const cover = new Uint8Array(gridW * gridH);
 /** cells that are house lots; that a building stands on; that a road or a pitch covers */
 const yards = new Uint8Array(gridW * gridH);
 const built = new Uint8Array(gridW * gridH);
+/** what the land is for, where the map says: 1 homes, 2 shops and offices, 3 industry, 4 a school's grounds */
+const zone = new Uint8Array(gridW * gridH);
 const paved = new Uint8Array(gridW * gridH);
 
 function coverKind(t) {
@@ -151,6 +153,15 @@ function coverKind(t) {
   // a suburb's house lots are lawn and garden between the houses, where the location says so
   if (loc.yards && t.landuse === 'residential') return 'yard';
   return null;
+}
+
+function zoneKind(t) {
+  if (!t) return 0;
+  if (['school', 'college', 'university', 'kindergarten'].includes(t.amenity) || t.landuse === 'education') return 4;
+  if (t.landuse === 'industrial' || t.landuse === 'railway') return 3;
+  if (t.landuse === 'commercial' || t.landuse === 'retail') return 2;
+  if (t.landuse === 'residential') return 1;
+  return 0;
 }
 
 /** Fill a polygon (its rings, even-odd, so holes stay clear) into a raster;
@@ -180,7 +191,8 @@ function paint(rings, value, into = cover) {
       const c1 = Math.min(gridW - 1, Math.floor((xs[k + 1] - gridX0) / COVER_CELL - 0.5));
       for (let c = c0; c <= c1; c++) {
         const at = r * gridW + c;
-        if (into !== cover || RANK[value] >= RANK[cover[at]]) into[at] = value;
+        // (a school's grounds inside a neighbourhood stay a school's: the higher zone wins)
+        if (into === zone ? value > zone[at] : into !== cover || RANK[value] >= RANK[cover[at]]) into[at] = value;
       }
     }
   }
@@ -280,20 +292,54 @@ function boxRound(ring) {
 
 /* --- Buildings: what they are ----------------------------------------------------- */
 
-const KIND_HEIGHT = {
-  house: 9, detached: 9, semidetached_house: 9, terrace: 9, residential: 11, apartments: 15, dormitory: 16,
-  garage: 4, garages: 4, shed: 3, roof: 5, church: 18, cathedral: 22, chapel: 12, commercial: 12, retail: 8,
-  industrial: 10, warehouse: 10, university: 15, college: 15, school: 12, hospital: 20, office: 16, hotel: 20,
-  parking: 12, civic: 12, public: 12, yes: 9,
-};
+const HOMES = ['house', 'detached', 'residential', 'semidetached_house', 'terrace', 'bungalow', 'static_caravan', 'cabin', 'farm'];
+const MINOR = ['garage', 'garages', 'shed', 'carport', 'roof', 'hut', 'greenhouse', 'shelter', 'kiosk', 'toilets', 'container'];
+const SHOPS = ['restaurant', 'fast_food', 'cafe', 'bank', 'fuel', 'bar', 'pub', 'pharmacy', 'car_wash', 'cinema', 'marketplace'];
+const CIVIC = ['place_of_worship', 'townhall', 'hospital', 'fire_station', 'police', 'community_centre', 'courthouse', 'post_office', 'theatre', 'arts_centre', 'clinic'];
 
-function heightOf(tags) {
-  const h = parseFloat(tags.height);
-  if (h > 0) return h;
-  const lv = parseFloat(tags['building:levels']);
-  if (lv > 0) return lv * 3.5 + (parseFloat(tags['roof:levels']) || 0) * 2.5 + 1;
-  return KIND_HEIGHT[tags.building] ?? 9;
+/** What kind of thing a building is (the engine's city.ts draws each kind
+    its own way): from its tags; failing those, from what the land round it
+    is for and from its size */
+function kindOf(b) {
+  const t = b.tags;
+  const kind = t.building;
+  const area = Math.abs(signedArea(b.ring));
+  const at = cellOf(b.cx, b.cz);
+  const z = at < 0 ? 0 : zone[at];
+  if (MINOR.includes(kind) || area < 28) return 'minor';
+  if (t.amenity === 'parking' || kind === 'parking') return 'parking';
+  if (['school', 'kindergarten', 'college', 'university'].includes(kind) || ['school', 'kindergarten', 'college', 'university', 'childcare', 'library'].includes(t.amenity)) return 'school';
+  if (['church', 'cathedral', 'chapel', 'mosque', 'temple', 'synagogue', 'civic', 'public', 'government', 'hospital', 'museum', 'fire_station', 'train_station'].includes(kind) || CIVIC.includes(t.amenity) || t.tourism === 'museum') return 'civic';
+  if (['apartments', 'dormitory', 'hotel'].includes(kind) || t.tourism === 'hotel' || t.tourism === 'motel') return 'flats';
+  if (['retail', 'supermarket'].includes(kind) || t.shop || SHOPS.includes(t.amenity)) return 'shop';
+  if (kind === 'office' || t.office) return 'office';
+  if (['industrial', 'warehouse', 'manufacture', 'hangar', 'service', 'storage_tank', 'silo'].includes(kind) || t.man_made) return 'works';
+  if (kind === 'commercial') return 'office';
+  if (HOMES.includes(kind)) return area > 900 ? 'flats' : 'home';
+  // nothing said: a school's grounds, a street of houses, a shed of a shop
+  if (z === 4) return 'school';
+  if (z === 3) return 'works';
+  if (z === 2) return area > 2600 ? 'shop' : 'office';
+  if (area <= (z === 1 ? 520 : 330)) return 'home';
+  if (z === 1) return 'flats';
+  return area > 2600 ? 'works' : 'shop';
 }
+
+/** How tall a kind of building is where the map doesn't say: a town's own
+    (its location's `heights`), or these */
+const DEFAULT_HEIGHT = { home: 8.4, flats: 12, shop: 7, office: 13, works: 9, school: 11, civic: 13, parking: 11, minor: 3.2 };
+
+function heightOf(b, kind) {
+  const t = b.tags;
+  const h = parseFloat(t.height);
+  if (h > 0) return h;
+  const lv = parseFloat(t['building:levels']);
+  if (lv > 0) return lv * (kind === 'home' || kind === 'flats' ? 3 : 3.6) + (parseFloat(t['roof:levels']) || 0) * 2.5 + 1;
+  const base = loc.heights?.[kind] ?? DEFAULT_HEIGHT[kind] ?? 9;
+  // (no two quite the same: a tenth either way, by which building it is)
+  return base * (0.9 + 0.2 * (((b.id * 2654435761) >>> 0) % 1000) / 1000);
+}
+
 
 /** The facade a building wears, from what it is (and, for the plain ones,
     one of three by its id, so a street isn't all one render) */
@@ -310,10 +356,9 @@ function styleOf(tags, id, height) {
     of no stated kind (or a house, a garage) that is nearly a rectangle, a
     hipped roof over the rectangle round it, its ridge at the building's
     height and its eaves a storey up at least */
-function houseRoof(tags, ring, height) {
-  if (!['yes', 'house', 'detached', 'residential', 'semidetached_house', 'terrace', 'garage'].includes(tags.building)) return null;
+function houseRoof(ring, height) {
   const box = boxRound(ring);
-  if (!box || box.area > 520 || box.short < 4 || box.fill < 0.72) return null;
+  if (!box || box.area > 700 || box.short < 4 || box.fill < 0.58) return null;
   const rise = Math.min(2.4, Math.max(0.8, box.short * 0.22));
   const eave = Math.max(2.4, height - rise);
   return { corners: box.corners, eave: Math.round(eave * 10) / 10, ridge: Math.round((eave + rise) * 10) / 10 };
@@ -381,19 +426,11 @@ for (const [n, file] of osmFiles.entries()) {
     if (footprints.has(key)) return;
     footprints.add(key);
     const inner = holes.map(cleanRing).filter((h) => h.length >= 3).map((h) => orient(h, false));
-    const h = heightOf(tags);
     const min = parseFloat(tags.min_height) || (parseFloat(tags['building:min_level']) || 0) * 3.5;
-    const b = { h: Math.round(h * 10) / 10, s: styleOf(tags, id, h), ring, holes: inner, cx, cz };
-    if (min > 0 && min < h) b.m = Math.round(min * 10) / 10;
+    // (what it is, how tall and under what roof wait until every tile is
+    // read: the land round it has a say, and that may be in a later tile)
+    const b = { id, tags, ring, holes: inner, cx, cz, min };
     if (tags.name) b.n = tags.name;
-    const home = loc.houses && houseRoof(tags, ring, h);
-    if (home) {
-      // a house: in the location's own kind of wall, under a hipped roof
-      b.s = loc.houses.style ?? 'stucco';
-      b.h = home.ridge;
-      b.e = home.eave;
-      b.roof = home;
-    }
     buildings.push(b);
     paint([ring], 1, built);
   };
@@ -414,6 +451,11 @@ for (const [n, file] of osmFiles.entries()) {
     seen.way.add(w.id);
     const closed = w.nodes[0] === w.nodes[w.nodes.length - 1];
     if (closed) {
+      const zk = zoneKind(t);
+      if (zk) {
+        const ring = toLocal(w.nodes);
+        if (ring.length >= 4) paint([ring], zk, zone);
+      }
       const k = coverKind(t);
       if (k) {
         const ring = toLocal(w.nodes);
@@ -462,6 +504,11 @@ for (const [n, file] of osmFiles.entries()) {
     seen.relation.add(r.id);
     const outers = () => assembleRings(memberWays(r, false)).map(toLocal);
     const inners = () => assembleRings(memberWays(r, true)).map(toLocal);
+    const zk = zoneKind(r.tags);
+    if (zk) {
+      const rings = [...outers(), ...inners()].filter((g) => g.length >= 4);
+      if (rings.length) paint(rings, zk, zone);
+    }
     const k = coverKind(r.tags);
     if (k) {
       const rings = [...outers(), ...inners()].filter((g) => g.length >= 4);
@@ -914,9 +961,29 @@ function roofColour(b) {
   return n ? (Math.round(r / n) << 16) | (Math.round(g / n) << 8) | Math.round(bl / n) : null;
 }
 
+const kinds = {};
+for (const b of buildings) {
+  const kind = kindOf(b);
+  kinds[kind] = (kinds[kind] ?? 0) + 1;
+  const h = heightOf(b, kind);
+  b.k = kind;
+  b.h = Math.round(h * 10) / 10;
+  // (`s` is what an older engine draws it in; a newer one goes by `k`)
+  b.s = kind === 'home' ? (loc.houses?.style ?? 'house') : styleOf(b.tags, b.id, h);
+  if (b.min > 0 && b.min < h) b.m = Math.round(b.min * 10) / 10;
+  const home = kind === 'home' && houseRoof(b.ring, h);
+  if (home) {
+    // a house: under a pitched roof, its ridge at the building's height
+    b.h = home.ridge;
+    b.e = home.eave;
+    b.roof = home;
+  }
+}
+log(`kinds: ${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+
 for (const b of buildings) {
   const key = chunkKey(b.cx, b.cz);
-  const out = { h: b.h, s: b.s, p: local(b.ring, key) };
+  const out = { h: b.h, s: b.s, k: b.k, p: local(b.ring, key) };
   // (right by the excluded map its ground is eased into that map's: the engine finds it there)
   if (fromExclude(b.cx, b.cz) > 120) out.y = round1(lowestAlong(b.ring));
   if (b.holes.length) out.q = b.holes.map((h) => local(h, key));

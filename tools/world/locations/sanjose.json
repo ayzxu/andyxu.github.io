@@ -60,5 +60,16 @@
     {
       "find": "PayPal Park"
     }
-  ]
+  ],
+  "heights": {
+    "home": 4.9,
+    "flats": 9.5,
+    "shop": 6.5,
+    "office": 11,
+    "works": 8.5,
+    "school": 4.8,
+    "civic": 9,
+    "parking": 9,
+    "minor": 3
+  }
 }

@@ -8,19 +8,21 @@
    be seen arriving at the edge of what's drawn.
 
    A chunk is a handful of meshes in a group placed at its corner: its
-   ground (wearing a picture of its real colours, a block a 4 m cell), its
-   water, its roads and bridges, its buildings (one mesh a style, in the
-   campus's own facades, each roof in its own colour) and its trees
-   (instanced). They're made and removed by hand, outside React: nothing
+   ground (wearing a picture painted from its land cover and its colours
+   from the air, cityGround.ts), its water, its roads and bridges, its
+   buildings (each worked out from what it is and where it stands, city.ts;
+   one mesh a material) and its trees (instanced). They're made and removed by hand, outside React: nothing
    here re-renders as you move. */
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { STYLES, bridgeGeometry, buildingGeometry, pathGeometry } from './world';
+import { bridgeGeometry, pathGeometry } from './world';
+import { CITY_MATERIALS, cityGeometry, planChunk } from './city';
+import { makeCityLook } from './cityLook';
+import { groundTexture, mottlePatch, paintGround } from './cityGround';
 import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
-import { chunkTerrain, chunkTrees, chunkWater, coverTexture, groundLook, trussGeometry, type CoverColours } from './outskirtsGeometry';
-import { disposeBuildingMaterials, makeBuildingMaterials } from './buildingMaterials';
+import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours } from './outskirtsGeometry';
 import { palettes } from './palettes';
 import { barkColour, isConifer, leafColour, patchPathMaterial, snowPatch } from './materials';
 import type { Lighting, Season } from './graphics';
@@ -58,6 +60,7 @@ export function Outskirts({
   const { gl, camera } = useThree();
   const root = useRef<THREE.Group>(null);
 
+  const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
   const materials = useMemo(() => {
     const pal = palettes(modern);
     const paths = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -81,10 +84,10 @@ export function Outskirts({
       steel: new THREE.MeshStandardMaterial({ color: modern ? '#3d4651' : '#3a3a3a', roughness: 0.6, metalness: 0.5 }),
       trunk: new THREE.MeshStandardMaterial({ roughness: 1 }),
       crown,
-      // (the 1-bit look keeps its own greys: real colours dither to noise)
-      buildings: makeBuildingMaterials(Math.min(8, gl.capabilities.getMaxAnisotropy()), modern, detail, modern),
+      // the buildings' own walls, windows and roofs (cityLook.ts)
+      city: makeCityLook(aniso, modern, detail),
     };
-  }, [modern, gl, detail, season]);
+  }, [modern, aniso, detail, season]);
 
   // one tree's shapes, shared by every chunk's instances
   const shapes = useMemo(() => {
@@ -131,8 +134,8 @@ export function Outskirts({
     return () => {
       todo.current = [];
       for (const key of new Set([...live.keys(), ...waiting.keys()])) hide(key);
-      const { buildings, colours: _colours, pathPalette: _palette, ...rest } = materials;
-      disposeBuildingMaterials(buildings);
+      const { city, colours: _colours, pathPalette: _palette, ...rest } = materials;
+      city.dispose();
       for (const m of Object.values(rest)) m.dispose();
     };
   }, [materials]);
@@ -162,7 +165,7 @@ export function Outskirts({
   /** A chunk's meshes, as steps to take one a frame (meshing a chunk whole
       would drop a frame or two): each adds to `into`, which is in the scene
       from the first */
-  const build = (chunk: Chunk, into: Shown, picture: THREE.Texture): (() => void)[] => {
+  const build = (chunk: Chunk, into: Shown, seen: THREE.Texture | null): (() => void)[] => {
     const { group, geometries } = into;
     const origin: [number, number] = [chunk.x0, chunk.z0];
     const add = (g: THREE.BufferGeometry | null, material: THREE.Material, cast: boolean, receive = true) => {
@@ -176,9 +179,21 @@ export function Outskirts({
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
     };
-    // the ground wears its picture: a material of its own for that
+    // what each building is and which way it faces (city.ts): its walls
+    // are made from this, and its drive is painted on the ground
+    const west = !!chunk.world.def.west;
+    const plan = planChunk(chunk.buildings, chunk.strips, west);
+    // the ground wears a picture of its own, in a material of its own:
+    // painted from the land cover and the aerial colours (cityGround.ts),
+    // or in the 1-bit look the land cover alone, a block a cell
+    let picture: THREE.Texture;
+    if (modern) {
+      picture = groundTexture(paintGround(chunk, plan, (seen?.image as CanvasImageSource | undefined) ?? null, detail ? 512 : 256), aniso);
+      seen?.dispose();
+    } else picture = seen ?? coverTexture(chunk, materials.colours);
     const ground = new THREE.MeshStandardMaterial({ map: picture, roughness: 1 });
-    snowPatch(ground, 'outskirts-ground-snow');
+    if (modern) mottlePatch(ground, 'city-ground');
+    snowPatch(ground, modern ? 'city-ground-snow' : 'outskirts-ground-snow');
     into.own.push(ground, picture);
     return [
       () => {
@@ -193,12 +208,10 @@ export function Outskirts({
       },
       () => {
         if (!chunk.buildings.length) return;
-        const meshes = buildingGeometry(chunk.buildings, origin);
-        for (const s of STYLES) {
-          add(meshes[s].walls, materials.buildings[s].walls, true);
-          add(meshes[s].roofs, materials.buildings[s].roofs, true);
-          add(meshes[s].tiles, materials.buildings[s].tiles, true);
-        }
+        // each worked out from what it is and where it stands (city.ts);
+        // the 1-bit look keeps to greys, which dither cleanly
+        const meshes = cityGeometry(plan, origin, west, !modern);
+        for (const m of CITY_MATERIALS) add(meshes[m] ?? null, materials.city.materials[m], true);
       },
       () => {
         const trees = chunkTrees(chunk);
@@ -271,7 +284,6 @@ export function Outskirts({
             (t) => {
               // (let go while it was on its way)
               if (pictures.current.get(key) !== 'loading') return t.dispose();
-              groundLook(t);
               pictures.current.set(key, t);
             },
             undefined,
@@ -292,12 +304,9 @@ export function Outskirts({
       shown.current.set(key, made);
       pictures.current.set(key, null);
       // (a chunk hidden before it's finished leaves its last steps to do nothing visible)
-      todo.current.push(...build(chunk, made, picture ?? coverTexture(chunk, materials.colours)).map((work) => () => shown.current.get(key) === made && work()));
+      todo.current.push(...build(chunk, made, picture).map((work) => () => shown.current.get(key) === made && work()));
     }
-    if (modern) {
-      const night = light.current?.night ?? 0;
-      for (const m of Object.values(materials.buildings)) m.walls.emissiveIntensity = night * 2.2;
-    }
+    materials.city.night(light.current?.night ?? 0);
   });
 
   return <group ref={root} />;
