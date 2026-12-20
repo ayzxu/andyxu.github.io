@@ -1,22 +1,24 @@
 /* vehicle — the rides in the garage. Pick a body (a sport motorcycle, a
-   scooter or a kart), a set of wheels and a coat of paint, and every
+   scooter, a kart or a skateboard), a set of wheels and a coat of paint, and every
    combination drives a little differently: each part carries stats, the
    stats add up, and the physics (drive.ts) reads the sum. The models are
    built from smooth primitives like the runner, facing +z with their
    origin on the ground between the wheels. The buggy isn't in the garage:
    it comes out for the time trial (trialState.ts), a torpedo on three little
-   wheels with its driver lying inside, no engine, pushed up the hills. */
+   wheels with its driver lying inside, no engine, pushed up the hills.
+   The skateboard has no engine either: you push it along, stood on it
+   sideways, and it does tricks (skate.ts). */
 
 import * as THREE from 'three';
 
-export type Body = 'sport' | 'scooter' | 'kart' | 'buggy';
+export type Body = 'sport' | 'scooter' | 'kart' | 'skate' | 'buggy';
 /** The bodies the garage offers */
 export type GarageBody = Exclude<Body, 'buggy'>;
 export type Wheels = 'standard' | 'slick' | 'monster' | 'neon';
 export type Paint = 'cmu' | 'tartan' | 'midnight' | 'green' | 'gold' | 'bubblegum' | 'pearl' | 'carbon';
 export type Garage = { body: Body; wheels: Wheels; paint: Paint };
 
-export const BODY_LABEL: Record<GarageBody, string> = { sport: 'Motorcycle', scooter: 'Scooter', kart: 'Kart' };
+export const BODY_LABEL: Record<GarageBody, string> = { sport: 'Motorcycle', scooter: 'Scooter', kart: 'Kart', skate: 'Skateboard' };
 export const WHEEL_LABEL: Record<Wheels, string> = { standard: 'Standard', slick: 'Slicks', monster: 'Monster', neon: 'Neon' };
 
 type PaintSpec = { label: string; colour: string; metalness: number; roughness: number; pattern?: 'tartan' | 'carbon' };
@@ -40,6 +42,7 @@ const BODY_STATS: Record<Body, Stats> = {
   sport: { speed: 4.75, accel: 3, handling: 3, drift: 3 },
   scooter: { speed: 2.5, accel: 4.75, handling: 4.5, drift: 3.25 },
   kart: { speed: 3.5, accel: 3.5, handling: 3.5, drift: 4.5 },
+  skate: { speed: 1, accel: 3.75, handling: 5.25, drift: 4 },
   buggy: { speed: 6, accel: 2, handling: 2.5, drift: 2 },
 };
 const WHEEL_STATS: Record<Wheels, Stats> = {
@@ -96,10 +99,22 @@ export type Spec = {
   /** a buggy: no engine, so it rolls with the hill, and the throttle is a
       pusher running behind, good up to `push` m/s */
   roll?: { push: number };
+  /** a skateboard: pushed along with a foot, it rolls with the hill, pops
+      an ollie on the drift button and does tricks in the air (skate.ts) */
+  skate?: true;
 };
 
+/** Height of a skater's hips over the deck, knees bent (as runner.ts
+    stands them: its RIDER.skate) */
+export const SKATE_HIPS = 0.83;
+
 const WHEEL_SCALE: Record<Wheels, number> = { standard: 1, slick: 0.96, monster: 1.4, neon: 1 };
-const BASE_R: Record<Body, number> = { sport: 0.31, scooter: 0.21, kart: 0.17, buggy: 0.12 };
+const BASE_R: Record<Body, number> = { sport: 0.31, scooter: 0.21, kart: 0.17, skate: 0.036, buggy: 0.12 };
+/** How far a skateboard's trucks are from its middle, and its deck's thickness */
+const TRUCK = 0.21;
+const PLY = 0.014;
+/** The top of a skateboard's deck over the ground */
+const deckTop = (R: number) => 2 * R + 0.034 + PLY;
 
 export function specFor(g: Garage): Spec {
   const st = statsFor(g);
@@ -158,6 +173,25 @@ export function specFor(g: Garage): Spec {
       track: 0,
       seat: [0, hip, -0.2],
       eye: [hip + 0.72, -0.12],
+    };
+  }
+  if (g.body === 'skate') {
+    const top = deckTop(R);
+    return {
+      ...shared,
+      // only as fast as a foot can push it (and a hill can roll it)
+      maxSpeed: 8.6 + 0.9 * st.speed,
+      accel: 3 + 0.9 * st.accel,
+      lean: 0.55,
+      steerAngle: 0.1,
+      // (longer than the trucks are apart, so a kerb doesn't pitch it about)
+      wheelbase: 0.9,
+      radius: 0.4,
+      footprint: [[0.28, 0.27], [-0.28, 0.27]],
+      track: 0,
+      seat: [0, top + SKATE_HIPS, 0],
+      eye: [top + 1.56, 0.05],
+      skate: true,
     };
   }
   const deck = R * 0.6 + 0.12;
@@ -257,6 +291,10 @@ export type VehicleRig = {
   wheels: { group: THREE.Group; r: number }[];
   /** where the rider's hips go */
   seat: THREE.Object3D;
+  /** a skateboard's deck, trucks and wheels, apart from whoever's on it,
+      so it can flip and turn under their feet; its origin is the middle
+      of the deck */
+  deck: THREE.Group | null;
   /** where the back tyres meet the road, for drift sparks */
   rear: THREE.Object3D[];
   /** the ends of the exhausts, for boost flames */
@@ -378,6 +416,7 @@ export function buildVehicle(g: Garage): VehicleRig {
     list.push(o);
   };
   let steeringWheel: THREE.Group | null = null;
+  let deck: THREE.Group | null = null;
 
   if (g.body === 'sport') {
     const half = spec.wheelbase / 2;
@@ -457,6 +496,54 @@ export function buildVehicle(g: Garage): VehicleRig {
     steer.push(front);
     wheels.push({ group: fw, r: R });
     marker(root, 0, R + 0.2, -1.3, exhaust);
+  } else if (g.body === 'skate') {
+    const top = deckTop(R);
+    const mid = top - PLY / 2;
+    deck = group(0, mid, 0);
+    root.add(deck);
+    // the deck: a long oval of ply, its nose and tail kicked up; paint
+    // underneath, grip tape on top
+    const plank = (wide: number, thick: number) => {
+      const geo = new THREE.CapsuleGeometry(wide, 0.56, 6, 20);
+      geo.rotateX(Math.PI / 2);
+      const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const z = pos.getZ(i);
+        const kick = Math.max(0, Math.abs(z) - 0.26);
+        pos.setY(i, (pos.getY(i) / wide) * (thick / 2) + kick * kick * 2.6);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+    deck.add(mesh(plank(0.105, PLY), paint));
+    const grip = new THREE.MeshStandardMaterial({ color: '#17181a', roughness: 0.98 });
+    materials.push(grip);
+    deck.add(mesh(plank(0.101, PLY), grip, 0, 0.003, 0));
+    // trucks and wheels: urethane, in the wheels' colour
+    const urethane = g.wheels === 'neon' ? glow : new THREE.MeshStandardMaterial({ color: { standard: '#efe9dc', slick: '#e2b24a', monster: '#34363a', neon: '#3ef2ff' }[g.wheels], roughness: 0.45 });
+    if (urethane !== glow) materials.push(urethane);
+    const wide = g.wheels === 'monster' ? 0.05 : g.wheels === 'slick' ? 0.028 : 0.036;
+    const axleY = R - mid;
+    for (const sz of [-TRUCK, TRUCK]) {
+      deck.add(mesh(new THREE.BoxGeometry(0.06, 0.012, 0.075), chrome, 0, -PLY / 2 - 0.006, sz));
+      deck.add(rod([0, -PLY / 2 - 0.01, sz], [0, axleY, sz * 0.93], 0.016, chrome));
+      deck.add(rod([-0.1, axleY, sz * 0.93], [0.1, axleY, sz * 0.93], 0.007, chrome));
+      for (const sx of [-0.1, 0.1]) {
+        const w = group(sx, axleY, sz * 0.93);
+        const tyreGeo = new THREE.CylinderGeometry(R, R, wide, 18);
+        tyreGeo.rotateZ(Math.PI / 2);
+        w.add(mesh(tyreGeo, urethane));
+        // a bearing and a mark, so it's seen to spin
+        const cap = new THREE.CylinderGeometry(R * 0.45, R * 0.45, wide + 0.004, 10);
+        cap.rotateZ(Math.PI / 2);
+        w.add(mesh(cap, dark));
+        w.add(mesh(new THREE.BoxGeometry(wide + 0.006, R * 0.5, 0.008), chrome, 0, R * 0.55, 0));
+        deck.add(w);
+        wheels.push({ group: w, r: R });
+      }
+    }
+    for (const sx of [-0.1, 0.1]) marker(root, sx, 0.02, -TRUCK, rear);
+    marker(root, 0, top + 0.05, -0.42, exhaust);
   } else if (g.body === 'scooter') {
     const half = spec.wheelbase / 2;
     const back = group(0, R, -half);
@@ -553,6 +640,7 @@ export function buildVehicle(g: Garage): VehicleRig {
     steeringWheel,
     wheels,
     seat,
+    deck,
     rear,
     exhaust,
     tail,
