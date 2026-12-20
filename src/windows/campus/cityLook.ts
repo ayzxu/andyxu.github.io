@@ -233,11 +233,11 @@ const MODULES: Record<'punched' | 'ribbon' | 'curtain' | 'storefront' | 'slots',
       if (lit) pane(c, (i * s) / 2 + 2, s * 0.03, s / 2 - 4, s * 0.8, true, 0.35);
       else {
         const g = c.createLinearGradient(0, 0, 0, s);
-        g.addColorStop(0, '#dfe7ee');
-        g.addColorStop(0.3, '#b7c3cc');
-        g.addColorStop(0.86, '#98a5af');
-        g.addColorStop(0.865, '#6f7a83');
-        g.addColorStop(1, '#69747d');
+        g.addColorStop(0, '#d3dde5');
+        g.addColorStop(0.12, '#c2cdd6');
+        g.addColorStop(0.86, '#b2bec8');
+        g.addColorStop(0.865, '#8d99a3');
+        g.addColorStop(1, '#8d99a3');
         c.fillStyle = g;
         c.fillRect((i * s) / 2, 0, s / 2, s);
         c.fillStyle = 'rgba(255,255,255,0.16)';
@@ -250,11 +250,10 @@ const MODULES: Record<'punched' | 'ribbon' | 'curtain' | 'storefront' | 'slots',
       }
     }
     if (lit) return;
-    c.fillStyle = '#eef1f3';
-    for (let i = 0; i < 2; i++) c.fillRect((i * s) / 2 - 1, 0, 2, s);
-    c.fillRect(s - 1, 0, 1, s);
-    c.fillRect(0, 0, s, 2);
-    c.fillRect(0, s * 0.86, s, 1.5);
+    c.fillStyle = '#56616b';
+    for (let i = 0; i < 2; i++) c.fillRect((i * s) / 2 - 1.5, 0, 3, s);
+    c.fillRect(s - 1.5, 0, 1.5, s);
+    c.fillRect(0, 0, s, 2.5);
   },
   // a shop: a band for its sign, glass to the pavement, a door in the middle
   storefront(c, s, lit) {
