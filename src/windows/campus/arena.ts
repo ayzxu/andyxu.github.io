@@ -46,8 +46,13 @@ export type ArenaPose =
 /** Hanging off the rim: how far the hands are over the feet */
 export const HANG_REACH = 2.12;
 
+/** How long into a pass, and a lob, the ball leaves your hands (seconds):
+    the arms are out at full reach by then (runner.ts poseArena) */
+export const PASS_RELEASE = 0.12;
+export const LOB_RELEASE = 0.16;
+
 /** Poses that play once and are over after this long (seconds) */
-export const POSE_FOR: Partial<Record<ArenaPose, number>> = { pass: 0.42, lob: 0.5, catch: 0.3, swipe: 0.42, shove: 0.5, stagger: 0.75, release: 0.6 };
+export const POSE_FOR: Partial<Record<ArenaPose, number>> = { pass: 0.5, lob: 0.58, catch: 0.3, swipe: 0.42, shove: 0.5, stagger: 0.75, release: 0.6 };
 
 export type ArenaFlight = {
   x0: number;
@@ -112,6 +117,12 @@ export const arena = {
     [0, 0, 0],
   ] as [number, number, number][],
   handsAt: -1,
+  /** the way each forearm points (elbow to palm), a unit vector: a ball in
+      a hand sits out along it, against the palm, not through the fingers */
+  arms: [
+    [0, -1, 0],
+    [0, -1, 0],
+  ] as [number, number, number][],
   /** a game running you somewhere (to the ball that's yours): your legs go at
       this velocity whatever keys are down (they aim instead), while `on` */
   steer: { on: false, vx: 0, vz: 0 },
