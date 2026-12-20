@@ -131,6 +131,7 @@ import { CampusLife } from './CampusLifeScene';
 import { LawnProps } from './LawnProps';
 import { SKY_NOW } from './skyNow';
 import { WalkingToTheSky } from './WalkingToTheSky';
+import { CampusSigns } from './CampusSigns';
 
 const FLY_CENTRE = { x: -150, z: 40 };
 /** What the flyover circles: the campus, or, from one of the worlds set down
@@ -1246,6 +1247,7 @@ export function Landmarks({ fencePaint }: { fencePaint: FencePaint }) {
       {FENCE && <Fence paint={fencePaint} />}
       {sky && <WalkingToTheSky x={sky.x} z={sky.z} />}
       {scotty && <Scotty x={scotty.x} z={scotty.z} />}
+      <CampusSigns />
       {BUILDINGS.filter((b) => b.spire).map((b) => (
         <mesh key={b.name} position={[b.centre[0], b.top + (b.spire! - (b.top - b.base)) / 2, b.centre[1]]} castShadow>
           <coneGeometry args={[3.6, b.spire! - (b.top - b.base), 8]} />
