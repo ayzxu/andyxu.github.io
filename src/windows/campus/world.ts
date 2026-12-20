@@ -53,6 +53,8 @@ type RawWorld = {
     q?: number[][];
     m?: number;
     n?: string;
+    /** what kind of thing it is, where the map says (city.ts) */
+    k?: string;
     t?: number;
     e?: number;
     r?: number[][];
@@ -439,6 +441,7 @@ export type Building = {
   loggia?: { ux: number; uz: number; pillars: [number, number][] };
   style: BuildingStyle;
   name?: string;
+  kind?: string;
   spire?: number;
   /** its roof's own colour, 0xRRGGBB, where it's known */
   tint?: number;
@@ -498,6 +501,7 @@ function makeBuilding(b: RawBuilding): Building {
     loggia: b.l ? { ux: b.l[0] / 1000, uz: b.l[1] / 1000, pillars: points(b.l.slice(2)) } : undefined,
     style: (b.n && SKINS[b.n]) || b.s,
     name: b.n,
+    kind: b.k,
     spire: b.t,
     tint: b.c,
     box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)],

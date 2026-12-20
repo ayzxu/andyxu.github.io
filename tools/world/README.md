@@ -88,3 +88,9 @@ For work on this machine, `public/world-data` is a link (gitignored) to the chec
 ## Not yet
 
 A world away from the campus is a place in the campus's own scene: you get there by Go to… or a link, with the same runner, rides, jetpack, photo mode and flyover, but it has no people or traffic. The window is still titled Carnegie Mellon. A viewer with no campus in it at all needs the campus scene to run without `campus.json`.
+
+## What each building is
+
+The builder gives every building a kind (`k`: home, flats, shop, office, works, school, civic, parking, minor), from its tags; where the map says only `building=yes`, from what the land round it is for (`landuse`, a school's grounds) and its size. The engine (`src/windows/campus/city.ts`) draws each kind its own way. `s` is kept for older engines.
+
+Where the map gives no height, a kind's default is used: the location's own (`heights` in its JSON, since a Californian school is one storey and a Pittsburgh one three), else the builder's. A home whose outline mostly fills the rectangle round it gets a pitched roof.
