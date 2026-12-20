@@ -1616,6 +1616,13 @@ function Runner({
         h[0] = hipsAt.x;
         h[1] = hipsAt.y;
         h[2] = hipsAt.z;
+        // (and the way the forearm points, out to it from the elbow)
+        rig.elbow[i].getWorldPosition(elbowAt);
+        const a = arena.arms[i];
+        const l = hipsAt.distanceTo(elbowAt) || 1;
+        a[0] = (hipsAt.x - elbowAt.x) / l;
+        a[1] = (hipsAt.y - elbowAt.y) / l;
+        a[2] = (hipsAt.z - elbowAt.z) / l;
       }
       arena.handsAt = performance.now();
     } else if (flow.live) resetFlow(flow);
@@ -1683,6 +1690,7 @@ function fitNear(cam: THREE.PerspectiveCamera, fov: number): number {
   return nearFor(cam.position, camSide.forward, camSide.right, camSide.up, fov, cam.aspect, solidAt);
 }
 const hipsAt = new THREE.Vector3();
+const elbowAt = new THREE.Vector3();
 const wheelYaw = new THREE.Quaternion();
 const seatTurn = new THREE.Quaternion();
 const wheelAxle = new THREE.Vector3();

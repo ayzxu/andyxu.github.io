@@ -51,7 +51,7 @@ import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { HOOPS, boardPush, type Hoop } from './venues';
 import { balls, ballClock, launch, makeBall, shotAt, type Ball } from './ballPhysics';
 import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo, type Move } from './fieldPlay';
-import { arena, HANG_REACH, leaveArena, POSE_FOR, setPose, settlePose } from './arena';
+import { arena, HANG_REACH, leaveArena, LOB_RELEASE, PASS_RELEASE, POSE_FOR, setPose, settlePose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type PackageId } from './dunks';
 import { crossOver, placeHeldBall } from './dribble';
@@ -192,6 +192,16 @@ type Match = {
   turnT: number;
   /** a moment before you'll cross over again */
   crossCool: number;
+  /** your pass on its way out of your hands: who to, and how long so far
+      (it leaves them at PASS_RELEASE, or LOB_RELEASE) */
+  passing: { to: Person; oop: boolean; t: number } | null;
+  /** your moves with the ball: how far you've turned lately (a spin),
+      where you faced last frame, how long since your last sharp cut, and
+      how long till a defender's ankles can go again */
+  spun: number;
+  spunFrom: number;
+  sinceCut: number;
+  ankleCool: number;
   /** how good a release your jump shot's at, 0 … 1 (1: the top of the jump) */
   charge: number;
   /** your turbo, 0 … 1 */
@@ -291,6 +301,11 @@ export const match: Match = {
   turnFrom: 0,
   turnT: 0,
   crossCool: 0,
+  passing: null,
+  spun: 0,
+  spunFrom: 0,
+  sinceCut: 9,
+  ankleCool: 0,
   charge: 0,
   turbo: 1,
   seenScore: -10,
@@ -558,6 +573,7 @@ export function startMatch(h: Hoop) {
   match.poss = 'us';
   match.winner = null;
   match.turbo = 1;
+  Object.assign(match, { passing: null, spun: 0, sinceCut: 9, ankleCool: 0 });
   match.fHeld = false;
   match.streak = new Map();
   match.hot = null;
@@ -661,6 +677,7 @@ export function rematch() {
   match.coldNews = null;
   match.spike = null;
   match.turbo = 1;
+  Object.assign(match, { passing: null, spun: 0, sinceCut: 9, ankleCool: 0 });
   match.placeYou = toWorld(frame.arc + 2.2, 0);
   enter('check');
   say('Run it back', 'big');
@@ -674,6 +691,7 @@ function enter(phase: Phase) {
   match.t = 0;
   match.flight = null;
   match.windup = null;
+  match.passing = null;
   if (match.slam) match.slam.w.spinRate = 0;
   match.slam = null;
   match.jumper = null;
@@ -1257,7 +1275,18 @@ function stepLive(dt: number, you: YouInput) {
     return;
   }
 
-  if (match.holder === 'you') {
+  if (match.holder !== 'you' || b.held !== 'you') match.passing = null;
+  const pg = match.passing;
+  if (pg) {
+    // your pass under way: turned to them, the ball carried out in your
+    // hands, and let go at the end of the push
+    pg.t += dt;
+    arena.face = yawTo2(you.x, you.z, pg.to.x, pg.to.z);
+    if (pg.t >= (pg.oop ? LOB_RELEASE : PASS_RELEASE)) {
+      match.passing = null;
+      passTo('you', pg.to, b.x, b.y, b.z, pg.to.x, pg.to.z, you, pg.oop, true);
+    }
+  } else if (match.holder === 'you') {
     if (b.held !== 'you') {
       match.holder = null;
       match.flight = { kind: 'loose', t: 0 };
@@ -1318,7 +1347,9 @@ function stepLive(dt: number, you: YouInput) {
     } else if (you.pass) {
       const m = match.mate!;
       const oop = hoopDist(m.x, m.z) < 3.6;
-      passTo('you', m, you.x, you.y + 1.25, you.z, m.x, m.z, you, oop);
+      match.passing = { to: m, oop, t: 0 };
+      arena.face = yawTo2(you.x, you.z, m.x, m.z);
+      setPose(oop ? 'lob' : 'pass');
       return;
     } else {
       arena.face = null;
@@ -1329,7 +1360,8 @@ function stepLive(dt: number, you: YouInput) {
     match.charge = 0;
     if (match.jumper) match.jumper = null;
     if (arena.pose === 'ballUp' || arena.pose === 'dribble') setPose('none');
-    arena.face = null;
+    // (still turned to whoever you've just passed to, through the follow-through)
+    if (!(posing() && (arena.pose === 'pass' || arena.pose === 'lob'))) arena.face = null;
     if (you.pass && match.poss === 'us') {
       // (out of bounds, they won't throw it to you there)
       if (!inBounds(you.x, you.z, 0.3)) say('Get back inbounds for it', 'info');
@@ -2166,7 +2198,7 @@ function spikeDown(w: Who, by: Who, x: number, y: number, z: number, bx: number,
 
 /* --- The ball changing hands ----------------------------------------------------------- */
 
-function passTo(from: Who, to: Who, x: number, y: number, z: number, tx: number, tz: number, you: YouInput, oop = false) {
+function passTo(from: Who, to: Who, x: number, y: number, z: number, tx: number, tz: number, you: YouInput, oop = false, wound = false) {
   const b = match.ball!;
   const h = match.hoop!;
   // a lob goes up at the rim for them to finish
@@ -2185,8 +2217,10 @@ function passTo(from: Who, to: Who, x: number, y: number, z: number, tx: number,
   match.holder = null;
   match.held = 0;
   match.flight = { kind: 'pass', t: 0, to, from, oop };
-  if (from === 'you') setPose(oop ? 'lob' : 'pass');
-  else setMove(from, 'pass');
+  // (your own is already under way: it's wound up to this)
+  if (from === 'you') {
+    if (!wound) setPose(oop ? 'lob' : 'pass');
+  } else setMove(from, 'pass');
   sfx('throw', x, y, z, 0.5);
   if (oop) say('Alley—', 'info');
   else changed();
@@ -2347,11 +2381,24 @@ function shoveFrom(you: YouInput) {
 function stepCrossover(dt: number, you: YouInput) {
   match.crossCool -= dt;
   match.turnT += dt;
+  match.sinceCut += dt;
+  match.ankleCool -= dt;
+  const moving = Math.hypot(you.vx, you.vz) > 2;
+  // how far round you've come lately: all the way is a spin
+  match.spun = match.spun * Math.exp(-dt * 1.4) + clamp(wrapA(you.facing - match.spunFrom), -0.7, 0.7);
+  match.spunFrom = you.facing;
   let cut = false;
   if (match.turnT > 0.25) {
-    cut = Math.abs(wrapA(you.facing - match.turnFrom)) > 1.1 && Math.hypot(you.vx, you.vz) > 2;
+    cut = Math.abs(wrapA(you.facing - match.turnFrom)) > 1.1 && moving;
     match.turnFrom = you.facing;
     match.turnT = 0;
+  }
+  if (moving && Math.abs(match.spun) > SPIN_MOVE) {
+    match.spun = 0;
+    breakAnkles(you, 'spin');
+  } else if (cut) {
+    breakAnkles(you, match.sinceCut < DOUBLE_MOVE ? 'double' : 'cut');
+    match.sinceCut = 0;
   }
   if (arena.cross >= 0 || match.crossCool > 0 || you.up > 0.05) return;
   let away = false;
@@ -2364,6 +2411,42 @@ function stepCrossover(dt: number, you: YouInput) {
     crossOver(you.x, you.z);
     match.crossCool = 0.6;
   }
+}
+
+/** How far round (radians) in a second or so is a spin move; how soon
+    after one sharp cut another makes a double move; how near a defender
+    must be to be caught by either; and how long before it can happen again */
+const SPIN_MOVE = 4.4;
+const DOUBLE_MOVE = 1.3;
+const ANKLE_REACH = 2.3;
+const ANKLE_COOL = 4;
+
+/** A move with the ball, right on a defender: now and then (a spin or a
+    double move, nearly always; a single cut, more at full tilt) it sends
+    them the wrong way, stumbling, or off their feet altogether, and you've
+    a clear run and some turbo back */
+function breakAnkles(you: YouInput, move: 'cut' | 'double' | 'spin') {
+  if (match.ankleCool > 0) return;
+  const [foe, d] = nearestFoe('us', you.x, you.z, you);
+  if (!foe || foe === 'you' || d > ANKLE_REACH || knocked(foe) || !free(foe)) return;
+  const fast = Math.hypot(you.vx, you.vz) > 7.5;
+  const chance = move === 'spin' ? 0.85 : move === 'double' ? 0.7 : fast ? 0.42 : 0.22;
+  if (Math.random() > chance) return;
+  const down = move !== 'cut' || Math.random() < 0.3;
+  // the way they were going (or, stood still, back off you): on, without you
+  let ux = foe.vx;
+  let uz = foe.vz;
+  if (Math.hypot(ux, uz) < 0.8) {
+    ux = foe.x - you.x;
+    uz = foe.z - you.z;
+  }
+  const l = Math.hypot(ux, uz) || 1;
+  const v = down ? 3.4 : 2.6;
+  knockPerson(foe, (ux / l) * v, (uz / l) * v, down);
+  match.ankleCool = ANKLE_COOL;
+  match.turbo = Math.min(1, match.turbo + 0.3);
+  arena.shake = down ? 0.35 : 0.15;
+  say(down ? pick(['Ankles!', 'Broke their ankles', 'Put them on skates', 'Sat them down']) : pick(['Shook them', 'Lost them', 'Wrong way']), 'good');
 }
 
 function turnover(why: string) {

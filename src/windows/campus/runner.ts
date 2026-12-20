@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { groundAt, isFree } from './world';
 import { initialRide, type Boarding, type RideState } from './drive';
 import { SKATE_HIPS, type Body } from './vehicle';
+import { LOB_RELEASE, PASS_RELEASE } from './arena';
 import { PUSH_OFF, PUSH_ON, PUSH_STEP, SKATE_TUCK, STUMBLE, landCrouch, popPitch, skateYaw, stumbling, type SkateState } from './skate';
 import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
@@ -1340,7 +1341,9 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
         // the shoulders dip and swing with it, low
         rig.spine.rotation.z += h * 0.1 * Math.sin(Math.PI * u);
       } else {
-        put(ball, { rx: -0.3 - 0.3 * k - 0.25 * fast, rz: 0.18, bend: -0.45 - 0.55 * k + 0.1 * fast });
+        // (the forearm down over the ball, the fingers on top of it: up
+        // with it at the top of the bounce, pushed down after it)
+        put(ball, { rx: -0.3 - 0.05 * k - 0.2 * fast, rz: 0.18, bend: -0.15 - 0.3 * k });
         put(guard, { rx: mix(-0.95, -1.3, fast), rz: mix(0.4, 0.55, fast), bend: mix(-0.75, -1.15, fast) });
         // leaning over to the ball's side a touch, down with each bounce
         rig.spine.rotation.z -= h * 0.05;
@@ -1355,22 +1358,34 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(R, -1.0, 0.38, -1.3);
       break;
     case 'pass': {
-      // a chest pass: pushed out, the thumbs turned down, back in
-      const out = smooth(0, 0.1, t) * (1 - smooth(0.22, 0.42, t));
-      set(L, mix(-1.0, -1.5, out), mix(-0.38, -0.05, out), mix(-1.3, -0.05, out));
-      set(R, mix(-1.0, -1.5, out), mix(0.38, 0.05, out), mix(-1.3, -0.05, out));
-      rig.spine.rotation.x += 0.12 * out;
-      // stepping into it
-      leg(L, -0.4, 0.35, 0.05, out * 0.7);
-      rig.body.position.z += 0.06 * out;
+      // a chest pass: the ball at the chest in both hands, a step into it,
+      // pushed out to full reach (it leaves there: PASS_RELEASE), the arms
+      // held out after it a moment, thumbs down, then let fall
+      const out = smooth(0.01, PASS_RELEASE, t);
+      const back = smooth(0.3, 0.5, t);
+      const e = out * (1 - back);
+      set(L, mix(-0.95, -1.5, e), mix(-0.34, -0.14, e), mix(-1.5, -0.08, e));
+      set(R, mix(-0.95, -1.5, e), mix(0.34, 0.14, e), mix(-1.5, -0.08, e));
+      rig.spine.rotation.x += 0.18 * e;
+      rig.neck.rotation.x -= 0.1 * e;
+      leg(L, -0.55, 0.45, 0.05, e * 0.8);
+      leg(R, 0.25, 0.2, 0.3, e * 0.6);
+      rig.body.position.z += 0.1 * e;
       break;
     }
     case 'lob': {
-      // over the head and up, both hands
-      const out = smooth(0, 0.12, t) * (1 - smooth(0.3, 0.5, t));
-      set(L, mix(-2.4, -2.9, out), -0.15, mix(-1.1, -0.1, out));
-      set(R, mix(-2.4, -2.9, out), 0.15, mix(-1.1, -0.1, out));
-      rig.neck.rotation.x = -0.3 * out;
+      // a lob: the ball up over the forehead, elbows bent, then thrown up
+      // and out off the fingertips (LOB_RELEASE), the arms left up after it
+      const out = smooth(0.03, LOB_RELEASE, t);
+      const back = smooth(0.36, 0.58, t);
+      const rx = mix(mix(-2.25, -2.7, out), -0.5, back);
+      const bend = mix(mix(-1.75, -0.12, out), -0.5, back);
+      set(L, rx, mix(-0.24, -0.3, back), bend);
+      set(R, rx, mix(0.24, 0.3, back), bend);
+      rig.spine.rotation.x -= 0.12 * out * (1 - back);
+      rig.neck.rotation.x = -0.3 * out * (1 - back);
+      // up onto the toes with it
+      for (let i = 0; i < 2; i++) rig.ankle[i].rotation.x += 0.35 * out * (1 - back);
       break;
     }
     case 'catch': {

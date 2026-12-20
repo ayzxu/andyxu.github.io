@@ -58,6 +58,9 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
   const fresh = arena.handsAt >= 0 && performance.now() - arena.handsAt < 250;
   const grip = gripOf();
   const [hl, hr] = arena.hands;
+  const [al, ar] = arena.arms;
+  /** against a palm: out along the forearm from it, clear of the fingers */
+  const off = b.r * 0.92;
   b.vx = s.vx;
   b.vz = s.vz;
   b.vy = 0;
@@ -76,11 +79,12 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
       b.y = (hl[1] + hr[1]) / 2;
       b.z = (hl[2] + hr[2]) / 2 + fz * 0.06;
     } else {
-      // palmed: sat on the hand, the way the fingers point
+      // palmed: on the end of the arm, the way it points
       const h = grip === 'left' ? hl : hr;
-      b.x = h[0] + fx * 0.04;
-      b.y = h[1] + b.r * 0.55;
-      b.z = h[2] + fz * 0.04;
+      const a = grip === 'left' ? al : ar;
+      b.x = h[0] + a[0] * off;
+      b.y = h[1] + a[1] * off;
+      b.z = h[2] + a[2] * off;
     }
     return;
   }
@@ -109,9 +113,10 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
   if (s.airborne) {
     // up in the air with it (a jump, a stumble): held to the hip
     const h = arena.hand === 1 ? hr : hl;
-    b.x = h[0];
-    b.y = h[1];
-    b.z = h[2];
+    const a = arena.hand === 1 ? ar : al;
+    b.x = h[0] + a[0] * off;
+    b.y = h[1] + a[1] * off;
+    b.z = h[2] + a[2] * off;
     return;
   }
   if (arena.cross >= 0) {
@@ -142,12 +147,14 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
   const k = Math.abs(Math.sin(dribbleState.phase));
   arena.bounce = k;
   const h = arena.hand === 1 ? hr : hl;
-  // under the hand, carried forward a touch on the run so it's out in front
+  const a = arena.hand === 1 ? ar : al;
+  // under the fingers (out along the forearm from the palm, not through
+  // the hand), carried forward a touch on the run so it's out in front
   const lead = Math.min(0.18, sp * 0.025);
-  const x = h[0] + fx * lead;
-  const z = h[2] + fz * lead;
+  const x = h[0] + a[0] * off + fx * lead;
+  const z = h[2] + a[2] * off + fz * lead;
   const fl = floorY(x, z) + b.r;
-  const top = h[1] - b.r * 0.9;
+  const top = h[1] + Math.min(0, a[1]) * off - b.r * 0.15;
   b.x = x;
   b.z = z;
   b.y = fl + k * Math.max(0, top - fl);
