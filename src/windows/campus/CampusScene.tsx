@@ -56,7 +56,7 @@ import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -78,6 +78,7 @@ import { aboard, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWhee
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
 import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
+import { skateLine } from './skate';
 import { specFor, type Garage, type Spec } from './vehicle';
 import { Ride } from './Ride';
 import { Snowballs } from './Snowballs';
@@ -318,11 +319,14 @@ function HudFeed({ player, hud }: { player: React.RefObject<PlayerState>; hud: R
     }
     if (h.drift) {
       const r = s.ride;
-      const state = r.boost > 0 ? 'boost' : r.drift ? `tier${r.tier}` : '';
-      if (state !== l.drift) {
-        l.drift = state;
+      // (on a skateboard, the tricks: the line in the air, then how it landed)
+      const line = s.mode === 'ride' ? skateLine(r.skate) : null;
+      const state = line ? line.state : r.boost > 0 ? 'boost' : r.drift ? `tier${r.tier}` : '';
+      const text = line ? line.text : r.boost > 0 ? 'Boost!' : r.drift ? DRIFT_LABEL[r.tier] : '';
+      if (state + text !== l.drift) {
+        l.drift = state + text;
         h.drift.dataset.state = state;
-        h.drift.textContent = r.boost > 0 ? 'Boost!' : r.drift ? DRIFT_LABEL[r.tier] : '';
+        h.drift.textContent = text;
       }
     }
     if (h.hop) {
@@ -1515,6 +1519,7 @@ function Runner({
       seat.current.getWorldPosition(rig.root.position);
       seat.current.getWorldQuaternion(rig.root.quaternion);
       poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt);
+      if (body === 'skate') poseSkater(rig, s.ride.skate, s.ride.steer, seat.current.position.y);
       return;
     }
     rig.root.position.set(s.x, s.y, s.z);
@@ -2487,7 +2492,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       const r = s.ride;
       const sh = show.current;
       if (!reducedMotion) sh.angle += dt * 0.32;
-      const d = spec.body === 'kart' ? 3.3 : 3.6;
+      const d = spec.body === 'kart' ? 3.3 : spec.body === 'skate' ? 3.1 : 3.6;
       const a = r.heading + Math.PI + sh.angle;
       const cx = r.x - Math.sin(a) * d;
       const cz = r.z - Math.cos(a) * d;

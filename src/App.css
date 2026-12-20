@@ -4459,6 +4459,16 @@ button.chess-move-san.current {
   padding: 2px 6px;
 }
 
+.campus-drift[data-state="landed"] {
+  background: #000000;
+  color: #ffffff;
+  padding: 2px 6px;
+}
+
+.campus-drift[data-state="bail"] {
+  color: #c41230;
+}
+
 /* On foot, a bunny-hop chain's speed (only while there is one) */
 .campus-hop[hidden] {
   display: none !important;

@@ -233,6 +233,8 @@ const BODY_TONE: Record<Spec['body'], { base: number; span: number; wave: Oscill
   scooter: { base: 58, span: 150, wave: 'sawtooth', sub: 'triangle', bright: 1.3 },
   // a kart: a blatty square
   kart: { base: 34, span: 92, wave: 'square', sub: 'sawtooth', bright: 0.8 },
+  // a skateboard has no engine either (nor does this sound)
+  skate: { base: 30, span: 60, wave: 'sine', sub: 'sine', bright: 0 },
   // a car off the road: lower and rounder, the gears longer
   car: { base: 22, span: 70, wave: 'sawtooth', sub: 'triangle', bright: 0.65 },
   // a buggy has no engine (this never sounds)
@@ -488,7 +490,7 @@ class Soundscape {
     /* getting on and off, and the jetpack */
     const riding = s.mode === 'ride';
     if (this.prev.mode && s.mode !== this.prev.mode) {
-      if (riding && spec.body !== 'buggy') this.starter(s.ride.x, s.ride.y, s.ride.z, spec.body);
+      if (riding && spec.body !== 'buggy' && spec.body !== 'skate') this.starter(s.ride.x, s.ride.y, s.ride.z, spec.body);
     }
     if (this.prev.mode && s.jet.equipped !== this.prev.jet) this.synth.clang(this.synth.place(s.x, s.y + 1.2, s.z, 3), t, 820, 0.05, 0.12);
     if (s.jet.thrust > 0.15 && this.prev.thrust <= 0.15) this.ignite(s.x, s.y + 1, s.z);
@@ -586,7 +588,7 @@ class Soundscape {
     e.shift = Math.max(0, e.shift - dt);
     e.rpm += (target - e.rpm) * Math.min(1, dt * (e.shift > 0 ? 18 : 7));
     const load = (throttle || r.boost > 0 ? 1 : 0) * (e.shift > 0 ? 0.25 : 1);
-    const running = riding && spec.body !== 'buggy';
+    const running = riding && spec.body !== 'buggy' && spec.body !== 'skate';
     e.on += ((running ? 1 : 0) - e.on) * Math.min(1, dt * (running ? 2.5 : 4));
 
     const f = (tone.base + tone.span * e.rpm) * (1 + (this.synth.rand() - 0.5) * 0.012);

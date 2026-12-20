@@ -560,6 +560,7 @@
   font-weight: 700;
 }
 
+:root[data-theme="modern"] .campus-drift[data-state="landed"],
 :root[data-theme="modern"] .campus-drift[data-state="boost"] {
   border-radius: var(--m-radius-pill);
   background: linear-gradient(90deg, #ff8a1f, #c74bff);
