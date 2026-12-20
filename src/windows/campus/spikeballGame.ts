@@ -39,13 +39,19 @@
    and how well it's struck depends on where the ball was when you hit it
    (at full stretch, or down by your feet, it's weaker and wilder), so a
    button mashed any old time loses most points and a timed one wins them.
-   Your reach is generous (a big step to either side, from the grass to
-   above your head, more in a jump), and pressing for a low ball just out
-   of it throws you at it in a dive (a weak touch, but up); a ball that
-   comes right to you on your side's first touch is played for you,
-   softly, if you pressed nothing; a ring on the grass shows where every
-   ball's coming down and whose it is, you turn to face it as it comes,
-   and you're drawn gently toward it when it's yours.
+   When the ball's yours you're run to it (arena.steer: the keys aim
+   then, and don't move you), so what's left to you is the timing and the
+   aim. Pressed just as it reaches you, the touch is Perfect (the HUD
+   flashes how it was timed): a smash as hard as anyone's on the lawn, that
+   they mostly can't get to. Good is a little less. Early (or pressed over
+   and over) and late are mistimed: a smash comes off the middle of the net
+   as a gift for them to dig, and a pop goes up anyhow for your mate to
+   chase. Your reach is generous (a big step to either side, from the
+   grass to above your head, more in a jump), and pressing for a low ball
+   just out of it throws you at it in a dive (a weak touch, but up); a
+   first touch you pressed nothing for is scrambled up just before it
+   lands, poorly; a ring on the grass shows where every ball's coming down
+   and whose it is, and you turn to face it as it comes.
 
    Your mate always plays the touch that sets you up when yours is the
    next (a high soft ball a metre from the net in front of you), and
@@ -74,11 +80,12 @@
 import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { balls, makeBall, type Ball } from './ballPhysics';
-import { free, player, setMove, yawTo, type Move } from './fieldPlay';
+import { free, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END, SPIKE_HIT } from './lawnMoves';
 import { arena, leaveArena, setPose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { sfx } from './sfx';
+import { followThrough, inPalm, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
 import { lawnCourts, SPIKE, type LawnCourt } from './lawn';
 
 /** You, as the lawn games see you */
@@ -112,6 +119,8 @@ const G = 9.81;
 const DRAG = 0.05;
 /** the ball's radius (ballPhysics.ts's spikeball) */
 const R = 0.05;
+/** How much bigger the ball's drawn than it is (Ballgames.tsx), for a hand round it */
+const SHOWN = 1.4;
 /** the net's springy part, out to just inside the rim; the rim's tube */
 const NET_R = SPIKE.rim - 0.04;
 const TUBE = 0.02;
@@ -129,10 +138,11 @@ const THROW_MAX = 6.2;
     the first 0.6 m (so a ball put in the gap between them is the one that wins points). `mateDig`
     is the same for your mate, base + per × spare. `err`: how far off the
     spot an NPC's smash goes, at the least and the most (the size of the random miss, before stretch). The numbers were
-    set (the tests measure them) so that a bot that goes to its ring and times its presses wins about three games in
-    four (55% of points), a slow one that presses any time near the ball and aims anywhere about two in five (47%),
-    and one that mashes the buttons and runs about at random next to none (5%). */
-export const AI = { smash: [10.6, 13], cut: 1.3, dig: [1.05, 0.6, 0.5], mateDig: [0.55, 0.7], err: [0.09, 0.18] };
+    set (the tests measure them) so that, run to the ball as you are, a bot that times its presses and aims away from
+    them wins nearly every game (about two points in three), a careless one that presses any time near the ball and
+    aims anywhere about two in five (half the points), and one that mashes the buttons none (a point in six or so,
+    mostly their own mistakes). */
+export const AI = { smash: [11.5, 13.6], cut: 1.6, dig: [1.3, 0.6, 0.45], mateDig: [0.55, 0.7], err: [0.09, 0.18] };
 /** how hard everyone's serves are (m/s), mistimed to perfect */
 export const SERVE = [6.8, 8.4];
 /** the cut your aim puts on a smash, held all the way left or right (radians it turns off the net) */
@@ -158,6 +168,11 @@ const JUMP_REACH = 0.8;
 const DIVE_YOU = 0.8;
 /** a press this early still counts as the ball comes in */
 export const BUFFER = 0.35;
+/** a press this near the touch is right on time (seconds): perfect, then good */
+const PERFECT = 0.08;
+const GOOD = 0.16;
+/** presses closer together than this are mashing, not timing */
+const MASH = 0.5;
 /** a first touch you didn't press for is played for you inside this */
 const AUTO = 0.7;
 /** a press within this of your own touch is the same press, not a second touch */
@@ -188,6 +203,8 @@ const BASE = [-0.75 * Math.PI, 0.75 * Math.PI, 0.25 * Math.PI, -0.25 * Math.PI];
 /** the camera: how high, how far back from you */
 /** the camera: up and back from you, and a little to your right, so you look over your shoulder at the net (straight behind, you'd hide it) */
 export const CAM = { high: 3.8, back: 4.5, side: 1.1, fov: 54, fovTall: 66 };
+/** how far round the net you can go before the camera comes round after you (radians) */
+const CAM_SLACK = 0.55;
 /** how fast the camera's look can move about, at most (m/s) */
 const LOOK = 9;
 /** and the camera itself (m/s): your run (or a dive) and its swing round you, added, trimmed to this */
@@ -229,6 +246,8 @@ type Plan = {
   ox: number;
   oz: number;
   lunged: boolean;
+  /** (an NPC's mind made up ahead: which touch it'll be, smash or pop, 0 … 1) */
+  roll: number;
 };
 
 export const spike = {
@@ -248,6 +267,8 @@ export const spike = {
   placeYou: null as { x: number; z: number } | null,
   /** where the ball will come down and who's to play it: drawn as a ring on the grass that tightens as it comes */
   cue: null as { x: number; z: number; y: number; t: number; T: number; who: Who } | null,
+  /** how your last touch was timed, for a moment (the HUD flashes it): its id changes each touch */
+  timing: null as { id: number; text: string; tone: Tone } | null,
   /** a short line of what to press right now, for a keyboard and for a phone */
   prompt: '',
   touchPrompt: '',
@@ -261,7 +282,7 @@ export const spike = {
 };
 
 /** Counts the tests read: touches, points, rim hits, faults by kind */
-export const spikeStats = { touches: 0, points: 0, rims: 0, nets: 0, faults: {} as Record<string, number>, log: [] as string[] };
+export const spikeStats = { touches: 0, points: 0, rims: 0, nets: 0, faults: {} as Record<string, number>, log: [] as string[], timing: { perfect: 0, good: 0, early: 0, late: 0 } };
 
 const g = {
   court: null as LawnCourt | null,
@@ -298,7 +319,17 @@ const g = {
   tossAt: null as [number, number] | null,
   plan: null as Plan | null,
   /** your press waiting for the ball (alt: the second button), and since your last touch */
-  pending: null as { alt: boolean; t: number } | null,
+  pending: null as { alt: boolean; t: number; mashed: boolean } | null,
+  /** a clock that only goes on (seconds), and when on it you last pressed */
+  now: 0,
+  pressAt: -10,
+  /** who smashed it last (for the log), and how well, if it was you (−1: not yours) */
+  smashBy: -1,
+  smashQ: -1,
+  /** how well your last pop was struck (−1: the last pop wasn't yours) */
+  popQ: -1,
+  /** how your touch now being played was timed */
+  timing: 'good' as 'perfect' | 'good' | 'early' | 'late',
   sinceYou: 9,
   poseT: 0,
   faceT: 0,
@@ -334,7 +365,19 @@ const g = {
 /** The ball between points: rolling loose (`k` to fetch it, once chosen), picked up by slot `k`
     (eased from where it was, x0…, to their hands), or tossed by them to the server; `t` seconds
     into this stage, `T` how long a toss takes, `h` how high it goes over the line */
-type Hand = { stage: 'loose' | 'held' | 'toss'; k: number; t: number; T: number; x0: number; y0: number; z0: number; h: number; to: number };
+type Hand = {
+  stage: 'loose' | 'held' | 'toss';
+  k: number;
+  t: number;
+  T: number;
+  x0: number;
+  y0: number;
+  z0: number;
+  h: number;
+  to: number;
+  /** (picked up off the grass: when it came up into the hand) */
+  up?: number;
+};
 
 const listeners = new Set<() => void>();
 export function subscribeSpike(f: () => void) {
@@ -347,6 +390,19 @@ function changed() {
   listeners.forEach((f) => f());
 }
 let bannerId = 0;
+let timingId = 0;
+/** Flash how that touch of yours was timed (and remember it for the smash it makes) */
+function timed(how: 'perfect' | 'good' | 'early' | 'late') {
+  g.timing = how;
+  spikeStats.timing[how]++;
+  spike.timing = {
+    id: ++timingId,
+    text: how === 'perfect' ? 'Perfect!' : how === 'good' ? 'Good' : how === 'early' ? 'Early' : 'Late',
+    tone: how === 'perfect' || how === 'good' ? 'good' : 'bad',
+  };
+  changed();
+}
+
 function say(text: string, tone: Tone = 'info') {
   if (!spike.on) return;
   spike.banner = { text, tone, id: ++bannerId };
@@ -638,7 +694,7 @@ function handOf(k: number): [number, number, number] {
 }
 
 /** Fetching the ball: slot k, jogging over to it (the rest walk to their spots) */
-const fetching = (k: number) => !!g.hand && g.hand.stage === 'loose' && g.hand.k === k;
+const fetching = (k: number) => !!g.hand && g.hand.k === k && (g.hand.stage === 'loose' || (g.hand.stage === 'held' && g.hand.up === undefined));
 
 /** Who goes for a loose ball: whoever of them is nearest it (the server, if they're about as near) */
 function fetcher(): number {
@@ -691,6 +747,7 @@ function stepHand(dt: number) {
       setMove(w, b.y - w.y < 0.5 ? 'pickup' : 'catch');
       h.stage = 'held';
       h.t = 0;
+      h.up = undefined;
       h.x0 = b.x;
       h.y0 = b.y;
       h.z0 = b.z;
@@ -698,18 +755,52 @@ function stepHand(dt: number) {
     return;
   }
   if (h.stage === 'held') {
-    // eased up into their hands
-    const at = handOf(h.k);
-    const u = ease(h.t / 0.35);
+    const npc = isYou(h.k) ? null : g.npc[h.k];
+    // picked up off the grass: a step to it and a bend down, the hand to
+    // it where it lies; only then does it come up, in the hand
+    // (one lying in under the net's frame is just taken out from under it)
+    if (h.up === undefined && Math.hypot(h.x0 - g.cx, h.z0 - g.cz) < SPIKE.rim + 0.15) h.up = h.t;
+    if (npc && h.y0 - npc.y < 0.5 && h.up === undefined) {
+      const p = npc.play!;
+      b.x = h.x0;
+      b.y = h.y0;
+      b.z = h.z0;
+      // (a step or two up to it first, if it's not at their feet)
+      const dx = h.x0 - npc.x;
+      const dz = h.z0 - npc.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d > 0.55 && h.t < 2) {
+        walk(h.k, h.x0 - (dx / d) * 0.42, h.z0 - (dz / d) * 0.42, 2.4, dt);
+        npc.play!.face = yawTo(npc.x, npc.z, h.x0, h.z0);
+        if (p.move === 'pickup' && p.t < LIFE_T.grab * 0.6) setMove(npc, 'none');
+        return;
+      }
+      if (p.move !== 'pickup') setMove(npc, 'pickup');
+      reachFor(npc, 'hold', b.x, b.y, b.z, R * SHOWN, -1, strikeWeight(p.t - LIFE_T.grab, 0.35));
+      // got it: in the hand (or, past a moment, taken however it's lying)
+      // (scooped into the palm from as far as a hand's width or two off it)
+      // (off screen, nobody's hand to wait for: taken as the bend gets there)
+      const seen = inPalm(npc, -1, R * SHOWN, HAND);
+      const inHand = !seen || Math.hypot(HAND[0] - b.x, HAND[1] - b.y, HAND[2] - b.z) < 0.35;
+      if ((p.move === 'pickup' && p.t >= LIFE_T.grab && inHand) || h.t > 2.6) h.up = h.t;
+      return;
+    }
+    const bend = h.up ?? 0;
+    // into their hands (in the palm of the hand as it's drawn, if it is:
+    // it's carried there, not floated beside them)
+    const at = npc && inPalm(npc, -1, R * SHOWN, HAND) ? HAND : handOf(h.k);
+    // (quick from the palm it's in; at no more than a walking pace from further)
+    const u = ease((h.t - bend) / Math.max(bend ? 0.08 : 0.3, Math.hypot(at[0] - h.x0, at[1] - h.y0, at[2] - h.z0) / (bend ? 4 : 2.5)));
     b.x = h.x0 + (at[0] - h.x0) * u;
     b.y = h.y0 + (at[1] - h.y0) * u;
     b.z = h.z0 + (at[2] - h.z0) * u;
     offRim(b);
+    if (npc) reachFor(npc, 'hold', b.x, b.y, b.z, R * SHOWN, -1);
     if (h.k === g.server) {
       if (u >= 1 && spike.phase === 'serve') handed();
       return;
     }
-    if (h.t < 0.5) return;
+    if (h.t < bend + 0.5) return;
     // and an underhand toss across to the server
     tossTo(h, b);
     const w = g.npc[h.k];
@@ -726,6 +817,8 @@ function stepHand(dt: number) {
   b.y = h.y0 + (at[1] - h.y0) * u + h.h * 4 * u * (1 - u);
   b.z = h.z0 + (at[2] - h.z0) * u;
   offRim(b);
+  // the server's hands out to take it
+  if (!isYou(g.server) && u > 0.45) reachFor(g.npc[g.server], 'catch', b.x, b.y, b.z, R * SHOWN, 0, strikeWeight(-(1 - u) * h.T, 0.3));
   if (u >= 1) {
     if (isYou(g.server)) {
       setPose('catch');
@@ -735,6 +828,11 @@ function stepHand(dt: number) {
     h.stage = 'held';
     h.k = g.server;
     h.t = 1;
+    h.up = 0;
+    // (in their hands now: carried from there)
+    h.x0 = b.x;
+    h.y0 = b.y;
+    h.z0 = b.z;
     if (spike.phase === 'serve') handed();
   }
 }
@@ -1075,15 +1173,24 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     if (isYou(k)) {
       // forward: harder; back: a soft dink that dies by the net; left and right: a cut
       // (struck well, harder and truer; a mishit, weaker and anywhere, maybe onto the rim)
-      speed = o.aimY < -0.4 ? DINK : 6.8 + 1.8 * Math.max(0, o.aimY) + (o.jump && hb > 1.5 ? 0.8 : 0) + o.q * 1.4;
+      // (timed right, as hard as they hit it, or harder; mistimed, a lot weaker and wilder)
+      speed = o.aimY < -0.4 ? DINK : 6 + 6 * o.q * o.q + 0.8 * Math.max(0, o.aimY) + (o.jump && hb > 1.5 ? 0.8 : 0);
       spin = clamp(o.aimX, -1, 1) * CUT;
-      err = 0.04 + 0.12 * o.stretch + 0.2 * (1 - o.q) + (speed > 9 ? 0.035 : 0) + (o.auto ? 0.08 : 0);
+      err = 0.03 + 0.1 * o.stretch + 0.4 * (1 - o.q) + (o.auto ? 0.08 : 0);
+      if (o.q > 0.95 && !o.auto) arena.shake = Math.max(arena.shake, 0.45);
+      // mistimed: whatever you meant by it, a plain ball off the middle of the net, there to be dug
+      if (o.q < 0.55 && speed !== DINK) {
+        speed = 8.2;
+        spin *= 0.2;
+      }
     } else {
       spin = aimAway(k, P);
       speed = Math.random() < 0.1 ? DINK : rand(AI.smash[0], AI.smash[1]);
       err = rand(AI.err[0], AI.err[1]) + o.stretch * 0.08;
     }
     launchSmash(P, speed, spin, err, posOf(k));
+    g.smashBy = k;
+    g.smashQ = isYou(k) && speed !== DINK ? o.q : -1;
     g.toNet = true;
     sfx('slap', P.x, P.y, P.z, clamp(speed / 7, 0.6, 1.5));
   } else {
@@ -1097,8 +1204,9 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     ax /= ad;
     az /= ad;
     const r = kind === 'set' ? 1.0 : 0.95;
-    const err = (isYou(k) ? 0.1 + 0.3 * o.stretch + (o.auto ? 0.25 : 0) : 0.12 + 0.15 * o.stretch) * (1 - 0.3 * o.q);
+    const err = isYou(k) ? 0.08 + 0.3 * o.stretch + 1.6 * (1 - o.q) ** 1.3 + (o.auto ? 0.25 : 0) : (0.12 + 0.15 * o.stretch) * (1 - 0.3 * o.q);
     launchPop(P, g.cx + ax * r, g.cz + az * r, 1.1, kind === 'set' ? 2.35 : 2.55, err);
+    g.popQ = isYou(k) ? o.q : -1;
     g.toNet = false;
     sfx('slap', P.x, P.y, P.z, o.auto ? 0.3 : 0.45);
   }
@@ -1113,6 +1221,7 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     g.faceT = 0.45;
   } else {
     const w = g.npc[k];
+    struck(w, armsFor(kind, hb), P.x, P.y, P.z, R, -1);
     // (a dig at full stretch plays out, back up onto the feet: the touch doesn't cut it off)
     if (!(w.play!.move === 'dive' && w.play!.t < 0.6)) setMove(w, move);
     // (the spike's clock is set at the strike, so the arm's whipping through now;
@@ -1314,9 +1423,16 @@ function replan() {
   // it (a ball put into the gap between them means a dive, and dives fail;
   // that's what makes aiming away from them pay). Your mate's a bit better.
   let p: number;
-  if (g.netHits === 0 && !coming) p = m > -0.1 ? 0.985 : 0.3;
+  // (your pop, mistimed, goes up anyhow: your mate gets to it less often)
+  if (g.netHits === 0 && !coming) p = m > -0.1 ? (g.popQ >= 0 && g.popQ < 0.55 ? 0.7 : 0.985) : 0.3;
   else if (k === 1 && spike.on) p = clamp(AI.mateDig[0] + AI.mateDig[1] * m, 0.1, 0.97);
-  else p = clamp(AI.dig[0] + AI.dig[1] * m - AI.dig[2] * Math.max(0, run - 0.6), 0.1, 0.97);
+  else {
+    p = clamp(AI.dig[0] + AI.dig[1] * m - AI.dig[2] * Math.max(0, run - 0.6), 0.1, 0.97);
+    // your smash: mistimed, it's a gift (slow and easy to read, they're on it); timed right,
+    // much harder to get to than its speed alone makes it
+    const q = g.smashQ;
+    if (q >= 0 && teamOf(k) === 1) p = q < 0.55 ? Math.max(p, 0.96) : q > 0.95 ? p * 0.7 : p;
+  }
   const get = you || Math.random() < p;
   const t = (i + 1) * FRAME;
   const miss = get ? 0 : rand(0.6, 1.2);
@@ -1333,6 +1449,7 @@ function replan() {
     ox: Math.cos(ma) * miss,
     oz: Math.sin(ma) * miss,
     lunged: false,
+    roll: (ma * 7.31) % 1,
   };
   if (spike.on) spike.cue = { x: PX[i], z: PZ[i], y: groundAt(PX[i], PZ[i]), t, T: t, who: whoOf(k) };
 }
@@ -1360,7 +1477,7 @@ function lose(team: number, why: string) {
 }
 
 /** (for the tests' log: who lost it, on which touch, and whose ball it was meant to be) */
-const loserTag = () => `${g.side}/${g.last}/${g.touches}/${g.netHits}/${g.plan ? g.plan.k : -1}`;
+const loserTag = () => `${g.side}/${g.last}/${g.touches}/${g.netHits}/${g.plan ? g.plan.k : -1}/s${g.smashBy}/q${g.smashQ < 0 ? 'x' : g.smashQ > 0.95 ? 'P' : g.smashQ > 0.6 ? 'G' : 'B'}`;
 
 function endRally() {
   spike.phase = 'point';
@@ -1433,6 +1550,7 @@ export function stepSpike(dt: number, you: LawnYou) {
   g.you.y = you.y - you.up;
   g.facing = you.facing;
   g.t += dt;
+  g.now += dt;
   for (const w of g.npc) {
     w.play!.t += dt;
     // (busy playing: they don't stop to wave at you as you come by)
@@ -1441,8 +1559,14 @@ export function stepSpike(dt: number, you: LawnYou) {
 
   if (spike.on) {
     // your press waits a moment for the ball
-    if (you.hit || you.alt) g.pending = { alt: you.alt, t: 0 };
-    else if (g.pending && (g.pending.t += dt) > BUFFER) g.pending = null;
+    // (the first press counts: pressing again while it waits doesn't start it over)
+    // (and pressing over and over isn't timing it: a press that comes hard on the heels of
+    // another is played as early, whenever the ball arrives)
+    if (you.hit || you.alt) {
+      if (!g.pending) g.pending = { alt: you.alt, t: 0, mashed: g.now - g.pressAt < MASH };
+      else g.pending.mashed = true;
+      g.pressAt = g.now;
+    } else if (g.pending && (g.pending.t += dt) > BUFFER) g.pending = null;
     g.sinceYou += dt;
     g.lunge = Math.max(0, g.lunge - dt);
   }
@@ -1754,6 +1878,7 @@ function stepServe(dt: number, you: LawnYou) {
     b.x = at[0];
     b.y = at[1];
     b.z = at[2];
+    reachFor(w, 'hold', b.x, b.y, b.z, R * SHOWN, -1);
     const ready = Math.hypot(w.x - hx, w.z - hz) < 0.3 && w.play!.pace < 0.4;
     // (and you about where you should be, or it's been long enough)
     let youReady = !spike.on || g.t > 3.5;
@@ -1779,6 +1904,9 @@ function stepServe(dt: number, you: LawnYou) {
   b.x = w.x + ox + (fx * 0.35 - ox) * u;
   b.z = w.z + oz + (fz * 0.35 - oz) * u;
   b.y = w.y + toss.h;
+  // off the hand as it goes up, then the palm down on it as it falls
+  if (toss.t < 0.12) reachFor(w, 'hold', b.x, b.y, b.z, R * SHOWN, -1, 1 - toss.t / 0.12);
+  else reachFor(w, 'palm', b.x, b.y, b.z, R * SHOWN, -1, strikeWeight(-Math.max(0, (toss.vh + 1.4) / G)));
   if (toss.vh < -1.4) serve(k, rand(0.55, 1), rand(-0.6, 0.6), rand(-0.5, 0.6));
 }
 
@@ -1805,7 +1933,10 @@ function serve(k: number, q: number, aimX: number, aimY: number) {
     setPose('slap');
     g.poseT = 0;
     g.sinceYou = 0;
-  } else setMove(g.npc[k], 'slap');
+  } else {
+    setMove(g.npc[k], 'slap');
+    struck(g.npc[k], 'palm', P.x, P.y, P.z, R * SHOWN, -1);
+  }
   syncScore();
   replan();
   changed();
@@ -1874,16 +2005,25 @@ function stepYou(you: LawnYou, dt: number) {
     const stretch = clamp((r.d - 0.55) / (REACH - 0.55), 0, 1);
     // struck about waist to head high is best; down at your feet or up at full stretch, worse
     const height = r.hb < 0.7 ? (0.7 - r.hb) / 0.65 : r.hb > 1.7 ? (r.hb - 1.7) / 0.5 : 0;
-    const q = clamp(1 - 0.6 * height - 0.35 * stretch, 0.1, 1);
+    // and the timing: pressed just as it gets to you is best; pressed early it waited for the
+    // ball, and you're not set for it (a press long before is as good as a guess); pressed
+    // late, it's dropped to your knees
+    const early = pd.t;
+    const late = f.vy < 0 && r.hb < 0.95;
+    const how = late ? 'late' : pd.mashed ? 'early' : early < PERFECT && height === 0 ? 'perfect' : early < GOOD ? 'good' : 'early';
+    const timing = how === 'perfect' ? 1 : how === 'good' ? 0.75 : 0.4;
+    const q = clamp(Math.min(1 - 0.6 * height - 0.35 * stretch, timing), 0.1, 1);
+    timed(how);
     const nearNet = Math.hypot(f.x - g.cx, f.z - g.cz) < 0.85 && r.hb > 0.7 && r.hb < 1.8;
     const kind = pd.alt || g.touches >= 2 || nearNet ? 'smash' : 'pop';
     touch(0, kind, { stretch, q, aimX: you.aimX, aimY: you.aimY, jump: you.airborne, auto: false });
     g.pending = null;
     return;
   }
-  // played for you: a first touch, right to you, that's yours
-  if (g.touches === 0 && g.last !== 0 && r.d < AUTO && r.hb > 0.2 && r.hb < 1.8 && g.plan?.k === 0) {
-    touch(0, 'pop', { stretch: 0, q: 0.3, aimX: 0, aimY: 0, jump: false, auto: true });
+  // pressed nothing: a first touch that's come right to you is scrambled up at the last
+  // moment, just before it lands (a poor one: you get it up, no more)
+  if (g.touches === 0 && g.last !== 0 && r.d < AUTO && r.hb > 0.2 && r.hb < 0.5 && f.vy < 0 && g.plan?.k === 0) {
+    touch(0, 'pop', { stretch: 0, q: 0.15, aimX: 0, aimY: 0, jump: false, auto: true });
   }
 }
 
@@ -1913,8 +2053,11 @@ function placeCamera(dt: number, you: { x: number; z: number; y: number; up: num
     g.camA = want;
     g.camSet = true;
   } else {
+    // (it holds still while you're near enough behind it, so running to the
+    // ball doesn't swing the whole view; gone further round, it comes after you)
     const d = wrap(want - g.camA);
-    g.camA = wrap(g.camA + clamp(d * Math.min(1, dt * 3), -2 * dt, 2 * dt));
+    const over = Math.sign(d) * Math.max(0, Math.abs(d) - CAM_SLACK);
+    g.camA = wrap(g.camA + clamp(over * Math.min(1, dt * 2.5), -1.4 * dt, 1.4 * dt));
   }
   const nx = Math.cos(g.camA);
   const nz = Math.sin(g.camA);
@@ -2000,17 +2143,18 @@ function hints(you: LawnYou) {
   } else if (ph === 'rally') {
     const mine = g.side === 0 && !(g.netHits === 0 && g.toNet) && g.plan?.k === 0;
     if (mine) {
-      const f = g.fly;
-      const nearNet = !!f && Math.hypot(f.x - g.cx, f.z - g.cz) < 0.85 && f.y - g.you.y > 0.7;
+      // (where you'll meet it, not where it is now: the line doesn't flick between the two
+      // as the ball goes past the net on its way to you)
+      const pl = g.plan;
+      const nearNet = !!pl && Math.hypot(pl.x - g.cx, pl.z - g.cz) < 0.85 && pl.h > 0.7;
       if (g.touches >= 2 || nearNet) {
-        p = 'F to smash it onto the net';
-        tp = 'Smash it onto the net';
+        p = 'F just as it reaches you: smash it onto the net';
+        tp = 'Hit just as it reaches you: smash it';
       } else {
-        p = 'F to pop it to your mate · Q to smash';
-        tp = 'Hit to pop it to your mate';
+        p = 'F just as it reaches you: pop it to your mate';
+        tp = 'Hit just as it reaches you: pop it up';
       }
       // (too far to get to on your feet: the button throws you at it)
-      const pl = g.plan;
       if (pl && pl.t < 0.6 && Math.hypot(pl.x - g.you.x, pl.z - g.you.z) > REACH + 0.2) {
         p = 'F to dive for it';
         tp = 'Hit to dive for it';
@@ -2035,6 +2179,24 @@ function hints(you: LawnYou) {
   if (cue) cue.t = Math.max(0, g.plan ? g.plan.t : 0);
   const pull = spike.pull;
   pull.vx = pull.vz = 0;
+  // your ball: run there for you (the keys aim the touch instead), to be at
+  // the spot a beat before it is, and pulled up on it
+  const steer = arena.steer;
+  steer.on = false;
+  if (cue && cue.who === 'you' && ph === 'rally' && g.lunge <= 0 && !you.airborne) {
+    const dx = cue.x - you.x;
+    const dz = cue.z - you.z;
+    const d = Math.hypot(dx, dz);
+    steer.on = true;
+    if (d < 0.12) steer.vx = steer.vz = 0;
+    else {
+      const t = Math.max(0.12, cue.t - 0.12);
+      const v = Math.min(RUN, Math.max(2.4, (d / t) * 1.15), Math.sqrt(2 * 9 * d));
+      steer.vx = (dx / d) * v;
+      steer.vz = (dz / d) * v;
+    }
+    return;
+  }
   if (g.lunge > 0) {
     // diving: flung along the grass (less of a fling on top of your own running)
     const v = Math.hypot(you.aimX, you.aimY) > 0.2 ? 2.5 : 6;
@@ -2111,6 +2273,7 @@ function stepPeople(dt: number) {
   for (let k = 0; k < 4; k++) {
     if (isYou(k)) continue;
     const w = g.npc[k];
+    followThrough(w, dt);
     if (plan && plan.k === k) {
       // going for it: a beat to read it (on their toes, a half step), then flat out
       const tx = plan.x + plan.ox;
@@ -2129,6 +2292,11 @@ function stepPeople(dt: number) {
         plan.lunged = true;
         dive(k, tx, tz, plan.t);
       }
+      // the arms to it as it comes: the forearms under a low one, the
+      // fingers over a set, the palm on one to be slapped down
+      // (how soon: the plan's moment, or sooner if it's already right there)
+      const soon = Math.min(plan.t, Math.max(0, d - 0.4) / Math.max(2, Math.hypot(f.vx, f.vy, f.vz)));
+      if (plan.get && soon < 0.3 && plan.react <= 0) reachFor(w, armsFor(npcKind(k, f.x, f.z, hb, plan.roll), hb), f.x, f.y, f.z, R, -1, strikeWeight(-Math.max(0, soon)));
       if (plan.get) {
         if (d <= reach && hb > 0.04 && hb < 2.4 && (plan.t <= 0.02 || (d < 0.4 && hb < plan.h + 0.3)) && offNet(f) && (free(w) || diving)) npcTouch(k, d);
       } else if (!plan.lunged && plan.t < 0.25) {
@@ -2203,19 +2371,29 @@ function dive(k: number, tx: number, tz: number, t: number) {
 }
 
 /** One of them plays the ball: what touch it should be */
+/** The touch an NPC will make of a ball `hb` up off their feet at (x, z),
+    their mind made up by `roll` */
+function npcKind(k: number, x: number, z: number, hb: number, roll: number): 'pop' | 'set' | 'smash' {
+  const nearNet = Math.hypot(x - g.cx, z - g.cz) < 0.9 && hb > 0.7 && hb < 1.6;
+  if (g.touches >= 2) return 'smash';
+  // (your mate: sets you up, yours being the next touch, and smashes the third)
+  if (spike.on && k === 1) return 'set';
+  if (g.touches === 0) return nearNet && roll < 0.6 ? 'smash' : 'pop';
+  return roll < (nearNet ? 0.8 : 0.5) ? 'smash' : 'pop';
+}
+
+/** Which part of them meets the ball for that touch, as touch() picks the arms */
+function armsFor(kind: 'pop' | 'set' | 'smash', hb: number): TouchKind {
+  if (kind === 'smash') return 'palm';
+  return hb < 1.0 ? 'forearms' : 'fingers';
+}
+
 function npcTouch(k: number, d: number) {
   const f = g.fly!;
   const stretch = clamp((d - 0.4) / (NPC_REACH - 0.4), 0, 1);
   const o: Touch = { stretch, q: 0.8, aimX: 0, aimY: 0, jump: false, auto: false };
   const hb = f.y - g.npc[k].y;
-  const nearNet = Math.hypot(f.x - g.cx, f.z - g.cz) < 0.9 && hb > 0.7 && hb < 1.6;
-  let kind: 'pop' | 'set' | 'smash';
-  if (g.touches >= 2) kind = 'smash';
-  else if (spike.on && k === 1) kind = 'set';
-  // (your mate: sets you up, yours being the next touch, and smashes the third)
-  else if (g.touches === 0) kind = nearNet && Math.random() < 0.6 ? 'smash' : 'pop';
-  else kind = Math.random() < (nearNet ? 0.8 : 0.5) ? 'smash' : 'pop';
-  touch(k, kind, o);
+  touch(k, npcKind(k, f.x, f.z, hb, g.plan?.k === k ? g.plan.roll : Math.random()), o);
 }
 
 /* --- For the tests ------------------------------------------------------------------------------- */

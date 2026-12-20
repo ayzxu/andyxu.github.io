@@ -171,6 +171,7 @@ function clearStats() {
   spikeStats.touches = spikeStats.points = spikeStats.rims = spikeStats.nets = 0;
   for (const k of Object.keys(spikeStats.faults)) delete spikeStats.faults[k];
   spikeStats.log.length = 0;
+  for (const k of Object.keys(spikeStats.timing) as (keyof typeof spikeStats.timing)[]) spikeStats.timing[k] = 0;
 }
 
 /** You, standing still where the game put you */
@@ -520,9 +521,11 @@ function makeYou(kind: Kind) {
       // the Walker: toward the keys' velocity, with its grip
       const air = b.up > 0;
       const mag = Math.hypot(tx, tz);
-      const grip = air ? 2.2 : mag > 0 ? 7 : 11;
-      b.vx += (tx * 5.8 - b.vx) * Math.min(1, DT * grip);
-      b.vz += (tz * 5.8 - b.vz) * Math.min(1, DT * grip);
+      // (run to your ball by the game: the keys only aim then)
+      const steered = arena.steer.on && !air;
+      const grip = air ? 2.2 : steered ? 10 : mag > 0 ? 7 : 11;
+      b.vx += ((steered ? arena.steer.vx : tx * 5.8) - b.vx) * Math.min(1, DT * grip);
+      b.vz += ((steered ? arena.steer.vz : tz * 5.8) - b.vz) * Math.min(1, DT * grip);
       b.x += b.vx * DT;
       b.z += b.vz * DT;
       if (b.up > 0 || b.vy > 0) {
@@ -754,19 +757,21 @@ describe('spikeball balance', () => {
   for (const seed of seedsFor('SPIKE_BAL_SEEDS', [1])) {
     it(`loses a button masher nearly every point, and beats a slow, careless player more often than not (seed ${seed})`, () => {
       const masher = simulate(SECS, 'masher', seed);
-      expect(share(masher)).toBeLessThan(0.15);
+      // (what a masher gets is mostly what they give away: a rim, a fault)
+      expect(share(masher)).toBeLessThan(0.2);
       expect(masher.wins).toBe(0);
       const sloppy = simulate(SECS, 'sloppy', seed + 1000);
-      expect(share(sloppy)).toBeGreaterThan(0.33);
-      expect(share(sloppy)).toBeLessThan(0.56);
+      expect(share(sloppy)).toBeGreaterThan(0.38);
+      expect(share(sloppy)).toBeLessThan(0.58);
       if (say) process.stderr.write(`seed ${seed}: masher ${share(masher).toFixed(2)} ${masher.wins}/${masher.games}, sloppy ${share(sloppy).toFixed(2)} ${sloppy.wins}/${sloppy.games}\n`);
     }, 120000);
 
-    it(`rewards going to the ring, timing the press and aiming away from them: most games won (seed ${seed})`, () => {
+    it(`rewards timing the press and aiming away from them: nearly every game won (seed ${seed})`, () => {
       const smart = simulate(SECS, 'smart', seed);
       const perPoint = spikeStats.touches / spikeStats.points;
-      expect(share(smart)).toBeGreaterThan(0.47);
-      expect(smart.wins / smart.games).toBeGreaterThan(0.35);
+      // (timing it is what wins: clearly more points than the careless player, and nearly every game)
+      expect(share(smart)).toBeGreaterThan(0.6);
+      expect(smart.wins / smart.games).toBeGreaterThan(0.8);
       // rallies: a few net bounces a point, not one touch and not forty
       expect(perPoint).toBeGreaterThan(4);
       expect(perPoint).toBeLessThan(20);

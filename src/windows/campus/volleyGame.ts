@@ -51,6 +51,8 @@ import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END } from './lawnMoves';
 import { arena, leaveArena, setPose, type ArenaPose } from './arena';
+import { heldBy } from './npcMotion';
+import { followThrough, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
 import { claimArea, releaseArea } from './keepOff';
 import { fovFor } from './tennisGame';
 import { sfx } from './sfx';
@@ -700,6 +702,7 @@ export function endVolley() {
   leaveArena();
   volley.on = false;
   releaseArea('volley');
+  for (const sl of S.slots) if (sl.w) heldBy.delete(sl.w);
   if (S.you >= 0 && S.watcher && people.includes(S.watcher)) {
     S.slots[S.you].w = S.watcher;
     S.slots[S.you].vel.vx = S.watcherVel.vx;
@@ -933,8 +936,15 @@ export function stepVolley(dt: number, you: LawnYou) {
     if (you.alt) S.press = { alt: true, t: 0 };
     if (down || (S.press && (S.press.t += dt) > BUFFER)) S.press = null;
     S.poseT += dt;
-    if (S.poseT > ((LAWN_END as Record<string, number>)[arena.pose] ?? 0.75) && arena.pose !== 'none' && arena.pose !== 'toss' && arena.pose !== 'cheer' && !down) setPose('none');
+    if (S.poseT > ((LAWN_END as Record<string, number>)[arena.pose] ?? 0.75) && arena.pose !== 'none' && arena.pose !== 'toss' && arena.pose !== 'cheer' && arena.pose !== 'hold' && !down) setPose('none');
     if (arena.pose === 'cheer' && S.poseT > 1.6) setPose('none');
+    // the ball in your hands: both of them on it, at the chest
+    const holding = youHold();
+    if (holding && (arena.pose === 'none' || (arena.pose === 'catch' && S.poseT > 0.2))) {
+      setPose('hold');
+      S.poseT = 0;
+      blendBall();
+    } else if (!holding && arena.pose === 'hold') setPose('none');
   }
   stepFx(dt);
 
@@ -983,6 +993,7 @@ export function stepVolley(dt: number, you: LawnYou) {
     if (sl.dove) backUp(i);
   }
   if (S.watcher) stepWatcher(dt);
+  syncHeld();
   if (volley.on) {
     placeCamera(S.yu, S.yv, you.y - court.y, dt);
     yourFacing(me);
@@ -1222,7 +1233,10 @@ function stepServe(dt: number, you: LawnYou) {
   b.x = hx;
   b.y = toss.y;
   b.z = hz;
+  // the palm up to meet it at the top of the toss
+  reachFor(w, 'palm', b.x, b.y, b.z, b.r, -1, strikeWeight(-Math.max(0, (toss.vh - 0.25) / G)));
   if (toss.vh < 0.25) {
+    struck(w, 'palm', b.x, b.y, b.z, b.r, -1);
     const K = skillOf(i);
     const q = rand(0.55, 1);
     const fault = Math.random() < K.fault ? pick(['net', 'long'] as const) : null;
@@ -1236,9 +1250,7 @@ function yourServe(dt: number, you: LawnYou) {
   const fx = -Math.sin(arena.yaw);
   const fz = -Math.cos(arena.yaw);
   if (!S.toss) {
-    b.x = you.x + fx * 0.35 - fz * 0.15;
-    b.z = you.z + fz * 0.35 + fx * 0.15;
-    b.y = you.y + 1.05;
+    holdAt(b, handsOf(S.you));
     if (S.t > 0.3 && (S.press || S.t > 14)) {
       S.press = null;
       // up from your hand to about 2.5 m (the top's the sweet spot)
@@ -1550,6 +1562,23 @@ function stepLob(dt: number) {
   }
 }
 
+/** The ball's in your hands (not on its way up in a toss) */
+function youHold(): boolean {
+  return S.you >= 0 && S.hold === S.you && !(volley.phase === 'serve' && S.toss) && !S.lob.on;
+}
+
+/** Whoever has the ball in their hands gets both hands drawn on it (npcMotion's heldBy) */
+function syncHeld() {
+  for (const sl of S.slots) if (sl.w) heldBy.delete(sl.w);
+  if (S.watcher) heldBy.delete(S.watcher);
+  const b = volley.ball;
+  const i = S.hold;
+  if (!b || i < 0 || i === S.you || S.lob.on) return;
+  if (volley.phase === 'serve' && S.toss && i === S.server) return;
+  const w = S.slots[i]?.w;
+  if (w && !knocked(w)) heldBy.set(w, b);
+}
+
 /** Where someone holds the ball (the court's ball: you too); a shared array, read it at once */
 const handAt: [number, number, number] = [0, 0, 0];
 function handsOf(i: number, fwd = 0.32, up = 1.0, right = 0.1): [number, number, number] {
@@ -1558,6 +1587,15 @@ function handsOf(i: number, fwd = 0.32, up = 1.0, right = 0.1): [number, number,
     const face = volley.phase === 'serve' ? arena.yaw : me.facing;
     const fx = -Math.sin(face);
     const fz = -Math.cos(face);
+    if (arena.pose === 'hold' && performance.now() - arena.handsAt < 250) {
+      // between your palms as they were last drawn (and on with you as far
+      // as you've gone since), a little out in front of them
+      const [hl, hr] = arena.hands;
+      handAt[0] = (hl[0] + hr[0]) / 2 + fx * 0.06 + me.vx / 60;
+      handAt[1] = (hl[1] + hr[1]) / 2;
+      handAt[2] = (hl[2] + hr[2]) / 2 + fz * 0.06 + me.vz / 60;
+      return ownSide(i);
+    }
     handAt[0] = me.x + fx * 0.35 - fz * 0.15;
     handAt[1] = me.y + 1.05;
     handAt[2] = me.z + fz * 0.35 + fx * 0.15;
@@ -2194,12 +2232,16 @@ function setCue(u: number, v: number, at: number, who: Who) {
 
 /* --- The players at it -------------------------------------------------------------------------- */
 
+/** Which part of them meets the ball, for each touch */
+const ARMS_FOR: Record<Touch, TouchKind> = { pass: 'forearms', set: 'fingers', spike: 'palm', tip: 'fingers', over: 'forearms', serve: 'palm', block: 'palm' };
+
 function stepNpcs(dt: number) {
   const f = S.f!;
   for (const [i, sl] of S.slots.entries()) {
     const w = sl.w;
     if (!w || i === S.you) continue;
     if (knocked(w)) continue;
+    followThrough(w, dt);
     const p = sl.plan;
     if (!p || p.done) {
       walkTo(i, sl.spot[0], sl.spot[1], 4.6, dt);
@@ -2207,6 +2249,12 @@ function stepNpcs(dt: number) {
     }
     const s = side(sl.team);
     const left = p.at - f.t;
+    // the arms to the ball as it comes: the flat of the forearms for a pass,
+    // the fingers over it for a set, the palm for a spike
+    if (p.kind !== 'block' && p.kind !== 'leave' && !p.miss && left < 0.3 && left > -0.05 && volley.ball) {
+      const b = volley.ball;
+      reachFor(w, ARMS_FOR[p.kind], b.x, b.y, b.z, b.r, -1, strikeWeight(-left));
+    }
     if (p.kind === 'spike') {
       if (p.jumped) {
         // up: carried on a little toward the net by the run in
@@ -2264,6 +2312,8 @@ function stepNpcs(dt: number) {
       continue;
     }
     scrambled = sl.dove;
+    const b0 = volley.ball;
+    if (b0) struck(w, ARMS_FOR[p.kind], b0.x, b0.y, b0.z, b0.r, -1);
     npcTouch(i, p.kind);
     scrambled = false;
     if (f.gen !== S.planGen) replan();

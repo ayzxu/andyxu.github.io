@@ -1,0 +1,236 @@
+/* crowdPose — how each person in the crowd stands, walks, runs, sits, waves
+   or plays this frame (Crowd.tsx draws them): the joints' angles, for
+   either figure (the simple one made of parts, or a real one, whose joints
+   are within a few centimetres). Kept apart from the drawing so a test can
+   pose someone exactly as they're drawn. */
+
+import { Act, type Person } from './crowdSim';
+import { sportPose } from './fieldPlay';
+import { buskPose } from './busking';
+import { finishPose, holdHeld, type Arms } from './npcMotion';
+import { applyTouch, notePalms, type Legs } from './contact';
+
+/* the skeleton, for a person 1.75 m tall; +x is their left, +z ahead */
+export const HIP: [number, number] = [0.09, 0.935];
+export const THIGH = 0.44;
+export const SHIN = 0.43;
+export const SHOULDER: [number, number] = [0.2, 1.42];
+export const UPPER = 0.28;
+export const FORE = 0.26;
+export const NECK = 1.47;
+export const CHEST = 1.19;
+
+/* --- Posing ------------------------------------------------------------------------- */
+
+/** A limb's joints: [rx, rz] where it meets the body (negative rx swings
+    it forward, rz out to the side: + for the left), then the bend at the
+    middle joint (knee: + folds the shin back; elbow: − folds the forearm
+    forward) and the end (ankle; for the arm, how far the forearm turns in) */
+export type Limb = { rx: number; rz: number; bend: number; end: number };
+export type Pose = {
+  legL: Limb;
+  legR: Limb;
+  armL: Limb;
+  armR: Limb;
+  /** head: nod (+ down) and turn */
+  nod: number;
+  turn: number;
+  /** the whole body: tipped forward (+), and raised or lowered */
+  lean: number;
+  lift: number;
+};
+
+export const limb = (): Limb => ({ rx: 0, rz: 0, bend: 0, end: 0 });
+const set = (l: Limb, rx: number, rz: number, bend: number, end: number) => {
+  l.rx = rx;
+  l.rz = rz;
+  l.bend = bend;
+  l.end = end;
+};
+/** feet flat: the ankle undoes the hip and knee (and the body's tip) */
+const flatFoot = (l: Limb, lean: number) => (l.end = -(l.rx + l.bend + lean));
+
+/** How someone stands (or sits, or walks) this frame, for a figure whose
+    hips are `hipY` up */
+export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
+  const seed = w.seed * 50;
+  const habit = Math.floor(w.seed * 3);
+  const { legL, legR, armL, armR } = out;
+  out.nod = 0;
+  out.turn = w.gaze;
+  out.lean = 0;
+  out.lift = 0;
+  set(legL, 0, 0.03, 0.06, 0);
+  set(legR, 0, -0.03, 0.06, 0);
+  set(armL, 0.04, 0.08, -0.15, 0);
+  set(armR, 0.04, -0.08, -0.15, 0);
+
+  if (w.kind === 'sit') {
+    if (Math.floor(w.seed * 13) % 2 === 0) {
+      // knees up, forearms resting on them
+      out.lean = 0.1;
+      set(legL, -2.32 - out.lean, 0.1, 2.05, 0);
+      set(legR, -2.28 - out.lean, -0.1, 2.0, 0);
+      set(armL, -0.85, 0.14, -0.85, -0.25);
+      set(armR, -0.85, -0.14, -0.85, 0.25);
+    } else {
+      // legs out in front, leaning back on the hands
+      out.lean = -0.38;
+      set(legL, -1.5 - out.lean, 0.08, 0.3, 0);
+      set(legR, -1.5 - out.lean, -0.12, 0.08, 0);
+      set(armL, 0.45 - out.lean, 0.28, -0.1, 0);
+      set(armR, 0.45 - out.lean, -0.28, -0.1, 0);
+    }
+    // sat on the ground (the hips turn with the lean, about the feet)
+    out.lift = 0.15 - hipY * Math.cos(out.lean);
+    flatFoot(legL, out.lean);
+    flatFoot(legR, out.lean);
+    out.nod = -0.05 + 0.08 * Math.sin(t * 0.5 + seed);
+  } else if (w.gait > 0.15 && !w.fall) {
+    // the gait: the left leg at phase, the right half a stride behind
+    const run = w.gait > 2.6;
+    const a = run ? Math.min(0.78, 0.3 + 0.12 * w.gait) : Math.min(0.46, 0.18 + 0.19 * w.gait);
+    const swing = run ? 1.75 : 1.05;
+    const stance = run ? 0.32 : 0.08;
+    let drop = 0;
+    for (const [leg, arm, ph] of [
+      [legL, armL, w.phase],
+      [legR, armR, w.phase + Math.PI],
+    ] as const) {
+      const fwd = a * Math.sin(ph);
+      leg.rx = -fwd;
+      // the knee folds through the swing (most just after toe-off) and gives
+      // a little as the foot takes the weight
+      leg.bend = swing * Math.max(0, Math.cos(ph + 0.45)) ** 1.3 + stance * Math.max(0, -Math.cos(ph + 0.3));
+      // heel first, then rolling off the toe
+      leg.end = -(leg.rx + leg.bend) * 0.85 + (run ? 0 : 0.18 * Math.sin(ph + 2.6));
+      drop = Math.max(drop, hipY * (1 - Math.cos(fwd)));
+      // arms swing against the legs; elbows bent, a lot when running
+      arm.rx = fwd * (run ? 0.95 : 0.6);
+      arm.bend = run ? -1.45 - 0.2 * Math.sin(ph) : -0.22 - 0.3 * Math.max(0, -Math.sin(ph));
+    }
+    armL.rz = run ? 0.14 : 0.07;
+    armR.rz = -armL.rz;
+    out.lift = -drop * (run ? 0.5 : 0.9) + (run ? Math.abs(Math.cos(w.phase)) * 0.07 : Math.abs(Math.cos(w.phase)) * 0.015);
+    out.lean = run ? 0.2 : 0.035 + w.gait * 0.015;
+  } else {
+    // standing about: weight on one leg then the other, and what they do with their hands
+    const shift = Math.sin(t * 0.33 + seed);
+    legL.bend = 0.05 + 0.14 * Math.max(0, shift);
+    legR.bend = 0.05 + 0.14 * Math.max(0, -shift);
+    legL.rx = -legL.bend * 0.4;
+    legR.rx = -legR.bend * 0.4;
+    flatFoot(legL, 0);
+    flatFoot(legR, 0);
+    out.lift = -0.02 * Math.abs(shift);
+    if (habit === 1) {
+      // hands in pockets
+      set(armL, 0.15, 0.12, -0.5, 0.25);
+      set(armR, 0.15, -0.12, -0.5, -0.25);
+    } else if (habit === 2) {
+      // arms folded
+      set(armL, -0.22, 0.12, -1.5, -1.15);
+      set(armR, -0.2, -0.12, -1.55, 1.15);
+    } else {
+      armL.rx = 0.04 + 0.04 * Math.sin(t * 1.3 + seed);
+      armR.rx = 0.04 + 0.04 * Math.sin(t * 1.1 + seed * 1.7);
+    }
+    if (w.kind === 'stand' && Math.sin(t * 0.55 + seed) > 0.5) {
+      // talking, with a hand
+      set(armR, -0.32 + 0.12 * Math.sin(t * 3.1 + seed), -0.1, -1.25 + 0.2 * Math.sin(t * 4.3 + seed), 0.3 * Math.sin(t * 2.3));
+    }
+    out.nod = 0.05 * Math.sin(t * 0.4 + seed);
+    if (w.kind === 'walk' && w.pause > 0) {
+      // on the phone, both hands
+      set(armR, -0.42, 0.2, -1.5, 0.45);
+      set(armL, -0.38, -0.2, -1.45, -0.45);
+      out.nod = 0.5;
+      out.turn *= 0.3;
+    }
+  }
+
+  if (w.play) sportPose(w, out);
+  if (w.busk) buskPose(w, t, out);
+  const jig = (k: number) => Math.sin(t * k + seed);
+  switch (w.react) {
+    case Act.Dodge:
+    case Act.Stagger: {
+      // caught off balance: the elbows come up and a little out, the weight
+      // rocks back, and it all settles again (eased in and out of whatever
+      // they were doing, not flung wide)
+      const k = Math.sin(Math.PI * Math.min(1, w.reactT / (w.react === Act.Dodge ? 0.9 : 0.6)));
+      const sway = 0.07 * Math.sin(w.reactT * 8 + seed);
+      const to = (l: Limb, rx: number, rz: number, bend: number) => {
+        l.rx += (rx - l.rx) * k;
+        l.rz += (rz - l.rz) * k;
+        l.bend += (bend - l.bend) * k;
+        l.end *= 1 - k;
+      };
+      to(armL, -0.2, 0.5 + sway, -0.95);
+      to(armR, 0.15, -(0.42 - sway), -0.8);
+      if (w.hop > 0.03) {
+        set(legL, -0.55, 0.06, 0.9, 0);
+        set(legR, 0.2, -0.06, 0.6, 0);
+      }
+      out.lean -= 0.07 * k;
+      out.nod += (-0.12 - out.nod) * k;
+      out.turn *= 1 - k;
+      break;
+    }
+    case Act.Shake:
+      set(armR, -2.2 + 0.18 * jig(22), -0.12, -0.95, 0);
+      break;
+    case Act.Wave:
+      // the arm out to the side, the forearm standing up from it, waving
+      set(armR, 0.2, -1.3, 0, -1.55 + 0.38 * Math.sin(w.reactT * 13));
+      out.turn = 0;
+      break;
+    case Act.Throw:
+      if (w.reactT < 0.55) {
+        const k = w.reactT / 0.55;
+        set(armR, 2.2 * k, -0.25, -1.4 * k, 0);
+      } else set(armR, -1.7, -0.1, -0.2, 0);
+      break;
+    case Act.Knocked:
+      set(armL, -0.4, 1.5 + 0.4 * jig(19), -0.4, 0);
+      set(armR, -0.2, -(1.4 + 0.4 * jig(17)), -0.6, 0);
+      set(legL, -0.5, 0.25, 0.7, 0);
+      set(legR, 0.25, -0.2, 0.4, 0);
+      out.turn = 0;
+      break;
+    case Act.Down:
+    case Act.GetUp: {
+      // sprawled: limbs out; getting up, through a crouch
+      const up = w.react === Act.GetUp ? Math.sin(Math.PI * (1 - w.fall)) : 0;
+      set(armL, -0.3 * up, 1.1 * (1 - up) + 0.2, -0.3 - 0.8 * up, 0);
+      set(armR, -0.3 * up, -1.0 * (1 - up) - 0.2, -0.4 - 0.8 * up, 0);
+      set(legL, -0.1 - 1.2 * up, 0.22 * (1 - up), 0.15 + 1.8 * up, 0);
+      set(legR, 0.05 - 1.1 * up, -0.18 * (1 - up), 0.4 + 1.6 * up, 0);
+      flatFoot(legL, 0);
+      flatFoot(legR, 0);
+      out.lift -= 0.38 * up;
+      out.turn = 0;
+      out.nod = -0.2 * (1 - up);
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * A player's last touches, after poseOf (Crowd.tsx draws them so): a
+ * basketball player's crossfade and hands on the ball (npcMotion.ts), the
+ * ball held by a lawn game's player in both hands, and whatever the game
+ * says they're touching (contact.ts). `at` gets where they're drawn from
+ * their spot (a nudge still being glided out).
+ */
+export function finishPlayer(w: Person, pose: Pose, dt: number, size: number, arms: Arms, legs: Legs, at: { gx: number; gz: number }) {
+  at.gx = at.gz = 0;
+  const mo = finishPose(w, pose, dt, size, arms);
+  if (mo) {
+    at.gx = mo.ox;
+    at.gz = mo.oz;
+  } else holdHeld(w, pose, size, arms);
+  applyTouch(w, pose, size, arms, legs, at);
+  notePalms(w, pose, size, arms, at.gx, at.gz);
+}

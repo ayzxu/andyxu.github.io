@@ -85,6 +85,9 @@ describe('2-on-2', () => {
       s.y = floorAt(s.x, s.z).y;
       match.clear = false;
       expect(match.holder).toBe('you');
+      // (had it a moment: past the beat just after getting it when it won't go)
+      match.held = 1;
+      match.sinceDef = Infinity;
       // keep them away from the rim (no swats in this one)
       for (const w of match.opp) {
         w.home[0] += 30;

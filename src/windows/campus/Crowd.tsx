@@ -16,17 +16,18 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Act, GROUP_ROOM, palette, people, populate, stepCrowd, type Person } from './crowdSim';
+import { Act, GROUP_ROOM, palette, people, populate, stepCrowd } from './crowdSim';
 import { HumanCrowd, Joint, loadHumans, type HumanSet } from './humans';
 import type { PlayerState } from './runner';
 import { sim, stepOf } from './sim';
-import { joinGames, PLAY_ROOM, sportPose } from './fieldPlay';
-import { BUSK_ROOM, buskPose, joinBuskers } from './busking';
+import { joinGames, PLAY_ROOM } from './fieldPlay';
+import { BUSK_ROOM, joinBuskers } from './busking';
 import { joinLife, LIFE_ROOM } from './campusLife';
 import { joinSpike } from './spikeballGame';
 import { joinVolley } from './volleyGame';
 import { stepHoopers } from './hoopers';
-import { finishPose, type Arms } from './npcMotion';
+import { type Arms } from './npcMotion';
+import { notePalms, rackets, RACKET_REACH, type Legs } from './contact';
 
 /** room for the lawn games' players: four on the volleyball court, four round the spikeball net */
 const LAWN_ROOM = 8;
@@ -49,15 +50,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return g;
 }
 
-/* the skeleton, for a person 1.75 m tall; +x is their left, +z ahead */
-const HIP: [number, number] = [0.09, 0.935];
-const THIGH = 0.44;
-const SHIN = 0.43;
-const SHOULDER: [number, number] = [0.2, 1.42];
-const UPPER = 0.28;
-const FORE = 0.26;
-const NECK = 1.47;
-const CHEST = 1.19;
+import { CHEST, FORE, HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, finishPlayer, limb, poseOf, type Pose } from './crowdPose';
 
 function parts() {
   const hairCap = () => new THREE.SphereGeometry(0.113, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.53).translate(0, 0.148, -0.008);
@@ -86,204 +79,32 @@ function parts() {
       ]),
     ],
     pack: tint(new RoundedBoxGeometry(0.3, 0.36, 0.14, 1, 0.04), 1),
+    racket: racketGeometry(),
   };
 }
 
-/* --- Posing ------------------------------------------------------------------------- */
-
-/** A limb's joints: [rx, rz] where it meets the body (negative rx swings
-    it forward, rz out to the side: + for the left), then the bend at the
-    middle joint (knee: + folds the shin back; elbow: − folds the forearm
-    forward) and the end (ankle; for the arm, how far the forearm turns in) */
-type Limb = { rx: number; rz: number; bend: number; end: number };
-type Pose = {
-  legL: Limb;
-  legR: Limb;
-  armL: Limb;
-  armR: Limb;
-  /** head: nod (+ down) and turn */
-  nod: number;
-  turn: number;
-  /** the whole body: tipped forward (+), and raised or lowered */
-  lean: number;
-  lift: number;
-};
-
-const limb = (): Limb => ({ rx: 0, rz: 0, bend: 0, end: 0 });
-const set = (l: Limb, rx: number, rz: number, bend: number, end: number) => {
-  l.rx = rx;
-  l.rz = rz;
-  l.bend = bend;
-  l.end = end;
-};
-/** feet flat: the ankle undoes the hip and knee (and the body's tip) */
-const flatFoot = (l: Limb, lean: number) => (l.end = -(l.rx + l.bend + lean));
-
-/** How someone stands (or sits, or walks) this frame, for a figure whose
-    hips are `hipY` up */
-function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
-  const seed = w.seed * 50;
-  const habit = Math.floor(w.seed * 3);
-  const { legL, legR, armL, armR } = out;
-  out.nod = 0;
-  out.turn = w.gaze;
-  out.lean = 0;
-  out.lift = 0;
-  set(legL, 0, 0.03, 0.06, 0);
-  set(legR, 0, -0.03, 0.06, 0);
-  set(armL, 0.04, 0.08, -0.15, 0);
-  set(armR, 0.04, -0.08, -0.15, 0);
-
-  if (w.kind === 'sit') {
-    if (Math.floor(w.seed * 13) % 2 === 0) {
-      // knees up, forearms resting on them
-      out.lean = 0.1;
-      set(legL, -2.32 - out.lean, 0.1, 2.05, 0);
-      set(legR, -2.28 - out.lean, -0.1, 2.0, 0);
-      set(armL, -0.85, 0.14, -0.85, -0.25);
-      set(armR, -0.85, -0.14, -0.85, 0.25);
-    } else {
-      // legs out in front, leaning back on the hands
-      out.lean = -0.38;
-      set(legL, -1.5 - out.lean, 0.08, 0.3, 0);
-      set(legR, -1.5 - out.lean, -0.12, 0.08, 0);
-      set(armL, 0.45 - out.lean, 0.28, -0.1, 0);
-      set(armR, 0.45 - out.lean, -0.28, -0.1, 0);
-    }
-    // sat on the ground (the hips turn with the lean, about the feet)
-    out.lift = 0.15 - hipY * Math.cos(out.lean);
-    flatFoot(legL, out.lean);
-    flatFoot(legR, out.lean);
-    out.nod = -0.05 + 0.08 * Math.sin(t * 0.5 + seed);
-  } else if (w.gait > 0.15 && !w.fall) {
-    // the gait: the left leg at phase, the right half a stride behind
-    const run = w.gait > 2.6;
-    const a = run ? Math.min(0.78, 0.3 + 0.12 * w.gait) : Math.min(0.46, 0.18 + 0.19 * w.gait);
-    const swing = run ? 1.75 : 1.05;
-    const stance = run ? 0.32 : 0.08;
-    let drop = 0;
-    for (const [leg, arm, ph] of [
-      [legL, armL, w.phase],
-      [legR, armR, w.phase + Math.PI],
-    ] as const) {
-      const fwd = a * Math.sin(ph);
-      leg.rx = -fwd;
-      // the knee folds through the swing (most just after toe-off) and gives
-      // a little as the foot takes the weight
-      leg.bend = swing * Math.max(0, Math.cos(ph + 0.45)) ** 1.3 + stance * Math.max(0, -Math.cos(ph + 0.3));
-      // heel first, then rolling off the toe
-      leg.end = -(leg.rx + leg.bend) * 0.85 + (run ? 0 : 0.18 * Math.sin(ph + 2.6));
-      drop = Math.max(drop, hipY * (1 - Math.cos(fwd)));
-      // arms swing against the legs; elbows bent, a lot when running
-      arm.rx = fwd * (run ? 0.95 : 0.6);
-      arm.bend = run ? -1.45 - 0.2 * Math.sin(ph) : -0.22 - 0.3 * Math.max(0, -Math.sin(ph));
-    }
-    armL.rz = run ? 0.14 : 0.07;
-    armR.rz = -armL.rz;
-    out.lift = -drop * (run ? 0.5 : 0.9) + (run ? Math.abs(Math.cos(w.phase)) * 0.07 : Math.abs(Math.cos(w.phase)) * 0.015);
-    out.lean = run ? 0.2 : 0.035 + w.gait * 0.015;
-  } else {
-    // standing about: weight on one leg then the other, and what they do with their hands
-    const shift = Math.sin(t * 0.33 + seed);
-    legL.bend = 0.05 + 0.14 * Math.max(0, shift);
-    legR.bend = 0.05 + 0.14 * Math.max(0, -shift);
-    legL.rx = -legL.bend * 0.4;
-    legR.rx = -legR.bend * 0.4;
-    flatFoot(legL, 0);
-    flatFoot(legR, 0);
-    out.lift = -0.02 * Math.abs(shift);
-    if (habit === 1) {
-      // hands in pockets
-      set(armL, 0.15, 0.12, -0.5, 0.25);
-      set(armR, 0.15, -0.12, -0.5, -0.25);
-    } else if (habit === 2) {
-      // arms folded
-      set(armL, -0.22, 0.12, -1.5, -1.15);
-      set(armR, -0.2, -0.12, -1.55, 1.15);
-    } else {
-      armL.rx = 0.04 + 0.04 * Math.sin(t * 1.3 + seed);
-      armR.rx = 0.04 + 0.04 * Math.sin(t * 1.1 + seed * 1.7);
-    }
-    if (w.kind === 'stand' && Math.sin(t * 0.55 + seed) > 0.5) {
-      // talking, with a hand
-      set(armR, -0.32 + 0.12 * Math.sin(t * 3.1 + seed), -0.1, -1.25 + 0.2 * Math.sin(t * 4.3 + seed), 0.3 * Math.sin(t * 2.3));
-    }
-    out.nod = 0.05 * Math.sin(t * 0.4 + seed);
-    if (w.kind === 'walk' && w.pause > 0) {
-      // on the phone, both hands
-      set(armR, -0.42, 0.2, -1.5, 0.45);
-      set(armL, -0.38, -0.2, -1.45, -0.45);
-      out.nod = 0.5;
-      out.turn *= 0.3;
-    }
-  }
-
-  if (w.play) sportPose(w, out);
-  if (w.busk) buskPose(w, t, out);
-  const jig = (k: number) => Math.sin(t * k + seed);
-  switch (w.react) {
-    case Act.Dodge:
-    case Act.Stagger: {
-      // caught off balance: the elbows come up and a little out, the weight
-      // rocks back, and it all settles again (eased in and out of whatever
-      // they were doing, not flung wide)
-      const k = Math.sin(Math.PI * Math.min(1, w.reactT / (w.react === Act.Dodge ? 0.9 : 0.6)));
-      const sway = 0.07 * Math.sin(w.reactT * 8 + seed);
-      const to = (l: Limb, rx: number, rz: number, bend: number) => {
-        l.rx += (rx - l.rx) * k;
-        l.rz += (rz - l.rz) * k;
-        l.bend += (bend - l.bend) * k;
-        l.end *= 1 - k;
-      };
-      to(armL, -0.2, 0.5 + sway, -0.95);
-      to(armR, 0.15, -(0.42 - sway), -0.8);
-      if (w.hop > 0.03) {
-        set(legL, -0.55, 0.06, 0.9, 0);
-        set(legR, 0.2, -0.06, 0.6, 0);
-      }
-      out.lean -= 0.07 * k;
-      out.nod += (-0.12 - out.nod) * k;
-      out.turn *= 1 - k;
-      break;
-    }
-    case Act.Shake:
-      set(armR, -2.2 + 0.18 * jig(22), -0.12, -0.95, 0);
-      break;
-    case Act.Wave:
-      // the arm out to the side, the forearm standing up from it, waving
-      set(armR, 0.2, -1.3, 0, -1.55 + 0.38 * Math.sin(w.reactT * 13));
-      out.turn = 0;
-      break;
-    case Act.Throw:
-      if (w.reactT < 0.55) {
-        const k = w.reactT / 0.55;
-        set(armR, 2.2 * k, -0.25, -1.4 * k, 0);
-      } else set(armR, -1.7, -0.1, -0.2, 0);
-      break;
-    case Act.Knocked:
-      set(armL, -0.4, 1.5 + 0.4 * jig(19), -0.4, 0);
-      set(armR, -0.2, -(1.4 + 0.4 * jig(17)), -0.6, 0);
-      set(legL, -0.5, 0.25, 0.7, 0);
-      set(legR, 0.25, -0.2, 0.4, 0);
-      out.turn = 0;
-      break;
-    case Act.Down:
-    case Act.GetUp: {
-      // sprawled: limbs out; getting up, through a crouch
-      const up = w.react === Act.GetUp ? Math.sin(Math.PI * (1 - w.fall)) : 0;
-      set(armL, -0.3 * up, 1.1 * (1 - up) + 0.2, -0.3 - 0.8 * up, 0);
-      set(armR, -0.3 * up, -1.0 * (1 - up) - 0.2, -0.4 - 0.8 * up, 0);
-      set(legL, -0.1 - 1.2 * up, 0.22 * (1 - up), 0.15 + 1.8 * up, 0);
-      set(legR, 0.05 - 1.1 * up, -0.18 * (1 - up), 0.4 + 1.6 * up, 0);
-      flatFoot(legL, 0);
-      flatFoot(legR, 0);
-      out.lift -= 0.38 * up;
-      out.turn = 0;
-      out.nod = -0.2 * (1 - up);
-      break;
-    }
-  }
-  return out;
+/** A tennis racket in the hand's frame (at the wrist, the arm along −y): the
+    grip in the palm, the shaft on through the fist, the head's middle
+    RACKET_REACH past the palm, its face square to the palm's */
+function racketGeometry(): THREE.BufferGeometry {
+  const palm = 0.07;
+  const headY = -(palm + RACKET_REACH);
+  const colour = (g: THREE.BufferGeometry, hex: string) => {
+    const c = new THREE.Color(hex);
+    const geo = g.index ? g.toNonIndexed() : g;
+    const n = geo.getAttribute('position').count;
+    const a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+    geo.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    geo.deleteAttribute('uv');
+    return geo;
+  };
+  const grip = colour(new THREE.CylinderGeometry(0.017, 0.015, 0.2, 8).translate(0, -palm + 0.02, 0), '#2a2a2e');
+  const shaft = colour(new THREE.CylinderGeometry(0.011, 0.011, 0.14, 6).translate(0, -palm - 0.13, 0), '#3a3f4a');
+  const head = colour(new THREE.TorusGeometry(0.128, 0.011, 6, 22).scale(0.82, 1.12, 1).rotateY(Math.PI / 2).translate(0, headY, 0), '#c23a2c');
+  const strings = colour(new THREE.CircleGeometry(0.122, 18).scale(0.82, 1.12, 1).rotateY(Math.PI / 2).translate(0, headY, 0), '#d9dcc4');
+  const back = colour(new THREE.CircleGeometry(0.122, 18).scale(0.82, 1.12, 1).rotateY(-Math.PI / 2).translate(0, headY, 0), '#d9dcc4');
+  return merge([grip, shaft, head, strings, back]);
 }
 
 /* --- Drawing ------------------------------------------------------------------------ */
@@ -325,13 +146,14 @@ export function Crowd({ player, walkers, near, still }: Props) {
       head: make(geos.head, max),
       hair: geos.hair.map((g) => make(g, max, false)),
       pack: make(geos.pack, max),
+      racket: make(geos.racket, 16),
       max,
     };
   }, [walkers]);
   useEffect(
     () => () => {
       const g = kit.geos;
-      for (const geo of [g.thigh, g.shin, g.shoe, g.body, g.upper, g.fore, g.hand, g.head, g.pack, ...g.hair]) geo.dispose();
+      for (const geo of [g.thigh, g.shin, g.shoe, g.body, g.upper, g.fore, g.hand, g.head, g.pack, g.racket, ...g.hair]) geo.dispose();
       kit.mat.dispose();
     },
     [kit],
@@ -386,6 +208,9 @@ export function Crowd({ player, walkers, near, still }: Props) {
       fwd: new THREE.Vector3(),
       pose: { legL: limb(), legR: limb(), armL: limb(), armR: limb(), nod: 0, turn: 0, lean: 0, lift: 0 } as Pose,
       arms: { sx: 0, sy: 0, sz: 0, upper: 0, fore: 0 } as Arms,
+      legs: { hx: 0, hy: 0, hz: 0, thigh: 0, shin: 0 } as Legs,
+      white: new THREE.Color(1, 1, 1),
+      drawAt: { gx: 0, gz: 0 },
       hairN: [0, 0, 0, 0],
     }),
     [],
@@ -404,8 +229,11 @@ export function Crowd({ player, walkers, near, still }: Props) {
       return dx * tmp.fwd.x + dz * tmp.fwd.z < -8 || Math.hypot(dx, dz) > 240;
     };
     if (dt > 0) stepCrowd(dt, s, unseen);
-    // the basketball players: turns, nudges, landings, the ball in hand (npcMotion.ts)
-    stepHoopers(dt);
+    // the basketball players: turns, nudges, landings, the ball in hand
+    // (npcMotion.ts); held as they are while the world's stopped for a
+    // photo, hands still on the ball (contact.ts asks for them each frame
+    // the games run)
+    if (dt > 0) stepHoopers(dt);
 
     tmp.pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     tmp.frustum.setFromProjectionMatrix(tmp.pv);
@@ -413,6 +241,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
     const camZ = camera.position.z;
     let n = 0;
     let packs = 0;
+    let held = 0;
     const hairN = tmp.hairN;
     hairN.fill(0);
     const pose = tmp.pose;
@@ -460,12 +289,37 @@ export function Crowd({ player, walkers, near, still }: Props) {
           a.upper = UPPER;
           a.fore = FORE;
         }
-        const mo = finishPose(w, pose, dt, size, a);
-        if (mo) {
-          gx = mo.ox;
-          gz = mo.oz;
+        // blended from what was shown, hands on the ball, and whatever else
+        // the game says they're touching (the hand, a racket or a foot on it)
+        const lg = tmp.legs;
+        if (sk) {
+          lg.hx = sk.hip[0];
+          lg.hy = sk.hip[1];
+          lg.hz = sk.hip[2];
+          lg.thigh = sk.thigh;
+          lg.shin = sk.shin;
+        } else {
+          lg.hx = HIP[0];
+          lg.hy = HIP[1];
+          lg.hz = 0;
+          lg.thigh = THIGH;
+          lg.shin = SHIN;
         }
+        finishPlayer(w, pose, dt, size, a, lg, tmp.drawAt);
+        gx = tmp.drawAt.gx;
+        gz = tmp.drawAt.gz;
       }
+      else if (w.react === Act.Throw) {
+        // (someone throwing a snowball back: where their hand is, for it to leave from)
+        const a = tmp.arms;
+        a.sx = sk ? sk.shoulder[0] : SHOULDER[0] * (0.85 + 0.15 * L.girth);
+        a.sy = sk ? sk.shoulder[1] : SHOULDER[1];
+        a.sz = sk ? sk.shoulder[2] : 0;
+        a.upper = sk ? sk.upper : UPPER;
+        a.fore = sk ? sk.fore : FORE;
+        notePalms(w, pose, size, a);
+      }
+      const racket = rackets.has(w) && w.fall === 0 && held < 16;
       // knocked over: tipped about the feet onto the back (or front), lying
       // a body's depth off the ground
       const f = w.fall * w.fall * (3 - 2 * w.fall);
@@ -506,6 +360,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
           human.joint(row, Joint.ForeL + side, tmp.b, x, ay - sk.upper, az);
           joint(tmp.c, tmp.b, 0, -sk.fore, 0, 0, 0, 0);
           human.joint(row, Joint.HandL + side, tmp.c, x, ay - sk.upper - sk.fore, az);
+          if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
         }
         const [nx, ny, nz] = sk.neck;
         joint(tmp.a, tmp.base, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
@@ -545,6 +400,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         put(kit.fores, i, tmp.b, L.sleeves ? shirt : skin);
         joint(tmp.c, tmp.b, 0, -FORE, 0, 0, 0, 0);
         put(kit.hands, i, tmp.c, skin);
+        if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
       }
       joint(tmp.a, tmp.base, 0, NECK, 0, pose.nod, pose.turn, 0, 'YXZ');
       put(kit.head, n, tmp.a, skin);
@@ -562,6 +418,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     };
     done(kit.pack, packs);
+    done(kit.racket, held);
     if (human) {
       human.end();
       return;
@@ -572,7 +429,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
     kit.hair.forEach((m, k) => done(m, hairN[k]));
   });
 
-  const shown = human ? [...human.meshes.flat(), kit.pack] : [kit.thighs, kit.shins, kit.shoes, kit.body, kit.uppers, kit.fores, kit.hands, kit.head, kit.pack, ...kit.hair];
+  const shown = human ? [...human.meshes.flat(), kit.pack, kit.racket] : [kit.thighs, kit.shins, kit.shoes, kit.body, kit.uppers, kit.fores, kit.hands, kit.head, kit.pack, kit.racket, ...kit.hair];
   return (
     <>
       {shown.map((m) => (

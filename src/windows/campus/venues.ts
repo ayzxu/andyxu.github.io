@@ -386,6 +386,28 @@ for (const p of PITCHES) {
   }
 }
 
+/** A body (a cylinder `r` round, `tall` high, feet at `feet`) against a
+    backboard: the push (along the board's normal) that takes it clear, or
+    null if it's clear. The board's a slab a few centimetres thick, 2.9 to
+    3.95 m up: you can run under it, but not jump through it */
+export function boardPush(x: number, z: number, r: number, feet: number, tall = 1.85): [number, number] | null {
+  for (const h of HOOPS) {
+    if (Math.abs(h.bx - x) > 3 || Math.abs(h.bz - z) > 3) continue;
+    const ground = h.y - 3.05;
+    if (feet >= ground + BOARD.top || feet + tall <= ground + BOARD.bottom) continue;
+    const across = (x - h.bx) * -h.nz + (z - h.bz) * h.nx;
+    if (Math.abs(across) >= BOARD.half + r * 0.6) continue;
+    const d = (x - h.bx) * h.nx + (z - h.bz) * h.nz;
+    const need = r + 0.03;
+    if (Math.abs(d) >= need) continue;
+    // out the side it's on (right in it: toward the court)
+    const s = d >= 0 ? 1 : -1;
+    const by = s * need - d;
+    return [h.nx * by, h.nz * by];
+  }
+  return null;
+}
+
 /* --- What's solid ---------------------------------------------------------------------------- */
 
 for (const s of STANDS) {

@@ -95,12 +95,24 @@ function toSegment(x: number, z: number, ax: number, az: number, bx: number, bz:
   const dx = bx - ax;
   const dz = bz - az;
   const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
-  return { d: Math.hypot(ax + dx * t - x, az + dz * t - z), t };
+  // one shared answer, read straight away by every caller: this runs for
+  // every person and car every frame, and a new object each time added up
+  SEGMENT.d = Math.hypot(ax + dx * t - x, az + dz * t - z);
+  SEGMENT.t = t;
+  return SEGMENT;
 }
+const SEGMENT = { d: 0, t: 0 };
+
+/** Nothing found in a cell (shared, never written to) */
+const NONE: readonly never[] = Object.freeze([]);
+
+/** A cell's key as a number (strings made for every lookup were most of
+    the cost of the ground-height checks run for everyone each frame) */
+const cellKey = (gx: number, gz: number) => (gx + 0x400000) * 0x800000 + (gz + 0x400000);
 
 /** A spatial hash: things listed under every cell their box touches */
 function grid<T>(cell: number) {
-  const cells = new Map<string, T[]>();
+  const cells = new Map<number, T[]>();
   // a NaN, an infinity or a huge coordinate would never step from one cell
   // to the next (1e308 + 1 is 1e308), so those find nothing rather than hang
   const sane = (...v: number[]) => v.every((n) => Math.abs(n) < 1e7);
@@ -109,7 +121,7 @@ function grid<T>(cell: number) {
       if (!sane(x0, z0, x1, z1)) return;
       for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
         for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
-          const k = `${gx},${gz}`;
+          const k = cellKey(gx, gz);
           const list = cells.get(k);
           if (list) list.push(item);
           else cells.set(k, [item]);
@@ -121,7 +133,7 @@ function grid<T>(cell: number) {
       if (!sane(x0, z0, x1, z1)) return;
       for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
         for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
-          const k = `${gx},${gz}`;
+          const k = cellKey(gx, gz);
           const list = cells.get(k);
           if (!list) continue;
           const at = list.indexOf(item);
@@ -130,8 +142,9 @@ function grid<T>(cell: number) {
         }
       }
     },
-    at(x: number, z: number): T[] {
-      return cells.get(`${Math.floor(x / cell)},${Math.floor(z / cell)}`) ?? [];
+    at(x: number, z: number): readonly T[] {
+      if (!(Math.abs(x) < 1e7 && Math.abs(z) < 1e7)) return NONE;
+      return cells.get(cellKey(Math.floor(x / cell), Math.floor(z / cell))) ?? NONE;
     },
     /** Everything filed in any cell within `reach` of a point (an item can
         turn up twice; fine for `some`) */
@@ -140,7 +153,7 @@ function grid<T>(cell: number) {
       if (!sane(x, z, reach)) return out;
       for (let gx = Math.floor((x - reach) / cell); gx <= Math.floor((x + reach) / cell); gx++) {
         for (let gz = Math.floor((z - reach) / cell); gz <= Math.floor((z + reach) / cell); gz++) {
-          const list = cells.get(`${gx},${gz}`);
+          const list = cells.get(cellKey(gx, gz));
           if (list) for (const item of list) out.push(item);
         }
       }
@@ -1133,6 +1146,10 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
   const col: number[] = [];
   const nor: number[] = [];
   const att: number[] = [];
+  // shared corners: the same triangles in the same order as before, but each
+  // corner sent once (a third fewer vertices in the biggest mesh there is)
+  const idx: number[] = [];
+  let n = 0;
   // roads first, then walks on top of them where they cross
   const ordered = [...strips].sort((a, b) => Number(b.road) - Number(a.road));
   const kerbs: { s: Strip; side: number; c: THREE.Color; kind: number; nx: number; nz: number; len: number }[] = [];
@@ -1147,14 +1164,15 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
     const a = s.at;
     const b = s.at + len;
     const h = s.half;
-    pos.push(s.ax + ox, s.ya, s.az + oz, s.bx - ox, s.yb, s.bz - oz, s.ax - ox, s.ya, s.az - oz);
-    att.push(h, a, h, kind, -h, b, h, kind, -h, a, h, kind);
-    pos.push(s.ax + ox, s.ya, s.az + oz, s.bx + ox, s.yb, s.bz + oz, s.bx - ox, s.yb, s.bz - oz);
-    att.push(h, a, h, kind, h, b, h, kind, -h, b, h, kind);
+    // corners 0 (a, +side), 1 (b, −side), 2 (a, −side), 3 (b, +side)
+    pos.push(s.ax + ox, s.ya, s.az + oz, s.bx - ox, s.yb, s.bz - oz, s.ax - ox, s.ya, s.az - oz, s.bx + ox, s.yb, s.bz + oz);
+    att.push(h, a, h, kind, -h, b, h, kind, -h, a, h, kind, h, b, h, kind);
+    idx.push(n, n + 1, n + 2, n, n + 3, n + 1);
+    n += 4;
     // the face's normal (the hill tilts it along the strip)
     const rise = (s.yb - s.ya) / len;
     const fn = new THREE.Vector3(-(s.bx - s.ax) / len * rise, 1, -(s.bz - s.az) / len * rise).normalize();
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 4; k++) {
       col.push(c.r, c.g, c.b);
       nor.push(fn.x, fn.y, fn.z);
     }
@@ -1170,10 +1188,12 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
     const A0 = [A[0], s.ya - drop, A[2]];
     const B0 = [B[0], s.yb - drop, B[2]];
     // wound so the face looks outward (+n) from the strip
-    const quad = side > 0 ? [A, A0, B0, A, B0, B] : [A, B0, A0, A, B, B0];
+    const corners = [A, A0, B0, B];
+    idx.push(...(side > 0 ? [n, n + 1, n + 2, n, n + 2, n + 3] : [n, n + 2, n + 1, n, n + 3, n + 2]));
+    n += 4;
     // (a kerb face carries a negative half-width, and how far down it is
     // in the fraction of its kind)
-    for (const p of quad) {
+    for (const p of corners) {
       pos.push(...p);
       const along = p === B || p === B0 ? s.at + len : s.at;
       att.push(side * s.half, along, -s.half, kind + (p === A0 || p === B0 ? 0.9 : 0));
@@ -1190,6 +1210,7 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('aPath', new THREE.Float32BufferAttribute(att, 4));
+  g.setIndex(idx);
   return g;
 }
 

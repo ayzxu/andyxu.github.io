@@ -317,13 +317,19 @@ export function Traffic({ player, light, count, modern }: Props) {
         // a few far-off cars a frame; any on a closed road all at once, so
         // none is left parked in the buggy's way
         let budget = 2;
+        // and a few tries that find no room (out past the campus there are
+        // no roads in range, and every far car asked again every frame)
+        let misses = 3;
         for (const c of cars) {
           if (c.driven) continue;
           const closed = racing && onCourse(c.x, c.z);
           // one you left, nobody at the wheel: back to the traffic once you're
           // well away and it's out of sight
           const left = c.parked && c.far > ABANDONED && unseen(c.x, c.z);
-          if ((closed || left || (budget > 0 && c.far > RECYCLE)) && recycleCar(c, px, pz, unseen) && !closed) budget--;
+          if (!(closed || left || (budget > 0 && misses > 0 && c.far > RECYCLE))) continue;
+          if (recycleCar(c, px, pz, unseen)) {
+            if (!closed) budget--;
+          } else if (!closed && !left) misses--;
         }
       }
     }

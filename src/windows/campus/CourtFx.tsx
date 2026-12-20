@@ -4,8 +4,9 @@
    trail in its shot's colour, where it's going to land, where your shot
    will go as you aim it (a soft patch the size of the likely miss, which
    tightens as the shot charges), a halo that keeps
-   the ball a few pixels across however far off it is, and the opponent's
-   racket. Reads hoopsGame.ts and tennisGame.ts each frame. */
+   the ball a few pixels across however far off it is. (The opponent's
+   racket is in their hand, Crowd.tsx.) Reads hoopsGame.ts and
+   tennisGame.ts each frame. */
 
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
@@ -65,7 +66,10 @@ function tagTexture(text: string, colour: string): THREE.CanvasTexture {
   c.width = 256;
   c.height = 64;
   const g = c.getContext('2d')!;
-  g.font = 'bold 38px Helvetica, Arial, sans-serif';
+  // (a long one, a name with HOT or COLD on it, set smaller to fit)
+  let size = 38;
+  g.font = `bold ${size}px Helvetica, Arial, sans-serif`;
+  while (size > 20 && g.measureText(text).width > 212) g.font = `bold ${--size}px Helvetica, Arial, sans-serif`;
   const w = Math.min(240, g.measureText(text).width + 28);
   g.fillStyle = colour;
   g.beginPath();
@@ -130,20 +134,8 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     aim.add(aimDot);
     aim.renderOrder = 3;
     aim.visible = false;
-    // the opponent's racket
-    const racket = new THREE.Group();
-    const frame = keep(new THREE.MeshStandardMaterial({ color: '#2b2b2f', roughness: 0.4, metalness: 0.5 }));
-    const strings = keep(new THREE.MeshStandardMaterial({ color: '#e6ec6a', transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
-    const handle = new THREE.Mesh(keep(new THREE.CylinderGeometry(0.015, 0.017, 0.22, 8)), frame);
-    handle.position.y = -0.11;
-    const head = new THREE.Mesh(keep(new THREE.TorusGeometry(0.13, 0.012, 6, 20).scale(0.85, 1.12, 1)), frame);
-    head.position.y = -0.36;
-    const face = new THREE.Mesh(keep(new THREE.CircleGeometry(0.125, 18).scale(0.85, 1.12, 1)), strings);
-    face.position.y = -0.36;
-    racket.add(handle, head, face);
-    racket.visible = false;
     disposables.push(trail);
-    return { rings, arc, tags, tagGroup, trail, glow, glowMat, halo, shadow, mark, markMat, aim, aimMat, aimRingMat, aimDot, aimAt: new THREE.Vector3(), aimR: 0, racket, disposables, arcFor: '' };
+    return { rings, arc, tags, tagGroup, trail, glow, glowMat, halo, shadow, mark, markMat, aim, aimMat, aimRingMat, aimDot, aimAt: new THREE.Vector3(), aimR: 0, disposables, arcFor: '' };
   }, []);
   useEffect(
     () => () => {
@@ -191,23 +183,28 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     };
     let trailColour = '';
     let glow = 0;
+    let wide = 0;
     k.shadow.visible = false;
     k.halo.visible = false;
     k.mark.visible = false;
-    k.racket.visible = false;
     const aimWas = k.aim.visible;
     k.aim.visible = false;
 
     if (match.on && match.ball && s) {
       // rings and names
       const who: Who[] = ['you', ...players()];
+      // (no names in a cutscene: up close, one fills the frame)
+      const scene = match.phase === 'out' || !!match.celebrate?.cut;
       for (const w of who) {
         const us = sideOf(w) === 'us';
         const colour = us ? RED : BLUE;
         const [x, y, z, hop] = w === 'you' ? [s.x, s.y, s.z, 0] : [w.x, w.y, w.z, w.hop];
+        // red hot: orange; ice cold: icy blue, with the name saying so
         const hot = match.hot === w;
-        ring(x, floorAt(x, z, y + 0.5).y, z, hot ? '#ff8a00' : colour, w === match.holder ? 1.25 : 1);
-        tag(String(who.indexOf(w)), w === 'you' ? 'YOU' : nameOf(w), hot ? '#ff6a00' : colour, x, y + hop + 2.35, z);
+        const cold = !hot && match.cold.has(w);
+        const name = w === 'you' ? 'YOU' : nameOf(w);
+        ring(x, floorAt(x, z, y + 0.5).y, z, hot ? '#ff8a00' : cold ? '#8fe3ff' : colour, w === match.holder ? 1.25 : 1);
+        if (!scene) tag(String(who.indexOf(w)), hot ? `${name} · HOT` : cold ? `${name} · COLD` : name, hot ? '#ff6a00' : cold ? '#3fb6e8' : colour, x, y + hop + 2.35, z);
       }
       // the arc, built once for the court
       const key = `${match.hoop!.x},${match.hoop!.z}`;
@@ -234,11 +231,18 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       // fire on the ball while it's a hot player's
       const b = match.ball;
       const hotBall = match.hot && (b.by === match.hot || match.holder === match.hot);
-      if (hotBall) {
+      // a spiked ball: an electric streak and a glow, bright, then fading
+      const spike = match.spike ? 1 - match.spike.t / 1.6 : 0;
+      if (spike > 0) {
+        trailColour = '#7df9ff';
+        glow = 1;
+        wide = spike;
+      } else if (hotBall) {
         trailColour = '#ff7a1a';
         glow = 1;
       }
-      k.trail.push(b.x, b.y, b.z, hotBall ? 1 : 0);
+      k.glowMat.color.set(spike > 0 ? '#9ffcff' : '#ff7a1a');
+      k.trail.push(b.x, b.y, b.z, spike > 0 ? Math.max(0.4, spike) : hotBall ? 1 : 0);
       k.glow.position.set(b.x, b.y, b.z);
     } else k.arc.visible = false;
 
@@ -298,17 +302,6 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       k.glow.position.set(b.x, b.y, b.z);
       if (f?.shot === 'comet') k.glowMat.color.set('#ff7a1a');
       else k.glowMat.color.set(trailColour);
-      // their racket, in the right hand, swung through on a shot
-      const p = w.play!;
-      const swing = p.move === 'swing' ? Math.min(1, p.t / 0.35) : p.move === 'serve' ? Math.min(1, p.t / 0.6) : 0;
-      const fx = Math.sin(w.yaw);
-      const fz = Math.cos(w.yaw);
-      const sz = w.look.size;
-      // (their right hand is to the left of their facing, as the crowd draws them)
-      k.racket.position.set(w.x + fx * 0.35 * sz - fz * 0.38 * sz, w.y + w.hop + 1.05 * sz, w.z + fz * 0.35 * sz + fx * 0.38 * sz);
-      const along = p.move === 'serve' ? -2.6 + swing * 3.4 : -1.2 + swing * 2.2;
-      k.racket.rotation.set(Math.PI / 2 + 0.3, w.yaw + along, 0, 'YXZ');
-      k.racket.visible = true;
     }
 
     if (!match.on && !tennis.on) k.trail.push(0, -1000, 0, 0);
@@ -317,7 +310,8 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
     if (k.rings.instanceColor) k.rings.instanceColor.needsUpdate = true;
     for (const [key, sp] of k.tags) if (!seen.has(key)) sp.visible = false;
     (k.trail.mesh.material as THREE.MeshBasicMaterial).color.set(trailColour || '#ffffff');
-    k.trail.update(camera.position, match.on ? 0.22 : 0.16);
+    // (twice as wide, a spiked ball's)
+    k.trail.update(camera.position, match.on ? 0.22 * (1 + wide) : 0.16);
     k.glowMat.opacity += (glow * 0.8 - k.glowMat.opacity) * 0.2;
     k.glow.visible = k.glowMat.opacity > 0.02;
   });
@@ -333,7 +327,6 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       <primitive object={kit.shadow} />
       <primitive object={kit.mark} />
       <primitive object={kit.aim} />
-      <primitive object={kit.racket} />
     </>
   );
 }

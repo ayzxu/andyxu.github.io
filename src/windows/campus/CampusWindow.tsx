@@ -22,6 +22,9 @@ import * as THREE from 'three';
 import { useSettings } from '../../lib/settings';
 import { launchQuery } from '../../lib/launchQuery';
 import CampusScene, { type HudEls } from './CampusScene';
+import BootWatch from './BootWatch';
+import { useBoot } from './bootContext';
+import { loadHumans } from './humans';
 import { initialPlayer, parkBeside, type Mode, type PlayerState } from './runner';
 import { dismount, mount, syncRider } from './drive';
 import { carToTake, jack, leaveCar, resetJack, takeCar } from './carjack';
@@ -441,6 +444,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const graphics = useCampusGraphics();
   const reducedMotion = useMedia('(prefers-reduced-motion: reduce)');
   const touch = useMedia('(pointer: coarse)');
+  // the loading screen over the window (CampusLoader): the code is here and
+  // the world built; it lifts once the first frames, and the people, are in
+  const boot = useBoot();
+  useEffect(() => {
+    boot.mounted();
+    void loadHumans().then(() => boot.people());
+  }, [boot]);
   // a shared link opens on its view (read once, as the window opens)
   const [opening] = useState(() => readSharedView(launchQuery));
   // a link to a painted Fence opens in front of it
@@ -1842,6 +1852,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
         camera={{ fov: graphics.fov, near: 0.25, far: 3200, position: [0, 30, 0] }}
       >
+        <BootWatch boot={boot} />
         <CampusScene
           theme={theme}
           graphics={graphics}
@@ -2686,7 +2697,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     <button type="button" className={`mac-button${wants('Jump')}`} {...holdKey('Space', () => (player.current.jump = true))}>
                       Jump
                     </button>
-                    <button type="button" className="mac-button" {...holdKey('KeyE', () => (matchInput.dunk = true))}>
+                    <button type="button" className="mac-button campus-pad-dunk" {...holdKey('KeyE', () => (matchInput.dunk = true))}>
                       Dunk
                     </button>
                     <button type="button" className="mac-button" {...holdKey('ShiftLeft')}>

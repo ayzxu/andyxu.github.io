@@ -500,6 +500,7 @@ function stagger(w: Person, o: PoseLike) {
   o.lift = Math.min(o.lift, stand(o) - STAND0);
 }
 const at: number[] = [0, 0, 0];
+const palm: number[] = [0, 0, 0];
 
 /** Both hands on a ball at (bx, by, bz) on the body, radius r: either
     side of it, a little behind; for a shot, the shooting hand under and
@@ -511,16 +512,56 @@ function holdBall(o: PoseLike, arms: Arms, bx: number, by: number, bz: number, r
   else reach(o.armR, -1, arms, bx - s, by, bz - r * 0.25, 1);
 }
 
+/** Balls held by people the motion here doesn't track (the lawn games):
+    whoever's in here gets both hands put on theirs as they're drawn */
+export const heldBy = new Map<Person, Ball>();
+
+/**
+ * Both hands on the ball someone's holding (heldBy), for a player this
+ * module isn't tracking: their pose as drawn, the arms reached to either
+ * side of it. True if it did.
+ */
+export function holdHeld(w: Person, o: PoseLike, size: number, arms: Arms): boolean {
+  const b = heldBy.get(w);
+  // (a ball that's somehow left them isn't reached for)
+  if (!b || w.react !== Act.None || w.fall > 0 || Math.hypot(b.x - w.x, b.z - w.z) > 1.2 * size) return false;
+  const yaw = w.yaw + w.spin;
+  const dx = (b.x - w.x) / size;
+  const dy = (b.y - (w.y + w.hop + o.lift * size)) / size;
+  const dz = (b.z - w.z) / size;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  const cl = Math.cos(o.lean);
+  const sl = Math.sin(o.lean);
+  holdBall(o, arms, lx, dy * cl + lz * sl, -dy * sl + lz * cl, b.r / size, false);
+  return true;
+}
+
 /** The hands on the ball (or out for it) */
-function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arms) {
+function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arms, again = false) {
   const p = w.play!;
   const move = st.move;
-  if (move === 'dunk' || move === 'hang') return;
+  if (move === 'hang') return;
   const b = st.ball;
+  if (move === 'dunk' && !b) return;
   if (b) {
     onBody(w, st, o, size, b.x, b.y, b.z, at);
     const [bx, by, bz] = at;
     const r = b.r / size;
+    if (move === 'dunk') {
+      // the dunk's own swing of the arms, with the hands put on the ball as
+      // it goes (both, if both are near it; else the nearer one, on top)
+      const dl = Math.hypot(...(palmOf(o.armL, 1, arms, palm) as [number, number, number]).map((v, i) => v - at[i]));
+      const dr = Math.hypot(...(palmOf(o.armR, -1, arms, palm) as [number, number, number]).map((v, i) => v - at[i]));
+      if (dl < 0.45 && dr < 0.45) return holdBall(o, arms, bx, by, bz, r, false);
+      if (dl < dr) reach(o.armL, 1, arms, bx + r * 0.3, by + r * 0.8, bz - r * 0.3, 1);
+      else reach(o.armR, -1, arms, bx - r * 0.3, by + r * 0.8, bz - r * 0.3, 1);
+      return;
+    }
+    // (up in the air with it, a board taken up high, say: in both hands)
+    if (move === 'dribble' && w.hop > 0.05) return holdBall(o, arms, bx, by, bz, r, false);
     if (move === 'dribble') {
       // the hand rides the top of each bounce (and waits for it, no lower
       // than the hip, the rest of the way)
@@ -548,7 +589,7 @@ function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arm
     const shot = move === 'shoot';
     const over = by - (arms.sy + (arms.upper + arms.fore) * 0.85);
     if (shot && over > 0) {
-      o.lift += Math.min(0.14, over);
+      if (!again) o.lift += Math.min(0.14, over);
       onBody(w, st, o, size, b.x, b.y, b.z, at);
       return holdBall(o, arms, at[0], at[1], at[2], r, true);
     }
@@ -620,6 +661,9 @@ export function finishPose(w: Person, o: PoseLike, dt: number, size: number, arm
     const e = ease(st.k);
     for (let i = 0; i < 20; i++) st.shown[i] = st.from[i] + (target[i] - st.from[i]) * e;
     load(o, st.shown);
+    // (the ball in their hands all through it: the arms put back on it,
+    // not left half way between the old pose and the new)
+    if (upright && st.ball) handsOnBall(w, st, o, size, arms, true);
   } else st.shown.set(target);
   return st;
 }
