@@ -134,7 +134,8 @@ describe('2-on-2: dunks in slow motion', () => {
           if (slowest < SLOWMO + 0.1) slowSlams++;
         }
         // no dunk on: back to full speed within a second or so of real time
-        quiet = dunkSlow() === 0 && !match.dunking && !match.slam ? quiet + DT : 0;
+        // (a replay of a play of yours sets its own pace)
+        quiet = dunkSlow() === 0 && !match.dunking && !match.slam && !match.replay ? quiet + DT : 0;
         if (quiet > 1.2 && sim.rate !== 1) slowWithoutDunk++;
       }
       endMatch();

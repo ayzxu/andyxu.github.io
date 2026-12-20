@@ -6,6 +6,7 @@
    (tap to change it) before each check, and at the end who won with a rematch. Reads
    hoopsGame.ts's match; the meters are drawn every frame without React. */
 
+import { ReplayTag } from './ReplayTag';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { cyclePackage, match, matchVersion, nameOf, subscribeMatch, SWEET, TARGET } from './hoopsGame';
 import { packageOf } from './dunks';
@@ -126,7 +127,8 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
           Dunks: <b>{packageOf(match.pkg).name}</b>
         </button>
       )}
-      {banner && phase !== 'over' && (
+      {match.replay && <ReplayTag skip={touch ? 'Tap a button to skip' : 'F to skip'} />}
+      {banner && phase !== 'over' && !match.replay && (
         <p key={banner.id} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
           {banner.text}
         </p>
@@ -154,7 +156,7 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
         </div>
       )}
       {out && <p className="campus-hoops-skip" data-touch={touch}>{touch ? 'Tap Shoot, Pass or Dunk to skip' : 'F, Q, E or Space to skip'}</p>}
-      {!touch && phase !== 'over' && !out && (
+      {!touch && phase !== 'over' && !out && !match.replay && (
         <p className="campus-hoops-keys" aria-hidden>
           {yours
             ? 'Hold F for a jumper, let go at the top of the jump · E near the rim to dunk (hold it to hang on the rim) · Q pass (a lob if they’re at the rim)'

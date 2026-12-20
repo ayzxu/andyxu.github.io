@@ -114,6 +114,10 @@ export const arena = {
   /** a game running you somewhere (to the ball that's yours): your legs go at
       this velocity whatever keys are down (they aim instead), while `on` */
   steer: { on: false, vx: 0, vz: 0 },
+  /** a game showing something again (a replay): you're put where it says,
+      each frame, whatever the keys and the ground say; `done`: this once
+      more, then you're your own again */
+  puppet: null as { x: number; y: number; z: number; facing: number; speed: number; airborne: boolean; done: boolean } | null,
   /** what your hand's on, a game says (contact.ts): a racket's face on the
       ball (`racket`), or a palm (`hand` 1 left, −1 right), at (x, y, z),
       `w` of the way from the pose; asked for each frame (game clock `at`) */
@@ -146,6 +150,7 @@ export function leaveArena() {
   arena.hand = 1;
   arena.handsAt = -1;
   arena.steer.on = false;
+  arena.puppet = null;
   arena.touch.w = 0;
 }
 
