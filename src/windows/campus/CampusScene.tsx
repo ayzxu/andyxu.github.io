@@ -2154,6 +2154,15 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         camera.lookAt(cx - (fz / fl) * 1.55, gy + 0.62, cz + (fx / fl) * 1.55);
       }
       kick = 0;
+    } else if (s.mode === 'walk' && arena.on && arena.puppet) {
+      // a game's replay: put where it has you, whatever the keys and the ground say
+      const p = arena.puppet;
+      Object.assign(s, { x: p.x, y: p.y, z: p.z, vx: 0, vz: 0, vy: 0, speed: p.speed, airborne: p.airborne, turnRate: 0, facing: p.facing });
+      s.jump = false;
+      s.lookDX = s.lookDY = 0;
+      if (p.done) arena.puppet = null;
+      arenaCamera(camera, real, reducedMotion);
+      kick = 0;
     } else if (s.mode === 'walk' && arena.on && arena.flight) {
       // carried through the air on a game's script (a dunk)
       const f = arena.flight;

@@ -57,6 +57,7 @@ import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type Packa
 import { crossOver, placeHeldBall } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
+import { makeReplay, noReplays } from './replay';
 import { applyBlend, ease, fovToHold, makeBlend, safeFraming, startBlend } from './courtCam';
 
 export const TARGET = 21;
@@ -169,7 +170,7 @@ type Match = {
   clear: boolean;
   /** the holder's been in bounds with it (only then can they carry it out) */
   wasIn: boolean;
-  shot: { by: Who; side: Side; dist: number; counts: boolean; dunk: boolean; style?: DunkId } | null;
+  shot: { by: Who; side: Side; dist: number; counts: boolean; dunk: boolean; style?: DunkId; perfect?: boolean } | null;
   /** an NPC's shot gathering, or going up for a dunk */
   windup: { w: Person; t: number; layup: boolean } | null;
   slam: { w: Person; t: number; style: DunkId } | null;
@@ -254,6 +255,8 @@ type Match = {
       into the dribble rather than jumping there) */
   gather: { t: number; from: [number, number, number]; off?: [number, number, number] } | null;
   banner: { text: string; tone: 'good' | 'bad' | 'info' | 'big'; id: number } | null;
+  /** a dunk of yours, or a shot let go just right, shown again: nothing's live till it's over */
+  replay: boolean;
   winner: Side | null;
   version: number;
 };
@@ -284,6 +287,7 @@ export const match: Match = {
   lastDunk: new Map(),
   hang: null,
   youHang: null,
+  replay: false,
   turnFrom: 0,
   turnT: 0,
   crossCool: 0,
@@ -525,6 +529,8 @@ function dress(w: Person, shirt: number) {
 export function startMatch(h: Hoop) {
   if (match.on) endMatch();
   sim.rate = 1;
+  stopReplay();
+  rp.clock = 0;
   setFrame(h);
   match.on = true;
   match.hoop = h;
@@ -603,6 +609,7 @@ export function startMatch(h: Hoop) {
 
 export function endMatch() {
   if (!match.on) return;
+  stopReplay();
   for (const w of players()) {
     const i = people.indexOf(w);
     if (i >= 0) people.splice(i, 1);
@@ -640,6 +647,7 @@ export function endMatch() {
 
 export function rematch() {
   if (!match.on) return;
+  stopReplay();
   match.score = { us: 0, them: 0 };
   match.poss = 'us';
   match.winner = null;
@@ -922,6 +930,16 @@ export function stepMatch(dt: number, you: YouInput) {
     endMatch();
     return;
   }
+  // a replay (it cuts in between frames): nothing's live till it's over
+  if (rp.at >= 0 && rp.clock >= rp.at) {
+    rp.at = -1;
+    if (match.phase === 'scored') startReplay();
+  }
+  if (tape.st.on) {
+    stepReplay(dt, you);
+    return;
+  }
+  rp.clock += dt;
   match.t += dt;
   match.think -= dt;
   match.stealT -= dt;
@@ -1047,6 +1065,7 @@ export function stepMatch(dt: number, you: YouInput) {
   // ball gone out, the scene over) lands on the new camera, not this
   // frame's old one
   aim(you, dt);
+  tape.record(rp.clock, you.x, you.y, you.z, you.facing, Math.hypot(you.vx, you.vz), you.up > 0.02 || !!arena.flight);
 }
 
 function stepCheck(dt: number, you: YouInput) {
@@ -1535,6 +1554,11 @@ function jumpShot(you: YouInput) {
   setPose('release');
   arena.face = null;
   release('you', x, y, z, error, 0.98, dist, you, false);
+  if (match.shot && perfect) match.shot.perfect = true;
+  rp.from = rp.clock - 0.95;
+  rp.key = rp.clock;
+  rp.sx = you.x;
+  rp.sz = you.z;
   if (match.flight?.kind === 'shot') say(perfect ? 'Perfect release' : top > 0.6 ? 'Good look' : 'Off the timing', perfect ? 'good' : 'info');
 }
 
@@ -1577,6 +1601,9 @@ function startDunk(you: YouInput, dist: number) {
     face: yawTo2(you.x, you.z, h.x, h.z),
   };
   match.dunking = { t: 0, at: T * 0.9, dist, style };
+  rp.from = rp.clock - 0.9;
+  rp.sx = you.x;
+  rp.sz = you.z;
   setPose('dunk');
   arena.poseT = 0;
   sfx('jump', you.x, you.y, you.z, 1.4);
@@ -1621,6 +1648,7 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   match.held = 0;
   match.flight = { kind: 'shot', t: 0, from: by };
   match.shot = { by, side, dist: 0, counts: !match.clear, dunk: true, style };
+  if (by === 'you') rp.key = rp.clock;
   arena.shake = by === 'you' ? 1.3 : 0.6;
   sfx('rim', h.x, h.y, h.z, 1.6);
   sfx('doink', h.x, h.y, h.z, 0.5);
@@ -2415,6 +2443,14 @@ function scoredOn(b: Ball) {
   // the full scene for a dunk, a three, a streak or the game; a quick one otherwise
   const big = !!shot?.dunk || points === 3 || won || match.hot === by;
   match.celebrate = { who: by ?? (side === 'us' ? 'you' : match.opp[0]), swing: Math.random() < 0.5 ? 1 : -1, cut: false, jumps: 0, pal: false, big };
+  // a dunk of yours, or a shot let go just right: worth seeing again, once
+  // it's through the net (and the scene after it waits till that's been shown)
+  if (by === 'you' && shot && (shot.dunk || shot.perfect) && rp.key >= 0 && rp.clock - rp.from < 3.4 && !noReplays()) {
+    rp.dunk = shot.dunk;
+    rp.made = rp.clock;
+    rp.at = rp.clock + REPLAY_AFTER;
+    match.t = Math.min(match.t, CELEBRATE_CUT - REPLAY_AFTER - 0.05);
+  }
   const call = shot?.dunk
     ? pick(shot.style ? DUNKS[shot.style].calls : ['SLAM!', 'THROWN DOWN!', 'RIM ROCKED!', 'HAMMERED HOME!'])
     : points === 3
@@ -2457,6 +2493,180 @@ function stepCelebrate(you: YouInput) {
     w.vy = 3.2;
     w.hop = 0.01;
   }
+}
+
+/* --- The replay ------------------------------------------------------------------------------ */
+
+/* A dunk of yours, or a jump shot let go right at the top that goes in, is
+   shown again (replay.ts keeps the last few seconds as they're played):
+   once it's through the net, back to a moment before you went up, slowed
+   (slowest as the ball leaves your hands or goes down through the rim), a
+   dunk from low by the baseline, a shot from behind your shoulder. Nothing's
+   live while it runs; F, Q or Space skips it, and the basket's own scene
+   follows. */
+
+/** how long after it's through the net the game runs on before it's shown
+    (so that's on it too), how fast it plays, and how slow at its moments */
+const REPLAY_AFTER = 0.7;
+const REPLAY_RATE = 0.6;
+const REPLAY_SLOW = 0.27;
+
+const tape = makeReplay({
+  cast: 3,
+  who: (j) => players()[j] ?? null,
+  ball: () => match.ball,
+});
+const rp = {
+  /** the game's own clock while it's on (s) */
+  clock: 0,
+  /** on that clock: where the play began (a moment before you went up), its
+      moment (the ball out of your hands, or down through the rim), when it
+      was through the net, and when the replay's to start (−1: none) */
+  from: 0,
+  key: -1,
+  made: 0,
+  at: -1,
+  dunk: false,
+  /** where you let it go from, or took off from (world) */
+  sx: 0,
+  sz: 0,
+  /** which of its sounds have been heard again */
+  heard: 0,
+  /** where the camera stands (in the frame: out from the rim, across), and what it's looking at (world) */
+  ca: 0,
+  cb: 0,
+  look: [0, 0, 0] as [number, number, number],
+};
+
+function startReplay() {
+  if (rp.key < 0 || !tape.start(rp.from)) return;
+  // (not enough of it kept to show you going up)
+  if (rp.key < tape.st.t0 + 0.15) {
+    tape.stop();
+    return;
+  }
+  rp.heard = 0;
+  const me = arena.puppet!;
+  const [a, b] = toLocal(rp.sx, rp.sz);
+  if (rp.dunk) {
+    // low by the baseline, on the far side of the rim from where you took off
+    rp.ca = 1.7;
+    rp.cb = (b >= 0 ? -1 : 1) * 4.8;
+  } else {
+    // behind your shoulder, out from the rim through you and round a little
+    const l = Math.hypot(a, b) || 1;
+    const r = (b >= 0 ? 1 : -1) * 0.4;
+    const ua = (a / l) * Math.cos(r) - (b / l) * Math.sin(r);
+    const ub = (a / l) * Math.sin(r) + (b / l) * Math.cos(r);
+    rp.ca = a + ua * 4.4;
+    rp.cb = b + ub * 4.4;
+  }
+  rp.look = [me.x, me.y + 1.5, me.z];
+  match.replay = true;
+  camBack.on = camIn.on = inScene = false;
+  arena.cut = true;
+  replayCamera(0);
+  changed();
+}
+
+/** Its end: the camera the game's again (everything else replay.ts has put back) */
+function endReplay() {
+  tape.stop();
+  if (!match.replay) return;
+  match.replay = false;
+  camBack.on = camIn.on = inScene = false;
+  arena.cut = true;
+  changed();
+}
+
+/** Leaving, a rematch: any replay over, none to come, nothing kept */
+function stopReplay() {
+  endReplay();
+  tape.drop();
+  arena.puppet = null;
+  rp.at = -1;
+  rp.key = -1;
+}
+
+function stepReplay(dt: number, you: YouInput) {
+  // (F, Q, Space: that's enough of that)
+  if (!tape.step(dt, you.press || you.pass || !!you.skip || !!you.dunkPress)) {
+    endReplay();
+    return;
+  }
+  const t = tape.st.t;
+  const h = match.hoop!;
+  const b = match.ball!;
+  if (rp.heard < 1 && t >= rp.key) {
+    rp.heard = 1;
+    if (rp.dunk) {
+      sfx('rim', h.x, h.y, h.z, 1.6);
+      arena.shake = Math.max(arena.shake, 0.9);
+    } else sfx('throw', b.x, b.y, b.z, 0.8);
+  }
+  if (rp.heard < 2 && t >= rp.made) {
+    rp.heard = 2;
+    sfx('swish', h.x, h.y, h.z, 1);
+  }
+  // slowest at its moments: the ball leaving your hands, or going down through the rim
+  const dip = (at: number, before: number, after: number) => smooth(1 - clamp((t < at ? (at - t - before) / 0.2 : (t - at - after) / 0.2), 0, 1));
+  const near = rp.dunk ? dip(rp.key, 0.28, 0.12) : Math.max(dip(rp.key, 0.2, 0.05), dip(rp.made, 0.22, 0.1));
+  sim.rate = REPLAY_RATE + (REPLAY_SLOW - REPLAY_RATE) * near;
+  replayCamera(dt / Math.max(sim.rate, 0.05));
+}
+
+function replayCamera(real: number) {
+  const me = arena.puppet;
+  if (!me) return;
+  const h = match.hoop!;
+  const b = match.ball!;
+  const st = tape.st;
+  const pr = clamp((st.t - st.t0) / Math.max(0.1, st.end - st.t0), 0, 1);
+  let tx: number;
+  let ty: number;
+  let tz: number;
+  let fov: number;
+  let high: number;
+  if (rp.dunk) {
+    // on you as you take off, and up to the rim with you
+    const w = smooth(clamp((st.t - rp.from - 0.5) / 0.7, 0, 1));
+    tx = me.x + (h.x - me.x) * 0.5 * w;
+    ty = me.y + 1.4 + (h.y - 0.5 - me.y - 1.4) * 0.6 * w;
+    tz = me.z + (h.z - me.z) * 0.5 * w;
+    fov = 50 - 6 * w;
+    high = 0.75;
+  } else {
+    // on you as you go up; then with the ball, on to the rim
+    const w = smooth(clamp((st.t - rp.key + 0.05) / 0.3, 0, 1));
+    const rim = smooth(clamp((st.t - rp.key) / Math.max(0.3, rp.made - rp.key), 0, 1));
+    // (never craning right up after it: the rim stays in the picture)
+    const lead = 0.45 + 0.4 * rim;
+    const bx = b.x + (h.x - b.x) * lead;
+    const by = Math.min(b.y, h.y + 0.5) + (h.y - Math.min(b.y, h.y + 0.5)) * lead;
+    const bz = b.z + (h.z - b.z) * lead;
+    tx = me.x + (bx - me.x) * w;
+    ty = me.y + 1.6 + (by - me.y - 1.6) * w;
+    tz = me.z + (bz - me.z) * w;
+    fov = 46 + 6 * rim;
+    high = 2.2;
+  }
+  const k = real <= 0 ? 1 : 1 - Math.exp(-real * 7);
+  rp.look[0] += (tx - rp.look[0]) * k;
+  rp.look[1] += (ty - rp.look[1]) * k;
+  rp.look[2] += (tz - rp.look[2]) * k;
+  // (a slow push in, kept inside the fence)
+  let [cx, cz] = toWorld(rp.ca * (1 - 0.08 * pr), rp.cb * (1 - 0.08 * pr));
+  const keep = intoApron(cx, cz);
+  if (keep) [cx, cz] = keep;
+  const cam = arena.cam;
+  cam.x = cx;
+  cam.y = frame.floor + high;
+  cam.z = cz;
+  cam.lx = rp.look[0];
+  cam.ly = rp.look[1];
+  cam.lz = rp.look[2];
+  cam.fov = fov;
+  safeFraming(cam, solidAt, (x, z) => floorAt(x, z, frame.floor + 1).y);
 }
 
 /* --- Off the ball ------------------------------------------------------------------------ */

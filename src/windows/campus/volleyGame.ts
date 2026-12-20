@@ -52,6 +52,7 @@ import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './field
 import { LAWN_END } from './lawnMoves';
 import { arena, leaveArena, setPose, type ArenaPose } from './arena';
 import { heldBy } from './npcMotion';
+import { makeReplay, noReplays } from './replay';
 import { followThrough, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
 import { claimArea, releaseArea } from './keepOff';
 import { fovFor } from './tennisGame';
@@ -268,8 +269,8 @@ function deadStep(g: Flight, dt: number) {
     // (hammered down: its first bounce comes up high off the grass)
     g.vh = -g.vh * (g.slam ? SLAM_BOUNCE : 0.38);
     if (g.vh < 0.7) g.vh = 0;
-    g.vu *= g.slam ? 0.4 : 0.6;
-    g.vv *= g.slam ? 0.4 : 0.6;
+    g.vu *= g.slam ? SLAM_CARRY : 0.6;
+    g.vv *= g.slam ? SLAM_CARRY : 0.6;
     g.slam = false;
   }
   if (g.vh === 0 && g.h <= gr + R + 0.01) {
@@ -389,10 +390,12 @@ const DIVE_DOWN = 1.0;
     fall it keeps off the grass, how slow the world goes as it's struck, for
     how long (real seconds), and how much less often it's dug or stuffed */
 const PERFECT = 0.94;
-const SLAM_SPEED = 22;
-const SLAM_BOUNCE = 0.62;
-const SLAM_RATE = 0.22;
-const SLAM_HOLD = 0.14;
+const SLAM_SPEED = 30;
+const SLAM_BOUNCE = 0.82;
+/** how much of its speed over the ground it keeps off that bounce (it goes up, not away) */
+const SLAM_CARRY = 0.1;
+const SLAM_RATE = 0.3;
+const SLAM_HOLD = 0.07;
 const SLAM_DIG = 0.4;
 const SLAM_STUFF = 0.4;
 /** the setter's spot off the net, and the hitter's */
@@ -437,6 +440,8 @@ type Volley = {
       all the way while it flies, fading once it's down or played), and
       where it hit the grass (`t`: seconds since), or null */
   fx: { hot: number; boom: { x: number; y: number; z: number; t: number } | null };
+  /** a hammered kill of yours, shown again (slowed, from the side): nothing's live till it's over */
+  replay: boolean;
   ball: Ball | null;
 };
 
@@ -460,6 +465,7 @@ export const volley: Volley = {
   lead: { vx: 0, vz: 0 },
   down: false,
   fx: { hot: 0, boom: null },
+  replay: false,
   ball: null,
 };
 
@@ -504,6 +510,13 @@ const S = {
   diveV: 0,
   /** a hammered spike's slow motion: real seconds since it was struck (−1: none) */
   slamT: -1,
+  /** the game's own clock while you're in it (s); when your last hammered
+      spike was struck and when it came down, and when its replay's to
+      start (each on that clock, −1: none) */
+  clock: 0,
+  hitT: -1,
+  landT: -1,
+  replayAt: -1,
   poseT: 0,
   /** you, in the frame (this frame) */
   yu: 0,
@@ -569,6 +582,10 @@ export function joinVolley() {
     volley.on = false;
     releaseArea('volley');
   }
+  dropReplay();
+  // (whoever had the ball in their hands hasn't now: the players are new)
+  for (const sl of S.slots) if (sl.w) heldBy.delete(sl.w);
+  if (S.watcher) heldBy.delete(S.watcher);
   S.slots = [];
   S.you = -1;
   S.watcher = null;
@@ -699,6 +716,7 @@ export function startVolley(x: number, z: number) {
 /** You leave: the one watching comes back in, and the four carry on */
 export function endVolley() {
   if (!volley.on) return;
+  stopReplay();
   leaveArena();
   volley.on = false;
   releaseArea('volley');
@@ -739,6 +757,7 @@ export function endVolley() {
 /** Again: the ball's taken to their server while everyone gets back to their places */
 export function rematchVolley() {
   if (!volley.on) return;
+  stopReplay();
   newMatch(1);
   volley.winner = null;
   beat();
@@ -910,6 +929,16 @@ export function stepVolley(dt: number, you: LawnYou) {
     const w = S.slots.find((s) => s.w)?.w;
     if (w && !people.includes(w)) return;
   }
+  // a replay (it cuts in between frames): nothing's live till it's over
+  if (volley.on && S.replayAt >= 0 && S.clock >= S.replayAt) {
+    S.replayAt = -1;
+    if (volley.phase === 'point') startReplay();
+  }
+  if (tape.st.on) {
+    stepReplay(dt, you);
+    return;
+  }
+  S.clock += dt;
   S.t += dt;
   for (const sl of S.slots) {
     if (sl.w) unbothered(sl.w, dt);
@@ -1001,6 +1030,7 @@ export function stepVolley(dt: number, you: LawnYou) {
     leadYou(me);
   }
   drawBall(dt);
+  if (volley.on) tape.record(S.clock, you.x, you.y, you.z, you.facing, Math.hypot(you.vx, you.vz), you.airborne);
 }
 
 /** A hammered spike's show: the world slowed as it's struck (held a beat,
@@ -1013,7 +1043,7 @@ function stepFx(dt: number) {
     const real = dt / Math.max(sim.rate, 0.05);
     S.slamT += real;
     if (S.slamT > SLAM_HOLD) {
-      sim.rate += (1 - sim.rate) * (1 - Math.exp(-real * 7));
+      sim.rate += (1 - sim.rate) * (1 - Math.exp(-real * 12));
       // (the clock's its own again; the fire and the ring play on)
       if (sim.rate > 0.99) {
         sim.rate = 1;
@@ -1876,7 +1906,8 @@ function landed() {
   const b = volley.ball!;
   const [x, z] = toWorld(f.u, f.v);
   sfx('turf', x, b.y, z, Math.min(1.2, 0.3 + Math.abs(f.vh) / 12));
-  if (f.slam && volley.on) {
+  const slam = f.slam && volley.on;
+  if (slam) {
     // hammered into the grass: it shakes, and a ring spreads from where it hit
     volley.fx.boom = { x, y: groundAt(x, z), z, t: 0 };
     arena.shake = Math.max(arena.shake, 0.7);
@@ -1899,6 +1930,13 @@ function landed() {
       else if (f.kind === 'tip') why = 'Tipped in';
     } else why = f.netted ? 'Into the net' : f.kind === 'serve' ? 'Serve into the net' : 'Dropped';
     pointTo(won, why);
+    // hammered, or stuffed at the net, and down in their court untouched: worth seeing again
+    // (a block isn't a touch of the three: it's whose hands it came off)
+    const yours = f.kind === 'block' ? f.by === S.you : slam && f.kind === 'spike' && S.last === S.you;
+    if (won === 0 && S.lastTeam === 0 && yours && S.hitT >= 0 && S.clock - S.hitT < 2 && volley.on && !noReplays()) {
+      S.landT = S.clock;
+      S.replayAt = S.clock + REPLAY_AFTER;
+    }
   } else pointTo(other(S.lastTeam), f.kind === 'serve' ? 'Serve out' : 'Out');
 }
 
@@ -1996,10 +2034,28 @@ function tryBlock(bl: Hands): boolean {
   }
   const roll = Math.random();
   if (roll < stuff) {
-    send(a * rand(0.7, 2.6), clamp(f.v + rand(-1.2, 1.2), -HV, HV), R, { T: rand(0.35, 0.5), clear: 0.02 });
+    const mine = bl.i === S.you;
+    // (yours goes straight down, hard: the roof)
+    send(a * (mine ? rand(0.8, 1.9) : rand(0.7, 2.6)), clamp(f.v + rand(-1.2, 1.2), -HV, HV), R, { T: mine ? rand(0.15, 0.19) : rand(0.35, 0.5), clear: 0.02 });
     // (straight down at them: as hard to dig as a spike)
     f.speed = Math.max(f.speed, 14);
-    say(bl.i === S.you ? 'Stuffed it!' : `Blocked by ${nameOf(bl.i)}`, team === 0 ? 'good' : 'bad');
+    if (mine) {
+      // hammered, as a spike timed just right is: alight, the world slowed
+      // for a beat, the grass shaken, high off it; and if it's down
+      // untouched, it's shown again from here
+      volleyStats.slams++;
+      f.slam = true;
+      f.speed = Math.max(f.speed, SLAM_SPEED - 2);
+      volley.fx.hot = 1;
+      volley.fx.boom = null;
+      S.slamT = 0;
+      sim.rate = SLAM_RATE;
+      arena.shake = Math.max(arena.shake, 0.9);
+      sfx('volley', b.x, b.y, b.z, 1.5);
+      S.hitT = S.clock;
+      S.replayAt = -1;
+    }
+    say(bl.i === S.you ? 'STUFFED! Roofed it!' : `Blocked by ${nameOf(bl.i)}`, team === 0 ? 'good' : 'bad');
   } else if (roll < stuff + soft) send(d * rand(1.5, 3.5), clamp(f.v + rand(-1, 1), -HV + 0.5, HV - 0.5), 2, { top: f.h + rand(0.7, 1.5) });
   else send(d * rand(2, 7), Math.sign(f.v || 1) * (HV + rand(1, 3)), R, { T: rand(0.6, 0.9) });
   f.kind = 'block';
@@ -2579,7 +2635,7 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
   if (!yours('spike', 'spike', standing ? 0.8 : perfect ? 1.5 : 0.9 + q * 0.6)) return;
   volleyStats.spikes++;
   volleyStats.yourSpikes++;
-  const spd = standing ? rand(10, 12) : perfect ? SLAM_SPEED : 12 + 7 * q;
+  const spd = standing ? rand(11, 13) : perfect ? SLAM_SPEED : 14 + 9 * q;
   const err = perfect ? 0.2 : 0.25 + (1 - q) * 0.7;
   // (hammered: no shorter than it can go down flat out and still clear the tape)
   const tu = clamp(4.5 + you.aimY * 2.8, perfect ? 3.4 : 1.7, 7.4) + rand(-err, err);
@@ -2594,6 +2650,8 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
     f.speed = Math.max(f.speed, SLAM_SPEED - 2);
     volley.fx.hot = 1;
     volley.fx.boom = null;
+    S.hitT = S.clock;
+    S.replayAt = -1;
     S.slamT = 0;
     sim.rate = SLAM_RATE;
     arena.shake = 0.9;
@@ -2815,6 +2873,166 @@ function spring3(at: number, x: number, y: number, z: number, w: number, max: nu
 }
 const camStep = new Float64Array(3);
 
+/* --- The replay -------------------------------------------------------------------------------- */
+
+/* A hammered kill of yours, or a block of yours stuffed straight down, is
+   shown again (replay.ts keeps the last few
+   seconds as they're played): once the ball's down and gone up off the
+   grass, back to a moment before you went up for it, slowed (slowest as
+   your hand goes through it), from a camera low by their end line with the
+   ball coming at it. Nothing's live while it runs; F (or Hit) skips it. */
+
+/** how long before the hit it starts (s), how long after the ball's down the
+    game runs on before it's shown (so that's on it too), how fast it plays
+    and how slow as it's struck */
+const REPLAY_LEAD = 1.15;
+const REPLAY_AFTER = 0.85;
+const REPLAY_RATE = 0.62;
+const REPLAY_SLOW = 0.26;
+
+const tape = makeReplay({
+  // the four on court (you: nobody) and the one watching
+  cast: 5,
+  who: (j) => (j < 4 ? S.slots[j]?.w ?? null : S.watcher),
+  ball: () => volley.ball,
+  // the fire, and the ring where it hit the grass (there or not, where, how long since)
+  extra: 6,
+  keep: (x) => {
+    const bm = volley.fx.boom;
+    x[0] = volley.fx.hot;
+    x[1] = bm ? 1 : 0;
+    if (bm) {
+      x[2] = bm.x;
+      x[3] = bm.y;
+      x[4] = bm.z;
+      x[5] = bm.t;
+    }
+  },
+  put: (a, b, k) => {
+    volley.fx.hot = a[0];
+    volley.fx.boom = a[1] ? { x: a[2], y: a[3], z: a[4], t: a[5] + ((b[1] ? b[5] : a[5]) - a[5]) * k } : null;
+  },
+});
+const rp = {
+  hit: 0,
+  land: 0,
+  /** which of the two sounds have been heard again */
+  heard: 0,
+  /** the side line the camera's by (in the frame) */
+  cv: 0,
+  /** what the camera's looking at (world) */
+  look: [0, 0, 0] as [number, number, number],
+};
+
+function startReplay() {
+  if (S.you < 0 || S.hitT < 0 || !tape.start(S.hitT - REPLAY_LEAD)) return;
+  // (not enough of it kept to show you going up for it)
+  if (S.hitT < tape.st.t0) {
+    tape.stop();
+    return;
+  }
+  rp.hit = S.hitT;
+  rp.land = S.landT;
+  rp.heard = 0;
+  // (the side the one you replaced isn't standing on)
+  rp.cv = -S.slots[S.you].lane * (HV + 3.2);
+  const me = arena.puppet!;
+  rp.look = [me.x, me.y + 1.4, me.z];
+  volley.replay = true;
+  volley.cue = null;
+  volley.prompt = volley.touchPrompt = '';
+  volley.pull.vx = volley.pull.vz = 0;
+  volley.lead.vx = volley.lead.vz = 0;
+  S.press = null;
+  arena.cut = true;
+  replayCamera(0);
+  changed();
+}
+
+/** Its end: the camera the game's again (everything else replay.ts has put back) */
+function endReplay() {
+  tape.stop();
+  if (!volley.replay) return;
+  S.camSnap = true;
+  volley.replay = false;
+  changed();
+}
+
+/** Leaving, a rematch: any replay over, none to come */
+function stopReplay() {
+  endReplay();
+  tape.drop();
+  arena.puppet = null;
+  S.replayAt = -1;
+  S.hitT = -1;
+}
+
+/** Joining afresh (the players are new): what was kept is nobody's now */
+function dropReplay() {
+  tape.drop();
+  volley.replay = false;
+  S.replayAt = -1;
+  S.hitT = -1;
+}
+
+const smooth = (k: number) => k * k * (3 - 2 * k);
+const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+
+function stepReplay(dt: number, you: LawnYou) {
+  // (F, a click, Hit: that's enough of that)
+  if (!tape.step(dt, you.hit || you.alt)) {
+    endReplay();
+    return;
+  }
+  const t = tape.st.t;
+  const ball = volley.ball!;
+  if (rp.heard < 1 && t >= rp.hit) {
+    rp.heard = 1;
+    sfx('volley', ball.x, ball.y, ball.z, 1.5);
+    arena.shake = Math.max(arena.shake, 0.45);
+  }
+  if (rp.heard < 2 && t >= rp.land) {
+    rp.heard = 2;
+    sfx('turf', ball.x, ball.y, ball.z, 1.5);
+    arena.shake = Math.max(arena.shake, 0.5);
+  }
+  // slowest as your hand goes through it, quicker again once it's on its way up
+  const near = smooth(1 - clamp((Math.abs(t - rp.hit + 0.06) - 0.14) / 0.2, 0, 1));
+  const away = smooth(clamp((t - rp.land - 0.15) / 0.4, 0, 1));
+  sim.rate = mix(mix(REPLAY_RATE, 0.85, away), REPLAY_SLOW, near);
+  replayCamera(dt / Math.max(sim.rate, 0.05));
+}
+
+/** Low by their end line, off to the side: close in on you as you go up,
+    then opening out as the ball comes down at it and goes up off the grass */
+function replayCamera(real: number) {
+  const b = volley.ball!;
+  const me = arena.puppet;
+  if (!me) return;
+  const st = tape.st;
+  const pr = clamp((st.t - st.t0) / Math.max(0.1, st.end - st.t0), 0, 1);
+  const [cx, cz] = toWorld(HU - 0.6 + 1.2 * pr, rp.cv);
+  // (once it's struck: between you and the ball, and up with it as it goes)
+  const w = smooth(clamp((st.t - rp.hit + 0.05) / 0.3, 0, 1));
+  const up = smooth(clamp((st.t - rp.land) / 0.5, 0, 1));
+  const kb = w * (0.55 + 0.25 * up);
+  const tx = mix(me.x, b.x, kb);
+  const ty = mix(me.y + 1.4, Math.min(b.y, court.y + 7), w * (0.5 + 0.35 * up));
+  const tz = mix(me.z, b.z, kb);
+  const k = real <= 0 ? 1 : 1 - Math.exp(-real * 7);
+  rp.look[0] += (tx - rp.look[0]) * k;
+  rp.look[1] += (ty - rp.look[1]) * k;
+  rp.look[2] += (tz - rp.look[2]) * k;
+  const cam = arena.cam;
+  cam.x = cx;
+  cam.y = groundAt(cx, cz) + 1.05;
+  cam.z = cz;
+  cam.lx = rp.look[0];
+  cam.ly = rp.look[1];
+  cam.lz = rp.look[2];
+  cam.fov = 30 + 16 * w + 20 * up;
+}
+
 /* --- For the tests ------------------------------------------------------------------------------- */
 
 /** A peek inside: the players (null: you), the flight, who's next, and the frame */
@@ -2834,6 +3052,13 @@ export const volleyInside = {
   dive: () => S.dive,
   /** between points: who has the ball, who's after it, and whether it's being tossed */
   between: () => ({ hold: S.hold, fetch: S.fetch, lob: S.lob.on }),
+  /** the score, put as it's wanted (a point off the match, say) */
+  score: (us: number, them: number) => {
+    S.score = [us, them];
+    syncScore();
+  },
+  /** the replay: whether it's running, and where it's up to on the game's clock */
+  replay: () => ({ on: tape.st.on, t: tape.st.t, t0: tape.st.t0, end: tape.st.end, due: S.replayAt, clock: S.clock }),
   /** play a touch for a slot now, as the game would (the rules apply) */
   touch: (i: number, kind: Touch) => touchBy(i, kind),
   /** put the ball somewhere, in play, as if `by` had just sent it */

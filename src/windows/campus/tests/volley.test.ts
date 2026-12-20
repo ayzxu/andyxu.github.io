@@ -50,9 +50,11 @@ type Watch = {
   worstUnder: string;
   placed: number;
   points: number;
+  /** a replay was running last frame */
+  replayed: number;
 };
 function watcher(): Watch {
-  return { last: new Map(), ball: null, ballUV: null, cam: null, phase: volley.phase, phaseT: 0, score: { ...volley.score }, worst: { npc: 0, ball: 0, cam: 0, look: 0, fov: 0, under: 0, phase: {} }, cuts: 0, worstBall: '', worstUnder: '', placed: 0, points: 0 };
+  return { last: new Map(), ball: null, ballUV: null, cam: null, phase: volley.phase, phaseT: 0, score: { ...volley.score }, worst: { npc: 0, ball: 0, cam: 0, look: 0, fov: 0, under: 0, phase: {} }, cuts: 0, worstBall: '', worstUnder: '', placed: 0, points: 0, replayed: 0 };
 }
 /** the longest each phase may run (s): a serve (yours waits 14 s for you), a rally, the beat between points */
 const LONGEST: Record<string, number> = { serve: 16, rally: 90, point: 11.5 };
@@ -60,6 +62,21 @@ const LONGEST: Record<string, number> = { serve: 16, rally: 90, point: 11.5 };
 /** One frame's checks (after stepVolley and the crowd); `cut`: the scene was told to cut this frame */
 function check(W: Watch, cut: boolean) {
   const b = volley.ball!;
+  // a replay puts everyone back where they were, and back again after (a cut
+  // each way): nothing's live while it runs, so there's nothing to hold it to
+  const replaying = volleyInside.replay().on;
+  if (replaying || W.replayed > 0) {
+    // (and the frame after it's over, the camera's put straight back)
+    W.replayed = replaying ? 2 : W.replayed - 1;
+    expect(Number.isFinite(b.x + b.y + b.z)).toBe(true);
+    const c = arena.cam;
+    expect(Number.isFinite(c.x + c.y + c.z + c.lx + c.ly + c.lz + c.fov)).toBe(true);
+    W.last.clear();
+    W.ball = null;
+    W.ballUV = null;
+    W.cam = null;
+    return;
+  }
   const gy = volleyInside.groundY();
   // nobody jumps (a sprint's 0.09 m a frame; a dive's a little more)
   for (const w of [...volleyInside.players(), volleyInside.watcher()]) {
@@ -149,7 +166,8 @@ function resync(W: Watch) {
 /** The limits the worst of it has to stay within */
 function holds(W: Watch) {
   expect(W.worst.npc).toBeLessThan(0.2);
-  expect(W.worst.ball, W.worstBall).toBeLessThan(0.55);
+  // (a hammered spike's 30 m/s: half a metre a frame, and falling)
+  expect(W.worst.ball, W.worstBall).toBeLessThan(0.7);
   expect(W.worst.under, W.worstUnder).toBeGreaterThan(-0.02);
   expect(W.worst.cam).toBeLessThan(0.16);
   expect(W.worst.look).toBeLessThan(0.28);
@@ -928,10 +946,191 @@ describe('grass doubles: dives and hammered spikes', () => {
     expect(perfect.top).toBeGreaterThan(good.top + 1);
     expect(perfect.top).toBeGreaterThan(2);
     // the world's clock comes back, and the fire goes out
+    console.log(`volley slam: down in ${perfect.land.toFixed(2)} s (a good one: ${good.land.toFixed(2)} s), up to ${perfect.top.toFixed(1)} m off the grass (${good.top.toFixed(1)} m), ${perfect.speed.toFixed(1)} m/s`);
     for (let k = 0; k < 120; k++) stepVolley(DT, makeYouFar(perfect.me.x, perfect.me.z));
     expect(sim.rate).toBe(1);
     expect(volley.fx.hot).toBe(0);
     expect(volley.fx.boom).toBeNull();
+  });
+
+  /** A hammered spike of yours, down in their court; the frames run on to just before its replay */
+  function kill(seed: number) {
+    const you = alone(seed, -1.2, 0);
+    const base = you();
+    const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    // (a rally's worth of frames kept first, as there would be)
+    for (let k = 0; k < 90; k++) {
+      volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
+      stepVolley(DT, k < 89 ? me : { ...me, hit: true });
+    }
+    expect(volleyInside.flight()!.slam).toBe(true);
+    const far = makeYouFar(me.x, me.z);
+    for (let k = 0; k < 400 && volleyInside.flight()!.live; k++) stepVolley(DT, far);
+    expect(volley.phase).toBe('point');
+    expect(volleyInside.replay().due).toBeGreaterThan(0);
+    return far;
+  }
+  const places = () => [...volleyInside.players(), volleyInside.watcher()].map((w) => (w ? [w.x, w.z, w.y, w.yaw, w.play!.move, w.play!.t] : null));
+  const ballAt = () => [volley.ball!.x, volley.ball!.y, volley.ball!.z];
+
+  it('a hammered kill is shown again, slowed, and the game goes on from where it stopped', () => {
+    const far = kill(51);
+    let before: ReturnType<typeof places> | null = null;
+    let ballBefore = [0, 0, 0];
+    let frames = 0;
+    let slowest = 1;
+    let went = false;
+    const score = { ...volley.score };
+    for (let k = 0; k < 900; k++) {
+      if (!went) {
+        before = places();
+        ballBefore = ballAt();
+      }
+      stepVolley(DT, far);
+      const r = volleyInside.replay();
+      if (r.on) {
+        if (!went) {
+          // back before the hit: the ball's up on your side again, and you're a puppet
+          went = true;
+          expect(volley.replay).toBe(true);
+          expect(arena.puppet).not.toBeNull();
+          expect(arena.cut).toBe(true);
+          expect(volleyInside.local(volley.ball!.x, volley.ball!.z)[0]).toBeLessThan(0);
+        }
+        frames++;
+        slowest = Math.min(slowest, sim.rate);
+        // nothing's live: no score, no phase but the beat
+        expect(volley.phase).toBe('point');
+        expect(volley.score).toEqual(score);
+      } else if (went) break;
+    }
+    expect(went).toBe(true);
+    expect(frames).toBeGreaterThan(60);
+    expect(slowest).toBeLessThan(0.35);
+    // over: the clock's its own, and everyone's exactly where they were when it cut in
+    expect(volley.replay).toBe(false);
+    expect(sim.rate).toBe(1);
+    expect(arena.puppet?.done ?? true).toBe(true);
+    expect(places()).toEqual(before);
+    expect(ballAt()).toEqual(ballBefore);
+    // and the game goes on to the next serve
+    arena.puppet = null;
+    for (const w of volleyInside.players()) if (w) w.react = Act.None;
+    const [hx, hz] = volleyInside.world(-VOLLEY.hu - 1.5, 0);
+    let secs = 0;
+    for (; secs < 15 && volley.phase === 'point'; secs += DT) stepVolley(DT, makeYouFar(hx, hz));
+    console.log(`volley slam: ball left at ${stuckAt().match(/ball [-\d.,]+/)?.[0]}, ${secs.toFixed(1)} s to the serve`);
+    expect(volley.phase, stuckAt()).toBe('serve');
+  });
+
+  it('a block of yours stuffed down into their court is shown again too', () => {
+    let stuffed = 0;
+    let softened = 0;
+    for (let seed = 70; seed < 110 && stuffed < 3; seed++) {
+      const you = alone(seed, -0.5, 0);
+      const base = you();
+      const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+      // (a rally's worth of frames kept first, with you up at the net, hands up)
+      for (let k = 0; k < 90; k++) {
+        volleyInside.place(3, 0, 2.9, 0, 0, 0, 2);
+        stepVolley(DT, me);
+      }
+      // theirs, hit flat at your hands
+      volleyInside.place(0.5, 0, 2.75, -9, 0, 0, 2);
+      const b0 = volleyStats.blocks;
+      for (let k = 0; k < 6 && volleyStats.blocks === b0; k++) stepVolley(DT, { ...me, alt: true });
+      expect(volleyStats.blocks, `seed ${seed}`).toBe(b0 + 1);
+      const f = volleyInside.flight()!;
+      const down = f.kind === 'block' && f.vu > 0 && f.vh < 0;
+      // (stuffed: alight, and the world slowed for a beat)
+      expect(f.slam).toBe(down);
+      expect(sim.rate < 1).toBe(down);
+      const far = makeYouFar(me.x, me.z);
+      for (let k = 0; k < 400 && f.live; k++) stepVolley(DT, far);
+      const point = volley.phase === 'point' && volley.banner?.text.startsWith('Stuff block');
+      if (!down || !point) {
+        // (softened, off your hands and out, or one of them got to it: no replay)
+        softened++;
+        expect(volleyInside.replay().due).toBe(-1);
+        continue;
+      }
+      stuffed++;
+      // hammered down: the ring where it hit, and on its way back up, high
+      expect(volley.fx.boom).not.toBeNull();
+      expect(volleyInside.flight()!.vh).toBeGreaterThan(7);
+      expect(volleyInside.replay().due).toBeGreaterThan(0);
+      let shown = false;
+      for (let k = 0; k < 900; k++) {
+        stepVolley(DT, far);
+        if (volleyInside.replay().on) shown = true;
+        else if (shown) break;
+      }
+      expect(shown).toBe(true);
+      expect(volley.replay).toBe(false);
+      expect(sim.rate).toBe(1);
+      arena.puppet = null;
+    }
+    expect(stuffed).toBe(3);
+    expect(softened).toBeGreaterThan(0);
+  });
+
+  it('the kill that wins the match is shown again before the result', () => {
+    for (const DT2 of [DT, 1 / 144, 1 / 240]) {
+      const you = alone(53, -1.2, 0);
+      volleyInside.score(volley.to - 1, 3);
+      const base = you();
+      const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+      for (let k = 0; k < 1.5 / DT2; k++) {
+        volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
+        stepVolley(DT2, k + 1 < 1.5 / DT2 ? me : { ...me, hit: true });
+      }
+      expect(volleyInside.flight()!.slam).toBe(true);
+      const hit = volleyInside.replay().clock;
+      const far = makeYouFar(me.x, me.z);
+      let shown = false;
+      let from = 0;
+      // (the frames come as fast as the screen's, and slower with the world: real time times the rate)
+      for (let k = 0; k < 20 / DT2 && volley.phase !== 'over'; k++) {
+        stepVolley(DT2 * sim.rate, far);
+        const r = volleyInside.replay();
+        if (r.on && !shown) {
+          shown = true;
+          from = r.t0;
+        }
+        if (r.on) expect(volley.winner).toBeNull();
+      }
+      expect(shown, `at ${Math.round(1 / DT2)} a second`).toBe(true);
+      // (all of the run-up kept, however many frames a second)
+      expect(hit - from, `at ${Math.round(1 / DT2)} a second`).toBeGreaterThan(1);
+      expect(volley.phase).toBe('over');
+      expect(volley.winner).toBe('us');
+      expect(volleyInside.replay().on).toBe(false);
+      arena.puppet = null;
+      endVolley();
+    }
+  });
+
+  it('a press skips the replay; leaving in the middle of one ends it', () => {
+    const far = kill(51);
+    for (let k = 0; k < 200 && !volleyInside.replay().on; k++) stepVolley(DT, far);
+    expect(volleyInside.replay().on).toBe(true);
+    // (not at once: a press meant for the rally doesn't throw it away)
+    stepVolley(DT, { ...far, hit: true });
+    expect(volleyInside.replay().on).toBe(true);
+    for (let k = 0; k < 40; k++) stepVolley(DT, far);
+    stepVolley(DT, { ...far, hit: true });
+    expect(volleyInside.replay().on).toBe(false);
+    expect(sim.rate).toBe(1);
+    arena.puppet = null;
+
+    const far2 = kill(52);
+    for (let k = 0; k < 200 && !volleyInside.replay().on; k++) stepVolley(DT, far2);
+    expect(volleyInside.replay().on).toBe(true);
+    endVolley();
+    expect(volleyInside.replay().on).toBe(false);
+    expect(volley.replay).toBe(false);
+    expect(sim.rate).toBe(1);
+    arena.puppet = null;
   });
 
   it('leaving mid-slam puts the clock back', () => {

@@ -10,6 +10,7 @@ import { subscribeVolley, volley, volleyVersion } from './volleyGame';
 import { TouchHint } from './TouchHint';
 
 import { CursorFree } from './CursorFree';
+import { ReplayTag } from './ReplayTag';
 
 type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
@@ -18,7 +19,7 @@ export function VolleyHud({ touch, onRematch, onLeave, onOver }: Props) {
   if (!volley.on) return null;
   const { score, banner, phase, serving, touches, to, mate, them, winner } = volley;
   const point = (n: number, m: number) => n >= to - 1 && n > m;
-  const now = touch ? volley.touchPrompt : volley.prompt;
+  const now = volley.replay ? '' : touch ? volley.touchPrompt : volley.prompt;
   const keys = touch
     ? 'Hit passes, or spikes in the air. Set sets, or blocks at the net.'
     : 'F pass (in the air: spike) · Q set (in the air: block) · Space jump · WASD aims a spike or serve';
@@ -43,6 +44,7 @@ export function VolleyHud({ touch, onRematch, onLeave, onOver }: Props) {
           <span className="campus-hoops-names">{them}</span>
         </div>
       </div>
+      {volley.replay && <ReplayTag skip={touch ? 'Hit to skip' : 'F to skip'} />}
       {banner && phase !== 'over' && (
         <p key={banner.id} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
           {banner.text}
@@ -67,6 +69,7 @@ export function VolleyHud({ touch, onRematch, onLeave, onOver }: Props) {
         </div>
       )}
       {phase !== 'over' &&
+        !volley.replay &&
         (touch ? (
           // on a phone, a short line that fades, and only the first few times
           <TouchHint key={keys} text={keys} />

@@ -98,6 +98,7 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
   let youPoseT = 0;
   let youPose = arena.pose;
   let lastBall = { x: match.ball!.x, y: match.ball!.y, z: match.ball!.z };
+  let replaying = false;
   let t = 0;
   for (; t < seconds && match.on && match.phase !== 'over'; t += DT) {
     // the scene's frame: the camera first, then the game (Ballgames)
@@ -115,7 +116,18 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
       const up = pos[1] - (h.y - 3.05);
       if (Math.abs(along) < 0.15 && Math.abs(across) < BOARD.half + 0.1 && up > BOARD.bottom - 0.1 && up < BOARD.top + 0.1) flag(t, 'scene camera in the backboard');
     }
+    const replayed = replaying;
     const you = stepBot(bot);
+    replaying = match.replay;
+    if (replaying && !replayed) bump('replays');
+    // (nothing's live while a play's shown again, and everyone's put back
+    // where they were after: nothing to hold those frames to but the camera)
+    if (replaying || replayed) {
+      const c = arena.cam;
+      if (![c.x, c.y, c.z, c.lx, c.ly, c.lz, c.fov].every(Number.isFinite)) flag(t, 'replay camera NaN');
+      else if (c.y < floorAt(c.x, c.z, c.y + 0.5).y + 0.5) flag(t, 'replay camera at the floor');
+      continue;
+    }
     // (how long things last is in game time: a dunk's slow motion stretches them)
     const gdt = DT * sim.rate;
     const b = match.ball!;
