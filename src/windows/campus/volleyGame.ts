@@ -1930,8 +1930,10 @@ function landed() {
       else if (f.kind === 'tip') why = 'Tipped in';
     } else why = f.netted ? 'Into the net' : f.kind === 'serve' ? 'Serve into the net' : 'Dropped';
     pointTo(won, why);
-    // hammered, and down in their court untouched: worth seeing again
-    if (slam && won === 0 && S.lastTeam === 0 && f.kind === 'spike' && S.last === S.you && S.hitT >= 0 && !noReplays()) {
+    // hammered, or stuffed at the net, and down in their court untouched: worth seeing again
+    // (a block isn't a touch of the three: it's whose hands it came off)
+    const yours = f.kind === 'block' ? f.by === S.you : slam && f.kind === 'spike' && S.last === S.you;
+    if (won === 0 && S.lastTeam === 0 && yours && S.hitT >= 0 && S.clock - S.hitT < 2 && volley.on && !noReplays()) {
       S.landT = S.clock;
       S.replayAt = S.clock + REPLAY_AFTER;
     }
@@ -2032,10 +2034,28 @@ function tryBlock(bl: Hands): boolean {
   }
   const roll = Math.random();
   if (roll < stuff) {
-    send(a * rand(0.7, 2.6), clamp(f.v + rand(-1.2, 1.2), -HV, HV), R, { T: rand(0.35, 0.5), clear: 0.02 });
+    const mine = bl.i === S.you;
+    // (yours goes straight down, hard: the roof)
+    send(a * (mine ? rand(0.8, 1.9) : rand(0.7, 2.6)), clamp(f.v + rand(-1.2, 1.2), -HV, HV), R, { T: mine ? rand(0.15, 0.19) : rand(0.35, 0.5), clear: 0.02 });
     // (straight down at them: as hard to dig as a spike)
     f.speed = Math.max(f.speed, 14);
-    say(bl.i === S.you ? 'Stuffed it!' : `Blocked by ${nameOf(bl.i)}`, team === 0 ? 'good' : 'bad');
+    if (mine) {
+      // hammered, as a spike timed just right is: alight, the world slowed
+      // for a beat, the grass shaken, high off it; and if it's down
+      // untouched, it's shown again from here
+      volleyStats.slams++;
+      f.slam = true;
+      f.speed = Math.max(f.speed, SLAM_SPEED - 2);
+      volley.fx.hot = 1;
+      volley.fx.boom = null;
+      S.slamT = 0;
+      sim.rate = SLAM_RATE;
+      arena.shake = Math.max(arena.shake, 0.9);
+      sfx('volley', b.x, b.y, b.z, 1.5);
+      S.hitT = S.clock;
+      S.replayAt = -1;
+    }
+    say(bl.i === S.you ? 'STUFFED! Roofed it!' : `Blocked by ${nameOf(bl.i)}`, team === 0 ? 'good' : 'bad');
   } else if (roll < stuff + soft) send(d * rand(1.5, 3.5), clamp(f.v + rand(-1, 1), -HV + 0.5, HV - 0.5), 2, { top: f.h + rand(0.7, 1.5) });
   else send(d * rand(2, 7), Math.sign(f.v || 1) * (HV + rand(1, 3)), R, { T: rand(0.6, 0.9) });
   f.kind = 'block';
@@ -2855,7 +2875,8 @@ const camStep = new Float64Array(3);
 
 /* --- The replay -------------------------------------------------------------------------------- */
 
-/* A hammered kill of yours is shown again (replay.ts keeps the last few
+/* A hammered kill of yours, or a block of yours stuffed straight down, is
+   shown again (replay.ts keeps the last few
    seconds as they're played): once the ball's down and gone up off the
    grass, back to a moment before you went up for it, slowed (slowest as
    your hand goes through it), from a camera low by their end line with the
@@ -3009,7 +3030,7 @@ function replayCamera(real: number) {
   cam.lx = rp.look[0];
   cam.ly = rp.look[1];
   cam.lz = rp.look[2];
-  cam.fov = 30 + 16 * w + 14 * up;
+  cam.fov = 30 + 16 * w + 20 * up;
 }
 
 /* --- For the tests ------------------------------------------------------------------------------- */
