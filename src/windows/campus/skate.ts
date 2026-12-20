@@ -4,7 +4,8 @@
    drift button let go) spins you and the board round together. Come down with the board the right way up
    and pointing along the way you're going (or backwards: then you ride on
    switch) and the tricks are called, scored, and paid out as a little
-   boost; come down mid-flip or sideways and you bail, and lose your speed.
+   boost; come down sideways and you bail, and lose your speed. Run into
+   a wall, or the lip of a deck, and the board turns along it and grinds.
 
    None of it turns the ride itself (drive.ts still travels along its
    heading): the spin, the flip and the shove are only how it's drawn. */
@@ -33,9 +34,10 @@ const SPIN_POINTS = 200;
 /** How fast the board squares up, let go of the steering in the air, rad/s */
 const SQUARE_RATE = 5;
 /** How far off straight (or backwards) a landing may be, radians */
-const SPIN_SLACK = 0.85;
-/** How far through a flip must be to come down on it */
-const FLIP_ENOUGH = 0.7;
+const SPIN_SLACK = 1.2;
+/** How far through a flip must be to come down on it: any less and it
+    never happened (the board's back under your feet, no harm done) */
+const FLIP_ENOUGH = 0.3;
 /** Seconds a landing stays called */
 const CALL_TIME = 2.2;
 
@@ -58,7 +60,8 @@ export type SkateState = {
   /** which foot's forward: 1 regular, −1 switch */
   stance: 1 | -1;
   /** pushing with the back foot; how far through the stroke, 0…1 (planted
-      at 0, off the toe at PUSH_OFF, then carried forward again); and how
+      at 0, off the toe at PUSH_OFF, back on the deck from PUSH_ON, and
+      off it again for the next at PUSH_STEP); and how
       far into the pushing stance you are, 0 rolling side-on … 1 */
   pushing: boolean;
   push: number;
@@ -76,6 +79,10 @@ export type SkateState = {
   landK: number;
   /** seconds of stumbling left, after a bail */
   stumble: number;
+  /** grinding along a wall or the lip of a deck: which side it's on (1
+      the left) and how far so far, metres; and how far into the pose, 0…1 */
+  grind: { side: 1 | -1; d: number } | null;
+  grindK: number;
   /** how far the knees are up, in the air: 0…1 */
   tuck: number;
   /** go and brake as they were last frame (a tap in the air is a trick) */
@@ -85,16 +92,20 @@ export type SkateState = {
   total: number;
 };
 
-export const initialSkate = (): SkateState => ({ spin: 0, caught: 0, flip: 0, shuv: 0, trick: null, combo: [], call: null, stance: 1, pushing: false, push: 0, kick: 0, rev: false, back: 0, airT: 0, popped: false, landT: 9, landK: 0, stumble: 0, tuck: 0, up: false, down: false, total: 0 });
+export const initialSkate = (): SkateState => ({ spin: 0, caught: 0, flip: 0, shuv: 0, trick: null, combo: [], call: null, stance: 1, pushing: false, push: 0, kick: 0, rev: false, back: 0, airT: 0, popped: false, landT: 9, landK: 0, stumble: 0, grind: null, grindK: 0, tuck: 0, up: false, down: false, total: 0 });
 
 /** How far through a push the foot leaves the ground, and where in it a
     first push starts (the foot in the air, on its way to be planted) */
-export const PUSH_OFF = 0.5;
-const PUSH_START = 0.74;
+export const PUSH_OFF = 0.4;
+/** …when it's back on the deck, both feet on and rolling; and when it
+    steps off again for the next one */
+export const PUSH_ON = 0.66;
+export const PUSH_STEP = 0.88;
+const PUSH_START = PUSH_STEP;
 
 /** How hard a push drives the board right now (× its acceleration): only
     while the foot's on the ground, hardest mid-stroke, and 1 on average */
-export const pushPower = (sk: SkateState) => (sk.pushing && sk.push < PUSH_OFF ? Math.PI * Math.sin((sk.push / PUSH_OFF) * Math.PI) : 0);
+export const pushPower = (sk: SkateState) => (sk.pushing && sk.push < PUSH_OFF ? (Math.PI / (2 * PUSH_OFF)) * Math.sin((sk.push / PUSH_OFF) * Math.PI) : 0);
 
 /** How far round from the way the board points you stand: square across
     it rolling (so half a turn onto switch is the same way round), nearly
@@ -145,7 +156,7 @@ export function stepSkate(r: RideState, input: RideInput | null, pressed: boolea
   const down = !!input && input.brake > 0.5;
   if (!input) {
     // riderless, it's just a board
-    Object.assign(sk, { spin: 0, flip: 0, shuv: 0, trick: null, combo: [], pushing: false });
+    Object.assign(sk, { spin: 0, flip: 0, shuv: 0, trick: null, combo: [], pushing: false, grind: null });
   } else if (r.airborne) {
     sk.pushing = false;
     if (up && !sk.up) begin(r, 'kickflip');
@@ -187,11 +198,11 @@ export function stepSkate(r: RideState, input: RideInput | null, pressed: boolea
   } else {
     // a few pushes up to speed, then both feet on and rolling till it's
     // dropped off a bit
-    const ahead = input.throttle > 0 && !r.drift && r.speed > -0.3 && r.speed < topSpeed * (sk.pushing && !sk.rev ? 0.97 : 0.86);
+    const ahead = input.throttle > 0 && !r.drift && r.speed > -0.3 && r.speed < topSpeed * (sk.pushing && !sk.rev ? 0.97 : 0.7);
     // and backwards the same, from a standstill: turned round to face the
     // tail, pushing with the other foot
-    const behind = !ahead && input.brake > 0 && r.speed <= 0.3 && r.speed > -reverse * (sk.pushing && sk.rev ? 0.97 : 0.86);
-    const want = (ahead || behind) && sk.stumble <= 0;
+    const behind = !ahead && input.brake > 0 && r.speed <= 0.3 && r.speed > -reverse * (sk.pushing && sk.rev ? 0.97 : 0.7);
+    const want = (ahead || behind) && sk.stumble <= 0 && !sk.grind;
     // (turning round to push the other way waits for both feet on)
     if (want && !sk.pushing && (sk.kick < 0.15 || sk.rev === behind)) {
       // the back foot comes off the deck and forward, to be planted
@@ -200,11 +211,14 @@ export function stepSkate(r: RideState, input: RideInput | null, pressed: boolea
       sk.push = PUSH_START;
     }
     if (sk.pushing) {
-      sk.push = (sk.push + dt / (0.82 - 0.24 * Math.min(1, Math.abs(r.speed) / 8))) % 1;
-      // (a stroke begun is finished: the foot's put back on from the air)
-      if ((!want || sk.rev !== behind) && sk.push >= PUSH_OFF) sk.pushing = false;
+      // one long push a second or so, and a roll on it between
+      sk.push = (sk.push + dt / (1.3 - 0.3 * Math.min(1, Math.abs(r.speed) / 10))) % 1;
+      // (a stroke begun is finished: it ends with the foot back on the deck)
+      if ((!want || sk.rev !== behind) && sk.push >= PUSH_ON && sk.push < PUSH_STEP) sk.pushing = false;
     }
   }
+  if (sk.grind) sk.pushing = false;
+  sk.grindK += ((sk.grind ? 1 : 0) - sk.grindK) * Math.min(1, dt * 12);
   sk.kick += ((sk.pushing ? 1 : 0) - sk.kick) * Math.min(1, dt * 9);
   sk.back += ((input && (sk.kick > 0.15 ? sk.rev : r.speed < -0.4) ? 1 : 0) - sk.back) * Math.min(1, dt * 6);
   sk.tuck += ((input && r.airborne ? 1 : 0) - sk.tuck) * Math.min(1, dt * 14);
@@ -225,8 +239,10 @@ export function landSkate(r: RideState, ridden: boolean, impact = 5) {
   const tr = sk.trick;
   const halves = Math.round(sk.spin / Math.PI);
   const off = Math.abs(sk.spin - halves * Math.PI);
-  const did = sk.combo.length > 0 || !!tr || halves !== 0 || off > SPIN_SLACK;
-  const bail = (!!tr && tr.t / TRICKS[tr.kind].T < FLIP_ENOUGH) || off > SPIN_SLACK;
+  // (only coming down sideways is a bail: a flip caught late still counts)
+  const caught = !!tr && tr.t / TRICKS[tr.kind].T >= FLIP_ENOUGH;
+  const bail = off > SPIN_SLACK;
+  const did = sk.combo.length > 0 || caught || halves !== 0 || bail;
   if (ridden && did) {
     if (bail) {
       sk.call = { text: 'Bail', points: 0, bail: true, t: CALL_TIME };
@@ -241,7 +257,7 @@ export function landSkate(r: RideState, ridden: boolean, impact = 5) {
       sfx('crash', r.x, r.y + 0.4, r.z, 0.5);
     } else {
       // (near enough round counts: the feet catch it)
-      if (tr) sk.combo.push(tr.kind);
+      if (tr && caught) sk.combo.push(tr.kind);
       const names = sk.combo.map((k) => TRICKS[k].name);
       let points = sk.combo.reduce((sum, k) => sum + TRICKS[k].points, 0);
       if (halves) {
@@ -269,9 +285,48 @@ export function idleSkate(r: RideState) {
   if (sk.call || sk.spin || sk.flip || sk.shuv || sk.trick || sk.tuck) r.skate = initialSkate();
 }
 
-/** What the HUD says: the line being put together in the air, then how
-    it came down */
+/** Least speed a grind's kept up at, m/s; how fast it
+    scrubs speed off, m/s²; and what it's worth: to begin, and a metre */
+const GRIND_OVER = 1.8;
+export const GRIND_DRAG = 0.7;
+const GRIND_POINTS = 100;
+const GRIND_METRE = 30;
+
+/** Onto an edge (drive.ts has turned the board along it): `side` is which
+    side of the board it's on */
+export function startGrind(r: RideState, side: 1 | -1) {
+  const sk = r.skate;
+  if (sk.grind) sk.grind.side = side;
+  else {
+    sk.grind = { side, d: 0 };
+    sfx('crash', r.x, r.y + 0.2, r.z, 0.25);
+  }
+  sk.pushing = false;
+}
+
+/** Whether a grind's over: off the end of the edge, too slow, in the air
+    or steered away from */
+export const grindOver = (r: RideState, input: RideInput | null, edge: boolean) =>
+  !input || !edge || r.airborne || Math.abs(r.speed) < GRIND_OVER || input.steer * r.skate.grind!.side < -0.5;
+
+/** Off the edge: a grind of any length is called and scored, and pays a boost */
+export function endGrind(r: RideState, ridden: boolean) {
+  const sk = r.skate;
+  const g = sk.grind;
+  sk.grind = null;
+  if (!g || !ridden || g.d < 1.5) return;
+  const points = GRIND_POINTS + GRIND_METRE * Math.round(g.d);
+  sk.total += points;
+  sk.call = { text: `Grind ${Math.round(g.d)} m`, points, bail: false, t: CALL_TIME };
+  r.boost = Math.max(r.boost, 0.45);
+  r.boostTier = 1;
+  sfx('turbo', r.x, r.y, r.z, 1);
+}
+
+/** What the HUD says: the line being put together in the air (or the
+    grind going on), then how it came down */
 export function skateLine(sk: SkateState): { text: string; state: 'air' | 'landed' | 'bail' } | null {
+  if (sk.grind) return { text: `Grind ${Math.round(sk.grind.d)} m`, state: 'air' };
   const names = sk.combo.map((k) => TRICKS[k].name);
   if (sk.trick) names.push(TRICKS[sk.trick.kind].name);
   const halves = Math.round(sk.spin / Math.PI);

@@ -81,7 +81,19 @@ export function Ride({
       rig.seat.rotation.y = skateYaw(r.skate);
       // (nose up as an ollie pops; slewing about under a stumble)
       const wob = stumbling(r.skate);
-      rig.deck.rotation.set(-popPitch(r.skate), r.skate.shuv + 0.28 * wob * Math.sin((1 - wob) * 14), r.skate.flip);
+      // (and tipped onto the edge, in a grind, sparks off the trucks)
+      const g = r.skate.grind;
+      rig.deck.rotation.set(-popPitch(r.skate), r.skate.shuv + 0.28 * wob * Math.sin((1 - wob) * 14), r.skate.flip - 0.22 * r.skate.grindK * (g?.side ?? 0));
+      if (g && s.mode === 'ride') {
+        const nx = -Math.cos(r.heading) * g.side;
+        const nz = Math.sin(r.heading) * g.side;
+        const back = along(r.heading);
+        for (let i = 0; i < 3; i++) {
+          const j = () => Math.random() - 0.5;
+          const at = (i - 1) * 0.2;
+          sparks.emit(r.x + nx * 0.13 + back.x * at, r.y + 0.06, r.z + nz * 0.13 + back.z * at, -back.x * r.speed * 0.3 - nx * 1.5 + j(), 0.8 + Math.random() * 2, -back.z * r.speed * 0.3 - nz * 1.5 + j(), TIER[2], modern ? 6 : 2, 0.14 + Math.random() * 0.2);
+        }
+      }
       // (and comes up with their feet as they tuck, in the air)
       rig.deck.position.y = deckY + SKATE_TUCK * r.skate.tuck;
     }

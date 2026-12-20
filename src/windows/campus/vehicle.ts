@@ -180,8 +180,8 @@ export function specFor(g: Garage): Spec {
     return {
       ...shared,
       // only as fast as a foot can push it (and a hill can roll it)
-      maxSpeed: 8.6 + 0.9 * st.speed,
-      accel: 3 + 0.9 * st.accel,
+      maxSpeed: 11.5 + st.speed,
+      accel: 4 + 1.1 * st.accel,
       lean: 0.55,
       steerAngle: 0.1,
       // (longer than the trucks are apart, so a kerb doesn't pitch it about)

@@ -84,18 +84,63 @@ describe('the skateboard', () => {
     expect(b.skate.call?.text).toBe('Heelflip');
   });
 
-  it('bails, and loses its speed, coming down mid-flip', () => {
+  it('does not bail coming down mid-flip: one barely begun never happened, one mostly round counts', () => {
     const r = onTheField();
     ollie(r);
     // most of the way down before the flip's begun
     let n = 0;
-    while (r.vy > -3.6 && n++ < 600) stepRide(r, spec, { ...idle, drift: true }, DT);
+    while (r.vy > -4.6 && n++ < 600) stepRide(r, spec, { ...idle, drift: true }, DT);
     fly(r, () => ({ ...idle, drift: true, throttle: 1 }));
+    expect(r.skate.call).toBeNull();
+    expect(r.speed).toBeGreaterThan(5);
+    expect(r.skate).toMatchObject({ trick: null, flip: 0, stumble: 0 });
+
+    const late = onTheField();
+    ollie(late);
+    n = 0;
+    while (late.vy > -2 && n++ < 600) stepRide(late, spec, { ...idle, drift: true }, DT);
+    fly(late, () => ({ ...idle, drift: true, throttle: 1 }));
+    expect(late.skate.call).toMatchObject({ text: 'Kickflip', bail: false });
+  });
+
+  it('only bails coming down sideways, and loses its speed', () => {
+    const r = onTheField();
+    ollie(r);
+    fly(r, () => ({ ...idle, steer: 0.35 }));
     expect(r.skate.call).toMatchObject({ bail: true });
     expect(r.speed).toBeLessThan(3);
-    expect(r.boost).toBe(0);
-    expect(r.skate.trick).toBeNull();
     expect(skateLine(r.skate)).toEqual({ text: 'Bail', state: 'bail' });
+    // a quarter of the way round is near enough straight
+    const off = onTheField();
+    ollie(off);
+    fly(off, () => ({ ...idle, steer: 0.18 }));
+    expect(off.skate.call).toBeNull();
+    expect(off.skate.stumble).toBe(0);
+  });
+
+  it('turns along a wall it runs into and grinds it, keeping its speed, then is scored off the end', () => {
+    // straight at Gesling's stands, whichever way they are, till it meets something
+    let found: RideState | null = null;
+    for (let h = 0; h < 6.28 && !found; h += 0.4) {
+      const r = onTheField(9);
+      r.heading = h;
+      for (let i = 0; i < 120 * 25 && !r.skate.grind; i++) stepRide(r, spec, { ...idle, throttle: 1 }, DT);
+      if (r.skate.grind) found = r;
+    }
+    expect(found).not.toBeNull();
+    const r = found!;
+    expect(Math.abs(r.speed)).toBeGreaterThan(5);
+    for (let i = 0; i < 30; i++) stepRide(r, spec, idle, DT);
+    expect(r.skate.grind!.d).toBeGreaterThan(1);
+    expect(skateLine(r.skate)!.text).toMatch(/^Grind \d+ m$/);
+    expect(r.skate.pushing).toBe(false);
+    // steered away from it: off, called and paid
+    const side = r.skate.grind!.side;
+    for (let i = 0; i < 60 && r.skate.grind; i++) stepRide(r, spec, { ...idle, steer: -side }, DT);
+    expect(r.skate.grind).toBeNull();
+    expect(r.skate.call!.text).toMatch(/^Grind \d+ m$/);
+    expect(r.skate.call!.points).toBeGreaterThan(100);
+    expect(r.boost).toBeGreaterThan(0);
   });
 
   it('spins half a turn on the steering and comes down on switch, without turning the way it goes', () => {
