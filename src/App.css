@@ -4986,6 +4986,88 @@ button.chess-move-san.current {
   }
 }
 
+/* a replay (volleyball): bars top and bottom, and a tag saying so */
+.campus-replay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-family: "Press Start 2P", monospace;
+  color: #ffffff;
+}
+
+.campus-replay::before,
+.campus-replay::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 9%;
+  background: #000000;
+  animation: campus-replay-bar 0.25s ease-out both;
+}
+
+.campus-replay::before {
+  top: 0;
+  transform-origin: top;
+}
+
+.campus-replay::after {
+  bottom: 0;
+  transform-origin: bottom;
+}
+
+.campus-replay span {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(9% + 14px);
+  left: 18px;
+  font-size: 14px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 #000000;
+}
+
+.campus-replay span::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 10px;
+  border-radius: 50%;
+  background: #e0242f;
+  animation: campus-replay-dot 1s steps(2, start) infinite;
+}
+
+.campus-replay small {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(9% + 14px);
+  right: 18px;
+  font-size: 9px;
+  opacity: 0.85;
+  text-shadow: 1px 1px 0 #000000;
+}
+
+@keyframes campus-replay-bar {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes campus-replay-dot {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-replay::before,
+  .campus-replay::after,
+  .campus-replay span::before {
+    animation: none;
+  }
+}
+
 .campus-hoops-banner {
   position: absolute;
   top: 26%;

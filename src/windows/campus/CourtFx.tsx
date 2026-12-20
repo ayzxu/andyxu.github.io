@@ -194,7 +194,7 @@ export function CourtFx({ player }: { player: React.RefObject<PlayerState> }) {
       // rings and names
       const who: Who[] = ['you', ...players()];
       // (no names in a cutscene: up close, one fills the frame)
-      const scene = match.phase === 'out' || !!match.celebrate?.cut;
+      const scene = match.phase === 'out' || !!match.celebrate?.cut || match.replay;
       for (const w of who) {
         const us = sideOf(w) === 'us';
         const colour = us ? RED : BLUE;

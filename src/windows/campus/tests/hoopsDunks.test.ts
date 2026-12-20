@@ -4,7 +4,7 @@
    swipes that work better from the side the ball's on. */
 import { afterAll, describe, expect, it } from 'vitest';
 import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId } from '../dunks';
-import { match, toWorld, type YouInput } from '../hoopsGame';
+import { endMatch, match, TARGET, toWorld, type YouInput } from '../hoopsGame';
 import { arena, HANG_REACH, POSE_FOR, setPose } from '../arena';
 import { floorAt } from '../world';
 import type { Person } from '../crowdSim';
@@ -155,6 +155,96 @@ describe('your dunks', () => {
     expect(match.holder).toBe('you');
   });
 
+  it('a dunk of yours is shown again, slowed, and the game goes on from where it stopped', () => {
+    const where = () => [...match.opp, match.mate!].map((w) => [w.x, w.z, w.y, w.yaw, w.play!.move]);
+    const bot = yourBall(4, 2);
+    stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
+    let before = where();
+    let ball = [0, 0, 0];
+    for (let t = 0; t < 4 && !match.replay; t += DT) {
+      before = where();
+      const b = match.ball!;
+      ball = [b.x, b.y, b.z];
+      stepBot(bot);
+    }
+    // back before you went up: the ball's in your hands again, and you're put where you were
+    expect(match.replay).toBe(true);
+    expect(match.phase).toBe('scored');
+    expect(arena.puppet).not.toBeNull();
+    expect(match.ball!.held).toBe('script');
+    const score = { ...match.score };
+    let frames = 0;
+    let slowest = 1;
+    for (let t = 0; t < 12 && match.replay; t += DT) {
+      stepBot(bot);
+      if (!match.replay) break;
+      frames++;
+      slowest = Math.min(slowest, sim.rate);
+      // nothing's live: no score, no phase but the basket's
+      expect(match.phase).toBe('scored');
+      expect(match.score).toEqual(score);
+    }
+    expect(match.replay).toBe(false);
+    expect(frames).toBeGreaterThan(60);
+    expect(slowest).toBeLessThan(0.35);
+    // over: the clock's its own, everyone and the ball where they were when it cut in
+    expect(sim.rate).toBe(1);
+    expect(arena.puppet?.done ?? true).toBe(true);
+    arena.puppet = null;
+    // (the frame it ended on stepped the crowd and the ball once more: near enough the same)
+    where().forEach((w, i) => {
+      expect(Math.hypot((w[0] as number) - (before[i][0] as number), (w[1] as number) - (before[i][1] as number))).toBeLessThan(0.3);
+    });
+    const b = match.ball!;
+    expect(b.held).not.toBe('script');
+    expect(Math.hypot(b.x - ball[0], b.y - ball[1], b.z - ball[2])).toBeLessThan(0.6);
+    // and the game goes on: the basket's scene, then the check
+    for (let t = 0; t < 10 && match.phase === 'scored'; t += DT) stepBot(bot);
+    expect(match.phase).toBe('check');
+  });
+
+  it('the dunk that wins the game is shown again before the result', () => {
+    const bot = yourBall(6, 2);
+    match.score.us = TARGET - 2;
+    stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
+    let shown = false;
+    for (let t = 0; t < 20 && match.phase !== 'over'; t += DT) {
+      stepBot(bot);
+      if (match.replay) {
+        shown = true;
+        expect(match.phase).toBe('scored');
+        expect(match.winner).toBe('us');
+      }
+    }
+    expect(shown).toBe(true);
+    expect(match.phase).toBe('over');
+    expect(match.replay).toBe(false);
+    arena.puppet = null;
+    endMatch();
+  });
+
+  it('a press skips the replay; leaving in the middle of one ends it', () => {
+    const bot = yourBall(4, 2);
+    stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
+    for (let t = 0; t < 4 && !match.replay; t += DT) stepBot(bot);
+    expect(match.replay).toBe(true);
+    for (let t = 0; t < 0.7; t += DT) stepBot(bot);
+    expect(match.replay).toBe(true);
+    stepBot(bot, { press: true });
+    expect(match.replay).toBe(false);
+    expect(sim.rate).toBe(1);
+    arena.puppet = null;
+
+    const bot2 = yourBall(5, 2);
+    stepBot(bot2, { dunkPress: true, dunk: true, turbo: true });
+    for (let t = 0; t < 4 && !match.replay; t += DT) stepBot(bot2);
+    expect(match.replay).toBe(true);
+    endMatch();
+    expect(match.replay).toBe(false);
+    expect(arena.puppet).toBeNull();
+    expect(sim.rate).toBe(1);
+  });
+
   it('keep F down through it and you hang on the rim till you let go', () => {
     const bot = yourBall(4, 2);
     const h = match.hoop!;
@@ -176,6 +266,11 @@ describe('your dunks', () => {
       stepBot(bot, { dunk: true });
       if (match.phase === 'scored') scored = true;
     }
+    // (the dunk's shown again while you hang there: once that's over, you still are)
+    const shown = match.replay;
+    for (let t = 0; t < 8 && match.replay; t += DT) stepBot(bot, { dunk: true });
+    expect(shown).toBe(true);
+    expect(match.replay).toBe(false);
     expect(arena.flight?.hang).toBe(true);
     expect(scored || match.score.us > 0).toBe(true);
     // let go: down you come, and the arms come down
