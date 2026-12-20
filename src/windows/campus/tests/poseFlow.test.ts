@@ -110,7 +110,8 @@ describe('pose blending', () => {
     // the first frame's where it was; then on its way up, never back
     expect(Math.abs(xs[0] - start)).toBeLessThan(0.05);
     for (let i = 1; i < xs.length; i++) expect(xs[i]).toBeLessThanOrEqual(xs[i - 1] + 1e-4);
-    expect(xs[xs.length - 1]).toBeLessThan(-2.6);
+    // (to the set point: the upper arm out in front and up, the forearm upright under the ball)
+    expect(xs[xs.length - 1]).toBeLessThan(-1.9);
   });
 
   it("a windmill's arm, a whole turn round, comes back the short way", () => {

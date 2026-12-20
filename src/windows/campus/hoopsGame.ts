@@ -1539,9 +1539,10 @@ function jumpShot(you: YouInput) {
   match.jumper = null;
   const fx = -Math.sin(you.facing);
   const fz = -Math.cos(you.facing);
-  const x = you.x + fx * 0.25;
-  const z = you.z + fz * 0.25;
-  const y = you.y + 2.3;
+  // (out of the shooting hand, up and out in front at the end of its push)
+  const x = you.x + fx * 0.3;
+  const z = you.z + fz * 0.3;
+  const y = you.y + 2.15;
   const dist = hoopDist(you.x, you.z);
   const [, foeD] = nearestFoe('us', you.x, you.z, you);
   const contest = Math.max(0, 1.6 - foeD) * 0.14;
