@@ -16,6 +16,7 @@ import { SMASH_SPEED, clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, p
 import { bumpCar, carAt, outOfCars, type Car } from './trafficSim';
 import { bumpPeople } from './crowdSim';
 import type { Spec } from './vehicle';
+import { OLLIE, idleSkate, initialSkate, landSkate, pushPower, stepSkate, type SkateState } from './skate';
 
 export type RideState = {
   x: number;
@@ -55,6 +56,8 @@ export type RideState = {
   launched: boolean;
   /** a knock: 1 on hitting something, fading */
   bump: number;
+  /** a skateboard's tricks (skate.ts); idle on anything else */
+  skate: SkateState;
 };
 
 export type RideInput = { throttle: number; brake: number; steer: number; drift: boolean };
@@ -107,6 +110,7 @@ export function initialRide(x: number, z: number, heading: number): RideState {
     groundVy: 0,
     launched: false,
     bump: 0,
+    skate: initialSkate(),
   };
 }
 
@@ -179,7 +183,7 @@ export function mount(s: PlayerState, spec: Spec) {
     const f = standAt(x, z, s.y + 0.5);
     Object.assign(r, { x, z, y: f.y, onDeck: f.deck, heading: s.facing, speed: 0, vy: 0, airborne: false, pitch: 0, lean: 0 });
   }
-  Object.assign(r, { drift: 0, tier: 0, driftTime: 0, slide: 0, steer: 0, held: true, bump: 0 });
+  Object.assign(r, { drift: 0, tier: 0, driftTime: 0, slide: 0, steer: 0, held: true, bump: 0, skate: initialSkate() });
   Object.assign(s, { mode: 'ride', vx: 0, vz: 0, vy: 0, airborne: false, jump: false });
   s.jet.thrust = 0;
   sfx('jump', s.x, s.y, s.z);
@@ -299,12 +303,17 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   /* the drift button: a press hops; held on the ground while steering, it drifts */
   const pressed = inp.drift && !r.held;
   r.held = inp.drift;
-  if (pressed && !r.airborne && r.speed > 2) {
-    r.vy = HOP;
+  const inAir = r.airborne;
+  // (a skateboard pops an ollie, higher, and from a standstill)
+  if (pressed && !r.airborne && (spec.skate ? !!input && r.speed > -0.5 : r.speed > 2)) {
+    r.vy = spec.skate ? OLLIE : HOP;
     r.airborne = true;
     r.launched = false;
+    r.skate.popped = !!spec.skate;
     sfx('hop', r.x, r.y, r.z);
   }
+  if (spec.skate) stepSkate(r, input, pressed && inAir, spec.maxSpeed, REVERSE, dt);
+  else idleSkate(r);
   if (!r.drift && inp.drift && !r.airborne && r.speed > 7 && Math.abs(r.steer) > 0.22) {
     r.drift = Math.sign(r.steer);
     r.driftTime = 0;
@@ -333,7 +342,9 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   /* speed */
   const grounded = !r.airborne;
   const boosting = r.boost > 0;
-  const top = spec.maxSpeed + (boosting ? BOOST_SPEED : 0);
+  // a skateboard rolls with the hill, faster down one than a foot can push it
+  const hill = spec.skate && grounded ? clamp(-Math.sin(r.pitch) * 30, 0, 7) : 0;
+  const top = spec.maxSpeed + (boosting ? BOOST_SPEED : 0) + hill;
   r.braking = false;
   if (boosting) {
     r.boost = Math.max(0, r.boost - dt);
@@ -344,16 +355,17 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     r.braking = Math.abs(r.speed) > 0.1;
   } else if (grounded) {
     // a buggy's throttle is a pusher, who can only run so fast
-    const drive = spec.roll ? spec.roll.push : top;
+    const drive = spec.roll ? spec.roll.push : top - hill;
     if (inp.throttle > 0) {
       if (r.speed < -0.3) r.speed = Math.min(0, r.speed + 16 * dt);
-      else if (r.speed < drive) r.speed = Math.min(drive, r.speed + spec.accel * inp.throttle * dt * Math.max(0.18, 1 - r.speed / drive));
+      // (a skateboard goes by the push: only while the foot's on the ground)
+      else if (r.speed < drive) r.speed = Math.min(drive, r.speed + spec.accel * (spec.skate ? pushPower(r.skate) : 1) * inp.throttle * dt * Math.max(0.18, 1 - r.speed / drive));
     }
     if (inp.brake > 0) {
       if (r.speed > 0.3) {
         r.speed = Math.max(0, r.speed - 21 * inp.brake * dt);
         r.braking = true;
-      } else r.speed = Math.max(-REVERSE, r.speed - 7 * inp.brake * dt);
+      } else r.speed = Math.max(-REVERSE, r.speed - 7 * (spec.skate ? pushPower(r.skate) : 1) * inp.brake * dt);
     }
     if (spec.roll) {
       // a buggy rolls with the hill (pitched nose up is uphill), on bearings
@@ -361,9 +373,11 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       r.speed -= 9.8 * Math.sin(r.pitch) * dt;
       r.speed -= Math.sign(r.speed) * Math.min(Math.abs(r.speed), (0.05 + 0.0007 * r.speed * r.speed) * dt);
     } else if (inp.throttle === 0 && inp.brake === 0 && !boosting) {
-      // rolling resistance and air
-      r.speed -= Math.sign(r.speed) * Math.min(Math.abs(r.speed), (1.5 + 0.011 * r.speed * r.speed) * dt);
+      // rolling resistance and air (little of the first, on a skateboard)
+      r.speed -= Math.sign(r.speed) * Math.min(Math.abs(r.speed), ((spec.skate ? 0.5 : 1.5) + 0.011 * r.speed * r.speed) * dt);
     }
+    // (once it's rolling: stood still on a slope, it stays put)
+    if (spec.skate && r.speed > 1) r.speed -= 9.8 * 0.7 * Math.sin(r.pitch) * dt;
     if (r.drift) r.speed -= r.speed * 0.045 * dt;
   }
   if (r.speed > top) r.speed = Math.max(top, r.speed - 10 * dt);
@@ -380,7 +394,8 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     const bite = Math.min(1, v / 4.5) * (1 - 0.32 * clamp((v - 14) / 14, 0, 1));
     yaw = r.steer * spec.turn * bite * (r.speed < 0 ? -1 : 1);
   }
-  if (r.airborne) yaw *= 0.55;
+  // (in the air on a skateboard, steering spins you instead: skate.ts)
+  if (r.airborne) yaw *= spec.skate ? 0.12 : 0.55;
   r.yawRate += (yaw - r.yawRate) * Math.min(1, dt * 10);
   const wasHeading = r.heading;
   const wasSlide = r.slide;
@@ -533,12 +548,14 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     r.y += r.vy * dt;
     if (r.y <= rest) {
       if (r.vy < -2.5) sfx('rideLand', r.x, rest, r.z, -r.vy / 10);
+      const impact = -r.vy;
       r.y = rest;
       r.vy = 0;
       r.airborne = false;
       r.launched = false;
       r.onDeck = centre.deck;
       r.groundVy = 0;
+      if (spec.skate) landSkate(r, !!input, impact);
     }
   } else if (r.y - rest > 0.45) {
     // off a ledge: at speed it sails, like off a crest (a buggy, low and

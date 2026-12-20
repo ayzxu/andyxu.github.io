@@ -17,9 +17,12 @@ import { onSnow, SNOW_MARK } from './snowy';
 import type { PlayerState } from './runner';
 import { sim } from './sim';
 import { jack } from './carjack';
+import { SKATE_TUCK, popPitch, skateYaw, stumbling } from './skate';
 
 /** How wide each body's back tyres lay rubber (metres) */
-const TYRE = { sport: 0.15, scooter: 0.11, kart: 0.2, buggy: 0.07, car: 0.22 } as const;
+const TYRE = { sport: 0.15, scooter: 0.11, kart: 0.2, skate: 0.05, buggy: 0.07, car: 0.22 } as const;
+
+
 
 /** Spark colours for each mini-turbo: none yet, blue, orange, purple */
 const TIER = ['#ffe6b0', '#3fa9ff', '#ff8a1f', '#c74bff'].map((c) => new THREE.Color(c));
@@ -47,6 +50,7 @@ export function Ride({
   useEffect(() => () => tracks.dispose(), [tracks]);
   const trail = useMemo(() => new RideTrail(sparks, skids, tracks), [sparks, skids, tracks]);
   const clock = useRef(0);
+  const deckY = useMemo(() => rig.deck?.position.y ?? 0, [rig]);
   const popped = useRef<Boarding | null>(null);
 
   useFrame((_, delta) => {
@@ -70,7 +74,17 @@ export function Ride({
       }
     }
     popped.current = b;
-    rig.root.rotation.set(-r.pitch, r.heading + r.slide + Math.PI, -r.lean, 'YXZ');
+    rig.root.rotation.set(-r.pitch, r.heading + r.slide + Math.PI + r.skate.spin, -r.lean, 'YXZ');
+    if (rig.deck) {
+      // a skateboard: whoever's on it stands side-on (less so, pushing),
+      // and it flips and turns under their feet
+      rig.seat.rotation.y = skateYaw(r.skate);
+      // (nose up as an ollie pops; slewing about under a stumble)
+      const wob = stumbling(r.skate);
+      rig.deck.rotation.set(-popPitch(r.skate), r.skate.shuv + 0.28 * wob * Math.sin((1 - wob) * 14), r.skate.flip);
+      // (and comes up with their feet as they tuck, in the air)
+      rig.deck.position.y = deckY + SKATE_TUCK * r.skate.tuck;
+    }
     // in a drift the front points back along the way you're going
     const angle = r.drift ? -r.drift * spec.steerAngle * 0.65 + r.steer * 0.12 : r.steer * spec.steerAngle;
     for (const g of rig.steer) g.rotation.y += (angle - g.rotation.y) * Math.min(1, dt * 14);

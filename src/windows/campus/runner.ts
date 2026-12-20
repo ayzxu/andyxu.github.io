@@ -20,7 +20,8 @@
 import * as THREE from 'three';
 import { groundAt, isFree } from './world';
 import { initialRide, type Boarding, type RideState } from './drive';
-import type { Body } from './vehicle';
+import { SKATE_HIPS, type Body } from './vehicle';
+import { PUSH_OFF, SKATE_TUCK, STUMBLE, landCrouch, popPitch, skateYaw, stumbling, type SkateState } from './skate';
 import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
@@ -778,6 +779,9 @@ const RIDER: Record<Body, RiderPose> = {
   sport: { spine: 0.62, hip: -1.25, splay: 0.3, knee: 2.0, ankle: -0.55, shoulder: -1.5, armSplay: 0.2, elbow: -0.35, neck: -0.62 },
   scooter: { spine: 0.08, hip: -1.5, splay: 0.12, knee: 1.55, ankle: -0.05, shoulder: -1.3, armSplay: 0.22, elbow: -0.4, neck: -0.06 },
   kart: { spine: -0.15, hip: -1.4, splay: 0.2, knee: 0.25, ankle: 0.2, shoulder: -0.9, armSplay: 0.16, elbow: -0.25, neck: 0.12 },
+  // stood on the skateboard, knees bent, feet apart, arms out a little
+  // (side-on to the way it goes: Ride.tsx turns the seat)
+  skate: { spine: 0.14, hip: -0.5, splay: 0.24, knee: 0.95, ankle: -0.45, shoulder: 0.1, armSplay: 0.32, elbow: -0.5, neck: -0.05 },
   // lying inside the buggy, out of sight
   buggy: { spine: 0, hip: 0, splay: 0.05, knee: 0, ankle: 0, shoulder: -3, armSplay: 0.1, elbow: 0, neck: 0 },
 };
@@ -805,6 +809,142 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   }
   rig.spine.rotation.set(P.spine + buzz * 2, steer * 0.08, -lean * 0.35);
   rig.neck.rotation.set(P.neck, steer * 0.28, lean * 0.45);
+}
+
+/** Where a skater's feet go on the deck, metres ahead of its middle (over
+    the trucks), and where the pushing foot is planted, leaves the ground
+    and passes the board, in the board's own space */
+const DECK_FRONT = 0.2;
+const DECK_BACK = -0.21;
+const PUSH_PLANT = 0.27;
+const PUSH_END = -0.37;
+const PUSH_WIDE = 0.2;
+
+/** Put a leg's ankle at (x, y, z) from its hip joint, in the pelvis's own
+    space, the knee bending forward and the sole kept level but for `toe`
+    radians of going up onto the toes. Out of reach, it's straight at it. */
+function reachLeg(rig: Rig, i: number, x: number, y: number, z: number, toe = 0) {
+  const far = THIGH + SHIN - 0.004;
+  let L = Math.hypot(x, y, z);
+  if (L > far) {
+    x *= far / L;
+    y *= far / L;
+    z *= far / L;
+    L = far;
+  }
+  const knee = Math.acos(THREE.MathUtils.clamp((L * L - THIGH * THIGH - SHIN * SHIN) / (2 * THIGH * SHIN), -1, 1));
+  // the leg, bent that much and hung straight down, is M down and N back
+  const M = THIGH + SHIN * Math.cos(knee);
+  const N = SHIN * Math.sin(knee);
+  const out = Math.asin(THREE.MathUtils.clamp(x / M, -1, 1));
+  const swing = Math.atan2(z, y) - Math.atan2(-N, -M * Math.cos(out));
+  rig.hip[i].rotation.set(swing, 0, out);
+  rig.knee[i].rotation.x = knee;
+  rig.ankle[i].rotation.x = -(swing + knee) + toe;
+}
+
+/**
+ * A skater, over poseRider's stance. Rolling, they're square across the
+ * board, a foot over each truck, knees giving into a carve; in the air the
+ * feet come up (the board with them) and the arms go out. Pushing, they
+ * turn to face along it, the front foot on the deck and the weight over
+ * it, and the back foot is planted on the ground ahead, swept back past
+ * the board, and off the toe, then carried forward for the next: the body
+ * dips into each plant, leans over the stroke, and the arms swing against
+ * the leg (and the same backwards, turned to face the tail). An ollie
+ * snaps the tail down; a landing is taken in the knees, arms thrown out;
+ * a bail is a stumble, arms going round. rig.root is at the seat, `seatY` over the ground, turned by
+ * skateYaw (Ride.tsx turns the seat by the same).
+ */
+export function poseSkater(rig: Rig, sk: SkateState, steer: number, seatY: number) {
+  const yaw = skateYaw(sk);
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  const k = sk.kick * sk.kick * (3 - 2 * sk.kick);
+  const back = sk.stance > 0 ? 0 : 1;
+  const front = 1 - back;
+  // pushing backwards is the same the other way round: facing the tail,
+  // stood on the back foot, the front one on the ground
+  const m = sk.rev ? -1 : 1;
+  const pusher = sk.rev ? front : back;
+  /** the ground, and the top of the deck (up with the feet, in the air), below the seat */
+  const ground = -seatY;
+  const deck = -SKATE_HIPS + SKATE_TUCK * sk.tuck;
+  /** where each foot rests on the deck, along it */
+  const rest = (i: number) => (i === front ? DECK_FRONT : DECK_BACK);
+  // (as an ollie pops, the tail's down under the back foot and the nose up under the front)
+  const pop = Math.sin(popPitch(sk));
+  // taking a landing in the knees; and, after a bail, fighting to stay on
+  const crouch = landCrouch(sk);
+  const wob = stumbling(sk);
+  const flail = (1 - wob) * STUMBLE;
+
+  // the stroke: on the ground till PUSH_OFF, then through the air
+  const p = sk.push;
+  const on = p < PUSH_OFF;
+  const u = on ? p / PUSH_OFF : (p - PUSH_OFF) / (1 - PUSH_OFF);
+  const carry = u * u * (3 - 2 * u);
+  const strokeZ = on ? mix(PUSH_PLANT, PUSH_END, u) : mix(PUSH_END, PUSH_PLANT, carry);
+  // (up onto the toe as it leaves, lifted clear on the way forward)
+  const heel = on ? smooth(0.62, 1, u) : 1 - smooth(0, 0.45, u);
+  const strokeY = ground + FOOT + 0.07 * heel + (on ? 0 : 0.13 * Math.sin(Math.PI * u));
+  const drive = on ? Math.sin(Math.PI * u) : 0;
+  // the body dips as the foot reaches out, front and back
+  const dip = 0.05 + 0.04 * Math.cos(4 * Math.PI * p);
+
+  // the hips, in the board's space (x to its left, z along it), from the seat
+  const carve = Math.abs(steer);
+  const hx = mix(0, sk.stance * 0.035, k) + 0.06 * wob * Math.sin(flail * 12);
+  // (rolling, the knees are bent: more, into a carve)
+  const hy = mix(-0.07 - 0.04 * carve, -dip, k) - 0.02 * sk.tuck - 0.27 * crouch - 0.05 * wob;
+  const hz = mix(0, m * 0.1, k) + 0.05 * wob * Math.sin(flail * 9);
+  // and the feet: on the deck; the pushing one on its way round (lifted
+  // over the deck's edge between the two)
+  const feet: [number, number, number, number][] = [];
+  for (let i = 0; i < 2; i++) {
+    if (i === pusher) feet[i] = [mix(0, sk.stance * PUSH_WIDE, k), mix(deck + FOOT + rest(i) * pop, strokeY, k) + 0.07 * Math.sin(Math.PI * k), mix(rest(i), m * strokeZ, k), 0.75 * heel * k];
+    else {
+      const z = mix(rest(i), m * (DECK_FRONT - 0.03), k);
+      feet[i] = [0, deck + FOOT + z * pop, z, 0];
+    }
+  }
+  // (a foot off the board, catching the balance)
+  feet[front][1] += 0.09 * wob * Math.max(0, Math.sin(flail * 10));
+
+  // into the rider's own space: turned by the stance
+  const turn = (x: number, z: number): [number, number] => [x * cos - z * sin, x * sin + z * cos];
+  const [bx, bz] = turn(hx, hz);
+  rig.body.position.set(bx, hy, bz);
+  rig.pelvis.rotation.set(0, 0, 0);
+  for (let i = 0; i < 2; i++) {
+    const [fx, fy, fz, toe] = feet[i];
+    const [x, z] = turn(fx, fz);
+    const joint = rig.hip[i].position;
+    reachLeg(rig, i, x - bx - joint.x, fy - hy - joint.y, z - bz - joint.z, toe);
+  }
+
+  // the head's turned to look where the board's going (back over the
+  // shoulder, rolling backwards); the body leans into a carve, over the
+  // stroke, down into a landing, and all ways in a stumble
+  const look = -yaw + sk.back * sk.stance * Math.PI;
+  rig.spine.rotation.set(
+    mix(0.14, 0.3 + 0.12 * drive, k) + 0.14 * sk.tuck + 0.34 * crouch + wob * (0.3 * Math.sin(flail * 9) - 0.18),
+    0.26 * look,
+    -steer * 0.12 * sk.stance * (1 - k) + 0.26 * wob * Math.sin(flail * 11),
+  );
+  rig.neck.rotation.set(mix(-0.05, -0.22, k) - 0.2 * crouch, 0.7 * look, 0);
+  // arms: out for balance rolling (more, in the air, and thrown out and
+  // down on landing); pushing, they swing against the leg (the pushing
+  // side's back as its foot comes forward); stumbling, they windmill
+  const legAhead = Math.cos(2 * Math.PI * p);
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    const arm = rig.shoulder[i].rotation;
+    const swing = (i === pusher ? 1 : -1) * 0.5 * legAhead;
+    arm.x = mix(arm.x, 0.05 + swing, k) - 0.35 * crouch + 1.5 * wob * Math.sin(flail * 14 + i * 2.2);
+    arm.z = side * Math.min(1.5, mix(mix(Math.abs(arm.z), 0.2, k), 1.15, sk.tuck) + 0.55 * crouch + 0.9 * wob);
+    rig.elbow[i].rotation.x = mix(mix(rig.elbow[i].rotation.x, -0.55 - 0.25 * Math.max(0, -swing), k), -0.25, Math.max(sk.tuck, wob));
+  }
 }
 
 /** Mid-hop, getting on: knees up, arms out for balance */
