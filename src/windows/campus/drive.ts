@@ -16,7 +16,7 @@ import { SMASH_SPEED, clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, p
 import { bumpCar, carAt, outOfCars, type Car } from './trafficSim';
 import { bumpPeople } from './crowdSim';
 import type { Spec } from './vehicle';
-import { OLLIE, idleSkate, initialSkate, landSkate, pushPower, stepSkate, type SkateState } from './skate';
+import { GRIND_DRAG, OLLIE, endGrind, grindOver, idleSkate, initialSkate, landSkate, pushPower, startGrind, stepSkate, type SkateState } from './skate';
 
 export type RideState = {
   x: number;
@@ -281,6 +281,28 @@ function crestLaunch(r: RideState, dir: { x: number; z: number }): number | null
   return clamp(vy, 0, 10);
 }
 
+/** Turn a skateboard that's run into an edge along it: the least turn,
+    either way (the way it's steered, if it's all the same), that's clear
+    ahead. False if there's no way along (a corner it's boxed into). */
+function grindAlong(r: RideState, steer: number, open: (x: number, z: number, h: number) => boolean): boolean {
+  const way = r.speed < 0 ? -1 : 1;
+  const first = steer < 0 ? -1 : 1;
+  for (let a = 0.15; a < 1.7; a += 0.15) {
+    for (const s of [first, -first]) {
+      const h = r.heading + s * a;
+      const t = along(h);
+      if (!open(r.x, r.z, h) || !open(r.x + t.x * way * 0.5, r.z + t.z * way * 0.5, h) || !open(r.x + t.x * way * 1.1, r.z + t.z * way * 1.1, h)) continue;
+      r.heading += s * a;
+      r.speed *= Math.max(0.8, Math.cos(a));
+      Object.assign(r, { yawRate: 0, slide: 0, drift: 0, tier: 0, driftTime: 0 });
+      // (turned left, the edge is on the right; and the other way round in reverse)
+      startGrind(r, (-s * way) as 1 | -1);
+      return true;
+    }
+  }
+  return false;
+}
+
 /** How hard a drift turns (× the ride's drift turn) for steering `into`
     it: −1 out (a gentle curve), 0 neutral, 1 in (tighter than any normal
     turn) */
@@ -394,7 +416,9 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     const bite = Math.min(1, v / 4.5) * (1 - 0.32 * clamp((v - 14) / 14, 0, 1));
     yaw = r.steer * spec.turn * bite * (r.speed < 0 ? -1 : 1);
   }
-  // (in the air on a skateboard, steering spins you instead: skate.ts)
+  // (grinding, the edge steers; in the air on a skateboard, steering spins
+  // you instead: skate.ts)
+  if (spec.skate && r.skate.grind) yaw = 0;
   if (r.airborne) yaw *= spec.skate ? 0.12 : 0.55;
   r.yawRate += (yaw - r.yawRate) * Math.min(1, dt * 10);
   const wasHeading = r.heading;
@@ -454,6 +478,9 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   };
   const hitSpeed = r.speed;
   const free = (x: number, z: number) => !hit(x, z);
+  /** clear of walls, nose to tail pointing along `h`, and of the lip of a
+      deck: the edges a skateboard grinds */
+  const open = (x: number, z: number, h: number) => clearOfBuildings(x, z, spec.radius, r.y) && bodyClear(x, z, h) && !(r.onDeck && r.y - floorAt(x, z, r.y).y > 1.2);
   for (let i = 0; i < steps; i++) {
     const dx = (dir.x * dist) / steps;
     const dz = (dir.z * dist) / steps;
@@ -480,6 +507,9 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       }
       continue;
     }
+    // a skateboard into an edge turns along it and grinds, keeping its speed
+    // (however slowly: it's never left nosed up against a wall)
+    if (spec.skate && input && what === 'wall' && !r.airborne && Math.abs(r.speed) > 0.6 && !open(r.x + dx, r.z + dz, r.heading) && grindAlong(r, inp.steer, open)) break;
     const alongX = free(r.x + dx, r.z) && Math.abs(dx) > 1e-4;
     const alongZ = !alongX && free(r.x, r.z + dz) && Math.abs(dz) > 1e-4;
     if (alongX || alongZ) {
@@ -515,6 +545,19 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
         r.x += out[0];
         r.z += out[1];
       }
+    }
+  }
+  const grind = spec.skate ? r.skate.grind : null;
+  if (grind) {
+    // still on it while there's edge beside the board, a little ahead
+    const way = r.speed < 0 ? -1 : 1;
+    const t = along(r.heading);
+    const nx = -Math.cos(r.heading) * grind.side;
+    const nz = Math.sin(r.heading) * grind.side;
+    if (grindOver(r, input, !open(r.x + nx * 0.7 + t.x * way * 0.3, r.z + nz * 0.7 + t.z * way * 0.3, r.heading))) endGrind(r, !!input);
+    else {
+      grind.d += Math.abs(r.speed) * dt;
+      r.speed -= way * GRIND_DRAG * dt;
     }
   }
   r.bump = Math.max(0, r.bump - dt * 3);
