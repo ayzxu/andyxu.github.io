@@ -1161,6 +1161,11 @@ export type ArenaPoseOpts = {
  * forehand, backhand, serve or the toss before it, or the racket drawn back
  * while a shot charges. `t` is seconds in.
  */
+/** A jump shot's set point: the shooting arm (the right) and the guide hand's
+    (shoulder forward and up, across (+ in, for the right; − in, for the left), the elbow's bend) */
+const SET_R = { rx: -2.0, rz: 0.08, bend: -1.4 };
+const SET_L = { rx: -1.75, rz: -0.42, bend: -1.5 };
+
 export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = {}) {
   const L = 0;
   const R = 1;
@@ -1245,27 +1250,29 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
   switch (pose) {
     case 'ballUp': {
       // the gather: the ball pulled in to the chest in both hands as the
-      // legs drive, then up to the set point over the head, the shooting
-      // elbow under it and the guide hand on the side
+      // legs drive, then up to the set point by the forehead: the shooting
+      // arm an L under it (the upper arm out in front, the forearm upright,
+      // the elbow in), the guide hand across on its side
       const up = smooth(0.02, 0.2, t);
-      set(L, mix(-1.0, -2.7, up), mix(-0.38, 0.25, up), mix(-1.3, -0.9, up));
-      set(R, mix(-1.0, -2.75, up), mix(0.38, -0.12, up), mix(-1.3, -0.95, up));
-      rig.spine.rotation.x += mix(0.12, -0.04, up);
-      rig.neck.rotation.x = -0.3 * up;
+      set(L, mix(-1.0, SET_L.rx, up), mix(-0.38, SET_L.rz, up), mix(-1.3, SET_L.bend, up));
+      set(R, mix(-1.0, SET_R.rx, up), mix(0.38, SET_R.rz, up), mix(-1.3, SET_R.bend, up));
+      rig.spine.rotation.x += mix(0.12, -0.06, up);
+      rig.neck.rotation.x = -0.22 * up;
       jumperLegs(smooth(0, 0.16, t));
       break;
     }
     case 'release': {
-      // the follow-through: the shooting arm pushed up and out at the rim,
-      // the elbow straightening and the hand snapping over (the arm dips a
-      // touch forward with it), held there; the guide hand peeling off to
-      // the side; then both down
-      const k = smooth(0, 0.07, t);
-      const snap = smooth(0.05, 0.14, t);
-      const off = smooth(0.34, 0.6, t);
-      set(R, mix(mix(-2.75, -2.62, k) + 0.1 * snap, -0.25, off), -0.1, mix(mix(-0.95, -0.05, k), -0.35, off));
-      set(L, mix(mix(-2.7, -2.35, k), -0.2, off), mix(mix(0.25, 0.6, k), 0.15, off), mix(-0.9, -0.5, k));
-      rig.neck.rotation.x = -0.3 * (1 - off);
+      // the shot: the shooting arm driven up and out at the rim, the elbow
+      // straightening, the arm following the ball over (a touch forward as
+      // the wrist goes), held there; the guide hand left where it was,
+      // coming off the side of the ball; then both down
+      const k = smooth(0, 0.09, t);
+      const snap = smooth(0.07, 0.18, t);
+      const off = smooth(0.4, 0.6, t);
+      set(R, mix(mix(SET_R.rx, -2.85, k) + 0.12 * snap, -0.25, off), mix(SET_R.rz, 0, k), mix(mix(SET_R.bend, -0.04, k), -0.35, off));
+      set(L, mix(mix(SET_L.rx, -1.4, k), -0.2, off), mix(mix(SET_L.rz, 0.02, k), 0.15, off), mix(mix(SET_L.bend, -1.55, k), -0.5, off));
+      rig.spine.rotation.x += mix(-0.06, 0.05, k) * (1 - off);
+      rig.neck.rotation.x = -0.22 * (1 - off);
       jumperLegs(1);
       break;
     }

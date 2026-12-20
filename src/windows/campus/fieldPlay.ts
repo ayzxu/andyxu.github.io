@@ -1346,8 +1346,10 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
         else knees(0.75 * Math.sin(Math.PI * Math.min(1, t / 0.5)), 0.08);
         // (going up for a layup on the run, upright: the ball's up the front of them)
         out.lean = Math.min(out.lean, 0.06);
-        set(out.armL, -1.0 - 1.5 * k, 0.3, -1.4 + 0.5 * k, -0.2);
-        set(out.armR, -1.0 - 1.75 * k, -0.15, -1.6 + 0.3 * k, 0.2);
+        // (to the set point by the forehead: the shooting arm an L under
+        // it, the guide hand across on its side; as your own, runner.ts)
+        set(out.armL, -1.0 - 0.75 * k, 0.3 - 0.72 * k, -1.4 - 0.1 * k, -0.2);
+        set(out.armR, -1.0 - 1.0 * k, -0.15 + 0.23 * k, -1.6 + 0.2 * k, 0.2);
       } else {
         // the release: the shooting arm up through it, the wrist snapped
         // over, held a moment, then down as they come down
@@ -1359,8 +1361,10 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
           knees(0.75 * Math.sin(Math.PI * Math.min(1, t / 0.5)), 0.08 * (1 - ext));
           out.lift += 0.18 * Math.max(0, Math.sin(Math.PI * Math.min(1, (t - 0.45) / 0.35)));
         }
-        set(out.armL, -2.5 - 0.05 * ext + 1.7 * down, 0.3 + 0.05 * ext + 0.1 * down, -0.9 + 0.3 * ext, -0.2 * (1 - ext));
-        set(out.armR, -2.75 - 0.2 * ext + 2.0 * down, -0.15 + 0.05 * ext - 0.15 * down, (-1.3 + 1.15 * ext - 0.75 * flick) * (1 - down) - 0.5 * down, 0.2 * (1 - ext));
+        // (the shooting arm up and out at the rim, straight, a touch over
+        // with the wrist; the guide hand left by the face)
+        set(out.armL, -1.75 + 0.35 * ext + 1.2 * down, -0.42 + 0.44 * ext + 0.13 * down, -1.5 - 0.05 * ext + 1.0 * down, -0.2 * (1 - ext));
+        set(out.armR, -2.0 - 0.85 * ext + 0.12 * flick + 2.5 * down, 0.08 - 0.08 * ext - 0.15 * down, (-1.4 + 1.36 * ext) * (1 - down) - 0.5 * down, 0.2 * (1 - ext));
       }
       out.nod = -0.25;
       break;
