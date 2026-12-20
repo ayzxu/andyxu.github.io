@@ -1023,6 +1023,57 @@ describe('grass doubles: dives and hammered spikes', () => {
     expect(volley.phase, stuckAt()).toBe('serve');
   });
 
+  it('a block of yours stuffed down into their court is shown again too', () => {
+    let stuffed = 0;
+    let softened = 0;
+    for (let seed = 70; seed < 110 && stuffed < 3; seed++) {
+      const you = alone(seed, -0.5, 0);
+      const base = you();
+      const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+      // (a rally's worth of frames kept first, with you up at the net, hands up)
+      for (let k = 0; k < 90; k++) {
+        volleyInside.place(3, 0, 2.9, 0, 0, 0, 2);
+        stepVolley(DT, me);
+      }
+      // theirs, hit flat at your hands
+      volleyInside.place(0.5, 0, 2.75, -9, 0, 0, 2);
+      const b0 = volleyStats.blocks;
+      for (let k = 0; k < 6 && volleyStats.blocks === b0; k++) stepVolley(DT, { ...me, alt: true });
+      expect(volleyStats.blocks, `seed ${seed}`).toBe(b0 + 1);
+      const f = volleyInside.flight()!;
+      const down = f.kind === 'block' && f.vu > 0 && f.vh < 0;
+      // (stuffed: alight, and the world slowed for a beat)
+      expect(f.slam).toBe(down);
+      expect(sim.rate < 1).toBe(down);
+      const far = makeYouFar(me.x, me.z);
+      for (let k = 0; k < 400 && f.live; k++) stepVolley(DT, far);
+      const point = volley.phase === 'point' && volley.banner?.text.startsWith('Stuff block');
+      if (!down || !point) {
+        // (softened, off your hands and out, or one of them got to it: no replay)
+        softened++;
+        expect(volleyInside.replay().due).toBe(-1);
+        continue;
+      }
+      stuffed++;
+      // hammered down: the ring where it hit, and on its way back up, high
+      expect(volley.fx.boom).not.toBeNull();
+      expect(volleyInside.flight()!.vh).toBeGreaterThan(7);
+      expect(volleyInside.replay().due).toBeGreaterThan(0);
+      let shown = false;
+      for (let k = 0; k < 900; k++) {
+        stepVolley(DT, far);
+        if (volleyInside.replay().on) shown = true;
+        else if (shown) break;
+      }
+      expect(shown).toBe(true);
+      expect(volley.replay).toBe(false);
+      expect(sim.rate).toBe(1);
+      arena.puppet = null;
+    }
+    expect(stuffed).toBe(3);
+    expect(softened).toBeGreaterThan(0);
+  });
+
   it('the kill that wins the match is shown again before the result', () => {
     for (const DT2 of [DT, 1 / 144, 1 / 240]) {
       const you = alone(53, -1.2, 0);
