@@ -38,6 +38,7 @@ export type ArenaPose =
   | 'ready'
   | 'bump'
   | 'set'
+  | 'block'
   | 'spike'
   | 'slap'
   | 'dive';

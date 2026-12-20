@@ -1461,6 +1461,7 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       break;
     case 'bump':
     case 'set':
+    case 'block':
     case 'spike':
     case 'slap':
     case 'dive':
