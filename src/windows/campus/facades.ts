@@ -96,6 +96,18 @@ const FACADES: Record<BuildingStyle, Facade> = {
     panes: [2, 2],
     glass: ['#8b98a1', '#4b555b', '#30373b'],
   },
+  // a suburb's houses (the worlds beyond the campus): pale stucco, a
+  // picture window a room, white frames
+  stucco: {
+    pattern: 'grid',
+    wall: '#ddd0b8',
+    grain: 0,
+    trim: '#efe9dc',
+    win: { x: 18, y: 20, w: 28, h: 22 },
+    frame: '#f1ede4',
+    panes: [2, 1],
+    glass: ['#8b98a1', '#4b555b', '#30373b'],
+  },
   // everything else: render with wide windows
   plain: {
     pattern: 'grid',

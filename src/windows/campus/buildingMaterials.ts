@@ -10,7 +10,11 @@ import { ROOF_COLOURS, roofTiles, snowPatch } from './materials';
 
 export type BuildingMaterials = Record<BuildingStyle, { walls: THREE.MeshStandardMaterial; roofs: THREE.MeshStandardMaterial; tiles: THREE.MeshStandardMaterial }>;
 
-export function makeBuildingMaterials(aniso: number, modern: boolean, detail: boolean): BuildingMaterials {
+/** `tinted`: for buildings that carry colours of their own (the worlds
+    beyond the campus): each roof in the colour it is from the air, and
+    stucco walls in a street's few shades. Their roofs are plain colour, with
+    no covering drawn over it. */
+export function makeBuildingMaterials(aniso: number, modern: boolean, detail: boolean, tinted = false): BuildingMaterials {
   // finer facades and roofs, and windows with depth, above balanced
   const size = detail ? 512 : 256;
   const membrane = roofMembrane(size, aniso);
@@ -34,8 +38,16 @@ export function makeBuildingMaterials(aniso: number, modern: boolean, detail: bo
       const roofs = new THREE.MeshStandardMaterial({ color: ROOF_COLOURS[s], map: membrane, roughness: 0.9 });
       // pitched roofs: seen from below where they overhang the walls too
       const tiles = new THREE.MeshStandardMaterial({ map: roofTiles(s, aniso), roughness: 0.78, side: THREE.DoubleSide });
-      snowPatch(roofs, 'campus-roof-snow');
-      snowPatch(tiles, 'campus-tiles-snow');
+      if (tinted) {
+        walls.vertexColors = true;
+        for (const m of [roofs, tiles]) {
+          m.vertexColors = true;
+          m.map = null;
+          m.color.set('#ffffff');
+        }
+      }
+      snowPatch(roofs, tinted ? 'outskirts-roof-snow' : 'campus-roof-snow');
+      snowPatch(tiles, tinted ? 'outskirts-tiles-snow' : 'campus-tiles-snow');
       return [s, { walls, roofs, tiles }];
     }),
   ) as BuildingMaterials;

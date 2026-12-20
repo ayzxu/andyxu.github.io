@@ -1,11 +1,15 @@
-/* outskirtsGeometry — a chunk of the world beyond the campus, as meshes: its
-   ground (coloured by land cover), its water, where its trees stand, and
-   the steel of its truss bridges. Its buildings and roads are meshed by
-   world.ts, the same way the campus's are. */
+/* outskirtsGeometry — a chunk of a world beyond the campus, as meshes: its
+   ground, its water, where its trees stand, and the steel of its truss
+   bridges. Its buildings and roads are meshed by world.ts, the same way the
+   campus's are.
+
+   Everything is made relative to the chunk's own corner, and the chunk's
+   group is placed there: a city reaches tens of kilometres from the campus,
+   and vertices that far out in single precision would twitch. */
 
 import * as THREE from 'three';
-import { CORE, groundAt, type Rect, type Strip } from './world';
-import { COVER, type Chunk } from './outskirts';
+import { CORE, groundAt, type Strip } from './world';
+import { COVER, onChunk, type Chunk } from './outskirts';
 
 export type CoverColours = { built: THREE.Color; grass: THREE.Color; wood: THREE.Color; parking: THREE.Color; bed: THREE.Color };
 
@@ -14,54 +18,51 @@ export type CoverColours = { built: THREE.Color; grass: THREE.Color; wood: THREE
 const UNDER_CORE = 0.2;
 const inCore = (x: number, z: number) => x > CORE.minX && x < CORE.maxX && z > CORE.minZ && z < CORE.maxZ;
 
-/** The ground is drawn a quad to this many cover cells each way: 8 m quads
-    over 4 m cells. The ground itself is a 16 m grid, so nothing of its shape
-    is lost; the land cover's edges are a little softer. */
-const COARSER = 2;
+/** Metres across one of the ground's quads: its heights are 16 m apart, so
+    this is the ground exactly (but for where it's eased into the campus's) */
+const QUAD = 16;
 
 /** The chunk's ground, on the same diagonal as the ground itself is split
-    (so feet stand on what's drawn), coloured by the land cover under each
-    corner. Quads wholly inside the campus, or outside the region, are left
-    out. */
-export function chunkTerrain(chunk: Chunk, region: Rect, colours: CoverColours): THREE.BufferGeometry | null {
-  const cells = chunk.n;
-  const n = cells / COARSER;
-  const step = chunk.size / n;
+    (so feet stand on what's drawn). Its colours come from a picture laid
+    over it (`uv`: the chunk from above, north at v = 0). Quads wholly inside
+    the campus, or outside the world, are left out. */
+export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
+  const n = chunk.size / QUAD;
   const side = n + 1;
   const pos = new Float32Array(side * side * 3);
-  const col = new Float32Array(side * side * 3);
   const nor = new Float32Array(side * side * 3);
-  const colourOf = [colours.built, colours.grass, colours.wood, colours.bed, colours.parking];
+  const uv = new Float32Array(side * side * 2);
   const inside = new Uint8Array(side * side);
-  for (let r = 0; r < side; r++) {
-    for (let c = 0; c < side; c++) {
-      const x = chunk.x0 + c * step;
-      const z = chunk.z0 + r * step;
-      const i = r * side + c;
-      const core = inCore(x, z);
-      inside[i] = core ? 1 : 0;
-      pos[i * 3] = x;
-      pos[i * 3 + 1] = groundAt(x, z) - (core ? UNDER_CORE : 0);
-      pos[i * 3 + 2] = z;
-      const k = colourOf[chunk.cover[Math.min(r * COARSER, cells - 1) * cells + Math.min(c * COARSER, cells - 1)]] ?? colours.built;
-      col[i * 3] = k.r;
-      col[i * 3 + 1] = k.g;
-      col[i * 3 + 2] = k.b;
-      // the slope, from the ground a couple of metres either side (the same
-      // across a chunk's edge, so no seam shows in the light)
-      const nx = groundAt(x - 2, z) - groundAt(x + 2, z);
-      const nz = groundAt(x, z - 2) - groundAt(x, z + 2);
-      const l = Math.hypot(nx, 4, nz);
-      nor[i * 3] = nx / l;
-      nor[i * 3 + 1] = 4 / l;
-      nor[i * 3 + 2] = nz / l;
+  const region = chunk.world.bounds;
+  onChunk(chunk, () => {
+    for (let r = 0; r < side; r++) {
+      for (let c = 0; c < side; c++) {
+        const x = chunk.x0 + c * QUAD;
+        const z = chunk.z0 + r * QUAD;
+        const i = r * side + c;
+        const core = inCore(x, z);
+        inside[i] = core ? 1 : 0;
+        pos[i * 3] = c * QUAD;
+        pos[i * 3 + 1] = groundAt(x, z) - (core ? UNDER_CORE : 0);
+        pos[i * 3 + 2] = r * QUAD;
+        uv[i * 2] = c / n;
+        uv[i * 2 + 1] = r / n;
+        // the slope, from the ground a few metres either side (the same
+        // across a chunk's edge, so no seam shows in the light)
+        const nx = groundAt(x - 4, z) - groundAt(x + 4, z);
+        const nz = groundAt(x, z - 4) - groundAt(x, z + 4);
+        const l = Math.hypot(nx, 8, nz);
+        nor[i * 3] = nx / l;
+        nor[i * 3 + 1] = 8 / l;
+        nor[i * 3 + 2] = nz / l;
+      }
     }
-  }
+  });
   const index: number[] = [];
   for (let r = 0; r < n; r++) {
     for (let c = 0; c < n; c++) {
-      const cx = chunk.x0 + (c + 0.5) * step;
-      const cz = chunk.z0 + (r + 0.5) * step;
+      const cx = chunk.x0 + (c + 0.5) * QUAD;
+      const cz = chunk.z0 + (r + 0.5) * QUAD;
       if (cx < region.minX || cx > region.maxX || cz < region.minZ || cz > region.maxZ) continue;
       const a = r * side + c;
       const b = a + 1;
@@ -74,10 +75,40 @@ export function chunkTerrain(chunk: Chunk, region: Rect, colours: CoverColours):
   if (!index.length) return null;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setIndex(index);
   return g;
+}
+
+/** Where a world has no picture of its ground's colours: one made from the
+    land cover, a pixel a cell */
+export function coverTexture(chunk: Chunk, colours: CoverColours): THREE.DataTexture {
+  const of = [colours.built, colours.grass, colours.wood, colours.bed, colours.parking, colours.grass];
+  const data = new Uint8Array(chunk.n * chunk.n * 4);
+  const c = new THREE.Color();
+  for (let i = 0; i < chunk.n * chunk.n; i++) {
+    // (the palette is linear; a texture's bytes are sRGB)
+    c.copy(of[chunk.cover[i]] ?? colours.built).convertLinearToSRGB();
+    data[i * 4] = Math.round(c.r * 255);
+    data[i * 4 + 1] = Math.round(c.g * 255);
+    data[i * 4 + 2] = Math.round(c.b * 255);
+    data[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, chunk.n, chunk.n, THREE.RGBAFormat);
+  groundLook(t);
+  return t;
+}
+
+/** How a ground picture is shown: each cell a block of its own colour */
+export function groundLook(t: THREE.Texture) {
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = false;
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  t.needsUpdate = true;
 }
 
 /** The chunk's water: a flat sheet at its level over every wet cell (runs
@@ -93,9 +124,9 @@ export function chunkWater(chunk: Chunk): THREE.BufferGeometry | null {
       if (chunk.cover[r * n + c] !== COVER.water) continue;
       let end = c;
       while (end + 1 < n && chunk.cover[r * n + end + 1] === COVER.water) end++;
-      const x0 = chunk.x0 + c * step;
-      const x1 = chunk.x0 + (end + 1) * step;
-      const z0 = chunk.z0 + r * step;
+      const x0 = c * step;
+      const x1 = (end + 1) * step;
+      const z0 = r * step;
       const z1 = z0 + step;
       pos.push(x0, y, z0, x0, y, z1, x1, y, z0, x1, y, z0, x0, y, z1, x1, y, z1);
       c = end;
@@ -117,32 +148,38 @@ function hash(a: number, b: number): number {
   return (h ^ (h >>> 16)) >>> 0;
 }
 
+/** A tree: where it stands from its chunk's corner, how big, and which it is */
 export type TreeSpot = { x: number; y: number; z: number; scale: number; id: number };
 
-/** One wooded cell in this many grows a tree (a 4 m cell: about one every 11 m) */
+/** One wooded cell in this many grows a tree (a 4 m cell: about one every
+    11 m); and one cell of tree crown seen from the air in this many */
 const WOOD_EVERY = 8;
+const CROWN_EVERY = 3;
 
-/** Where the chunk's trees stand: the ones the map marks, and the woods',
-    grown from the land cover (the same every visit) */
+/** Where the chunk's trees stand: the ones the map marks, the woods', and
+    one for every few cells the air shows a crown in (the same every visit) */
 export function chunkTrees(chunk: Chunk): TreeSpot[] {
   const out: TreeSpot[] = [];
-  const add = (x: number, z: number, id: number) => {
-    if (inCore(x, z)) return;
-    out.push({ x, z, y: groundAt(x, z), scale: 0.8 + ((id >>> 8) % 70) / 100, id });
-  };
-  for (let i = 0; i + 1 < chunk.trees.length; i += 2) add(chunk.trees[i], chunk.trees[i + 1], hash(Math.round(chunk.trees[i]), Math.round(chunk.trees[i + 1])));
-  const n = chunk.n;
-  const step = chunk.size / n;
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      if (chunk.cover[r * n + c] !== COVER.wood) continue;
-      const gx = Math.round(chunk.x0 / step) + c;
-      const gz = Math.round(chunk.z0 / step) + r;
-      const h = hash(gx, gz);
-      if (h % WOOD_EVERY) continue;
-      add((gx + 0.15 + ((h >>> 4) % 70) / 100) * step, (gz + 0.15 + ((h >>> 12) % 70) / 100) * step, h);
+  onChunk(chunk, () => {
+    const add = (x: number, z: number, id: number, big = 1) => {
+      if (inCore(x, z)) return;
+      out.push({ x: x - chunk.x0, z: z - chunk.z0, y: groundAt(x, z), scale: (0.8 + ((id >>> 8) % 70) / 100) * big, id });
+    };
+    for (let i = 0; i + 1 < chunk.trees.length; i += 2) add(chunk.trees[i], chunk.trees[i + 1], hash(Math.round(chunk.trees[i]), Math.round(chunk.trees[i + 1])));
+    const n = chunk.n;
+    const step = chunk.size / n;
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const kind = chunk.cover[r * n + c];
+        if (kind !== COVER.wood && kind !== COVER.canopy) continue;
+        const gx = Math.round(chunk.x0 / step) + c;
+        const gz = Math.round(chunk.z0 / step) + r;
+        const h = hash(gx, gz);
+        if (h % (kind === COVER.wood ? WOOD_EVERY : CROWN_EVERY)) continue;
+        add((gx + 0.15 + ((h >>> 4) % 70) / 100) * step, (gz + 0.15 + ((h >>> 12) % 70) / 100) * step, h, kind === COVER.canopy ? 0.85 : 1);
+      }
     }
-  }
+  });
   return out;
 }
 
@@ -168,7 +205,7 @@ function beam(pos: number[], a: THREE.Vector3, b: THREE.Vector3, t: number) {
 /** The steel over a truss bridge's level span: two trusses (posts, a top
     chord, diagonals leaning one way then the other) and, over a road, the
     beams that tie them together across the top */
-export function trussGeometry(spans: Strip[][]): THREE.BufferGeometry | null {
+export function trussGeometry(spans: Strip[][], origin: [number, number] = [0, 0]): THREE.BufferGeometry | null {
   const pos: number[] = [];
   for (const strips of spans) {
     if (!strips.length) continue;
@@ -181,7 +218,7 @@ export function trussGeometry(spans: Strip[][]): THREE.BufferGeometry | null {
     const points: { x: number; y: number; z: number; nx: number; nz: number }[] = [];
     const at = (s: Strip, end: boolean) => {
       const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
-      return { x: end ? s.bx : s.ax, y: end ? s.yb : s.ya, z: end ? s.bz : s.az, nx: -(s.bz - s.az) / len, nz: (s.bx - s.ax) / len };
+      return { x: (end ? s.bx : s.ax) - origin[0], y: end ? s.yb : s.ya, z: (end ? s.bz : s.az) - origin[1], nx: -(s.bz - s.az) / len, nz: (s.bx - s.ax) / len };
     };
     for (let i = 0; i < strips.length; i += every) points.push(at(strips[i], false));
     points.push(at(strips[strips.length - 1], true));

@@ -1,15 +1,15 @@
 {
   "id": "pittsburgh",
-  "name": "Pittsburgh: Oakland, Schenley Park and the Monongahela",
+  "name": "Pittsburgh",
   "origin": {
     "lat": 40.4432,
     "lon": -79.9428
   },
   "bbox": {
-    "south": 40.4215,
-    "west": -79.967,
-    "north": 40.4497,
-    "east": -79.9358
+    "south": 40.36,
+    "west": -80.1,
+    "north": 40.5,
+    "east": -79.86
   },
   "exclude": {
     "south": 40.4378,
@@ -18,7 +18,7 @@
     "east": -79.9358
   },
   "base": 240,
-  "terrainZoom": 15,
+  "terrainZoom": 14,
   "places": [
     {
       "n": "Hot Metal Bridge",
@@ -43,6 +43,43 @@
         40.4338,
         -79.9455
       ]
+    },
+    {
+      "find": "Point State Park"
+    },
+    {
+      "find": "PNC Park"
+    },
+    {
+      "find": "Acrisure Stadium"
+    },
+    {
+      "find": "PPG Paints Arena"
+    },
+    {
+      "find": "University of Pittsburgh"
+    },
+    {
+      "find": "Phipps Conservatory"
+    },
+    {
+      "find": "Frick Park"
+    },
+    {
+      "find": "Highland Park"
+    },
+    {
+      "find": "Duquesne University"
     }
-  ]
+  ],
+  "houses": {
+    "style": "house"
+  },
+  "imagery": "naip",
+  "slice": {
+    "south": 40.42,
+    "west": -79.975,
+    "north": 40.465,
+    "east": -79.915
+  }
 }
