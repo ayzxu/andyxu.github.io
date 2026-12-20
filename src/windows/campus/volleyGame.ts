@@ -49,7 +49,7 @@ import { pitchLocal, pitchWorld } from './pitches';
 import { inPatch, lawnCourts, VOLLEY, volleyNetAt, type LawnCourt } from './lawn';
 import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
-import { LAWN_END } from './lawnMoves';
+import { LAWN_END, LAWN_LEAD } from './lawnMoves';
 import { arena, leaveArena, setPose, type ArenaPose } from './arena';
 import { heldBy } from './npcMotion';
 import { makeReplay, noReplays } from './replay';
@@ -510,6 +510,8 @@ const S = {
   diveV: 0,
   /** a hammered spike's slow motion: real seconds since it was struck (−1: none) */
   slamT: -1,
+  /** the touch your arms are getting ready for (they're held just short of it till the ball's there), or null */
+  ant: null as null | 'bump' | 'set' | 'spike' | 'block',
   /** the game's own clock while you're in it (s); when your last hammered
       spike was struck and when it came down, and when its replay's to
       start (each on that clock, −1: none) */
@@ -792,6 +794,7 @@ function beat(smooth = true) {
   S.toss = null;
   S.tossAt = null;
   S.press = null;
+  S.ant = null;
   S.fetch = -1;
   volley.cue = null;
   volley.touches = 0;
@@ -988,6 +991,7 @@ export function stepVolley(dt: number, you: LawnYou) {
       if (f.gen !== S.planGen) replan();
       stepNpcs(dt);
       if (volley.on && volley.phase === 'rally') stepYou(me);
+      if (volley.on) anticipate(me);
       if (volley.phase === 'rally' && f.gen !== S.planGen) replan();
       break;
     case 'point':
@@ -2023,8 +2027,11 @@ function tryBlock(bl: Hands): boolean {
     soft = 1 - stuff - 0.08;
     S.press = null;
     S.myT = 0;
-    setPose('set');
-    S.poseT = 0;
+    // (hands up and over it: already on their way if you'd pressed in time)
+    if (arena.pose === 'block') arena.poseT = Math.max(arena.poseT, BLOCK_AT);
+    else setPose('block', -BLOCK_AT);
+    S.poseT = BLOCK_AT;
+    S.ant = null;
     volleyStats.yourTouches++;
   } else {
     [stuff, soft] = skillOf(bl.i).stuff;
@@ -2311,6 +2318,11 @@ function stepNpcs(dt: number) {
       const b = volley.ball;
       reachFor(w, ARMS_FOR[p.kind], b.x, b.y, b.z, b.r, -1, strikeWeight(-left));
     }
+    // (and the move itself begun before the ball's there: the platform made, the hands up)
+    if ((p.kind === 'pass' || p.kind === 'set') && !p.miss && !p.dive && left > 0.03 && free(w)) {
+      const m = p.kind === 'pass' ? 'bump' : 'set';
+      if (left <= LAWN_LEAD[m] && w.play!.move !== m) setMove(w, m, left);
+    }
     if (p.kind === 'spike') {
       if (p.jumped) {
         // up: carried on a little toward the net by the run in
@@ -2534,12 +2546,82 @@ function stepYou(you: LawnYou) {
   }
 }
 
+/* Your arms get to the ball before it gets to you. Each touch's move
+   (lawnMoves.ts) has its wind-up before the moment the ball's struck: the
+   platform made low, the hands up over the forehead, the hitting arm drawn
+   back, the hands up at the net. So the move starts as the ball comes (the
+   ring knows when), runs up to just short of the touch and waits there; the
+   touch itself takes it on through. Whatever you then press, or don't, it's
+   the move for what you look about to do: in the air a swing (or hands up at
+   the net, once you've pressed there), on the grass a pass (a set for the
+   second touch, or with Q down). */
+
+/** where each move waits for the ball (seconds from its touch), and where your hands are in a block as it meets them */
+const WAIT: Record<'bump' | 'set' | 'spike' | 'block', number> = { bump: -0.07, set: -0.07, spike: -0.1, block: 0.1 };
+const BLOCK_AT = 0.08;
+/** how high over your feet each touch meets the ball (m) */
+const MEET = { bump: 0.95, set: 2.0, spike: 2.3 };
+
+function anticipate(you: LawnYou) {
+  const f = S.f!;
+  const c = volley.cue;
+  let want: typeof S.ant = null;
+  let left = 0;
+  if (volley.phase === 'rally' && f.live && S.dive <= 0 && S.myT >= 0.3) {
+    if (S.youBlock && S.lastTeam === 1) want = 'block';
+    else if (S.next.team === 0 && !(S.poss === 0 && S.last === S.you) && ((c && c.who === 'you') || S.next.who === S.you || !!S.press || you.airborne)) {
+      // (your side's to play, and it's yours, or you're going for it anyway: a press, a jump)
+      // the move for what you look about to do, and how long till the ball's
+      // down to where that meets it (over your feet): in the air a swing, on
+      // the grass a pass (a set for the second touch, or with Q down)
+      let move: 'bump' | 'set' | 'spike' | null = null;
+      if (you.airborne) move = S.press?.alt ? 'set' : 'spike';
+      else if (S.cueKind !== 'spike' || S.press) move = S.press ? (S.press.alt ? 'set' : 'bump') : S.next.n === 2 ? 'set' : 'bump';
+      if (move) {
+        const at = you.y - court.y + MEET[move];
+        const fall = f.vh * f.vh + 2 * G * (f.h - at);
+        // (already under it and still dropping: a moment more, then it's gone by)
+        left = f.h <= at ? (f.vh < 0 && f.h > at - 0.45 ? 0 : 9) : (f.vh + Math.sqrt(Math.max(0, fall))) / G;
+        // (where it'll be then, against where you are: yours to reach, or not)
+        const near = Math.hypot(f.u + f.vu * left - S.yu, f.v + f.vv * left - S.yv) < REACH + 0.3;
+        if (near && f.u + f.vu * left < 0.3) want = move;
+        // (once begun it's held till the ball's played, past you or down: no letting go and starting over)
+        else if (S.ant === move && Math.hypot(f.u - S.yu, f.v - S.yv) < REACH + 0.8 && f.h > you.y - court.y + 0.15) want = move;
+      }
+    }
+  }
+  if (!want) {
+    // (not coming, or gone by: the move's let go, and plays out)
+    S.ant = null;
+    return;
+  }
+  if (S.ant !== want) {
+    const lead = want === 'block' ? LAWN_LEAD.block : Math.max(0.03, Math.min(left, LAWN_LEAD[want]));
+    if (want !== 'block' && left > LAWN_LEAD[want]) return;
+    // (a swing you're already through isn't begun again)
+    if (arena.pose === want && arena.poseT > 0) return;
+    setPose(want, lead);
+    S.poseT = -lead;
+    S.ant = want;
+  }
+  const hold = WAIT[want];
+  if (arena.pose === want && arena.poseT > hold) arena.poseT = hold;
+  if (S.poseT > hold) S.poseT = hold;
+}
+
+/** The touch itself: the move you'd begun taken on through it, or begun at it */
+function strike(pose: ArenaPose) {
+  if (arena.pose === pose && S.ant === pose) arena.poseT = Math.max(arena.poseT, pose === 'spike' ? -0.03 : 0);
+  else setPose(pose, 0);
+  S.poseT = 0;
+  S.ant = null;
+}
+
 /** Your touch made: the rules, your arms, the sound */
 function yours(kind: Touch, pose: ArenaPose, power: number): boolean {
   if (!touchBy(S.you, kind)) return false;
   S.myT = 0;
-  setPose(pose);
-  S.poseT = 0;
+  strike(pose);
   volleyStats.yourTouches++;
   const b = volley.ball!;
   sfx('volley', b.x, b.y, b.z, power);

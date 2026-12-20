@@ -1023,6 +1023,104 @@ describe('grass doubles: dives and hammered spikes', () => {
     expect(volley.phase, stuckAt()).toBe('serve');
   });
 
+  /** A frame as the scene runs it: your arms' clock on with the game's */
+  const frame = (me: LawnYou) => {
+    stepVolley(DT, me);
+    arena.poseT += DT;
+  };
+
+  it('your arms are on their way before the ball is: a pass, a set, a swing, hands up at the net', () => {
+    // a pass: theirs, dropping to you; the platform's made before it's there, and waits for it
+    let you = alone(120, -4, 0);
+    volleyInside.place(2, 0, 2.6, -5.2, 0, 3.4, 2);
+    let early = 0;
+    let t0 = volleyStats.yourTouches;
+    for (let k = 0; k < 200 && volleyStats.yourTouches === t0; k++) {
+      frame(you());
+      if (volleyStats.yourTouches === t0 && arena.pose === 'bump') {
+        early++;
+        expect(arena.poseT).toBeLessThan(-0.05);
+      }
+    }
+    expect(volleyStats.yourTouches).toBe(t0 + 1);
+    expect(early).toBeGreaterThan(6);
+    // (the touch itself: the move taken on through it, from the moment it's struck)
+    expect(arena.pose).toBe('bump');
+    expect(arena.poseT).toBeGreaterThanOrEqual(0);
+    expect(arena.poseT).toBeLessThan(0.05);
+
+    // a set: your partner's pass, coming down on you; hands up before it, Q as it gets there
+    you = alone(121, -3, 0);
+    volleyInside.place(-3.2, 0.2, 2.2, 0.1, -0.1, 6, 1 - volleyInside.you());
+    early = 0;
+    t0 = volleyStats.yourTouches;
+    for (let k = 0; k < 300 && volleyStats.yourTouches === t0; k++) {
+      const c = volley.cue;
+      frame(you({ alt: !!c && c.T - c.t < 0.05 }));
+      if (volleyStats.yourTouches === t0 && arena.pose === 'set') {
+        early++;
+        expect(arena.poseT).toBeLessThan(-0.05);
+      }
+    }
+    expect(volleyStats.yourTouches).toBe(t0 + 1);
+    expect(early).toBeGreaterThan(6);
+    expect(arena.pose).toBe('set');
+    expect(arena.poseT).toBeLessThan(0.05);
+
+    // a swing: up in the air under a ball that's yours, the arm drawn back and held till you hit it
+    you = alone(122, -1.2, 0);
+    const base = you();
+    const up = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    volleyInside.place(-1.0, 0.1, up.y - volleyInside.groundY() + 3.6, 0, 0, 0, 1 - volleyInside.you());
+    early = 0;
+    t0 = volleyStats.yourSpikes;
+    for (let k = 0; k < 200 && volleyStats.yourSpikes === t0; k++) {
+      const rel = volleyInside.flight()!.h - (up.y - volleyInside.groundY());
+      frame({ ...up, hit: rel < 2.35 });
+      if (volleyStats.yourSpikes === t0 && arena.pose === 'spike') {
+        early++;
+        // (held a tenth of a second short of it; this frame's step is already on the clock)
+        expect(arena.poseT).toBeLessThanOrEqual(-0.1 + DT + 1e-9);
+      }
+    }
+    expect(volleyStats.yourSpikes).toBe(t0 + 1);
+    expect(early).toBeGreaterThan(6);
+    expect(arena.pose).toBe('spike');
+    expect(arena.poseT).toBeGreaterThanOrEqual(-0.03);
+    expect(arena.poseT).toBeLessThan(0.05);
+
+    // hands up at the net: from the press, before theirs gets there, and on over it as it does
+    you = alone(123, -0.5, 0);
+    const b1 = you();
+    const net = { ...b1, y: b1.y + 0.8, up: 0.8, airborne: true };
+    volleyInside.place(2.0, 0, 3.0, -9, 0, 0, 2);
+    const b0 = volleyStats.blocks;
+    early = 0;
+    for (let k = 0; k < 60 && volleyStats.blocks === b0; k++) {
+      frame({ ...net, alt: k % 8 === 0 });
+      if (volleyStats.blocks === b0 && arena.pose === 'block') early++;
+    }
+    expect(volleyStats.blocks).toBe(b0 + 1);
+    expect(early).toBeGreaterThan(6);
+    expect(arena.pose).toBe('block');
+    expect(arena.poseT).toBeGreaterThan(0.05);
+  });
+
+  it('a swing at nothing plays out, and your arms come down', () => {
+    const you = alone(124, -1.2, 0);
+    const base = you();
+    const up = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    // (yours, but you never press)
+    volleyInside.place(-1.0, 0.1, up.y - volleyInside.groundY() + 3.6, 0, 0, 0, 1 - volleyInside.you());
+    let swung = false;
+    for (let k = 0; k < 240; k++) {
+      frame(k < 70 ? up : you());
+      if (arena.pose === 'spike') swung = true;
+    }
+    expect(swung).toBe(true);
+    expect(arena.pose).not.toBe('spike');
+  });
+
   it('a block of yours stuffed down into their court is shown again too', () => {
     let stuffed = 0;
     let softened = 0;

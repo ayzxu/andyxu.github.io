@@ -111,6 +111,7 @@ export function blendTime(to: string): number {
     case 'hold':
     case 'bump':
     case 'set':
+    case 'block':
     case 'dive':
     case 'toss':
     case 'charge':
