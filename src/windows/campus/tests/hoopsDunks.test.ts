@@ -175,16 +175,30 @@ describe('your dunks', () => {
     const score = { ...match.score };
     let frames = 0;
     let slowest = 1;
+    let flights = 0;
+    let flew = 0;
+    let was = arena.flight;
     for (let t = 0; t < 12 && match.replay; t += DT) {
       stepBot(bot);
       if (!match.replay) break;
       frames++;
+      // up to the rim again, on one flight for as long as it lasts (the
+      // scene eases your body over at each new one: a new one every frame
+      // and you'd never leave the floor)
+      const f = arena.flight;
+      if (f && !f.hang) {
+        flew++;
+        if (f !== was) flights++;
+      }
+      was = f;
       slowest = Math.min(slowest, sim.rate);
       // nothing's live: no score, no phase but the basket's
       expect(match.phase).toBe('scored');
       expect(match.score).toEqual(score);
     }
     expect(match.replay).toBe(false);
+    expect(flew).toBeGreaterThan(20);
+    expect(flights).toBe(1);
     expect(frames).toBeGreaterThan(60);
     expect(slowest).toBeLessThan(0.35);
     // over: the clock's its own, everyone and the ball where they were when it cut in

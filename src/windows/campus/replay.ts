@@ -96,6 +96,8 @@ export function makeReplay(o: ReplayOpts) {
   };
   /** your flight as it was when it cut in (the game's own: put back, not a copy) */
   let liveFlight: ArenaFlight | null = null;
+  /** the flight you're shown on now */
+  let shown: ArenaFlight | null = null;
 
   const blank = (): Frame => ({
     t: 0,
@@ -226,9 +228,15 @@ export function makeReplay(o: ReplayOpts) {
     if (last) arena.flight = liveFlight;
     else if (!a.flight) arena.flight = null;
     else {
-      // (through the air on a script, a dunk: as far through it as it was)
-      const f = { ...a.flight };
-      if (b.flight && b.flight.T === f.T && b.flight.x0 === f.x0 && b.flight.t >= f.t) f.t = mix(f.t, b.flight.t, k);
+      // (through the air on a script, a dunk: as far through it as it was.
+      // One flight is one object for as long as it lasts, as it was when it
+      // was played: the scene eases your body over whenever it's a new one,
+      // and a new one every frame would leave you where you stood)
+      const af = a.flight;
+      const same = (g: ArenaFlight | null) => !!g && g.T === af.T && g.x0 === af.x0 && g.z0 === af.z0 && !!g.hang === !!af.hang;
+      const f = same(shown) ? Object.assign(shown!, af) : { ...af };
+      shown = f;
+      if (same(b.flight) && b.flight!.t >= af.t) f.t = mix(af.t, b.flight!.t, k);
       arena.flight = f;
     }
     for (let j = 0; j < o.cast; j++) {
@@ -299,6 +307,7 @@ export function makeReplay(o: ReplayOpts) {
     show(last, last, 0, true);
     st.on = false;
     liveFlight = null;
+    shown = null;
     tape.length = 0;
     sim.rate = 1;
   }
@@ -329,6 +338,7 @@ export function makeReplay(o: ReplayOpts) {
     }
     st.on = false;
     liveFlight = null;
+    shown = null;
     tape.length = 0;
     now.clock = -1;
   }

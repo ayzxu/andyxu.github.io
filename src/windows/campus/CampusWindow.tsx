@@ -755,6 +755,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   }, [seated, intro]);
 
   const openPanel = (p: Exclude<Panel, null>) => {
+    // (not in the middle of a game: the garage and the closet take the view round your ride, or you)
+    if ((p === 'garage' || p === 'closet') && inGame && panel !== p) return;
     const next = panel === p ? null : p;
     setPanel(next);
     unlock();
@@ -1722,12 +1724,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </button>
   );
   const garageButton = (
-    <button type="button" className="mac-button" aria-expanded={panel === 'garage'} aria-controls="campus-garage" onClick={() => openPanel('garage')}>
+    <button type="button" className="mac-button" aria-expanded={panel === 'garage'} aria-controls="campus-garage" disabled={inGame && panel !== 'garage'} onClick={() => openPanel('garage')}>
       Garage
     </button>
   );
   const closetButton = (
-    <button type="button" className="mac-button" aria-expanded={panel === 'closet'} aria-controls="campus-closet" onClick={() => openPanel('closet')}>
+    <button type="button" className="mac-button" aria-expanded={panel === 'closet'} aria-controls="campus-closet" disabled={inGame && panel !== 'closet'} onClick={() => openPanel('closet')}>
       Closet
     </button>
   );
