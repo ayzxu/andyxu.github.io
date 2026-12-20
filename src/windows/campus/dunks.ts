@@ -13,7 +13,7 @@
    the ball stays in the hand that has it. Plain numbers, no THREE. */
 
 export type DunkId = 'power' | 'tomahawk' | 'reverse' | 'cradle' | 'windmill' | 'spin360' | 'betweenLegs' | 'flip';
-export type PackageId = 'power' | 'flyer' | 'finesse';
+export type PackageId = 'all' | 'power' | 'flyer' | 'finesse';
 
 export type DunkStyle = {
   id: DunkId;
@@ -46,6 +46,8 @@ export const DUNKS: Record<DunkId, DunkStyle> = {
 export type DunkPackage = { id: PackageId; name: string; styles: DunkId[] };
 
 export const PACKAGES: DunkPackage[] = [
+  // any of them, whichever suits where you took off from: what you start with
+  { id: 'all', name: 'Mixed', styles: ['power', 'tomahawk', 'reverse', 'cradle', 'windmill', 'spin360', 'betweenLegs', 'flip'] },
   { id: 'power', name: 'Power', styles: ['power', 'tomahawk', 'reverse', 'cradle'] },
   { id: 'flyer', name: 'High flyer', styles: ['windmill', 'spin360', 'betweenLegs', 'flip', 'tomahawk'] },
   { id: 'finesse', name: 'Finesse', styles: ['reverse', 'cradle', 'spin360', 'tomahawk', 'power'] },
