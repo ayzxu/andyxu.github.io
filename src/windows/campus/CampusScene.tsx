@@ -1534,6 +1534,14 @@ function Runner({
       seat.current.getWorldQuaternion(rig.root.quaternion);
       poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, body === 'skate' || body === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: s.ride.drift, boost: s.ride.boost > 0, airborne: s.ride.airborne });
       if (body === 'skate') poseSkater(rig, s.ride.skate, s.ride.steer, seat.current.position.y);
+      // both hands on the grips, wherever your weight's thrown and the bars are turned
+      const grips = seat.current.userData.grips as THREE.Object3D[] | undefined;
+      if (grips && grips.length === 2) {
+        for (let i = 0; i < 2; i++) {
+          rig.root.updateMatrixWorld(true);
+          reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, grips[i].getWorldPosition(hipsAt), 1);
+        }
+      }
       return;
     }
     rig.root.position.set(s.x, s.y, s.z);

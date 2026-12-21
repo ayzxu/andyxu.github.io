@@ -297,6 +297,8 @@ export type VehicleRig = {
   wheels: { group: THREE.Group; r: number }[];
   /** where the rider's hips go */
   seat: THREE.Object3D;
+  /** where the rider's hands go, left then right: the ends of the bars (turning with them), or the wheel's rim (none on a skateboard or a buggy) */
+  grips: THREE.Object3D[];
   /** a skateboard's deck, trucks and wheels, apart from whoever's on it,
       so it can flip and turn under their feet; its origin is the middle
       of the deck */
@@ -422,6 +424,16 @@ export function buildVehicle(g: Garage): VehicleRig {
     list.push(o);
   };
   let steeringWheel: THREE.Group | null = null;
+  const grips: THREE.Object3D[] = [];
+  /** a hand's place on `on`: side 1 the rider's left (+x), −1 their right */
+  const gripAt = (on: THREE.Object3D, x: number, y: number, z: number) => {
+    for (const side of [1, -1]) {
+      const g = new THREE.Object3D();
+      g.position.set(side * x, y, z);
+      on.add(g);
+      grips.push(g);
+    }
+  };
   let deck: THREE.Group | null = null;
 
   if (g.body === 'sport') {
@@ -465,6 +477,7 @@ export function buildVehicle(g: Garage): VehicleRig {
     front.add(blob(0.07, 0.03, 0.22, paint, 0, -0.62 + R + 0.06, 0.2));
     front.add(rod([-0.31, 0.12, -0.06], [0.31, 0.12, -0.06], 0.017, dark));
     for (const sx of [-0.29, 0.29]) front.add(rod([sx * 0.88, 0.12, -0.06], [sx * 1.08, 0.12, -0.06], 0.026, seatMat));
+    gripAt(front, 0.285, 0.12, -0.06);
   } else if (g.body === 'buggy') {
     const half = spec.wheelbase / 2;
     // the shell: a long teardrop, blunt nose, tapering tail
@@ -587,6 +600,7 @@ export function buildVehicle(g: Garage): VehicleRig {
     front.add(blob(0.065, 0.065, 0.03, head, 0, 0.43, 0.02));
     front.add(rod([-0.28, 0.44, -0.12], [0.28, 0.44, -0.12], 0.016, chrome));
     for (const sx of [-0.26, 0.26]) front.add(rod([sx * 0.85, 0.44, -0.12], [sx * 1.1, 0.44, -0.12], 0.024, seatMat));
+    gripAt(front, 0.255, 0.44, -0.12);
   } else {
     const deck = R * 0.6 + 0.12;
     const tx = 0.58;
@@ -638,15 +652,20 @@ export function buildVehicle(g: Garage): VehicleRig {
     steeringWheel.add(mesh(sw, dark));
     steeringWheel.add(mesh(new THREE.BoxGeometry(0.24, 0.02, 0.03), dark));
     column.add(steeringWheel);
+    // (at ten to two, on the rim)
+    gripAt(steeringWheel, 0.115, 0, 0.06);
     root.add(column);
   }
 
+  // (for the rider, who's given the seat: Ride.tsx)
+  seat.userData.grips = grips;
   return {
     root,
     steer,
     steeringWheel,
     wheels,
     seat,
+    grips,
     deck,
     rear,
     exhaust,
