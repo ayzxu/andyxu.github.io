@@ -86,6 +86,15 @@ describe('the campus on a touch screen', () => {
     expect(side).toMatch(/max-width:\s*min\(300px, calc\(100% - 124px\)\)/);
   });
 
+  it('is also the layout for any window as small as a phone\'s, at the same line the phone shell is drawn at', () => {
+    const src = readFileSync(fileURLToPath(new URL('../CampusWindow.tsx', import.meta.url)), 'utf8');
+    const small = /export const SMALL_WINDOW = '([^']+)'/.exec(src)![1];
+    const css = readFileSync(fileURLToPath(new URL('../../../App.css', import.meta.url)), 'utf8');
+    expect(css).toContain(`@media ${small} {`);
+    // a finger, or a small window: either gets the stick and the pad
+    expect(src).toMatch(/const coarse = useMedia\('\(pointer: coarse\)'\);\s*const small = useMedia\(SMALL_WINDOW\);\s*const touch = coarse \|\| small;/);
+  });
+
   it('leaves the computer layout alone: every rule in the touch section is for touch only', () => {
     const body = touchCss.replace(/\/\*[\s\S]*?\*\//g, '');
     // top-level selectors, and the ones inside @media blocks
