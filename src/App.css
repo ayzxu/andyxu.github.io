@@ -3504,6 +3504,9 @@ button.chess-move-san.current {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  /* (the campus is as often a window as the whole screen: what has to give
+     way as the view gets short or narrow asks after this, not the screen) */
+  container: campus-hud / size;
 }
 
 .campus-hud > * {
@@ -4123,7 +4126,12 @@ button.chess-move-san.current {
 }
 
 .campus-hint {
-  max-width: calc(100% - 340px);
+  max-width: calc(100% - 360px);
+}
+
+/* (out at a far place the credit's longer, and the hint gives it the room) */
+.campus-hint:has(~ .campus-credit-long) {
+  max-width: calc(100% - 480px);
 }
 
 /* (drawn plainly: a blend mode over the WebGL canvas costs a lot to composite) */
@@ -4925,11 +4933,12 @@ button.chess-move-san.current {
 
 .campus-hoops-clear {
   position: absolute;
-  /* (76px: said once, here. A second rule further down the file used to
+  /* (said once, here, and high enough to clear the line of keys under it
+     when that takes two rows. A second rule further down the file used to
      set it, and coming after the phone layout's `bottom: auto` it won,
      so on a phone the prompt was pinned top and bottom and stretched into
      a black slab down the middle of the game) */
-  bottom: 76px;
+  bottom: 96px;
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
@@ -5069,7 +5078,7 @@ button.chess-move-san.current {
 
 .campus-hoops-banner {
   position: absolute;
-  top: 26%;
+  top: var(--banner-top, 26%);
   left: 50%;
   margin: 0;
   max-width: calc(100% - 32px);
@@ -5248,10 +5257,16 @@ button.chess-move-san.current {
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
+  /* (one row where it fits, two even ones where it doesn't: it used to run
+     off both sides of a window) */
+  width: max-content;
+  max-width: calc(100% - 32px);
   font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
   color: #ffffff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
-  white-space: nowrap;
   pointer-events: none;
 }
 
@@ -5261,15 +5276,6 @@ button.chess-move-san.current {
   left: 18px;
   transform: none;
   max-width: min(360px, calc(100% - 36px));
-  white-space: normal;
-}
-
-@media (max-width: 760px) {
-  .campus-hoops-keys {
-    max-width: calc(100% - 32px);
-    white-space: normal;
-    text-align: center;
-  }
 }
 
 .campus-hoops-final {
@@ -5312,10 +5318,6 @@ button.chess-move-san.current {
     max-width: 9ch;
   }
 
-  .campus-hoops-clear {
-    bottom: auto;
-    top: 136px;
-  }
 }
 
 /* your dunk package, under the turbo before each check: tap to change it */
@@ -5348,13 +5350,6 @@ button.chess-move-san.current {
   outline-offset: 2px;
 }
 
-@media (max-width: 560px) {
-  .campus-hoops-pkg {
-    top: 166px;
-    font-size: 11px;
-  }
-}
-
 /* volleyball and spikeball have two names a side: on a phone each side's
    names take two lines (and the middle wraps too) rather than being cut off
    or pushing the bar off the screen */
@@ -5384,15 +5379,6 @@ button.chess-move-san.current {
     white-space: normal;
     text-align: center;
     line-height: 1.15;
-  }
-
-  /* (the bar's taller with its names on two lines: the prompt goes below it) */
-  .campus-lawn-clear {
-    top: 158px;
-    bottom: auto;
-    max-width: calc(100% - 24px);
-    white-space: normal;
-    text-align: center;
   }
 }
 
@@ -5432,14 +5418,15 @@ button.chess-move-san.current {
   animation: campus-hoops-pulse 0.4s ease-in-out infinite alternate;
 }
 
+/* (down the left with the score and the turbo, not across the middle, where
+   the big calls land on top of it) */
 .campus-hoops-streaks {
   position: absolute;
-  top: 18%;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 160px;
+  left: 10px;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   pointer-events: none;
 }
@@ -5565,9 +5552,6 @@ button.chess-move-san.current {
   }
 }
 
-/* tennis: the score up top, clear of the court */
-
-
 /* Kit's guide to the controls: her speech card along the bottom of the view,
    the keys for the move (lit as her ghost presses them), and the dots for
    how far along you are */
@@ -5585,6 +5569,11 @@ button.chess-move-san.current {
   box-shadow: 3px 3px 0 #000000;
   transform: translateX(-50%);
   animation: campus-guide-in 0.28s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+/* (a panel open: she waits behind it, rather than half under it) */
+.campus-hud:has(> .campus-side > .campus-panel) > .campus-guide {
+  display: none;
 }
 
 @keyframes campus-guide-in {
@@ -5809,13 +5798,21 @@ button.chess-move-san.current {
   bottom: auto;
   left: var(--touch-left);
   right: auto;
-  max-width: calc(100% - 150px);
+  max-width: calc(100% - 140px);
   padding: 0 4px;
   border-width: 1px;
   font-size: 11px;
-  line-height: 1.05;
+  /* (a full line's height each: at 1.05 its second line hung out of the pill) */
+  line-height: 1.3;
   white-space: normal;
+  text-wrap: balance;
   opacity: 0.8;
+}
+
+/* taking photos, the toolbar's up there: over the stick instead */
+.is-touch.is-photo .campus-credit {
+  top: auto;
+  bottom: calc(var(--touch-bottom) + 100px);
 }
 
 .is-touch .campus-side {
@@ -5876,6 +5873,11 @@ button.chess-move-san.current {
 .is-touch .campus-panel {
   width: min(340px, 100%);
   max-width: 100%;
+}
+
+/* (clear of the credit, across from the buttons) */
+.is-touch .campus-side > .campus-panel {
+  margin-top: 8px;
 }
 
 .is-touch .campus-stick {
@@ -6086,8 +6088,8 @@ button.chess-move-san.current {
   line-height: 1.25;
 }
 
-/* a phone on its side: the view is short, so the pad and stick shrink */
-@media (max-height: 500px) {
+/* a phone on its side (or a window as short): the pad and stick shrink */
+@container campus-hud (max-height: 440px) {
   .is-touch .campus-stick {
     width: 80px;
     height: 80px;
@@ -6159,6 +6161,56 @@ button.chess-move-san.current {
   background: #000000;
 }
 
+/* and under that, the dunk package */
+.is-touch .campus-hoops-pkg {
+  top: calc(var(--touch-top) + 144px);
+  left: var(--touch-left);
+}
+
+/* (across from the turbo, with the middle left to the calls) */
+.is-touch .campus-hoops-streaks {
+  top: calc(var(--touch-top) + 118px);
+  left: auto;
+  right: var(--touch-right);
+  align-items: flex-end;
+}
+
+/* what to do right now: under the score, or (2-on-2, with its turbo there)
+   under the big calls */
+.is-touch .campus-hoops-clear {
+  top: calc(var(--banner-top, 26%) + 48px);
+  bottom: auto;
+}
+
+.is-touch .campus-lawn-clear {
+  top: calc(var(--touch-top) + 132px);
+  max-width: calc(100% - 24px);
+  white-space: normal;
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* a view too narrow for the calls to land beside the score and the buttons:
+   they land under them */
+@container campus-hud (max-width: 820px) {
+  .campus-hoops-banner,
+  .campus-hoops-clear {
+    --banner-top: max(26%, 210px);
+  }
+
+  .is-touch :is(.campus-hoops-banner, .campus-hoops-clear) {
+    --banner-top: max(26%, calc(var(--touch-top) + 184px));
+  }
+}
+
+/* (a phone on its side has none to spare under the score, but the middle of
+   its top row is free) */
+@container campus-hud (max-height: 440px) {
+  .is-touch :is(.campus-hoops-banner, .campus-hoops-clear) {
+    --banner-top: calc(var(--touch-top) + 4px);
+  }
+}
+
 /* Tartan Topple on a phone: four big pads held like keys, the thighs under
    the left thumb and the knees under the right. Upright, Again and Leave sit
    in a row above them, out of the thumbs' way; on its side, between them.
@@ -6190,7 +6242,8 @@ button.chess-move-san.current {
 .is-touch .campus-topple-pads .campus-topple-side .mac-button {
   display: grid;
   place-items: center;
-  width: 76px;
+  /* (four across, with their gaps, on the narrowest phone) */
+  width: min(76px, calc(25cqw - 14px));
   height: 76px;
   min-width: 0;
   min-height: 0;
@@ -6222,7 +6275,7 @@ button.chess-move-san.current {
   white-space: nowrap;
 }
 
-@media (max-height: 500px) {
+@container campus-hud (max-height: 440px) {
   .is-touch .campus-topple-mid {
     position: static;
     align-self: center;

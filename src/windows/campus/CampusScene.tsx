@@ -320,12 +320,22 @@ const COARSE = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer:
 const DRIFT_LABEL = ['Drift', 'Mini-turbo', 'Super mini-turbo', 'Ultra mini-turbo'];
 
 function HudFeed({ player, hud }: { player: React.RefObject<PlayerState>; hud: React.RefObject<HudEls> }) {
-  const last = useRef({ speed: '', drift: '', fuel: '', hop: '', hopSpeed: '', hopShown: false, frames: 0, time: 0 });
+  const last = useRef({ speed: '', drift: '', fuel: '', hop: '', hopSpeed: '', hopShown: null as boolean | null, frames: 0, time: 0 });
+  /** the elements those were written to: put away and brought back (a panel, a photo), they start blank */
+  const wrote = useRef<Partial<HudEls>>({});
   useFrame((_, delta) => {
     const s = player.current;
     const h = hud.current;
     if (!s || !h) return;
     const l = last.current;
+    const w = wrote.current;
+    if (h.speed !== w.speed) l.speed = '';
+    if (h.drift !== w.drift) l.drift = '';
+    if (h.fuel !== w.fuel) l.fuel = '';
+    if (h.hop !== w.hop) l.hopShown = null;
+    if (h.hopSpeed !== w.hopSpeed) l.hopSpeed = '';
+    if (h.hopChain !== w.hopChain) l.hop = '\0';
+    Object.assign(w, h);
     if (h.speed) {
       const text = String(Math.round(Math.abs(s.ride.speed) * 3.6));
       if (text !== l.speed) h.speed.textContent = l.speed = text;
