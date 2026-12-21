@@ -49,9 +49,10 @@ import { Act, knockPerson, people, SHIRTS, type Person } from './crowdSim';
 import { floorAt, PITCHES, solidAt } from './world';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { HOOPS, boardPush, type Hoop } from './venues';
-import { balls, ballClock, launch, makeBall, shotAt, type Ball } from './ballPhysics';
+import { balls, ballClock, launch, makeBall, SHOT_SPIN, shotAt, spinAlong, turnBall, turnHeld, type Ball } from './ballPhysics';
 import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo, type Move } from './fieldPlay';
-import { arena, HANG_REACH, leaveArena, LOB_RELEASE, PASS_RELEASE, POSE_FOR, setPose, settlePose } from './arena';
+import { arena, HANG_REACH, leaveArena, LOB_RELEASE, PASS_RELEASE, POSE_FOR, setPose, settlePose, touchYou } from './arena';
+import { strikeWeight, touch } from './contact';
 import { claimArea, releaseArea } from './keepOff';
 import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId, type PackageId } from './dunks';
 import { crossOver, placeHeldBall } from './dribble';
@@ -93,6 +94,21 @@ const SPIKE_REACH = 1;
 /** a spiked ball: how hard down, and how long its streak and the beat of
     slow motion last (s) */
 const SPIKE_DOWN = 12.5;
+/** how far from the shoulder a hand meets the ball (its middle, metres, on
+    someone of ordinary size), how high the shoulder is, and how quickly a
+    shot that's blocked gets from the shooter's hands to that one (m/s; and
+    the least and most it takes, s): long enough to see it get there */
+const BLOCK_ARM = 0.78;
+/** (theirs stretch and lean into it, contact.ts: that much further) */
+const BLOCK_STRETCH = 0.15;
+const SHOULDER = 1.45;
+const SWAT_PACE = 9;
+const SWAT_MIN = 0.05;
+const SWAT_MAX = 0.14;
+/** a block's hand is after the ball this long before it's let go (s), and
+    the arms take this long to be right up (fieldPlay.ts's 'block') */
+const CONTEST = 0.2;
+const ARMS_UP = 0.14;
 const SPIKE_FX = 1.6;
 const SPIKE_SLOW = 0.28;
 /** how far past the lines (and the half-way line) anyone can run in a game */
@@ -267,6 +283,10 @@ type Match = {
   /** an NPC just caught it: from where, and how long ago (the ball eased
       into the dribble rather than jumping there) */
   gather: { t: number; from: [number, number, number]; off?: [number, number, number] } | null;
+  /** a shot (or a dunk) blocked: on its way from the shooter's hands (`from`)
+      to the blocker's, `T` seconds of it, then hit (and the hand's
+      follow-through, from where it met it) */
+  swat: { w: Who; by: Who; spike: boolean; dunk: boolean; t: number; T: number; from: [number, number, number]; hit: boolean } | null;
   banner: { text: string; tone: 'good' | 'bad' | 'info' | 'big'; id: number } | null;
   /** a dunk of yours, or a shot let go just right, shown again: nothing's live till it's over */
   replay: boolean;
@@ -340,6 +360,7 @@ export const match: Match = {
   check: null,
   landing: false,
   gather: null,
+  swat: null,
   banner: null,
   winner: null,
   version: 0,
@@ -739,6 +760,7 @@ function enter(phase: Phase) {
   match.toss = null;
   match.check = null;
   match.gather = null;
+  match.swat = null;
   // (hanging off the rim, you stay up there till you drop; and a flight
   // into a basket's scene or out of one, the last of a dunk or your leap
   // in a scene skipped, carries on to its landing: cut short, you dropped
@@ -894,7 +916,7 @@ const smooth = (k: number) => {
 export function dunkSlow(): number {
   if (match.phase !== 'live') return 0;
   // a block spiked into the floor: a beat of slow motion on the hit
-  if (match.spike && match.spike.t < SPIKE_SLOW) return 1;
+  if ((match.spike && match.spike.t < SPIKE_SLOW) || (match.swat?.spike && !match.swat.hit)) return 1;
   // you, carried up to the rim
   const f = arena.flight;
   if (match.dunking && f) return smooth((f.t / f.T - 0.55) / 0.3);
@@ -1080,6 +1102,8 @@ export function stepMatch(dt: number, you: YouInput) {
       }
       break;
   }
+  raiseHands(you);
+  turnInHand(dt);
   // a spiked ball's streak, till it's had its moment or someone has it
   if (match.spike && ((match.spike.t += dt) > SPIKE_FX || match.holder)) match.spike = null;
   // gone ice cold: said now, after the miss's own news
@@ -1219,7 +1243,11 @@ function stepCheck(dt: number, you: YouInput) {
     const y = u < 0.5 ? low + (tt.from[1] - low) * (1 - 2 * u) ** 2 : low + (to[1] - low) * (1 - (2 - 2 * u) ** 2);
     b.held = 'script';
     holdAt(b, [x, y, z]);
-    if (before < tt.T / 2 && tt.t >= tt.T / 2) sfx('hoopsBounce', x, y, z, 0.5);
+    if (before < tt.T / 2 && tt.t >= tt.T / 2) {
+      sfx('hoopsBounce', x, y, z, 0.5);
+      // (the floor takes hold of it: over the top from there)
+      spinAlong(b, to[0] - tt.from[0], to[2] - tt.from[2], 10);
+    }
     if (u < 1) return;
   } else {
     const c = (match.check ??= { from: [b.x, b.y, b.z], t: 0, T: 0, got: false, hinted: false });
@@ -1278,6 +1306,7 @@ function stepCheck(dt: number, you: YouInput) {
     }
     // (a long way still: a longer pass, not a faster one)
     const [cx, cz] = posOf(checker, you);
+    spinAlong(b, cx - b.x, cz - b.z, -5);
     match.toss = { t: 0, T: clamp(Math.hypot(cx - b.x, cz - b.z) / TOSS_SPEED, TOSS, 0.9), from: [b.x, b.y, b.z], lead: giver === 'you' ? PASS_RELEASE : NPC_PASS };
     if (giver !== 'you') setMove(giver, 'pass');
     else setPose('pass');
@@ -1351,6 +1380,13 @@ function stepLive(dt: number, you: YouInput) {
   if (match.shut && (match.shut.t -= dt) <= 0) match.shut = null;
   if (match.holder) match.held += dt;
   if (match.holder && match.holder !== 'you' && knocked(match.holder) && match.slam?.w !== match.holder) fumble(match.holder, 3);
+
+  /* a shot being blocked: nobody else's till it's been hit */
+  if (match.swat) stepSwat(dt, you);
+  if (match.swat && !match.swat.hit) {
+    stepNpcs(dt, you);
+    return;
+  }
 
   /* your dunk, on its way: the ball goes down at the top */
   if (match.dunking) {
@@ -1686,7 +1722,7 @@ function jumpShot(you: YouInput) {
   rp.key = rp.clock;
   rp.sx = you.x;
   rp.sz = you.z;
-  if (match.flight?.kind === 'shot') say(perfect ? 'Perfect release' : top > 0.6 ? 'Good look' : 'Off the timing', perfect ? 'good' : 'info');
+  if (match.flight?.kind === 'shot' && !match.swat) say(perfect ? 'Perfect release' : top > 0.6 ? 'Good look' : 'Off the timing', perfect ? 'good' : 'info');
 }
 
 function startDunk(you: YouInput, dist: number) {
@@ -1748,19 +1784,8 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
     const [gx, gz] = posOf(g, you);
     const up = g === 'you' ? you.up : g.hop;
     if (Math.hypot(gx - h.x, gz - h.z) < 1.6 && up > 0.9 && Math.random() < 0.25) {
-      b.held = null;
-      b.x = h.x;
-      b.z = h.z;
-      b.y = h.y + 0.5;
-      launch(b, rand(-5, 5), 2, rand(-5, 5), g);
       match.holder = null;
-      match.flight = { kind: 'loose', t: 0 };
-      match.shut = { w: by, t: SHUT };
-      missed();
-      match.shot = null;
-      arena.shake = 0.8;
-      sfx('rim', h.x, h.y, h.z, 1.5);
-      say('REJECTED!', sideOf(g) === 'us' ? 'big' : 'bad');
+      swat(g, by, false, true, you);
       if (by === 'you') setPose('none');
       return;
     }
@@ -1770,6 +1795,9 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   b.z = h.z;
   b.y = h.y + 0.3;
   launch(b, 0, -6.5, 0, by);
+  // (over the top, off the hands that threw it down)
+  const [dx, dz] = posOf(by, you);
+  spinAlong(b, h.x - dx, h.z - dz, 9);
   b.shotFrom = 0;
   match.holder = null;
   match.held = 0;
@@ -2099,6 +2127,9 @@ function windup(w: Person, layup: boolean) {
   w.home[2] = p.face;
 }
 
+/** An NPC's shot: from starting up with it to letting it go (s) */
+const windFor = (layup: boolean) => (layup ? 0.32 : 0.42);
+
 function stepWindup(dt: number, you: YouInput) {
   const wu = match.windup!;
   const w = wu.w;
@@ -2116,7 +2147,7 @@ function stepWindup(dt: number, you: YouInput) {
     w.home[1] += (dz / dd) * step;
   }
   w.home[2] = yawTo(w.x, w.z, h.x, h.z);
-  const T = wu.layup ? 0.32 : 0.42;
+  const T = windFor(wu.layup);
   const k = Math.min(1, wu.t / T);
   holdAt(b, gathered(hands(w, 0.32 - 0.1 * k, 1.15 + 1.0 * k + w.hop), dt));
   b.held = w;
@@ -2128,6 +2159,7 @@ function stepWindup(dt: number, you: YouInput) {
       d.vy = 5;
       d.hop = 0.01;
     }
+    if (d.play!.move === 'block' && dist < 2.6) goForBall(d, you, smooth((wu.t - T + CONTEST) / CONTEST));
   }
   if (knocked(w)) {
     match.windup = null;
@@ -2227,11 +2259,14 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
   const h = match.hoop!;
   const side = sideOf(by);
   const [vx, vy, vz] = shotAt(x, y, z, h, error, angle);
+  // (where it is now, in the hands: a blocked one goes from there)
+  const inHand: [number, number, number] = [b.x, b.y, b.z];
   b.held = null;
   b.x = x;
   b.y = y;
   b.z = z;
-  launch(b, vx, vy, vz, by);
+  // (laid up off the fingers, less of it)
+  launch(b, vx, vy, vz, by, dist < 2.2 ? SHOT_SPIN / 2 : SHOT_SPIN);
   b.shotFrom = dist;
   match.holder = null;
   match.held = 0;
@@ -2269,55 +2304,190 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
   if (match.hot === by) blockers.length = 0;
   for (const bl of blockers) {
     if (Math.random() < bl.chance) {
-      const [bx, bz] = posOf(bl.w, you);
-      if (bl.spike) {
-        spikeDown(bl.w, by, x, y, z, bx, bz);
-        return;
-      }
-      const ax = x - bx;
-      const az = z - bz;
-      const l = Math.hypot(ax, az) || 1;
-      launch(b, (ax / l) * rand(4, 7) + rand(-2, 2), rand(0.5, 3), (az / l) * rand(4, 7) + rand(-2, 2), bl.w);
-      match.flight = { kind: 'loose', t: 0 };
-      // (the shooter, still up there, doesn't just catch it again)
-      match.shut = { w: by, t: SHUT };
-      missed();
-      match.shot = null;
-      arena.shake = 0.5;
-      sfx('steal', x, y, z, 1.4);
-      sfx('cheer', x, y, z, 0.9);
-      cheerBench(h.court, 0.5);
-      say(pick(['SWAT!', 'Get that outta here!', 'Not in here!']), sideOf(bl.w) === 'us' ? 'big' : 'bad');
+      [b.x, b.y, b.z] = inHand;
+      swat(bl.w, by, bl.spike, false, you);
       return;
     }
   }
   changed();
 }
 
-/** A perfect block: the ball hammered straight down into the floor (a
-    little back the shooter's way), to come up off it high, streaking */
-function spikeDown(w: Who, by: Who, x: number, y: number, z: number, bx: number, bz: number) {
+/* --- Blocks ------------------------------------------------------------------------------ */
+
+/* Whether a shot's blocked is settled as it's let go (or a dunk as it's
+   slammed), but it isn't hit there, out of the shooter's own hands a metre
+   from anyone: it's on its way, for a moment, and met by a hand. The hand's
+   there for it: it goes up with the jump, is after the ball before it's
+   away, and goes on through it once it's hit. */
+
+/** Where a hand of theirs, up as they are now, meets a ball that's at (x, y,
+    z): on it, or as far toward it as an arm goes (stopping `short` of it).
+    The ball's middle, then the palm behind it */
+function meet(w: Who, you: YouInput, x: number, y: number, z: number, short = 0): [number, number, number, number, number, number] {
+  const [wx, wz] = posOf(w, you);
+  const size = w === 'you' ? 1 : w.look.size;
+  const sy = (w === 'you' ? you.y : w.y + w.hop) + SHOULDER * size;
+  const l = Math.hypot(x - wx, y - sy, z - wz) || 1;
+  const ux = (x - wx) / l;
+  const uy = (y - sy) / l;
+  const uz = (z - wz) / l;
+  const at = Math.max(0.35, Math.min(l - short, (w === 'you' ? BLOCK_ARM : BLOCK_ARM + BLOCK_STRETCH) * size));
+  const r = match.ball!.r;
+  return [wx + ux * at, sy + uy * at, wz + uz * at, wx + ux * (at - r), sy + uy * (at - r), wz + uz * (at - r)];
+}
+
+/** Their hand (the right) there, `k` of the way to it from the block's arms */
+function reachTo(w: Who, at: readonly number[], k: number) {
+  if (k <= 0) return;
+  if (w === 'you') touchYou(at[3], at[4], at[5], k, false, -1);
+  else touch(w, 'palm', at[0], at[1], at[2], match.ball!.r, -1, k);
+}
+
+/** Up in someone's face: a hand after the ball while they've still got it (not on it) */
+function goForBall(w: Who, you: YouInput, k: number) {
+  const b = match.ball!;
+  reachTo(w, meet(w, you, b.x, b.y, b.z, 0.3), k);
+}
+
+/** You, off the floor on defence: both hands go up with you, a hand after
+    the ball as it's about to go; and down again as you land */
+function raiseHands(you: YouInput) {
+  const up = you.up > 0.05 && !arena.flight;
+  if ((arena.pose === 'block' && !up) || (arena.pose === 'spike' && (!up || arena.poseT > 0.6))) setPose('none');
+  if (match.phase !== 'live' || !up) return;
+  const has = match.windup?.w ?? match.slam?.w ?? match.holder;
+  const theirs = (!!has && sideOf(has) === 'them') || match.swat?.w === 'you' || match.shot?.side === 'them';
+  if (!theirs) return;
+  // (a swipe or a shot just done with doesn't keep them down)
+  const spare = arena.pose === 'none' || (arena.poseT > 0.2 && (arena.pose === 'swipe' || arena.pose === 'release' || arena.pose === 'pass' || arena.pose === 'lob'));
+  if (spare && you.vy > 0) setPose('block', 0);
+  if (arena.pose !== 'block' || !has || has === 'you') return;
+  if (Math.hypot(has.x - you.x, has.z - you.z) > 2.6) return;
+  arena.face = yawTo2(you.x, you.z, has.x, has.z);
+  const wu = match.windup;
+  if (wu) goForBall('you', you, smooth((wu.t - windFor(wu.layup) + CONTEST) / CONTEST));
+  else if (match.slam) goForBall('you', you, smooth((match.slam.t - NPC_SLAM + CONTEST) / CONTEST));
+}
+
+/** Blocked: from here (wherever the ball is) on its way to their hand */
+function swat(w: Who, by: Who, spike: boolean, dunk: boolean, you: YouInput) {
+  const b = match.ball!;
+  const at = meet(w, you, b.x, b.y, b.z);
+  const T = clamp(Math.hypot(at[0] - b.x, at[1] - b.y, at[2] - b.z) / SWAT_PACE, SWAT_MIN, SWAT_MAX);
+  match.swat = { w, by, spike, dunk, t: 0, T, from: [b.x, b.y, b.z], hit: false };
+  b.held = 'script';
+  match.flight ??= { kind: 'shot', t: 0, from: by };
+  if (w !== 'you') {
+    // (gone up only just before it went: the arms right up by the time it's there)
+    setMove(w, 'block');
+    w.play!.t = clamp(w.play!.t, ARMS_UP - T, 0.4);
+  } else if (arena.pose !== 'block') setPose('block', 0);
+  reachTo(w, at, 1);
+}
+
+/** On its way to the hand that blocks it, hit, and the hand on through it */
+function stepSwat(dt: number, you: YouInput) {
+  const s = match.swat!;
+  const b = match.ball!;
+  s.t += dt;
+  if (!s.hit) {
+    const at = meet(s.w, you, ...s.from);
+    const k = Math.min(1, s.t / s.T);
+    b.x = s.from[0] + (at[0] - s.from[0]) * k;
+    b.y = s.from[1] + (at[1] - s.from[1]) * k;
+    b.z = s.from[2] + (at[2] - s.from[2]) * k;
+    b.vx = b.vy = b.vz = 0;
+    if (s.w === 'you') arena.face = yawTo2(you.x, you.z, s.from[0], s.from[2]);
+    reachTo(s.w, at, 1);
+    if (k < 1) return;
+    s.hit = true;
+    s.t = 0;
+    s.from = [b.x, b.y, b.z];
+    hitAway(s, you);
+    // (the arm that hit it on down through it, from level, the other after it)
+    if (s.w === 'you') setPose('spike', -0.12);
+    else s.w.play!.t = Math.max(s.w.play!.t, 0.6);
+    return;
+  }
+  // through where it was, the way it went
+  const w = strikeWeight(s.t, 0, 0.1);
+  if (w <= 0) {
+    match.swat = null;
+    return;
+  }
+  const on = Math.min(1, s.t / 0.1) * 0.3;
+  const [wx, wz] = posOf(s.w, you);
+  const l = Math.hypot(s.from[0] - wx, s.from[2] - wz) || 1;
+  const out = s.spike ? 0.3 : 1;
+  const x = s.from[0] + ((s.from[0] - wx) / l) * on * out;
+  const z = s.from[2] + ((s.from[2] - wz) / l) * on * out;
+  reachTo(s.w, meet(s.w, you, x, s.from[1] - on * (s.spike ? 1.6 : 0.6), z), w);
+}
+
+/** Hit: knocked away the shooter's way (a dunk, anywhere off the rim), or, a
+    perfect block, hammered straight down into the floor a little back their
+    way, to come up off it high, streaking */
+function hitAway(s: NonNullable<Match['swat']>, you: YouInput) {
   const b = match.ball!;
   const h = match.hoop!;
-  const ax = x - bx;
-  const az = z - bz;
+  const { x, y, z } = b;
+  const [wx, wz] = posOf(s.w, you);
+  const ax = x - wx;
+  const az = z - wz;
   const l = Math.hypot(ax, az) || 1;
+  const side = sideOf(s.w) === 'us' ? 'big' : 'bad';
+  // (how it tumbles: only how it looks, so not off the game's dice)
+  const odd = Math.sin(x * 37 + z * 53) * 5;
   b.held = null;
-  b.x = x;
-  b.y = y;
-  b.z = z;
-  launch(b, (ax / l) * 2.2, -SPIKE_DOWN, (az / l) * 2.2, w);
+  if (s.spike) launch(b, (ax / l) * 2.2, -SPIKE_DOWN, (az / l) * 2.2, s.w);
+  else if (s.dunk) launch(b, rand(-5, 5), 2, rand(-5, 5), s.w);
+  else launch(b, (ax / l) * rand(4, 7) + rand(-2, 2), rand(0.5, 3), (az / l) * rand(4, 7) + rand(-2, 2), s.w);
+  spinAlong(b, b.vx, b.vz, s.spike ? 22 : 13, odd);
   match.flight = { kind: 'loose', t: 0 };
-  match.shut = { w: by, t: SHUT };
+  // (the shooter, still up there, doesn't just catch it again)
+  match.shut = { w: s.by, t: SHUT };
   missed();
   match.shot = null;
-  match.spike = { by: w, t: 0 };
+  if (s.dunk) {
+    arena.shake = 0.8;
+    sfx('rim', h.x, h.y, h.z, 1.5);
+    sfx('steal', x, y, z, 1.4);
+    say('REJECTED!', side);
+    return;
+  }
+  if (!s.spike) {
+    arena.shake = 0.5;
+    sfx('steal', x, y, z, 1.4);
+    sfx('cheer', x, y, z, 0.9);
+    cheerBench(h.court, 0.5);
+    say(pick(['SWAT!', 'Get that outta here!', 'Not in here!']), side);
+    return;
+  }
+  match.spike = { by: s.w, t: 0 };
   arena.shake = 1.3;
   sfx('slap', x, y, z, 1.6);
   sfx('steal', x, y, z, 1.4);
   sfx('cheer', x, y, z, 1.4);
   cheerBench(h.court, 1);
-  say(pick(['SPIKED!', 'DOWN GOES THE BALL!', 'PUT IT IN THE FLOOR!']), sideOf(w) === 'us' ? 'big' : 'bad');
+  say(pick(['SPIKED!', 'DOWN GOES THE BALL!', 'PUT IT IN THE FLOOR!']), side);
+}
+
+/** The ball while the game has it, not the air (ballPhysics.ts turns it
+    there): bounced along by one of them, gripped, or on its way on a script.
+    (In your hands: dribble.ts) */
+function turnInHand(dt: number) {
+  const b = match.ball!;
+  if (b.held === null || b.held === 'you') return;
+  if (b.held === 'script') {
+    // (gone back to whoever's checking it: they have it once it's there)
+    const c = match.check;
+    if (match.phase !== 'live' && !match.toss && c?.got) turnHeld(b, dt, false, 0, 1);
+    else turnBall(b, dt);
+    return;
+  }
+  const w = b.held;
+  const yaw = w.yaw + w.spin;
+  turnHeld(b, dt, w.play!.move === 'dribble' && w.hop <= 0.05, Math.sin(yaw), Math.cos(yaw), w.play!.pace);
 }
 
 /* --- The ball changing hands ----------------------------------------------------------- */
@@ -2337,7 +2507,7 @@ function passTo(from: Who, to: Who, x: number, y: number, z: number, tx: number,
   b.x = x;
   b.y = y;
   b.z = z;
-  launch(b, (tx - x) / t, (ty - y + 0.5 * 9.81 * t * t) / t, (tz - z) / t, from);
+  launch(b, (tx - x) / t, (ty - y + 0.5 * 9.81 * t * t) / t, (tz - z) / t, from, oop ? -6 : -9);
   match.holder = null;
   match.held = 0;
   match.flight = { kind: 'pass', t: 0, to, from, oop };
@@ -2364,6 +2534,8 @@ function tryCatch(you: YouInput): boolean {
     const intended = f?.kind === 'pass' && f.to === w;
     const passer = f?.kind === 'pass' && f.from === w && f.t < 0.4;
     if (passer || match.shut?.w === w) return;
+    // (nor out of the air by whoever's just hit it away, hand still on through it)
+    if (match.swat?.w === w) return;
     const reach = intended ? 1.4 : w === 'you' ? 0.9 : 0.72;
     if (!intended && Math.hypot(b.vx, b.vz) > 11) return;
     if (d < reach && d - (intended ? 0.5 : 0) < bd) {
@@ -2458,7 +2630,7 @@ function stolen(from: Who, by: Who, you: YouInput) {
     setPose('stagger');
   }
   if (by !== 'you') setMove(by, 'swipe');
-  launch(b, ((bx - fx) / l) * 2.5, 1.2, ((bz - fz) / l) * 2.5, by);
+  launch(b, ((bx - fx) / l) * 2.5, 1.2, ((bz - fz) / l) * 2.5, by, 9);
   match.holder = null;
   match.flight = { kind: 'loose', t: 0 };
   // (it's knocked from right by their hands: not straight back into them)
@@ -2808,6 +2980,15 @@ function stepReplay(dt: number, you: YouInput) {
   const t = tape.st.t;
   const h = match.hoop!;
   const b = match.ball!;
+  turnBall(b, dt);
+  // (whoever went up in front of you, a hand after it as they had)
+  const me = arena.puppet;
+  if (me && t < rp.key + CONTEST) {
+    for (const w of match.opp) {
+      if (w.play!.move !== 'block' || Math.hypot(w.x - me.x, w.z - me.z) > 2.2) continue;
+      goForBall(w, you, smooth(w.play!.t / CONTEST) * strikeWeight(t - rp.key, 9, CONTEST));
+    }
+  }
   if (rp.heard < 1 && t >= rp.key) {
     rp.heard = 1;
     if (rp.dunk) {
@@ -2977,6 +3158,7 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
       w.vy = 5;
       w.hop = 0.01;
     }
+    if (mark === 'you' && p.move === 'block' && match.holder === 'you' && Math.hypot(mx - w.x, mz - w.z) < 2.2) goForBall(w, you, smooth(p.t / CONTEST));
     // (nobody strips you on your way up to the rim; nor in the moment after
     // a catch or a steal, which had it ping-ponging back to whoever just
     // lost it a fraction of a second later)

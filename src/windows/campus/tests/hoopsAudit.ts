@@ -98,6 +98,7 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
   let youPoseT = 0;
   let youPose = arena.pose;
   let lastBall = { x: match.ball!.x, y: match.ball!.y, z: match.ball!.z };
+  let lastFacing = 0;
   let replaying = false;
   let t = 0;
   for (; t < seconds && match.on && match.phase !== 'over'; t += DT) {
@@ -173,7 +174,9 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
         if (b.held !== match.holder) flag(t, `holder ${String(match.holder === 'you' ? 'you' : 'npc')} but ball held by ${b.held === null ? 'nobody' : b.held === 'you' ? 'you' : b.held === 'script' ? 'script' : 'npc'}`);
       } else {
         if (!match.flight) flag(t, 'nobody has it and it is not in flight');
-        if (b.held) flag(t, 'no holder but ball held');
+        // (but for a shot being blocked, a moment on its way to the hand that hits it)
+        const blocked = b.held === 'script' && !!match.swat && !match.swat.hit && match.swat.t < 0.2;
+        if (b.held && !blocked) flag(t, 'no holder but ball held');
       }
       if (!inApron(b.x, b.z, 1.2)) flag(t, 'ball out of reach still live');
       // stuck up on the rim or the board
@@ -201,13 +204,17 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
     // once it's back, it's in the hands of whoever's giving it
     if (match.phase === 'check' || match.phase === 'intro') {
       const jump = Math.hypot(b.x - lastBall.x, b.y - lastBall.y, b.z - lastBall.z);
-      if (jump > 0.6) flag(t, `ball jumped ${jump.toFixed(2)}m in a frame at the check`);
+      // (in your hands, held out in front, it goes round with you: the bot
+      // turns about in a frame, where the scene eases you round)
+      const turned = match.check?.got ? 2 * 0.38 * Math.abs(Math.sin((bot.s.facing - lastFacing) / 2)) : 0;
+      if (jump - turned > 0.6) flag(t, `ball jumped ${jump.toFixed(2)}m in a frame at the check`);
       if (match.check?.got && !match.toss) {
         const g = match.poss === 'us' ? match.opp[0] : you;
         const off = Math.hypot(b.x - g.x, b.z - g.z);
         if (off > 0.9) flag(t, `ball ${off.toFixed(2)}m from the hands giving it`);
       }
     }
+    lastFacing = bot.s.facing;
     lastBall = { x: b.x, y: b.y, z: b.z };
 
     // who has it: steals, boards, ping-pong

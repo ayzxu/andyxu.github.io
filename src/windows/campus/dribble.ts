@@ -11,7 +11,7 @@ import { arena } from './arena';
 import { armsAt } from './dunks';
 import { floorAt } from './world';
 import { sfx } from './sfx';
-import type { Ball } from './ballPhysics';
+import { turnHeld, type Ball } from './ballPhysics';
 
 export type Holder = { x: number; y: number; z: number; vx: number; vz: number; facing: number; airborne: boolean };
 
@@ -52,6 +52,12 @@ export function crossOver(x: number, z: number) {
 }
 
 export function placeHeldBall(b: Ball, s: Holder, dt: number) {
+  const bounced = place(b, s, dt);
+  turnHeld(b, dt, bounced, -Math.sin(s.facing), -Math.cos(s.facing), Math.hypot(s.vx, s.vz));
+}
+
+/** (true: it's being bounced, not held) */
+function place(b: Ball, s: Holder, dt: number): boolean {
   const fx = -Math.sin(s.facing);
   const fz = -Math.cos(s.facing);
   // (handsAt −1: not drawn at all, however early in the page's life it is)
@@ -71,7 +77,7 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
       b.x = s.x + fx * (up ? 0.12 : 0.38);
       b.z = s.z + fz * (up ? 0.12 : 0.38);
       b.y = s.y + (up ? 2.32 : 1.12);
-      return;
+      return false;
     }
     if (grip === 'both') {
       // between the palms, a little out in front of them
@@ -86,13 +92,14 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
       b.y = h[1] + a[1] * off;
       b.z = h[2] + a[2] * off;
     }
-    return;
+    return false;
   }
 
   /* bounced along, in step with how fast you go */
   const sp = Math.hypot(s.vx, s.vz);
   if (!fresh) {
-    if (sp > 0.6 && !s.airborne) {
+    const bounced = sp > 0.6 && !s.airborne;
+    if (bounced) {
       const before = Math.sin(dribbleState.phase);
       dribbleState.phase += dt * (5 + sp * 0.45);
       const k = Math.abs(Math.sin(dribbleState.phase));
@@ -107,7 +114,7 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
       b.z = s.z + fz * 0.38;
       b.y = s.y + 1.12;
     }
-    return;
+    return bounced;
   }
   const floorY = (x: number, z: number) => floorAt(x, z, s.y + 0.5).y;
   if (s.airborne) {
@@ -117,7 +124,7 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
     b.x = h[0] + a[0] * off;
     b.y = h[1] + a[1] * off;
     b.z = h[2] + a[2] * off;
-    return;
+    return false;
   }
   if (arena.cross >= 0) {
     // low across in front, one bounce, hand to hand
@@ -139,7 +146,7 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
       arena.cross = -1;
       dribbleState.phase = Math.PI / 2;
     }
-    return;
+    return true;
   }
   const before = Math.sin(dribbleState.phase);
   // a quick low pound standing still, a longer one on the run
@@ -159,4 +166,5 @@ export function placeHeldBall(b: Ball, s: Holder, dt: number) {
   b.z = z;
   b.y = fl + k * Math.max(0, top - fl);
   if (Math.sign(before) !== Math.sign(Math.sin(dribbleState.phase))) sfx('hoopsBounce', x, b.y, z, 0.45);
+  return true;
 }

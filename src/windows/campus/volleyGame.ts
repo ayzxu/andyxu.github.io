@@ -47,7 +47,7 @@ import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { pitchLocal, pitchWorld } from './pitches';
 import { inPatch, lawnCourts, VOLLEY, volleyNetAt, type LawnCourt } from './lawn';
-import { balls, makeBall, turnBall, type Ball } from './ballPhysics';
+import { balls, gripBall, makeBall, SPIN_MOST, spinAlong, turnBall, type Ball } from './ballPhysics';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END, LAWN_LEAD } from './lawnMoves';
 import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
@@ -1924,18 +1924,9 @@ function showBall() {
     going, − back toward whoever sent it), and how far off true it may be
     (sidespin, the axis tipped over: 0 clean … 1 any old way) */
 const SPIN: Record<Touch, [number, number]> = { serve: [24, 0.08], spike: [26, 0.12], set: [-5, 0.15], pass: [7, 0.7], over: [6, 0.5], tip: [4, 0.4], block: [11, 0.6] };
-/** a flat serve's; one tossed up to be served, or on to someone; the most it's ever drawn at */
+/** a flat serve's; one tossed up to be served, or on to someone */
 const SPIN_FLOAT = 2.4;
 const SPIN_TOSS = -3;
-const SPIN_MOST = 30;
-
-/** It turns end over end the way (vx, vz) goes, at w (rad/s), with `side` of sidespin */
-function spinAlong(b: Ball, vx: number, vz: number, w: number, side = 0) {
-  const v = Math.hypot(vx, vz) || 1;
-  b.wx = (vz / v) * w;
-  b.wy = side;
-  b.wz = (-vx / v) * w;
-}
 
 /** Any number from 0 to 1 for a touch (not Math.random's: that's the game's dice, and this is only how it looks) */
 const quirk = (n: number) => {
@@ -1999,11 +1990,8 @@ function stepSpin(dt: number) {
 /** Off the grass: dragged round toward the way it's going (the grass takes hold of it) */
 function spinOffGrass() {
   const f = S.f!;
-  const b = volley.ball!;
   const [vx, vz] = velXZ(f.vu, f.vv);
-  b.wx += (vz / R - b.wx) * 0.55;
-  b.wy *= 0.5;
-  b.wz += (-vx / R - b.wz) * 0.55;
+  gripBall(volley.ball!, 0, 1, 0, vx, 0, vz, 0.55);
 }
 
 /** The ball on, and the calls: the net, the tape, wide of the poles, under, in or out */

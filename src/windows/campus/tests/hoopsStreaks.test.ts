@@ -184,7 +184,10 @@ describe('2-on-2: blocking their shot', () => {
     match.ball!.held = w;
     match.windup = { w, t: 0.419, layup: false };
     const [yx, yz] = toWorld(5 - ahead, side);
-    stepBot(bot, { x: yx, z: yz, up: 1, vy, press: false, shoot: false });
+    const at = { x: yx, z: yz, up: 1, vy, press: false, shoot: false };
+    stepBot(bot, at);
+    // (blocked, it's a moment on its way to the hand that hits it)
+    for (let t = 0; match.swat && !match.swat.hit && t < 0.2; t += DT) stepBot(bot, at);
     return { spiked: !!match.spike, blocked: !match.shot && match.flight?.kind === 'loose', vy: match.ball!.vy };
   }
 

@@ -11,7 +11,7 @@ import { Act, blank, people, type Person } from './crowdSim';
 import { floorAt, PITCHES, TRACK } from './world';
 import { pitchLocal, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
-import { ballClock, balls, launch, makeBall, returnHome, shotAt, type Ball } from './ballPhysics';
+import { ballClock, balls, launch, makeBall, returnHome, shotAt, turnHeld, type Ball } from './ballPhysics';
 import { sfx } from './sfx';
 import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
 import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
@@ -520,6 +520,7 @@ function stepHoops(g: Hoops, dt: number, you: Watcher) {
       const at = hands(w, 0.48, 0, 0.18);
       const floor = floorAt(at[0], at[2], w.y + 0.5).y;
       holdAt(b, [at[0], floor + b.r + k * 0.78, at[2]]);
+      turnHeld(b, dt, true, Math.sin(w.yaw), Math.cos(w.yaw), p.pace);
       if (k < 0.08 && p.t > 0.1 && Math.abs(Math.sin((p.t - dt) * 6.5)) >= 0.08) sfx('bounce', b.x, b.y, b.z, 0.5);
       if (Math.hypot(w.home[0] - g.spot[0], w.home[1] - g.spot[1]) < 0.25) {
         g.state = 'shoot';
@@ -533,6 +534,7 @@ function stepHoops(g: Hoops, dt: number, you: Watcher) {
       // gathered at the chest, then up over the head, and away
       const k = Math.min(1, p.t / 0.5);
       holdAt(b, hands(w, 0.32 - 0.1 * k, 1.15 + 1.0 * k));
+      turnHeld(b, dt, false, 0, 1);
       if (p.t >= 0.5) {
         const dist = Math.hypot(h.x - b.x, h.z - b.z);
         const [vx, vy, vz] = shotAt(b.x, b.y, b.z, h, 0.1 + dist * 0.032, rand(0.88, 1.02));
