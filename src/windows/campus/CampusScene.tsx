@@ -69,7 +69,7 @@ import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
 import { Guide } from './GuideScene';
 import { arena, flightAt, HANG_REACH } from './arena';
-import { footRig, reachRig, strikeWeight, yourHand } from './contact';
+import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
@@ -1563,6 +1563,8 @@ function Runner({
       // (poseThrown has the body hung on the root at the hips: the root is where they are)
       rig.root.rotation.set(b.tilt, th.facing + Math.PI, 0, 'YXZ');
       rig.root.position.set(s.x, s.y + b.hips, s.z);
+      // (and getting up, the hands on the ground while they're pushing off it)
+      if (th.phase === 'up') propHands(rig, b.tilt, th.facing, b.up, s.x, s.y, s.z);
       for (const w of rig.wings) w.visible = false;
       rig.racket.visible = false;
       return;
@@ -2532,7 +2534,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // so a drift shows the ride's flank without losing the road ahead
       if (s.lookIdle > 0.7) {
         const k = Math.min(1, dt * (Math.abs(r.speed) > 1 ? 5 : 0.8));
-        s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 - s.yaw) * k;
+        // (round to one side of whoever's pushing a buggy, to see it past them)
+        s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
         s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over) - s.pitch) * Math.min(1, dt * 1.6);
       }
       const shake = reducedMotion ? 0 : r.bump * 0.12 + (bobbing ? Math.min(1, Math.abs(r.speed) / 25) * 0.006 : 0);

@@ -492,6 +492,40 @@ export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 
   elbow.rotation.z = rigLimb.end;
 }
 
+const propAt = new THREE.Vector3();
+const prop01 = (x: number, a: number, b: number) => {
+  const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+};
+
+/** How much the hands are on the ground, `up` of the way through getting up (0 … 1) */
+export const propWeight = (up: number) => prop01(up, 0, 0.05) * (1 - prop01(up, 0.2, 0.36));
+
+/**
+ * Getting up off the ground (the scene's figure, its root at the hips, tipped
+ * `tilt` and facing `facing`): both palms put flat on the ground beside
+ * them, toward the head's end (behind the hips, sat up off the back; under
+ * the shoulders, pushed up off the front), while they push off it. (x, y, z):
+ * where they are, on the ground. The figure's matrices are brought up to date.
+ */
+export function propHands(rig: { root: THREE.Object3D; shoulder: THREE.Object3D[]; elbow: THREE.Object3D[]; hands: THREE.Object3D[] }, tilt: number, facing: number, up: number, x: number, y: number, z: number) {
+  const w = propWeight(up);
+  if (w <= 0) return;
+  // (the head's end: behind them on their back, ahead on their front)
+  const way = tilt < 0 ? -1 : 1;
+  const out = tilt < 0 ? 0.4 : 0.48;
+  const fx = -Math.sin(facing) * way;
+  const fz = -Math.cos(facing) * way;
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    rig.root.updateMatrixWorld(true);
+    // (the left hand to their left: for a figure facing `facing`, that's (−cos, sin))
+    propAt.set(x + fx * out - Math.cos(facing) * side * 0.26, y + 0.09, z + fz * out + Math.sin(facing) * side * 0.26);
+    reachRig(rig.shoulder[i], rig.elbow[i], side, -rig.hands[i].position.y, propAt, w);
+  }
+  rig.root.updateMatrixWorld(true);
+}
+
 const rigLegs: Legs = { hx: 0, hy: 0, hz: 0, thigh: 0, shin: 0 };
 
 /**
