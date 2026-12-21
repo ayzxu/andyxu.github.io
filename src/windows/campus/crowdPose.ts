@@ -4,7 +4,9 @@
    are within a few centimetres). Kept apart from the drawing so a test can
    pose someone exactly as they're drawn. */
 
-import { Act, type Person } from './crowdSim';
+import { Act, strideLength, type Person } from './crowdSim';
+import { hipHeight, legAt, strideAt, type Leg, type LegSize } from './gait';
+import { easePose } from './poseEase';
 import { sportPose } from './fieldPlay';
 import { buskPose } from './busking';
 import { finishPose, holdHeld, type Arms } from './npcMotion';
@@ -50,9 +52,13 @@ const set = (l: Limb, rx: number, rz: number, bend: number, end: number) => {
 /** feet flat: the ankle undoes the hip and knee (and the body's tip) */
 const flatFoot = (l: Limb, lean: number) => (l.end = -(l.rx + l.bend + lean));
 
+/** the walking leg: its size (the shoe's is anyone's), and where it is */
+const legsOf: LegSize = { thigh: THIGH, shin: SHIN, foot: 0.065, toe: 0.16, heel: 0.07 };
+const stepping: Leg = { hip: 0, knee: 0, ankle: 0 };
+
 /** How someone stands (or sits, or walks) this frame, for a figure whose
-    hips are `hipY` up */
-export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
+    hips are `hipY` up, on legs this long */
+export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { thigh: number; shin: number }): Pose {
   const seed = w.seed * 50;
   const habit = Math.floor(w.seed * 3);
   const { legL, legR, armL, armR } = out;
@@ -87,32 +93,34 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
     flatFoot(legR, out.lean);
     out.nod = -0.05 + 0.08 * Math.sin(t * 0.5 + seed);
   } else if (w.gait > 0.15 && !w.fall) {
-    // the gait: the left leg at phase, the right half a stride behind
-    const run = w.gait > 2.6;
-    const a = run ? Math.min(0.78, 0.3 + 0.12 * w.gait) : Math.min(0.46, 0.18 + 0.19 * w.gait);
-    const swing = run ? 1.75 : 1.05;
-    const stance = run ? 0.32 : 0.08;
-    let drop = 0;
+    // the gait (gait.ts, the runner's own): the left leg at phase, the
+    // right half a stride behind, each foot staying where it's put down
+    const run = ease(w.gait, 1.9, 3.4);
+    legsOf.thigh = legs?.thigh ?? THIGH;
+    legsOf.shin = legs?.shin ?? SHIN;
+    legsOf.foot = hipY - legsOf.thigh - legsOf.shin;
+    const v = w.gait / w.look.size;
+    const stride = strideAt(v, legsOf, v / strideLength(w.gait));
+    out.lean = 0.035 + 0.02 * Math.min(w.gait, 2) + 0.12 * run;
+    const amp = Math.min(0.32, 0.12 + 0.13 * w.gait) * (1 - run) + Math.min(0.74, 0.3 + 0.11 * w.gait) * run;
     for (const [leg, arm, ph] of [
       [legL, armL, w.phase],
       [legR, armR, w.phase + Math.PI],
     ] as const) {
-      const fwd = a * Math.sin(ph);
-      leg.rx = -fwd;
-      // the knee folds through the swing (most just after toe-off) and gives
-      // a little as the foot takes the weight
-      leg.bend = swing * Math.max(0, Math.cos(ph + 0.45)) ** 1.3 + stance * Math.max(0, -Math.cos(ph + 0.3));
-      // heel first, then rolling off the toe
-      leg.end = -(leg.rx + leg.bend) * 0.85 + (run ? 0 : 0.18 * Math.sin(ph + 2.6));
-      drop = Math.max(drop, hipY * (1 - Math.cos(fwd)));
+      // (the heel comes down with the leg furthest forward, a quarter of the way round)
+      legAt(stride, ph / (Math.PI * 2) - 0.25, stepping);
+      // (the body's tip goes for the legs too: they're under it, not with it)
+      leg.rx = stepping.hip - out.lean;
+      leg.bend = stepping.knee;
+      leg.end = stepping.ankle;
       // arms swing against the legs; elbows bent, a lot when running
-      arm.rx = fwd * (run ? 0.95 : 0.6);
-      arm.bend = run ? -1.45 - 0.2 * Math.sin(ph) : -0.22 - 0.3 * Math.max(0, -Math.sin(ph));
+      const fwd = Math.sin(ph);
+      arm.rx = amp * fwd;
+      arm.bend = -(0.22 + 0.24 * ease(-fwd, -0.3, 1)) * (1 - run) - (1.45 + 0.2 * fwd) * run;
     }
-    armL.rz = run ? 0.14 : 0.07;
+    armL.rz = 0.07 + 0.07 * run;
     armR.rz = -armL.rz;
-    out.lift = -drop * (run ? 0.5 : 0.9) + (run ? Math.abs(Math.cos(w.phase)) * 0.07 : Math.abs(Math.cos(w.phase)) * 0.015);
-    out.lean = run ? 0.2 : 0.035 + w.gait * 0.015;
+    out.lift = hipHeight(stride, w.phase / (Math.PI * 2) - 0.25) - hipY * Math.cos(out.lean);
   } else {
     // standing about: weight on one leg then the other, and what they do with their hands
     const shift = Math.sin(t * 0.33 + seed);
@@ -372,7 +380,10 @@ export function finishPlayer(w: Person, pose: Pose, dt: number, size: number, ar
   if (mo) {
     at.gx = mo.ox;
     at.gz = mo.oz;
-  } else holdHeld(w, pose, size, arms);
+  } else {
+    easePose(w, pose, dt);
+    holdHeld(w, pose, size, arms);
+  }
   applyTouch(w, pose, size, arms, legs, at);
   notePalms(w, pose, size, arms, at.gx, at.gz);
 }

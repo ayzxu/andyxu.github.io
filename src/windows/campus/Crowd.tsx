@@ -51,6 +51,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 import { floorAt } from './world';
+import { easePose } from './poseEase';
 import { CHEST, FORE, HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, LYING, fallenTilt, finishPlayer, floorLimbs, limb, poseOf, rise, type Pose } from './crowdPose';
 
 function parts() {
@@ -268,7 +269,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
       const model = human ? Math.floor(L.body * human.models.length) : -1;
       const sk = human ? human.models[model].skeleton : null;
       if (w.busk) w.busk.sk = sk;
-      poseOf(w, t, pose, sk ? sk.hip[1] : HIP[1]);
+      poseOf(w, t, pose, sk ? sk.hip[1] : HIP[1], sk ?? undefined);
       // the figures are made at their own heights, so vary them less
       const size = sk ? 1 + (L.size - 1) * 0.6 : L.size;
       // a basketball player's last touches: blended from what was shown,
@@ -310,7 +311,17 @@ export function Crowd({ player, walkers, near, still }: Props) {
         gx = tmp.drawAt.gx;
         gz = tmp.drawAt.gz;
       }
-      else if (w.react === Act.Throw) {
+      const racket = rackets.has(w) && w.fall === 0 && held < 16;
+      // knocked over: tipped about the feet onto the back (or front), lying
+      // a body's depth off the ground
+      const f = w.fall * w.fall * (3 - 2 * w.fall);
+      // getting up: sat up (or pushed up), the hips over the feet, then stood
+      const up = w.react === Act.GetUp ? rise(pose, 1 - w.fall, w.fallBack, w.seed) : null;
+      // (no arm or shin through the ground they're lying on)
+      if (!up) floorLimbs(pose, f, w.fallBack);
+      // (from what they were doing into what they're doing now)
+      if (!w.play && !w.busk) easePose(w, pose, dt, w.fall);
+      if (!w.play && w.react === Act.Throw) {
         // (someone throwing a snowball back: where their hand is, for it to leave from)
         const a = tmp.arms;
         a.sx = sk ? sk.shoulder[0] : SHOULDER[0] * (0.85 + 0.15 * L.girth);
@@ -320,14 +331,6 @@ export function Crowd({ player, walkers, near, still }: Props) {
         a.fore = sk ? sk.fore : FORE;
         notePalms(w, pose, size, a);
       }
-      const racket = rackets.has(w) && w.fall === 0 && held < 16;
-      // knocked over: tipped about the feet onto the back (or front), lying
-      // a body's depth off the ground
-      const f = w.fall * w.fall * (3 - 2 * w.fall);
-      // getting up: sat up (or pushed up), the hips over the feet, then stood
-      const up = w.react === Act.GetUp ? rise(pose, 1 - w.fall, w.fallBack, w.seed) : null;
-      // (no arm or shin through the ground they're lying on)
-      if (!up) floorLimbs(pose, f, w.fallBack);
       // laid along the ground as it is there: on a slope, with it (their
       // head's end of the grass against their feet's), not through it
       let slope = 0;

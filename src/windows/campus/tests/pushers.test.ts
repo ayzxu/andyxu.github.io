@@ -264,6 +264,7 @@ describe('a pusher on the bar', () => {
       let worst = 0;
       let lowest = 9;
       let highest = -9;
+      let down = 0;
       let lean = 9;
       // a couple of strides, the hands put on the bar each frame as the scene does
       for (let k = 0; k < 60; k++) {
@@ -287,6 +288,7 @@ describe('a pusher on the bar', () => {
         for (const m of rig.soles) low = Math.min(low, m.getWorldPosition(v).y);
         lowest = Math.min(lowest, low);
         highest = Math.max(highest, low);
+        if (low < 0.005) down++;
         // the head's ahead of the hips, the way they're pushing
         rig.neck.getWorldPosition(v);
         const hx = v.x;
@@ -296,9 +298,13 @@ describe('a pusher on the bar', () => {
       }
       // (the middle of each hand, a palm's 3 cm of flesh off the bar's middle)
       expect(worst, `${c.name}: palms off the bar`).toBeLessThan(0.035);
-      // (the lower foot's on the road every frame: neither in it nor off it)
+      // (never a foot in the road; set on the line, one's on it every frame,
+      // and at a run, both are off it only between one foot and the next)
       expect(lowest, `${c.name}: a foot in the road`).toBeGreaterThan(-0.005);
-      expect(highest, `${c.name}: both feet off the road`).toBeLessThan(0.005);
+      if (c.speed) {
+        expect(down / 40, `${c.name}: a foot on the road`).toBeGreaterThan(0.3);
+        expect(highest, `${c.name}: both feet far off the road`).toBeLessThan(0.14);
+      } else expect(highest, `${c.name}: both feet off the road`).toBeLessThan(0.005);
       expect(lean, `${c.name}: leant in`).toBeGreaterThan(0.2);
     }
     rig.dispose();

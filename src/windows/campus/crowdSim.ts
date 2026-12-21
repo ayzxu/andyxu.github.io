@@ -511,6 +511,9 @@ const GET_UP = 1.1;
 const bins = new Map<number, Person[]>();
 const binKey = (x: number, z: number) => (Math.floor(x) + 4096) * 8192 + (Math.floor(z) + 4096);
 
+/** How far a stride goes (both feet, m), at a pace (m/s), for someone of size 1 */
+export const strideLength = (pace: number) => 0.75 + 0.55 * pace;
+
 /** One frame for everyone: walking, reacting to the player, the ride and
     snowballs, and bumping into each other and the traffic. `unseen` says
     whether a spot is out of the camera's sight. */
@@ -803,7 +806,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     if (w.far < 260) w.y += (floorAt(w.x, w.z, w.y + 0.6).y - w.y) * Math.min(1, dt * 12);
 
     /* the stride: steps as long as the legs and the pace allow */
-    w.phase = (w.phase + ((Math.PI * 2 * w.gait) / ((0.75 + 0.55 * w.gait) * w.look.size)) * dt) % (Math.PI * 200);
+    w.phase = (w.phase + ((Math.PI * 2 * w.gait) / (strideLength(w.gait) * w.look.size)) * dt) % (Math.PI * 200);
   }
 
   /* bumping: people step round each other, and out of the way of cars */
