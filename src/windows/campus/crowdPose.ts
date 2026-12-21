@@ -52,6 +52,37 @@ const set = (l: Limb, rx: number, rz: number, bend: number, end: number) => {
 /** feet flat: the ankle undoes the hip and knee (and the body's tip) */
 const flatFoot = (l: Limb, lean: number) => (l.end = -(l.rx + l.bend + lean));
 
+/** The most a foot's pointed, sat with the legs out (past it, it rests on its heel) */
+const POINTED = 0.5;
+
+/**
+ * Sat on the ground, the feet are on it: with the legs only bent about
+ * right for someone's height, a foot went into the ground to the laces, or
+ * out of sight altogether. So whichever leg comes down too low is swung up
+ * from the hip, bent as it is, until its foot's on the ground. And with the
+ * legs out in front it's on its heel with the toes up, not flat, pointed
+ * like a dancer's.
+ */
+function restFeet(out: Pose, hipY: number, thigh: number, shin: number) {
+  const hips = out.lift + hipY * Math.cos(out.lean);
+  const ankle = hipY - thigh - shin;
+  for (const l of [out.legL, out.legR]) {
+    const at = l.rx + out.lean;
+    if (hips - thigh * Math.cos(at) - shin * Math.cos(at + l.bend) < ankle && l.bend > -0.01) {
+      // hip to ankle, the way it's bent, and the way that has to point
+      const long = Math.sqrt(thigh * thigh + shin * shin + 2 * thigh * shin * Math.cos(l.bend));
+      const off = Math.atan2(shin * Math.sin(l.bend), thigh + shin * Math.cos(l.bend));
+      const up = -Math.acos(Math.max(-1, Math.min(1, (hips - ankle) / long))) - off - out.lean;
+      const by = up - l.rx;
+      if (by < 0) {
+        l.rx = up;
+        l.end -= by;
+      }
+    }
+    if (l.end > POINTED) l.end = POINTED - 0.25 * (l.end - POINTED);
+  }
+}
+
 /** the walking leg: its size (the shoe's is anyone's), and where it is */
 const legsOf: LegSize = { thigh: THIGH, shin: SHIN, foot: 0.065, toe: 0.16, heel: 0.07 };
 const stepping: Leg = { hip: 0, knee: 0, ankle: 0 };
@@ -159,6 +190,7 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
 
   if (w.play) sportPose(w, out);
   if (w.busk) buskPose(w, t, out);
+  if (w.kind === 'sit' && !w.fall) restFeet(out, hipY, legs?.thigh ?? THIGH, legs?.shin ?? SHIN);
   const jig = (k: number) => Math.sin(t * k + seed);
   switch (w.react) {
     case Act.Dodge:
@@ -190,8 +222,8 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
       break;
     case Act.Wave:
       // the arm out to the side, the forearm standing up from it, waving
-      set(armR, 0.2, -1.3, 0, -1.55 + 0.38 * Math.sin(w.reactT * 13));
-      out.turn = 0;
+      set(armR, 0.2 - (w.kind === 'sit' ? out.lean : 0), -1.3, 0, -1.55 + 0.38 * Math.sin(w.reactT * 13));
+      if (w.kind !== 'sit') out.turn = 0;
       break;
     case Act.Throw:
       if (w.reactT < 0.55) {

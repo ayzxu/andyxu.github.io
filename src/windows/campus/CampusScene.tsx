@@ -136,6 +136,7 @@ import {
 import { ModernEffects, OneBitEffects } from './Effects';
 import { NightSky } from './NightSkyScene';
 import { CampusLife } from './CampusLifeScene';
+import { grassHeldDown } from './campusLife';
 import { LawnProps } from './LawnProps';
 import { SKY_NOW } from './skyNow';
 import { WalkingToTheSky } from './WalkingToTheSky';
@@ -1010,7 +1011,7 @@ const BLADES: Record<Season, [string, string]> = {
 
 function Grass({ count, still, season }: { count: number; still: boolean; season: Season }) {
   const grass = useMemo(
-    () => createGrass(count, { base: new THREE.Color(BLADES[season][0]), tip: new THREE.Color(BLADES[season][1]) }),
+    () => createGrass(count, { base: new THREE.Color(BLADES[season][0]), tip: new THREE.Color(BLADES[season][1]) }, undefined, grassHeldDown()),
     [count, season],
   );
   useEffect(() => () => grass.dispose(), [grass]);

@@ -135,6 +135,8 @@ export type Person = {
 export const people: Person[] = [];
 /** At most this many stand or sit about in groups, on top of the walkers */
 export const GROUP_ROOM = 120;
+/** How far a group keeps from the next (m, middle to middle) */
+const GROUPS_APART = 6;
 
 /** Snowballs thrown by people, for Snowballs.tsx to launch: from, velocity,
     and who threw it (so it doesn't hit them) */
@@ -269,8 +271,9 @@ function turnRound(net: Network, w: Person) {
 }
 
 /** Fill the campus: walkers on the paths around (x, z), and groups standing
-    and sitting about on the lawns near the landmarks */
-export function populate(walkers: number, x: number, z: number) {
+    and sitting about on the lawns near the landmarks, wherever there's
+    `room` for one (elbowRoom.ts: not in the middle of a picnic, or a game) */
+export function populate(walkers: number, x: number, z: number, room: (x: number, z: number, r: number) => boolean = () => true) {
   people.length = 0;
   const net = network(false);
   for (let i = 0; i < walkers; i++) {
@@ -284,10 +287,11 @@ export function populate(walkers: number, x: number, z: number) {
   // groups: two near each landmark on campus, and near where you start
   const centres: [number, number][] = [[x, z], [x - 60, z - 30]];
   for (const l of LANDMARKS) if (Math.hypot(l.x + 100, l.z - 50) < 420) centres.push([l.x, l.z]);
-  let room = GROUP_ROOM;
+  let left = GROUP_ROOM;
+  const groups: [number, number][] = [];
   for (const [cx, cz] of centres) {
     for (let g = 0; g < 2; g++) {
-      for (let tries = 0; tries < 20; tries++) {
+      for (let tries = 0; tries < 40; tries++) {
         const a = Math.random() * Math.PI * 2;
         const dist = 10 + Math.random() * 34;
         const gx = cx + Math.cos(a) * dist;
@@ -295,9 +299,20 @@ export function populate(walkers: number, x: number, z: number) {
         const ground = groundAt(gx, gz);
         // on open ground: not in a building, not on a road or path
         if (!isFree(gx, gz, 2.4) || floorAt(gx, gz).y > ground + 0.02) continue;
+        // (all of them: one with their feet in a bench or a step is no better)
+        let level = true;
+        for (let k = 0; k < 6 && level; k++) {
+          const ex = gx + Math.cos((k * Math.PI) / 3) * 1.4;
+          const ez = gz + Math.sin((k * Math.PI) / 3) * 1.4;
+          level = floorAt(ex, ez).y <= groundAt(ex, ez) + 0.02;
+        }
+        if (!level) continue;
+        // (nor in the middle of something, nor on top of the last group)
+        if (groups.some(([ox, oz]) => Math.hypot(ox - gx, oz - gz) < GROUPS_APART) || !room(gx, gz, 1.2)) continue;
+        groups.push([gx, gz]);
         const sit = Math.random() < 0.35;
-        const n = Math.min(room, 2 + idx(sit ? 2 : 3));
-        room -= n;
+        const n = Math.min(left, 2 + idx(sit ? 2 : 3));
+        left -= n;
         const ring = (sit ? 0.85 : 0.62) + n * 0.08;
         for (let k = 0; k < n; k++) {
           const b = (k / n) * Math.PI * 2 + Math.random() * 0.4;
@@ -691,7 +706,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     }
 
     /* walking the path */
-    const facePlayer = w.react === Act.Shake || w.react === Act.Throw || w.react === Act.Wave;
+    // (sat down, they wave as they are: only the head comes round)
+    const facePlayer = w.react === Act.Shake || w.react === Act.Throw || (w.react === Act.Wave && w.kind !== 'sit');
     const out = floored(w);
     if (w.kind === 'walk') {
       if (w.pause > 0) w.pause -= dt;

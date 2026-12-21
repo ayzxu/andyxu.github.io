@@ -12,9 +12,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { floorAt } from './world';
+import { PITCHES, floorAt, groundAt } from './world';
 import { pitchWorld } from './pitches';
-import { PITCHES } from './world';
 import { HOOPS } from './venues';
 import { balls, hoopNear, launch, makeBall, scored, shotAt, stepBalls, type Ball, type BallKind } from './ballPhysics';
 import { stepGames } from './fieldPlay';
@@ -532,11 +531,12 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
 
     /* the 2-on-2: you as it sees you, and no faster than a hooper runs */
     if (game) {
-      // starting from off the court: put at the top of the key
+      // starting from off the court, or up on something by it (a bench):
+      // put at the top of the key
       if (match.placeYou && walking) {
         const [x, z] = match.placeYou;
         match.placeYou = null;
-        if (!inApron(s.x, s.z)) {
+        if (!inApron(s.x, s.z) || (!s.airborne && s.y > groundAt(s.x, s.z) + 0.3)) {
           arena.cut = true;
           Object.assign(s, { x, z, vx: 0, vz: 0, speed: 0 });
           s.y = floorAt(x, z, s.y + 1).y;

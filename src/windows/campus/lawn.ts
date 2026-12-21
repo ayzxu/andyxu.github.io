@@ -10,7 +10,7 @@
    LawnProps.tsx draws the nets and lines; the games (volleyGame.ts,
    spikeballGame.ts) and the people (campusLife.ts) play on them. */
 
-import { CHESS_TABLE, LANDMARKS, PITCHES, TREES, addPost, floorAt, groundAt, isFree } from './world';
+import { CHESS_TABLE, LANDMARKS, PITCHES, TREES, addPost, floorAt, groundAt, isFree, onGrass } from './world';
 import { onMidway } from './carnival';
 import { pitchLocal, pitchWorld } from './pitches';
 import { buskSpots } from './busking';
@@ -28,9 +28,10 @@ export const VOLLEY = { hu: 8, hv: 4, net: 2.43, netDepth: 1, poleOut: 0.9, pad:
     up; the no-serve circle round it 1.83 m; room to play out to about 5 m */
 export const SPIKE = { rim: 0.46, high: 0.23, noServe: 1.83, room: 5.2, pad: 1.5 };
 
-/** Lawn here: level ground, not a path, a lot or a step (as busking.ts) */
+/** Lawn here: level grass, not a path, a lot or a step (nor open paving,
+    which is as flat and as empty: a yoga class was out on the concrete) */
 export function lawn(x: number, z: number, g: number, tilt = 0.35) {
-  return floorAt(x, z).y - groundAt(x, z) < 0.02 && Math.abs(groundAt(x, z) - g) < tilt;
+  return onGrass(x, z) && floorAt(x, z).y - groundAt(x, z) < 0.02 && Math.abs(groundAt(x, z) - g) < tilt;
 }
 
 function nearPitch(x: number, z: number, pad: number) {

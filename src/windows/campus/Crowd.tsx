@@ -23,6 +23,7 @@ import { sim, stepOf } from './sim';
 import { joinGames, PLAY_ROOM } from './fieldPlay';
 import { BUSK_ROOM, joinBuskers } from './busking';
 import { joinLife, LIFE_ROOM } from './campusLife';
+import { roomToChat } from './elbowRoom';
 import { joinSpike } from './spikeballGame';
 import { joinVolley } from './volleyGame';
 import { stepHoopers } from './hoopers';
@@ -179,7 +180,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
   useEffect(() => {
     const s = player.current;
     if (!s) return;
-    populate(walkers, s.x, s.z);
+    populate(walkers, s.x, s.z, roomToChat);
     joinGames();
     joinBuskers();
     joinVolley();

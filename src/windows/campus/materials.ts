@@ -741,7 +741,12 @@ export type GrassField = {
   gridSize: THREE.Vector2;
 };
 
-export function createGrass(count: number, colours: { base: THREE.Color; tip: THREE.Color }, field?: GrassField): Grass {
+/** Something flat lying on it (campusLife.ts Flat) */
+type Flat = { x: number; z: number; yaw: number; wide: number; long: number };
+/** At most this many of them are near enough at once to matter */
+const FLATS = 8;
+
+export function createGrass(count: number, colours: { base: THREE.Color; tip: THREE.Color }, field?: GrassField, flats: Flat[] = []): Grass {
   const tile = Math.sqrt(count / DENSITY);
 
   // one blade: a tapering strip in 4 segments, 0…1 tall, centred on x
@@ -788,6 +793,10 @@ export function createGrass(count: number, colours: { base: THREE.Color; tip: TH
     uGridSize: { value: t.size },
     uBase: { value: colours.base },
     uTip: { value: colours.tip },
+    // what's lying on it near by: the middle and which way it goes; half its size
+    uFlats: { value: 0 },
+    uFlatAt: { value: Array.from({ length: FLATS }, () => new THREE.Vector4()) },
+    uFlatHalf: { value: Array.from({ length: FLATS }, () => new THREE.Vector2()) },
   };
 
   const material = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
@@ -808,8 +817,23 @@ export function createGrass(count: number, colours: { base: THREE.Color; tip: TH
         uniform vec2 uGridOrigin;
         uniform float uGridCell;
         uniform vec2 uGridSize;
+        uniform int uFlats;
+        uniform vec4 uFlatAt[${FLATS}];
+        uniform vec2 uFlatHalf[${FLATS}];
         varying float vTip;
         varying float vTone;
+        // 0 under anything lying there, 1 a hand's width off it (a blade leans
+        // over what's beside it, so those by its edge are short)
+        float clearOfFlats(vec2 p) {
+          float c = 1.0;
+          for (int i = 0; i < uFlats; i++) {
+            vec2 d = p - uFlatAt[i].xy;
+            vec2 way = uFlatAt[i].zw;
+            vec2 off = abs(vec2(d.x * way.y - d.y * way.x, dot(d, way))) - uFlatHalf[i];
+            c = min(c, smoothstep(0.02, 0.2, max(off.x, off.y)));
+          }
+          return c;
+        }
         float groundHeight(vec2 p) {
           vec2 g = (p - uGridOrigin) / uGridCell;
           vec2 c = clamp(floor(g), vec2(0.0), uGridSize - 2.0);
@@ -823,16 +847,20 @@ export function createGrass(count: number, colours: { base: THREE.Color; tip: TH
           return f.x + f.y <= 1.0 ? a + (b - a) * f.x + (d - a) * f.y : e + (d - e) * (1.0 - f.x) + (b - e) * (1.0 - f.y);
         }`,
       )
-      .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
+      .replace(
+        '#include <beginnormal_vertex>',
+        'vec3 objectNormal = vec3(0.0, 1.0, 0.0);',
+      )
       .replace(
         '#include <begin_vertex>',
         `vec2 spot = uCentre + (fract(aBlade.xy - uCentre / uTile) - 0.5) * uTile;
         vec4 here = texture2D(uMask, (spot - uMaskOrigin) / uMaskSize);
         float away = length(spot - uCentre);
-        float grow = smoothstep(0.45, 0.75, here.r) * smoothstep(uTile * 0.5, uTile * 0.18, away);
+        float grow = smoothstep(0.45, 0.75, here.r) * smoothstep(uTile * 0.5, uTile * 0.18, away) * clearOfFlats(spot);
         float tall = aBlade.z * grow;
         float turn = aBlade.w * 6.2831853;
-        vec3 blade = vec3(position.x * (0.028 + 0.02 * fract(aBlade.w * 7.13)), position.y * tall, 0.0);
+        // (narrower as it shortens, too: not a wide stub at the edge of the lawn)
+        vec3 blade = vec3(position.x * (0.028 + 0.02 * fract(aBlade.w * 7.13)) * (0.3 + 0.7 * grow), position.y * tall, 0.0);
         vec3 transformed = vec3(blade.x * cos(turn), blade.y, blade.x * sin(turn));
         float gust = sin(uTime * 1.6 + spot.x * 0.21 + spot.y * 0.13) * 0.6 + sin(uTime * 3.1 + spot.x * 0.83 - spot.y * 0.41) * 0.25;
         float bend = (0.32 + 0.28 * gust) * position.y * position.y * tall;
@@ -841,8 +869,15 @@ export function createGrass(count: number, colours: { base: THREE.Color; tip: TH
         transformed += vec3(spot.x, groundHeight(spot) + 0.015, spot.y);
         vTip = position.y;
         vTone = fract(aBlade.w * 13.7);`,
-      );
+      )
+      // where none grows, none's drawn: folded flat to nothing they still
+      // caught a pixel here and there, specks all over the paths and courts
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nif (grow < 0.06) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);');
     shader.fragmentShader = shader.fragmentShader
+      // (lit as the lawn under it is, from above and on both sides: with no
+      // normals of its own three lights a blade flat, by the way it's turned,
+      // and most came out as black ticks on a bright lawn)
+      .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);\nvec3 nonPerturbedNormal = normal;')
       .replace(
         '#include <common>',
         `#include <common>
@@ -868,6 +903,14 @@ export function createGrass(count: number, colours: { base: THREE.Color; tip: TH
     update(time, cx, cz) {
       uniforms.uTime.value = time;
       uniforms.uCentre.value.set(cx, cz);
+      let n = 0;
+      for (const f of flats) {
+        if (n >= FLATS || Math.hypot(f.x - cx, f.z - cz) > tile / 2 + 1.5) continue;
+        uniforms.uFlatAt.value[n].set(f.x, f.z, Math.sin(f.yaw), Math.cos(f.yaw));
+        uniforms.uFlatHalf.value[n].set(f.wide, f.long);
+        n++;
+      }
+      uniforms.uFlats.value = n;
     },
     dispose() {
       geometry.dispose();

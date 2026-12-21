@@ -1380,6 +1380,23 @@ for (const { ring } of LOTS) {
   lotGrid.add(ring, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs));
 }
 
+/* --- Lawns: where the map has grass ---------------------------------------------- */
+
+const lawnGrid = grid<[number, number][]>(40);
+for (const a of data.areas) {
+  if (a.k !== 'grass' && a.k !== 'field') continue;
+  const ring = points(a.p);
+  const xs = ring.map((p) => p[0]);
+  const zs = ring.map((p) => p[1]);
+  lawnGrid.add(ring, Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs));
+}
+
+/** Whether the map has grass here (the green of the ground mask, below):
+    level open ground that isn't is paving, bare as it looks on the map */
+export function onGrass(x: number, z: number): boolean {
+  return lawnGrid.at(x, z).some((ring) => inRing(x, z, ring));
+}
+
 export function lotGeometry(palette: { parking: THREE.Color; plaza: THREE.Color }): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];

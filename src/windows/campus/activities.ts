@@ -6,7 +6,7 @@
    worked out when it's asked for, and a venue the map doesn't have gives
    null. */
 
-import { CHESS_SEAT, CHESS_TABLE, FENCE_CENTRE, PITCHES, TRACK, isFree, viewpointFor, type Viewpoint } from './world';
+import { CHESS_SEAT, CHESS_TABLE, FENCE_CENTRE, PITCHES, TRACK, floorAt, groundAt, isFree, viewpointFor, type Viewpoint } from './world';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { ENCLOSURES, HOOPS } from './venues';
 import { SPIKE, VOLLEY, lawnCourts } from './lawn';
@@ -31,11 +31,23 @@ function facing(x: number, z: number, tx: number, tz: number, pitch = -0.12): Vi
   return { x, z, yaw: Math.atan2(-(tx - x), -(tz - z)), pitch };
 }
 
+/** Level all round: nobody's set down standing on a bench, or with a foot in one */
+const level = (x: number, z: number) => {
+  const y = groundAt(x, z);
+  for (let k = 0; k < 9; k++) {
+    const r = k ? 0.6 : 0;
+    const px = x + Math.cos((k * Math.PI) / 4) * r;
+    const pz = z + Math.sin((k * Math.PI) / 4) * r;
+    if (floorAt(px, pz).y > Math.max(y, groundAt(px, pz)) + 0.2) return false;
+  }
+  return true;
+};
+
 /** The first of these spots (in a pitch's own frame) that's clear to stand on, looking at its middle */
 function beside(p: { x: number; z: number; ux: number; uz: number }, spots: [number, number][], ok: (x: number, z: number) => boolean = () => true): Viewpoint | null {
   for (const [u, v] of spots) {
     const [x, z] = pitchWorld(p, u, v);
-    if (isFree(x, z) && ok(x, z)) return facing(x, z, p.x, p.z);
+    if (isFree(x, z) && level(x, z) && ok(x, z)) return facing(x, z, p.x, p.z);
   }
   return null;
 }

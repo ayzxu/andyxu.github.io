@@ -18,9 +18,9 @@
    things and the props (boards, blankets, mats). */
 
 import { LANDMARKS, addPost, groundAt } from './world';
-import { findLawn, lawnCourts, type Patch } from './lawn';
+import { SPIKE, findLawn, lawnCourts, type Patch } from './lawn';
 import { pitchLocal, pitchWorld } from './pitches';
-import { blank, people, type Person } from './crowdSim';
+import { Act, blank, people, type Person } from './crowdSim';
 import { LIFE_T, PAGE_EVERY, YOGA_HOLD, free, player, poseBack, setMove, yawTo, type Move } from './fieldPlay';
 import { sfx } from './sfx';
 import { strikeWeight, touch } from './contact';
@@ -58,8 +58,8 @@ const ROOM: Record<LifeKind, [number, number, number]> = {
 const WANT: { kind: LifeKind; near: string; from: number; to: number; n: number }[] = [
   { kind: 'frisbee', near: 'The Cut', from: 20, to: 32, n: 3 },
   { kind: 'picnic', near: 'Hunt Library', from: 22, to: 34, n: 3 },
-  { kind: 'yoga', near: 'Gates Center', from: 6, to: 16, n: 4 },
-  { kind: 'footbag', near: 'Scotty', from: 6, to: 16, n: 4 },
+  { kind: 'yoga', near: 'Hamerschlag Hall', from: 16, to: 60, n: 4 },
+  { kind: 'footbag', near: 'Scotty', from: 58, to: 74, n: 4 },
   { kind: 'football', near: 'College of Fine Arts', from: 27, to: 39, n: 2 },
   { kind: 'cornhole', near: 'Tepper Quad', from: 54, to: 66, n: 4 },
   { kind: 'laptops', near: 'The Fence', from: 6, to: 16, n: 2 },
@@ -248,9 +248,12 @@ function walk(m: Mate, dt: number) {
 }
 
 /** For those who sit: stand up when knocked about, walk back to their place
-    and sit down again. Whether they're sat there now. */
+    and sit down again. Whether they're sat there now. (A wave as you go by
+    is no reason to get up: they were stood on the blanket in one frame, and
+    sat again in another.) */
 function seated(m: Mate, dt: number): boolean {
   const w = m.w;
+  if (w.kind === 'sit' && w.react === Act.Wave) return true;
   if (!free(w)) {
     if (w.kind === 'sit') {
       w.kind = 'stand';
@@ -1292,5 +1295,29 @@ export function lifeFixtures(): Fixture[] {
     }
   });
   fixtures = out;
+  return out;
+}
+
+/** Something lying on the grass, or low over it: its middle, which way its
+    length goes (crowd yaw), and half its width and length */
+export type Flat = { x: number; z: number; yaw: number; wide: number; long: number };
+
+const FLAT: Partial<Record<FixtureKind, [number, number]>> = {
+  board: [CORNHOLE.wid / 2, CORNHOLE.len / 2],
+  blanket: [0.9, 1.1],
+  mat: [0.305, 0.9],
+  basket: [0.22, 0.15],
+};
+
+/** What holds the grass down (materials.ts createGrass): the blades came up
+    through the blankets and the mats, and through the spikeball net */
+export function grassHeldDown(): Flat[] {
+  const out: Flat[] = [];
+  for (const f of lifeFixtures()) {
+    const half = FLAT[f.kind];
+    if (half) out.push({ x: f.x, z: f.z, yaw: f.yaw, wide: half[0], long: half[1] });
+  }
+  const net = lawnCourts().spike;
+  if (net) out.push({ x: net.x, z: net.z, yaw: 0, wide: SPIKE.rim * 0.85, long: SPIKE.rim * 0.85 });
   return out;
 }
