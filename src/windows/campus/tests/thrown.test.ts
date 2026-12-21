@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { along, initialRide, stepRide, type RideState } from '../drive';
 import { specFor, type Garage } from '../vehicle';
 import { buildRunner, initialPlayer, poseThrown } from '../runner';
-import { GET_UP, LIE, LYING, THROW_SPEED, stepThrown, throwOff, thrownBody } from '../thrown';
+import { GET_UP, LIE, LYING, THROW_SPEED, stepThrown, throwOff, thrownBody, lieAlong } from '../thrown';
 import { propHands } from '../contact';
 import { HIP, LYING as LAID, SHIN, THIGH, fallenTilt, floorLimbs, limb, rise, type Pose } from '../crowdPose';
 
@@ -336,5 +336,23 @@ describe('someone knocked flat', () => {
       expect(fallenTilt(lean, 1, 1, 0.2)).toBeCloseTo(-Math.PI / 2 + 0.2, 9);
       expect(fallenTilt(lean, 1, -1, 0.2)).toBeCloseTo(Math.PI / 2 - 0.2, 9);
     }
+  });
+});
+
+describe('thrown onto a slope', () => {
+  it('you lie along it: the head end up with the ground, on your front or your back, and level again as you stand', () => {
+    const slope = 0.24;
+    // on your front the head's the way you face: tipped that much less than flat
+    expect(lieAlong(Math.PI / 2, 1, slope, 1)).toBeCloseTo(Math.PI / 2 - slope, 9);
+    // on your back it's behind you: the same, the other way
+    expect(lieAlong(-Math.PI / 2, -1, slope, 1)).toBeCloseTo(-Math.PI / 2 + slope, 9);
+    // either way the head's end is `slope` above level: 1.6 m of body rises as the ground does
+    for (const face of [1, -1] as const) {
+      const tilt = lieAlong((face * Math.PI) / 2, face, slope, 1);
+      // (the body's axis, feet to head, against level: up toward the head)
+      expect(Math.PI / 2 - Math.abs(tilt)).toBeCloseTo(slope, 9);
+    }
+    // in the air, and stood, the slope's nothing to do with it
+    expect(lieAlong(1.1, 1, slope, 0)).toBe(1.1);
   });
 });

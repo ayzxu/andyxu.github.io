@@ -56,7 +56,7 @@ import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { stepThrown, throwOff, thrownBody } from './thrown';
+import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
 import { animateRunner, buildRunner, fitRig, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
@@ -1561,7 +1561,16 @@ function Runner({
       poseThrown(rig, th, anim.current.time);
       const b = thrownBody(th);
       // (poseThrown has the body hung on the root at the hips: the root is where they are)
-      rig.root.rotation.set(b.tilt, th.facing + Math.PI, 0, 'YXZ');
+      // (lying on a slope, along it: the ground at your head's end against your feet's)
+      let tilt = b.tilt;
+      if (b.down > 0.01) {
+        const hx = -Math.sin(th.facing) * th.face;
+        const hz = -Math.cos(th.facing) * th.face;
+        const head = floorAt(s.x + hx * 0.7, s.z + hz * 0.7, s.y + 1).y;
+        const feet = floorAt(s.x - hx * 0.9, s.z - hz * 0.9, s.y + 1).y;
+        tilt = lieAlong(tilt, th.face, THREE.MathUtils.clamp(Math.atan2(head - feet, 1.6), -0.5, 0.5), b.down);
+      }
+      rig.root.rotation.set(tilt, th.facing + Math.PI, 0, 'YXZ');
       rig.root.position.set(s.x, s.y + b.hips, s.z);
       // (and getting up, the hands on the ground while they're pushing off it)
       if (th.phase === 'up') propHands(rig, b.tilt, th.facing, b.up, s.x, s.y, s.z);
