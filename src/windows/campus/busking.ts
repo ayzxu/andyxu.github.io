@@ -155,6 +155,9 @@ export function buskSpots(): BuskSpot[] {
   return out;
 }
 
+/** Where a guitarist's case lies open, in front of them (world x, z) */
+export const caseAt = (s: BuskSpot): [number, number] => [s.x + Math.sin(s.yaw) * 1.15, s.z + Math.cos(s.yaw) * 1.15];
+
 /** The DJ's folding table, in front of them, and a speaker on a stand at
     each end of it (world x, z) */
 export function djTable(s: BuskSpot) {

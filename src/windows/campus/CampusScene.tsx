@@ -57,9 +57,9 @@ import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
 import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
-import { flowBody, makeBodyFlow, noteBody } from './bodyFlow';
+import { flowBody, freshBody, makeBodyFlow, noteBody } from './bodyFlow';
 import { flowCamera, makeCameraFlow } from './cameraFlow';
-import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
@@ -79,7 +79,7 @@ import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
 import { ChessTable } from './ChessTable';
 import { Carnival } from './CarnivalScene';
-import { aboard, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWheel, wheel, wheelSolid } from './ferris';
+import { aboard, CAR_FLOOR, CAR_HIPS, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWheel, wheel, wheelSolid } from './ferris';
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
 import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
@@ -1428,6 +1428,8 @@ function Runner({
   useEffect(() => () => rig.dispose(), [rig]);
   /** how much of the jetpack's hang is in the body (eased) */
   const jetW = useRef(0);
+  // how much of each there is on your back, as you put them on and off
+  const onBack = useRef({ jet: 0, pack: closet.pack ? 1 : 0 });
   const swing = useRef(jetSwing());
   const jetWas = useRef({ on: false, along: 0, across: 0, vy: 0 });
   const anim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
@@ -1502,24 +1504,36 @@ function Runner({
     // on the Ferris wheel: in your car as it goes round (even in a photo,
     // if the wheel's still turning), getting in and out
     const onWheel = wheel.ride && s.mode === 'walk' ? riderPose(wheel.ride) : null;
+    // what's on your back: the backpack, or the jetpack in its place, or
+    // nothing where there's a seat back it would go through; put on and
+    // taken off, rather than there one frame and gone the next
+    if (!photo.on) {
+      const backed = !!onWheel?.sitting || (s.mode === 'ride' && (body === 'kart' || body === 'buggy' || !!jack.car));
+      const k = still ? 1 : Math.min(1, dt * 14);
+      const w = onBack.current;
+      w.jet += ((s.jet.equipped && !backed ? 1 : 0) - w.jet) * k;
+      w.pack += ((closet.pack && !s.jet.equipped && !backed ? 1 : 0) - w.pack) * k;
+      wear(rig.jet, w.jet);
+      for (const p of rig.pack) wear(p, w.pack);
+      for (const p of rig.straps) wear(p, Math.max(w.jet, w.pack));
+    }
     if (onWheel && (onWheel.sitting || photo.on)) {
       rig.root.position.set(onWheel.x, onWheel.y, onWheel.z);
       wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, onWheel.facing + Math.PI);
       wheelAxle.set(Math.cos(WHEEL.yaw), 0, -Math.sin(WHEEL.yaw));
       rig.root.quaternion.setFromAxisAngle(wheelAxle, -onWheel.swing).multiply(wheelYaw);
       if (!photo.on && onWheel.sitting) {
-        poseSeated(rig, anim.current, dt, 1, 0);
+        freshBody(doing);
+        poseAloft(rig, anim.current, still ? 0 : dt, CAR_FLOOR - 0.02 - CAR_HIPS);
         posed('wheel', 0.35);
       }
       if (onWheel.sitting) return;
     }
     // in photo mode, the runner holds the pose they were caught in
     if (photo.on) return;
+    freshBody(doing);
 
-    // the jetpack in place of the backpack, its flames as hard as it fires
-    rig.jet.visible = s.jet.equipped;
-    for (const p of rig.pack) p.visible = !s.jet.equipped && closet.pack;
-    for (const p of rig.straps) p.visible = s.jet.equipped || closet.pack;
+    // the jetpack's flames, as hard as it fires
     const t = s.jet.thrust;
     for (let i = 0; i < rig.flames.length; i++) {
       const f = rig.flames[i];

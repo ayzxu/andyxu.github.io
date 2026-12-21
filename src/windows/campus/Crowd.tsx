@@ -24,6 +24,7 @@ import { joinGames, PLAY_ROOM } from './fieldPlay';
 import { BUSK_ROOM, joinBuskers } from './busking';
 import { joinLife, LIFE_ROOM } from './campusLife';
 import { roomToChat } from './elbowRoom';
+import { boardRiders, carry, offRiders, RIDER_ROOM, riders } from './wheelRiders';
 import { joinSpike } from './spikeballGame';
 import { joinVolley } from './volleyGame';
 import { stepHoopers } from './hoopers';
@@ -32,6 +33,9 @@ import { notePalms, rackets, RACKET_REACH, type Legs } from './contact';
 
 /** room for the lawn games' players: four on the volleyball court, four round the spikeball net */
 const LAWN_ROOM = 8;
+
+/** everyone drawn: on the ground, and up on the Ferris wheel */
+const EVERYONE = [people, riders];
 
 /** People further than this aren't drawn */
 const DRAW = 230;
@@ -125,7 +129,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
   const kit = useMemo(() => {
     const geos = parts();
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, envMapIntensity: 0.5 });
-    const max = walkers + GROUP_ROOM + PLAY_ROOM + BUSK_ROOM + LIFE_ROOM + LAWN_ROOM;
+    const max = walkers + GROUP_ROOM + PLAY_ROOM + BUSK_ROOM + LIFE_ROOM + LAWN_ROOM + RIDER_ROOM;
     const white = new THREE.Color(1, 1, 1);
     const make = (geo: THREE.BufferGeometry, n: number, shadow = true) => {
       const m = new THREE.InstancedMesh(geo, mat, n);
@@ -186,9 +190,11 @@ export function Crowd({ player, walkers, near, still }: Props) {
     joinVolley();
     joinSpike();
     joinLife();
+    boardRiders();
     ready.current = true;
     return () => {
       people.length = 0;
+      offRiders();
     };
   }, [walkers, player]);
 
@@ -260,8 +266,10 @@ export function Crowd({ player, walkers, near, still }: Props) {
     };
 
     if (human) human.begin();
-    for (const w of people) {
+    for (const list of EVERYONE) for (const w of list) {
       if (n >= kit.max) break;
+      // (up with their car, before asking whether they're in view)
+      if (w.aloft) carry(w);
       const far = Math.hypot(w.x - camX, w.z - camZ);
       if (far > DRAW) continue;
       tmp.sphere.center.set(w.x, w.y + 1, w.z);
@@ -270,6 +278,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
       const model = human ? Math.floor(L.body * human.models.length) : -1;
       const sk = human ? human.models[model].skeleton : null;
       if (w.busk) w.busk.sk = sk;
+      if (w.aloft) w.aloft.sk = sk;
       poseOf(w, t, pose, sk ? sk.hip[1] : HIP[1], sk ?? undefined);
       // the figures are made at their own heights, so vary them less
       const size = sk ? 1 + (L.size - 1) * 0.6 : L.size;
@@ -352,7 +361,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         const az = Math.cos(w.yaw + w.spin) * up.along * size;
         tmp.base.compose(tmp.v.set(w.x + gx + ax, w.y + w.hop + (up.lift + pose.lift * stood) * size, w.z + gz + az), tmp.q, tmp.sc.setScalar(size));
       } else {
-        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, 0, 'YXZ');
+        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, w.aloft?.roll ?? 0, 'YXZ');
         tmp.q.setFromEuler(tmp.e);
         tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + LYING * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
       }

@@ -30,6 +30,10 @@ export type BodyFlow = {
   on: boolean;
   t: number;
   T: number;
+  /** each joint as it was posed, before what's being let go of was added; and
+      whether it has been, this last frame */
+  posed: THREE.Euler[];
+  mixed: boolean;
 };
 
 export function makeBodyFlow(rig: Rig): BodyFlow {
@@ -47,6 +51,8 @@ export function makeBodyFlow(rig: Rig): BodyFlow {
     on: false,
     t: 0,
     T: 0.2,
+    posed: joints.map(() => new THREE.Euler()),
+    mixed: false,
   };
 }
 
@@ -69,9 +75,21 @@ function hipsOf(rig: Rig, out: THREE.Vector3) {
 }
 
 /**
+ * Before anything poses the rig: its joints as they were last posed, not as
+ * they were drawn. A pose sets the turns it needs of a joint and trusts the
+ * rest are nothing; a hand-over leaves a little of every one, and an elbow
+ * left twisted held the handlebars a hand's length off them from then on.
+ */
+export function freshBody(f: BodyFlow) {
+  if (!f.mixed) return;
+  f.joints.forEach((o, i) => o.rotation.copy(f.posed[i]));
+  f.mixed = false;
+}
+
+/**
  * The rig's been posed for `key`: if the last frame was for something else,
  * ease over from it, in `T` seconds. Call it every frame the body's posed,
- * after everything else that poses it. `cut`: straight there, and start
+ * after everything else that poses it (and freshBody before). `cut`: straight there, and start
  * again from here (nobody could see the last frame's).
  */
 export function flowBody(rig: Rig, f: BodyFlow, key: string, dt: number, T = 0.22, cut = false) {
@@ -97,6 +115,8 @@ export function flowBody(rig: Rig, f: BodyFlow, key: string, dt: number, T = 0.2
     const k = f.t / f.T;
     const w = 1 - k * k * (3 - 2 * k);
     hipsOf(rig, hips).addScaledVector(f.offHips, w);
+    f.joints.forEach((o, i) => f.posed[i].copy(o.rotation));
+    f.mixed = true;
     f.joints.forEach((o, i) => o.quaternion.premultiply(turn.slerpQuaternions(NONE, f.off[i], w)));
     rig.root.quaternion.premultiply(turn.slerpQuaternions(NONE, f.offRoot, w));
     // (turned about the hips, and they're where they should be)

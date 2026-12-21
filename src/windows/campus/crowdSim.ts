@@ -18,6 +18,7 @@ import type { PlayerState } from './runner';
 import { sfx, type YellWord } from './sfx';
 import type { Play } from './fieldPlay';
 import type { Busk } from './busking';
+import type { Aloft } from './wheelRiders';
 import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
@@ -129,6 +130,8 @@ export type Person = {
   play?: Play;
   /** playing music at a spot, or sat listening (busking.ts) */
   busk?: Busk;
+  /** in a car of the Ferris wheel (wheelRiders.ts) */
+  aloft?: Aloft;
 };
 
 /** Everyone on campus now (Crowd.tsx fills this and steps it) */

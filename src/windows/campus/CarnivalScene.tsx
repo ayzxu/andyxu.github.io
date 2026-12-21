@@ -105,7 +105,8 @@ function boothParts(b: Booth, skirt: number): { paint: THREE.BufferGeometry[]; g
   const ud = d - 1.2;
   add(box(uw, UPPER, ud, 0, GROUND + UPPER / 2, -0.2), t.wall);
   const top = GROUND + UPPER;
-  // the door, its frame, and the windows
+  // the door, its frame, a step down to the aisle (which slopes), and the windows
+  add(box(1.7, skirt, 0.4, 0, 0.03 - skirt / 2, d / 2 + 0.12), t.trim);
   add(box(1.4, 2.4, 0.12, 0, 1.2, d / 2 + 0.04), t.trim);
   add(box(1.1, 2.2, 0.14, 0, 1.1, d / 2 + 0.05), '#24160e');
   for (const s of [-1, 1]) {
@@ -163,7 +164,7 @@ function boothParts(b: Booth, skirt: number): { paint: THREE.BufferGeometry[]; g
   switch (t.extra) {
     case 'turrets':
       for (const s of [-1, 1]) {
-        add(new THREE.CylinderGeometry(0.6, 0.65, top + 1.6, 14).translate(s * (w / 2 - 0.2), (top + 1.6) / 2, d / 2 - 0.3), t.wall);
+        add(new THREE.CylinderGeometry(0.6, 0.65, top + 1.6 + skirt, 14).translate(s * (w / 2 - 0.2), (top + 1.6 - skirt) / 2, d / 2 - 0.3), t.wall);
         add(new THREE.ConeGeometry(0.85, 1.8, 14).translate(s * (w / 2 - 0.2), top + 1.6 + 0.9, d / 2 - 0.3), t.roof);
       }
       break;
@@ -324,8 +325,10 @@ export function Carnival({ light }: { light: React.RefObject<Lighting> }) {
     const floor = new THREE.CircleGeometry(0.76, 16).rotateX(-Math.PI / 2).translate(0, -CAR_FLOOR + 0.02, 0);
     // two benches facing each other across the car, along the axle
     const benches = [-1, 1].flatMap((side) => [
-      box(0.4, 0.12, 1.2, side * (BENCH_BACK + 0.1), -CAR_FLOOR + 0.4, 0),
-      box(0.08, 0.3, 0.95, side * (BENCH_BACK + 0.3), -CAR_FLOOR + 0.6, 0),
+      // (short enough that their corners stay inside the tub's sides, and
+      // not so deep that the shins of whoever's opposite are in their edge)
+      box(0.32, 0.12, 1.02, side * (BENCH_BACK + 0.06), -CAR_FLOOR + 0.4, 0),
+      box(0.08, 0.3, 0.9, side * (BENCH_BACK + 0.22), -CAR_FLOOR + 0.6, 0),
     ]);
     const posts = [1, 3, 5, 7].map((i) =>
       new THREE.CylinderGeometry(0.035, 0.035, 0.84, 5).translate(Math.cos((i * Math.PI) / 4) * 0.8, -0.86, Math.sin((i * Math.PI) / 4) * 0.8),

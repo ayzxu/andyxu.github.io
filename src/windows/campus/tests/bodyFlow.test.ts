@@ -2,7 +2,7 @@
    everyone else's (poseEase.ts): over by degrees, never in a frame. */
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { flowBody, makeBodyFlow, noteBody } from '../bodyFlow';
+import { flowBody, freshBody, makeBodyFlow, noteBody } from '../bodyFlow';
 import { animateRunner, buildRunner, poseRider, poseThrow, poseSeated, THROW_RELEASE, type RunnerAnim } from '../runner';
 import { Act, blank, type Person } from '../crowdSim';
 import { limb, poseOf, type Pose } from '../crowdPose';
@@ -21,6 +21,32 @@ describe('your body', () => {
     rig.root.updateMatrixWorld(true);
     return rig.body.getWorldPosition(new THREE.Vector3());
   };
+
+  it('leaves no twist behind: each pose ends up as it would on a body that had done nothing else', () => {
+    const { rig, a, flow } = setup();
+    for (let i = 0; i < 40; i++) {
+      freshBody(flow);
+      rig.root.rotation.set(0, i / 40, 0);
+      animateRunner(rig, a, 7, false, 0.5, DT, () => 0);
+      // (a hand reached out for something: the forearm turned as well as bent)
+      for (const e of rig.elbow) e.rotation.z = 0.7;
+      flowBody(rig, flow, 'reach', DT);
+    }
+    const settled = (r: typeof rig, anim: RunnerAnim, f?: ReturnType<typeof makeBodyFlow>) => {
+      for (let i = 0; i < 40; i++) {
+        if (f) freshBody(f);
+        poseRider(r, anim, 'sport', 0, 0, 0, DT);
+        for (const e of r.elbow) e.rotation.z = 0;
+        if (f) flowBody(r, f, 'ride', DT);
+      }
+      return joints(r);
+    };
+    const eased = settled(rig, a, flow);
+    const other = setup();
+    settled(other.rig, other.a).forEach((q, k) => expect(q.angleTo(eased[k]), `joint ${k}`).toBeLessThan(0.02));
+    rig.dispose();
+    other.rig.dispose();
+  });
 
   it('gets up off a ride without a jump, and ends up stood exactly as it would', () => {
     const { rig, a, flow } = setup();

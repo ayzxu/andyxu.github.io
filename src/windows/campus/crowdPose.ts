@@ -9,6 +9,7 @@ import { hipHeight, legAt, strideAt, type Leg, type LegSize } from './gait';
 import { easePose } from './poseEase';
 import { sportPose } from './fieldPlay';
 import { buskPose } from './busking';
+import { aloftPose } from './wheelRiders';
 import { finishPose, holdHeld, type Arms } from './npcMotion';
 import { applyTouch, notePalms, type Legs } from './contact';
 
@@ -190,7 +191,8 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
 
   if (w.play) sportPose(w, out);
   if (w.busk) buskPose(w, t, out);
-  if (w.kind === 'sit' && !w.fall) restFeet(out, hipY, legs?.thigh ?? THIGH, legs?.shin ?? SHIN);
+  if (w.aloft) aloftPose(w, t, out, hipY);
+  else if (w.kind === 'sit' && !w.fall) restFeet(out, hipY, legs?.thigh ?? THIGH, legs?.shin ?? SHIN);
   const jig = (k: number) => Math.sin(t * k + seed);
   switch (w.react) {
     case Act.Dodge:

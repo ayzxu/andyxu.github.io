@@ -29,6 +29,7 @@ import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, HANG_ARMS, type Arm, type DunkId } from './dunks';
 import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
+import { restOnKnees, type KneeRest } from './kneeRest';
 import { blendTime } from './poseFlow';
 import { cadenceAt, hipHeight, legAt, standing as standOn, standingHeight, strideAt, type Leg, type LegSize } from './gait';
 
@@ -869,6 +870,13 @@ export function animateRunner(
   if (!airborne && air > 0.002) settleSoles(rig, false, floor, Math.max(0, low) * (1 - air), Math.min(1, air * 12));
 }
 
+/** Something worn on the back, `w` (0..1) of the way on: grown out of the
+    body it sits against, and gone altogether at nothing. */
+export function wear(part: THREE.Object3D, w: number) {
+  part.visible = w > 0.01;
+  part.scale.setScalar(w > 0.99 ? 1 : Math.max(w, 0.01));
+}
+
 /** Keep the shoes out of the floor, whatever's been done to the legs since
     they were put on it */
 export const keepOffFloor = (rig: Rig, floor: (x: number, z: number) => number) => settleSoles(rig, true, floor);
@@ -1348,6 +1356,52 @@ export function poseSeated(rig: Rig, a: RunnerAnim, dt: number, reach: number, t
   }
   rig.spine.rotation.set(P.spine + breathe * 2 + reach * 0, 0, 0);
   rig.neck.rotation.set(P.neck + Math.sin(a.time * 0.4) * 0.05 - think * 0.08, Math.sin(a.time * 0.27) * 0.14, think * 0.08);
+}
+
+const kneeRest: KneeRest = { hip: 0, knee: 0, ankle: 0, shoulder: 0, elbow: 0 };
+
+/**
+ * Pose someone riding the Ferris wheel (rig.root at the hips, `drop` over
+ * the car's floor, facing across the car): sat back with a hand on each
+ * knee, taking in the view, now one way and now the other, leaning a little
+ * towards whatever it is.
+ */
+export function poseAloft(rig: Rig, a: RunnerAnim, dt: number, drop = SEAT_HIPS) {
+  poseSeated(rig, a, dt, 1, 0);
+  const T = a.time;
+  const lean = -0.06 + 0.008 * Math.sin(T * 1.5);
+  // (a long look, held, then round to the other side)
+  const look = Math.tanh(2.2 * Math.sin(T * 0.36)) * (0.75 + 0.25 * Math.sin(T * 0.83 + 1));
+  rig.body.position.set(0, 0, 0);
+  const hip = rig.hip[0].position;
+  const shoulder = rig.shoulder[0].position;
+  const palm = rig.hands[0].position;
+  restOnKnees(
+    {
+      thigh: -rig.knee[0].position.y,
+      shin: -rig.ankle[0].position.y,
+      ankle: -rig.soles[0].position.y,
+      up: rig.spine.position.y + shoulder.y - hip.y,
+      ahead: shoulder.z - hip.z,
+      upper: -rig.elbow[0].position.y,
+      fore: Math.hypot(palm.y, palm.z),
+    },
+    drop + hip.y,
+    lean,
+    kneeRest,
+  );
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    rig.hip[i].rotation.set(kneeRest.hip, 0, side * 0.1);
+    rig.knee[i].rotation.x = kneeRest.knee;
+    rig.ankle[i].rotation.x = kneeRest.ankle;
+    // (in to the knees, and giving what the lean takes, so the hands stay put)
+    rig.shoulder[i].rotation.set(kneeRest.shoulder, 0, side * -0.1 - look * 0.03);
+    // (the palm's a little ahead of the forearm's line)
+    rig.elbow[i].rotation.x = kneeRest.elbow + Math.atan2(palm.z, -palm.y);
+  }
+  rig.spine.rotation.set(lean, look * 0.05, look * -0.03);
+  rig.neck.rotation.set(0.06 + 0.05 * Math.sin(T * 0.5), look * 0.72, look * -0.05);
 }
 
 /**

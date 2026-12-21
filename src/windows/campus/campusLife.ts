@@ -24,6 +24,7 @@ import { Act, blank, people, type Person } from './crowdSim';
 import { LIFE_T, PAGE_EVERY, YOGA_HOLD, free, player, poseBack, setMove, yawTo, type Move } from './fieldPlay';
 import { sfx } from './sfx';
 import { strikeWeight, touch } from './contact';
+import { buskSpots, caseAt } from './busking';
 
 export type LifeKind = 'frisbee' | 'football' | 'picnic' | 'yoga' | 'footbag' | 'cornhole' | 'laptops';
 
@@ -1316,6 +1317,12 @@ export function grassHeldDown(): Flat[] {
   for (const f of lifeFixtures()) {
     const half = FLAT[f.kind];
     if (half) out.push({ x: f.x, z: f.z, yaw: f.yaw, wide: half[0], long: half[1] });
+  }
+  // (a guitarist's case, its lid up behind it)
+  for (const b of buskSpots()) {
+    if (b.kind !== 'guitar') continue;
+    const [x, z] = caseAt(b);
+    out.push({ x, z, yaw: b.yaw, wide: 0.53, long: 0.3 });
   }
   const net = lawnCourts().spike;
   if (net) out.push({ x: net.x, z: net.z, yaw: 0, wide: SPIKE.rim * 0.85, long: SPIKE.rim * 0.85 });
