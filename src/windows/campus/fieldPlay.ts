@@ -1312,9 +1312,13 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
     }
     case 'pass': {
       // a chest pass: pushed out from the chest, back in
-      const go = ease(t / 0.1) * (1 - ease((t - 0.22) / 0.2));
-      set(out.armL, -1.0 - 0.5 * go, -0.38 + 0.33 * go, -1.3 + 1.25 * go, 0);
-      set(out.armR, -1.0 - 0.5 * go, 0.38 - 0.33 * go, -1.3 + 1.25 * go, 0);
+      // (from the chest, the forearms level, to the ends of the arms in
+      // 0.12 s: hoopsGame's NPC_PASS, where the ball leaves them; held out
+      // after it a moment, then back)
+      const go = ease(t / 0.12) * (1 - ease((t - 0.28) / 0.22));
+      set(out.armL, -0.3 - 1.2 * go, -0.24 + 0.19 * go, -1.42 + 1.37 * go, 0);
+      set(out.armR, -0.3 - 1.2 * go, 0.24 - 0.19 * go, -1.42 + 1.37 * go, 0);
+      out.nod = Math.min(out.nod, -0.1 * go);
       // stepping into it
       out.lean = Math.max(out.lean, 0.12 * go);
       lunge(0.7 * go);
