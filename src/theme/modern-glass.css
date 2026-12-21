@@ -818,7 +818,7 @@
 }
 
 :root[data-theme="modern"] .campus-hoops-banner[data-tone="big"] {
-  font-size: 46px;
+  font-size: clamp(30px, 9cqw, 46px);
   font-style: italic;
   -webkit-text-stroke: 0;
   text-shadow: 0 3px 0 #9a2a00, 0 6px 18px rgba(0, 0, 0, 0.55);
@@ -832,11 +832,11 @@
   top: calc(var(--m-titlebar-h) + 108px);
 }
 
-:root[data-theme="modern"] .campus-content:fullscreen .campus-hoops {
+:root[data-theme="modern"] .campus-content:fullscreen:not(.is-touch) .campus-hoops {
   top: 56px;
 }
 
-:root[data-theme="modern"] .campus-content:fullscreen .campus-hoops-turbo {
+:root[data-theme="modern"] .campus-content:fullscreen:not(.is-touch) .campus-hoops-turbo {
   top: 108px;
 }
 
@@ -844,7 +844,15 @@
   top: calc(var(--m-titlebar-h) + 136px);
 }
 
-:root[data-theme="modern"] .campus-content:fullscreen .campus-hoops-pkg {
+:root[data-theme="modern"] .campus-hoops-streaks {
+  top: calc(var(--m-titlebar-h) + 172px);
+}
+
+:root[data-theme="modern"] .campus-content:fullscreen:not(.is-touch) .campus-hoops-streaks {
+  top: 172px;
+}
+
+:root[data-theme="modern"] .campus-content:fullscreen:not(.is-touch) .campus-hoops-pkg {
   top: 136px;
 }
 
@@ -981,8 +989,13 @@
 
 :root[data-theme="modern"] .is-touch .campus-credit {
   top: calc(var(--touch-top) + 30px);
-  padding: 0 7px;
+  padding: 1px 8px;
+  border-radius: 9px;
   font-size: 9px;
+}
+
+:root[data-theme="modern"] .is-touch.is-photo .campus-credit {
+  top: auto;
 }
 
 /* a game's score bar: under the credit (two lines on a phone held upright), not touching it */
@@ -1071,4 +1084,31 @@
 :root[data-theme="modern"] .is-touch .campus-hoops-turbo span {
   padding: 0;
   background: none;
+}
+
+:root[data-theme="modern"] .is-touch .campus-hoops-pkg {
+  top: calc(var(--touch-top) + 152px);
+}
+
+:root[data-theme="modern"] .is-touch .campus-hoops-streaks {
+  top: calc(var(--touch-top) + 126px);
+}
+
+/* (a phone on its side: a call's along the top row, between the name and the buttons) */
+@container campus-hud (max-height: 440px) {
+  :root[data-theme="modern"] .is-touch .campus-hoops-banner,
+  :root[data-theme="modern"] .is-touch .campus-hoops-banner[data-tone="big"] {
+    max-width: calc(100% - 480px);
+    font-size: 20px;
+    line-height: 1.15;
+  }
+}
+
+/* (and on the narrowest phone, small enough to be done above the buttons' hint) */
+@container campus-hud (max-width: 350px) {
+  :root[data-theme="modern"] .is-touch .campus-hoops-banner,
+  :root[data-theme="modern"] .is-touch .campus-hoops-banner[data-tone="big"] {
+    font-size: 21px;
+    line-height: 1.15;
+  }
 }

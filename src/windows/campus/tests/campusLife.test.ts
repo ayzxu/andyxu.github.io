@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CORNHOLE, LIFE_ROOM, LIFE_SLEEP, THING_MAX, boardFrame, groups, joinLife, lifeFixtures, lifeSpots, step, stepLife, things, type LifeKind, type LifeSpot } from '../campusLife';
 import { Act, blank, knockPerson, people, stepCrowd } from '../crowdSim';
-import { LANDMARKS, PITCHES, floorAt, groundAt, isFree, postAt } from '../world';
+import { LANDMARKS, PITCHES, floorAt, groundAt, isFree, onGrass, postAt } from '../world';
 import { onMidway } from '../carnival';
 import { pitchLocal, pitchWorld } from '../pitches';
 import { buskSpots } from '../busking';
@@ -60,6 +60,7 @@ describe('where the groups are', () => {
     for (const s of spots) {
       over(s, s.pad * 0.8, (x, z) => {
         expect(lawnAt(x, z), `${s.kind} on lawn`).toBeLessThan(0.02);
+        expect(onGrass(x, z), `${s.kind} on grass, not paving`).toBe(true);
         expect(Math.abs(groundAt(x, z) - s.y), `${s.kind} level`).toBeLessThan(0.45);
         expect(isFree(x, z, 0.5, groundAt(x, z), -1), `${s.kind} out of buildings`).toBe(true);
         expect(onMidway(x, z, 2), `${s.kind} off the midway`).toBe(false);

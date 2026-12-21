@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BEAT, GUITAR, SIMPLE_ARMS, buskSpots, djTable, heldBy, performer, playing, type BuskSpot } from './busking';
+import { BEAT, GUITAR, SIMPLE_ARMS, buskSpots, caseAt, djTable, heldBy, performer, playing, type BuskSpot } from './busking';
 import { BuskMusic } from './buskMusic';
 import { sim } from './sim';
 import type { HudEls } from './CampusScene';
@@ -170,15 +170,14 @@ export function Buskers({ hud, volume }: Props) {
     };
     const shown: Shown[] = buskSpots().map((spot, i) => {
       const s: Shown = { spot, i, cones: [], platters: [] };
-      const fx = Math.sin(spot.yaw);
-      const fz = Math.cos(spot.yaw);
       if (spot.kind === 'guitar') {
         s.guitar = mesh(geo.guitar);
         s.guitar.matrixAutoUpdate = false;
         s.guitar.visible = false;
         group.add(s.guitar);
         const c = mesh(geo.case);
-        setAt(c, spot.x + fx * 1.15, spot.y, spot.z + fz * 1.15, spot.yaw);
+        const [cx, cz] = caseAt(spot);
+        setAt(c, cx, spot.y, cz, spot.yaw);
         group.add(c);
       } else if (spot.kind === 'dj') {
         const t = djTable(spot);

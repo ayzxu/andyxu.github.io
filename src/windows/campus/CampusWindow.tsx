@@ -109,9 +109,6 @@ import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_L
 import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
 import { GuideCard } from './GuideCard';
 
-/* Coats of paint the Fence gets, one per press */
-
-
 /** A field of view as the lens that gives it on a full-frame camera */
 const lens = (fov: number) => `${Math.round(12 / Math.tan((fov * Math.PI) / 360))} mm`;
 
@@ -161,7 +158,6 @@ function useMedia(query: string): boolean {
   return match;
 }
 
-/** A row of choices, Mac segmented-control style */
 /** A row of colours to pick one from; with `any`, the browser's own picker
     as one more */
 function Swatches({ label, value, options, any, onChange }: { label: string; value: string; options: Swatch[]; any?: boolean; onChange: (hex: string) => void }) {
@@ -773,6 +769,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     const next = panel === p ? null : p;
     setPanel(next);
     unlock();
+    // (shut again by its own button: the keys are yours again, not the button's)
+    if (next === null) focusView();
     if (next === 'garage') {
       const s = player.current;
       // (and off the Ferris wheel)
@@ -1552,14 +1550,34 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     setJoy(x, y);
   };
   const releaseStick = () => setJoy(0, 0);
-  // (the stick goes on the Ferris wheel: let go of it)
-  useEffect(() => {
-    if (onFerris) setJoy(0, 0);
-  }, [onFerris]);
+  // (the stick goes on the Ferris wheel, at the chess table, up in the
+  // flyover: with a thumb still on it, it's let go of, or you'd walk off on
+  // your own when it came back)
+  const holdStick = useCallback((el: HTMLDivElement | null) => {
+    stick.current = el;
+    if (!el) player.current.joy = { x: 0, y: 0 };
+  }, []);
   /** A button held down, as a key. The pad's buttons are the same DOM nodes
       from one layout to the next, so a finger lets go of the key it pressed
       (kept by pointer), not whatever key the button stands for by then. */
   const heldBy = useRef(new Map<number, string>());
+  // (a finger lifted anywhere: the button may be gone from under it by then)
+  useEffect(() => {
+    const held = heldBy.current;
+    const s = player.current;
+    const lift = (e: PointerEvent) => {
+      const code = held.get(e.pointerId);
+      if (code === undefined) return;
+      held.delete(e.pointerId);
+      s.keys.delete(code);
+    };
+    window.addEventListener('pointerup', lift, true);
+    window.addEventListener('pointercancel', lift, true);
+    return () => {
+      window.removeEventListener('pointerup', lift, true);
+      window.removeEventListener('pointercancel', lift, true);
+    };
+  }, []);
   const holdKey = (code: string, also?: () => void) => {
     const release = (e: React.PointerEvent) => {
       const held = heldBy.current.get(e.pointerId);
@@ -1739,13 +1757,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       {race === 'off' ? 'Buggy race' : 'Leave race'}
     </button>
   );
-  const garageButton = (
-    <button type="button" className="mac-button" aria-expanded={panel === 'garage'} aria-controls="campus-garage" disabled={inGame && panel !== 'garage'} onClick={() => openPanel('garage')}>
+  // (no changing ride or clothes in the middle of a game: away with them,
+  // rather than two dead buttons over the court)
+  const garageButton = (!inGame || panel === 'garage') && (
+    <button type="button" className="mac-button" aria-expanded={panel === 'garage'} aria-controls="campus-garage" onClick={() => openPanel('garage')}>
       Garage
     </button>
   );
-  const closetButton = (
-    <button type="button" className="mac-button" aria-expanded={panel === 'closet'} aria-controls="campus-closet" disabled={inGame && panel !== 'closet'} onClick={() => openPanel('closet')}>
+  const closetButton = (!inGame || panel === 'closet') && (
+    <button type="button" className="mac-button" aria-expanded={panel === 'closet'} aria-controls="campus-closet" onClick={() => openPanel('closet')}>
       Closet
     </button>
   );
@@ -2159,7 +2179,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   <button type="button" className="mac-button" onClick={() => setCloset({ ...DEFAULT_CLOSET })}>
                     Reset
                   </button>
-                  <button type="button" className="mac-button default" onClick={() => setPanel(null)}>
+                  <button
+                    type="button"
+                    className="mac-button default"
+                    onClick={() => {
+                      setPanel(null);
+                      focusView();
+                    }}
+                  >
                     Done
                   </button>
                 </div>
@@ -2354,12 +2381,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 photoSettings
               )}
               <div className="campus-photo-buttons">
-              <button type="button" className="mac-button" onClick={leavePhoto}>
-                Done
-              </button>
-              <button type="button" className="mac-button" onClick={() => void copyLink()}>
-                Copy link
-              </button>
+                <button type="button" className="mac-button" onClick={leavePhoto}>
+                  Done
+                </button>
+                <button type="button" className="mac-button" onClick={() => void copyLink()}>
+                  Copy link
+                </button>
                 <button type="button" className="mac-button default" onClick={takePhoto}>
                   Take photo
                 </button>
@@ -2526,7 +2553,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={again(rematchVolley)} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onLeave={leaveHoops} onOver={freeCursor} />}
 
-        {mode === 'walk' && jetOn && !shooting && (
+        {mode === 'walk' && jetOn && !panel && !shooting && (
           <div
             className="campus-fuel"
             aria-hidden
@@ -2571,13 +2598,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 </div>
               </div>
             )
-          ) : touch ? (
+          ) : touch && panel ? null : touch ? (
+            // (a panel open takes the thumbs' half of the view: the stick and
+            // the pad go, rather than poke out from behind it)
             <>
               {/* (none on the Ferris wheel: it takes you round; nor sat at the chess table) */}
               {!onFerris && !seated && (
                 <div
-                  ref={stick}
-                  className={`campus-stick${touch && guideMove === 'move' ? ' campus-guide-pulse' : ''}`}
+                  ref={holdStick}
+                  className={`campus-stick${guideMove === 'move' ? ' campus-guide-pulse' : ''}`}
                   aria-hidden
                   onPointerDown={onStick}
                   onPointerMove={onStick}
@@ -2780,13 +2809,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           <GuideCard player={player} touch={touch} onTour={TOUR.length > 0 ? startTour : undefined} onDone={focusView} />
         )}
 
-        <p className="campus-credit">
+        <p className={`campus-credit${farPlaces.some((g) => /NAIP/.test(g.credit)) ? ' campus-credit-long' : ''}`}>
           <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
             © OpenStreetMap contributors
           </a>{' '}
           ·{' '}
           <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">
-            Terrain: AWS Terrain Tiles
+            {touch ? 'Terrain: AWS' : 'Terrain: AWS Terrain Tiles'}
           </a>
           {/* (worlds whose colours come from aerial photography, once they're in) */}
           {farPlaces.some((g) => /NAIP/.test(g.credit)) && (

@@ -11,7 +11,7 @@ import { solidAt, standAt, treeHit } from './world';
 import { hitPerson, personAt, throwsBack, type Person } from './crowdSim';
 import { carAt } from './trafficSim';
 import { Particles } from './particles';
-import type { PlayerState } from './runner';
+import { THROW_RELEASE, type PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim } from './sim';
 import { arena } from './arena';
@@ -21,7 +21,7 @@ const BALLS = 24;
 /** A snowball still in your hand (its age till it's let go of) */
 const HELD = -2;
 /** How far into a throw (runner.ts poseThrow) it leaves the hand: the arm over the shoulder, coming through */
-const RELEASE = 0.075;
+const RELEASE = THROW_RELEASE;
 const SPLATS = 48;
 const SPEED = 23;
 const GRAVITY = 13;

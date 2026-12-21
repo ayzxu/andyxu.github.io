@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { ACTIVITIES, activityFor, hoopsCourt, kickField, tennisCourt } from '../activities';
-import { CHESS_TABLE, FENCE_CENTRE, LANDMARKS, isFree } from '../world';
-import { courtNear, JOIN_RANGE } from '../hoopsGame';
+import { CHESS_TABLE, FENCE_CENTRE, LANDMARKS, PITCHES, floorAt, groundAt, isFree } from '../world';
+import { APRON, courtNear, JOIN_RANGE } from '../hoopsGame';
 import { tennisCourtNear } from '../tennisGame';
 import { JOIN_RANGE_VOLLEY } from '../volleyGame';
 import { inPatch, lawnCourts, SPIKE } from '../lawn';
 import { fieldAt } from '../kicking';
 import { onTrack } from '../toppleGame';
 import { nearWheel } from '../ferris';
-import { ENCLOSURES } from '../venues';
+import { BENCH, BENCHES, ENCLOSURES } from '../venues';
 import { pitchLocal } from '../pitches';
 
 const at = (id: string) => {
@@ -25,6 +25,25 @@ describe('Go to… for the things to do', () => {
       expect(isFree(v!.x, v!.z), a.label).toBe(true);
       expect(Number.isFinite(v!.yaw + v!.pitch), a.label).toBe(true);
     }
+  });
+
+  it('stands you on the ground there, not up on a bench', () => {
+    for (const a of ACTIVITIES) {
+      const v = a.arrive()!;
+      for (let k = 0; k < 8; k++) {
+        const x = v.x + Math.cos((k * Math.PI) / 4) * 0.4;
+        const z = v.z + Math.sin((k * Math.PI) / 4) * 0.4;
+        expect(floorAt(x, z).y - groundAt(x, z), a.label).toBeLessThan(0.25);
+      }
+    }
+  });
+
+  it('has the basketball benches out past where a 2-on-2 runs', () => {
+    const c = hoopsCourt()!;
+    const by = BENCHES.map((b) => pitchLocal(c, b.x, b.z)).filter(([u, v]) => Math.abs(u) < 3 && Math.abs(v) < c.wid / 2 + 6);
+    expect(by.length).toBe(2);
+    for (const [, v] of by) expect(Math.abs(v) - BENCH.depth / 2).toBeGreaterThan(c.wid / 2 + APRON);
+    expect(PITCHES).toContain(c);
   });
 
   it("doesn't share a name with a landmark, or with another", () => {

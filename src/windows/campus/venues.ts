@@ -323,8 +323,10 @@ if (TRACK) {
 }
 for (const p of PITCHES) {
   if (p.kind === 'basketball') {
-    const v = p.wid / 2 + Math.min(1.2, p.run[1] - 0.3);
-    for (const sv of [-1, 1]) addBench(p, 0, sv * (v + 0.2), -sv);
+    // beyond the run-off, and as far out again as a 2-on-2 may chase a ball
+    // (hoopsGame.ts APRON): nearer, and players ran through them
+    const v = p.wid / 2 + Math.max(p.run[1] + 0.6, 3.5);
+    for (const sv of [-1, 1]) addBench(p, 0, sv * v, -sv);
   } else if (p.kind === 'soccer') {
     for (const u of [-6, 6]) addBench(p, u, p.wid / 2 + 2.2, -1);
   } else if (p.kind === 'tennis') {

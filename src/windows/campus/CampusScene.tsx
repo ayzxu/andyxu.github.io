@@ -57,14 +57,16 @@ import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
 import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
-import { animateRunner, buildRunner, fitRig, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { flowBody, freshBody, makeBodyFlow, noteBody } from './bodyFlow';
+import { flowCamera, makeCameraFlow } from './cameraFlow';
+import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
 import { airSteer, HOP_WINDOW, strafeGain } from './hop';
-import { cameraFits, cameraRoom, CAM_CLEAR, nearFor, viewSides } from './camera';
+import { ballClear, cameraFits, cameraRoom, CAM_CLEAR, nearFor, viewSides } from './camera';
 import { feetOn } from './terrain';
 import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from './glide';
 import { WingTrail } from './wingTrail';
@@ -77,7 +79,7 @@ import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
 import { ChessTable } from './ChessTable';
 import { Carnival } from './CarnivalScene';
-import { aboard, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWheel, wheel, wheelSolid } from './ferris';
+import { aboard, CAR_FLOOR, CAR_HIPS, endFerris, facingFor, nearWheel, riderPose, standSpot, stepWheel, wheel, wheelSolid } from './ferris';
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
 import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
@@ -134,6 +136,7 @@ import {
 import { ModernEffects, OneBitEffects } from './Effects';
 import { NightSky } from './NightSkyScene';
 import { CampusLife } from './CampusLifeScene';
+import { grassHeldDown } from './campusLife';
 import { LawnProps } from './LawnProps';
 import { SKY_NOW } from './skyNow';
 import { WalkingToTheSky } from './WalkingToTheSky';
@@ -318,12 +321,22 @@ const COARSE = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer:
 const DRIFT_LABEL = ['Drift', 'Mini-turbo', 'Super mini-turbo', 'Ultra mini-turbo'];
 
 function HudFeed({ player, hud }: { player: React.RefObject<PlayerState>; hud: React.RefObject<HudEls> }) {
-  const last = useRef({ speed: '', drift: '', fuel: '', hop: '', hopSpeed: '', hopShown: false, frames: 0, time: 0 });
+  const last = useRef({ speed: '', drift: '', fuel: '', hop: '', hopSpeed: '', hopShown: null as boolean | null, frames: 0, time: 0 });
+  /** the elements those were written to: put away and brought back (a panel, a photo), they start blank */
+  const wrote = useRef<Partial<HudEls>>({});
   useFrame((_, delta) => {
     const s = player.current;
     const h = hud.current;
     if (!s || !h) return;
     const l = last.current;
+    const w = wrote.current;
+    if (h.speed !== w.speed) l.speed = '';
+    if (h.drift !== w.drift) l.drift = '';
+    if (h.fuel !== w.fuel) l.fuel = '';
+    if (h.hop !== w.hop) l.hopShown = null;
+    if (h.hopSpeed !== w.hopSpeed) l.hopSpeed = '';
+    if (h.hopChain !== w.hopChain) l.hop = '\0';
+    Object.assign(w, h);
     if (h.speed) {
       const text = String(Math.round(Math.abs(s.ride.speed) * 3.6));
       if (text !== l.speed) h.speed.textContent = l.speed = text;
@@ -998,7 +1011,7 @@ const BLADES: Record<Season, [string, string]> = {
 
 function Grass({ count, still, season }: { count: number; still: boolean; season: Season }) {
   const grass = useMemo(
-    () => createGrass(count, { base: new THREE.Color(BLADES[season][0]), tip: new THREE.Color(BLADES[season][1]) }),
+    () => createGrass(count, { base: new THREE.Color(BLADES[season][0]), tip: new THREE.Color(BLADES[season][1]) }, undefined, grassHeldDown()),
     [count, season],
   );
   useEffect(() => () => grass.dispose(), [grass]);
@@ -1415,11 +1428,19 @@ function Runner({
   useEffect(() => () => rig.dispose(), [rig]);
   /** how much of the jetpack's hang is in the body (eased) */
   const jetW = useRef(0);
+  // how much of each there is on your back, as you put them on and off
+  const onBack = useRef({ jet: 0, pack: closet.pack ? 1 : 0 });
   const swing = useRef(jetSwing());
   const jetWas = useRef({ on: false, along: 0, across: 0, vy: 0 });
   const anim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
   // in a game: easing from one pose into the next, landings in the knees
   const flow = useMemo(() => makeFlow(), []);
+  // and from one thing you're doing into another
+  const doing = useMemo(() => makeBodyFlow(rig), [rig]);
+  const throws = useRef({ n: 0, t: 9 });
+  // the hand a game has on something, how much, and where you were
+  const grip = useRef({ w: 0, hand: -1 as 1 | -1, racket: false, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0 });
+  const drift = useRef(0);
   const flowIn = useMemo<FlowIn>(() => ({ pose: 'none', poseT: 0, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: 0 }), []);
   // footprints in the snow, and the clock they fade by
   const prints = useMemo(() => new SkidMarks({ colour: SNOW_MARK, lit: true, count: 600 }), []);
@@ -1475,25 +1496,46 @@ function Runner({
     // (lying inside a buggy, nobody sees them, nor in a car, once they're
     // in; lining up a kick, the camera's behind them)
     const boarding = s.mode === 'ride' && !!s.boarding;
-    rig.root.visible = ((view === 'behind' && !s.camClose) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && (boarding || (!(s.mode === 'ride' && body === 'buggy') && !jack.car)) && !topple.on;
+    rig.root.visible = ((view === 'behind' ? !s.camClose : s.camOut) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && (boarding || (!(s.mode === 'ride' && body === 'buggy') && !jack.car)) && !topple.on;
+    // (posed for this: over from whatever you were doing the frame before,
+    // if anyone could see it)
+    const posed = (what: string, T?: number) => {
+      if (!rig.root.visible) doing.key = '';
+      else flowBody(rig, doing, what, dt, T);
+    };
     // on the Ferris wheel: in your car as it goes round (even in a photo,
     // if the wheel's still turning), getting in and out
     const onWheel = wheel.ride && s.mode === 'walk' ? riderPose(wheel.ride) : null;
+    // what's on your back: the backpack, or the jetpack in its place, or
+    // nothing where there's a seat back it would go through; put on and
+    // taken off, rather than there one frame and gone the next
+    if (!photo.on) {
+      const backed = !!onWheel?.sitting || (s.mode === 'ride' && (body === 'kart' || body === 'buggy' || !!jack.car));
+      const k = still ? 1 : Math.min(1, dt * 14);
+      const w = onBack.current;
+      w.jet += ((s.jet.equipped && !backed ? 1 : 0) - w.jet) * k;
+      w.pack += ((closet.pack && !s.jet.equipped && !backed ? 1 : 0) - w.pack) * k;
+      wear(rig.jet, w.jet);
+      for (const p of rig.pack) wear(p, w.pack);
+      for (const p of rig.straps) wear(p, Math.max(w.jet, w.pack));
+    }
     if (onWheel && (onWheel.sitting || photo.on)) {
       rig.root.position.set(onWheel.x, onWheel.y, onWheel.z);
       wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, onWheel.facing + Math.PI);
       wheelAxle.set(Math.cos(WHEEL.yaw), 0, -Math.sin(WHEEL.yaw));
       rig.root.quaternion.setFromAxisAngle(wheelAxle, -onWheel.swing).multiply(wheelYaw);
-      if (!photo.on && onWheel.sitting) poseSeated(rig, anim.current, dt, 1, 0);
+      if (!photo.on && onWheel.sitting) {
+        freshBody(doing);
+        poseAloft(rig, anim.current, still ? 0 : dt, CAR_FLOOR - 0.02 - CAR_HIPS);
+        posed('wheel', 0.35);
+      }
       if (onWheel.sitting) return;
     }
     // in photo mode, the runner holds the pose they were caught in
     if (photo.on) return;
+    freshBody(doing);
 
-    // the jetpack in place of the backpack, its flames as hard as it fires
-    rig.jet.visible = s.jet.equipped;
-    for (const p of rig.pack) p.visible = !s.jet.equipped && closet.pack;
-    for (const p of rig.straps) p.visible = s.jet.equipped || closet.pack;
+    // the jetpack's flames, as hard as it fires
     const t = s.jet.thrust;
     for (let i = 0; i < rig.flames.length; i++) {
       const f = rig.flames[i];
@@ -1510,6 +1552,7 @@ function Runner({
       rig.root.position.set(s.seat.x, groundAt(s.seat.x, s.seat.z) + SEAT_HIPS, s.seat.z);
       rig.root.rotation.set(0, s.seat.facing + Math.PI, 0);
       poseAtTable(rig, anim.current, dt, 'user', 0, seatMood.current);
+      posed('table', 0.5);
       return;
     }
     if (s.mode === 'ride' && s.boarding && (jack.car || seat.current)) {
@@ -1530,21 +1573,28 @@ function Runner({
       wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.boarding.facing + Math.PI);
       rig.root.quaternion.slerpQuaternions(wheelYaw, seatTurn, THREE.MathUtils.smoothstep(k, 0.1, 0.9));
       poseBoarding(rig, anim.current, jack.car ? 'kart' : body, k, dt);
+      posed('board', 0.16);
       return;
     }
     if (s.mode === 'ride' && seat.current) {
       // sat on the ride, turned and banked with it
       seat.current.getWorldPosition(rig.root.position);
       seat.current.getWorldQuaternion(rig.root.quaternion);
-      poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, body === 'skate' || body === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: s.ride.drift, boost: s.ride.boost > 0, airborne: s.ride.airborne });
+      // (into a drift and out of it, the body goes with it)
+      drift.current += (s.ride.drift - drift.current) * Math.min(1, dt * 9);
+      poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, body === 'skate' || body === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: drift.current, boost: s.ride.boost > 0, airborne: s.ride.airborne });
       if (body === 'skate') poseSkater(rig, s.ride.skate, s.ride.steer, seat.current.position.y);
       // both hands on the grips, wherever your weight's thrown and the bars are turned
       const grips = seat.current.userData.grips as THREE.Object3D[] | undefined;
+      posed('ride');
       if (grips && grips.length === 2) {
+        // (getting on, they come to them)
+        const w = doing.on ? doing.t / doing.T : 1;
         for (let i = 0; i < 2; i++) {
           rig.root.updateMatrixWorld(true);
-          reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, grips[i].getWorldPosition(hipsAt), 1);
+          reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, grips[i].getWorldPosition(hipsAt), w);
         }
+        noteBody(rig, doing);
       }
       return;
     }
@@ -1555,18 +1605,14 @@ function Runner({
     const before = anim.current.phase;
     // (in a game, the stride eased between speeds: see poseFlow)
     const gait = s.mode !== 'walk' ? 0 : arena.on ? gaitSpeed(flow, s.speed, dt) : s.speed;
+    // (a game's landings are poseFlow's)
+    anim.current.give = arena.on ? 0 : 1;
     // (stepping into the wheel's car, its floor's under you)
     animateRunner(rig, anim.current, gait, s.airborne, s.turnRate, dt, onWheel ? () => feet : (x, z) => standAt(x, z, feet).y);
     poseThrow(rig, s.throwT);
-    if (s.throwT < 0.3) {
-      // (where your throwing hand is, for the snowball in it)
-      rig.root.updateMatrixWorld(true);
-      rig.hands[1].getWorldPosition(hipsAt);
-      yourHand.x = hipsAt.x;
-      yourHand.y = hipsAt.y;
-      yourHand.z = hipsAt.z;
-      yourHand.at = performance.now();
-    }
+    // (another throw, before the arm's back from the last one or not: up from where it is)
+    if (s.throwT < throws.current.t) throws.current.n++;
+    throws.current.t = s.throwT;
     if (fieldGoal.phase === 'runup' || fieldGoal.phase === 'flight') kickLeg(rig, fieldGoal.phase === 'runup' ? fieldGoal.t - RUNUP : fieldGoal.t);
     // thrown off the ride: tumbling through the air, sprawled, getting up
     // (tipped about the hips, which come down to the ground as you land)
@@ -1590,15 +1636,18 @@ function Runner({
       if (th.phase === 'up') propHands(rig, b.tilt, th.facing, b.up, s.x, s.y, s.z);
       for (const w of rig.wings) w.visible = false;
       rig.racket.visible = false;
+      posed('thrown', 0.14);
       return;
     }
     const g = s.glide;
+    // (how far the wings have you laid out: gathering, and settling)
+    const laid = THREE.MathUtils.smoothstep(g.open, 0, 1);
     // up on the jetpack: hung from it, tipped the way you're going (about
     // the hips), the legs trailing
     {
       const up = s.mode === 'walk' && s.jet.equipped && s.airborne && !arena.on;
       jetW.current += ((up ? 1 : 0) - jetW.current) * Math.min(1, dt * (up ? 5 : 9));
-      const w = jetW.current * (1 - g.open);
+      const w = jetW.current * (1 - laid);
       if (w > 0.001) {
         const fx = -Math.sin(s.facing);
         const fz = -Math.cos(s.facing);
@@ -1622,10 +1671,10 @@ function Runner({
     }
     // gliding: laid out flat along the flight, banked into turns, turned
     // about the hips rather than the feet
-    poseGlider(rig, g.open, g.boost, anim.current.time);
-    if (g.open > 0.001) {
-      const tilt = g.open * (Math.PI / 2 - 0.1 - g.climb * 0.85);
-      const roll = -g.open * THREE.MathUtils.clamp(g.turn * 0.5, -0.95, 0.95);
+    poseGlider(rig, laid, g.boost, anim.current.time);
+    if (laid > 0.0001) {
+      const tilt = laid * (Math.PI / 2 - 0.1 - g.climb * 0.85);
+      const roll = -laid * THREE.MathUtils.clamp(g.turn * 0.5, -0.95, 0.95);
       rig.root.rotation.set(tilt, s.facing + Math.PI, roll, 'YZX');
       hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
       rig.root.position.set(s.x, s.y + 0.95 - hipsAt.y, s.z);
@@ -1677,11 +1726,34 @@ function Runner({
       flowRoot(rig, flow, f, dt);
       // a hand or the racket put on what the game says you're touching
       const tch = arena.touch;
-      if (tch.w > 0 && performance.now() - tch.at < 150) {
+      const g = grip.current;
+      const on = tch.w > 0 && performance.now() - tch.at < 150;
+      // (a palm comes to what it holds, and any hand lets go, over a few
+      // frames; a racket's swing at a ball has its own time)
+      const go = g.w <= 0 || (on && (tch.hand !== g.hand || tch.racket !== g.racket)) ? 0 : g.w;
+      g.w = on ? (tch.racket ? Math.max(tch.w, go - dt / 0.12) : THREE.MathUtils.clamp(tch.w, go - dt / 0.12, go + dt / 0.12)) : Math.max(0, go - dt / 0.12);
+      if (on) {
+        g.hand = tch.hand;
+        g.racket = tch.racket;
+        // (what's in your hand goes with you: asked for last frame, so as far on as you've come since)
+        const [mx, my, mz] = tch.racket ? [0, 0, 0] : [s.x - g.sx, s.y - g.sy, s.z - g.sz];
+        const near = Math.hypot(mx, my, mz) < 0.6 ? 1 : 0;
+        g.x = tch.x + mx * near;
+        g.y = tch.y + my * near;
+        g.z = tch.z + mz * near;
+      } else {
+        g.x += s.x - g.sx;
+        g.y += s.y - g.sy;
+        g.z += s.z - g.sz;
+      }
+      g.sx = s.x;
+      g.sy = s.y;
+      g.sz = s.z;
+      if (g.w > 0) {
         rig.root.updateMatrixWorld(true);
-        const i = tch.hand === 1 ? 0 : 1;
-        const tip = tch.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
-        reachRig(rig.shoulder[i], rig.elbow[i], tch.hand, tip, hipsAt.set(tch.x, tch.y, tch.z), tch.w);
+        const i = g.hand === 1 ? 0 : 1;
+        const tip = g.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
+        reachRig(rig.shoulder[i], rig.elbow[i], g.hand, tip, hipsAt.set(g.x, g.y, g.z), g.w * g.w * (3 - 2 * g.w));
       }
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);
@@ -1700,7 +1772,22 @@ function Runner({
         a[2] = (hipsAt.z - elbowAt.z) / l;
       }
       arena.handsAt = performance.now();
-    } else if (flow.live) resetFlow(flow);
+    } else if (flow.live) {
+      resetFlow(flow);
+      grip.current.w = 0;
+    }
+    const what = arena.on ? 'court' : fieldGoal.phase !== 'off' ? (fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter' ? 'line up' : 'kick') : `walk ${throws.current.n}`;
+    posed(what, doing.key.startsWith('walk') && what.startsWith('walk') ? 0.075 : doing.key === 'table' || doing.key === 'wheel' ? 0.4 : 0.26);
+    if (doing.on && !s.airborne) keepOffFloor(rig, (x, z) => standAt(x, z, feet).y);
+    if (s.throwT < 0.3) {
+      // (where your throwing hand is, for the snowball in it)
+      rig.root.updateMatrixWorld(true);
+      rig.hands[1].getWorldPosition(hipsAt);
+      yourHand.x = hipsAt.x;
+      yourHand.y = hipsAt.y;
+      yourHand.z = hipsAt.z;
+      yourHand.at = performance.now();
+    }
     const fast = g.on ? THREE.MathUtils.smoothstep(g.speed, 8, 30) : 0;
     const vapour = g.on ? g.open * (0.4 + 0.6 * fast) : 0;
     if (vapour > 0 || trails[0].mesh.visible || trails[1].mesh.visible) rig.root.updateMatrixWorld(true);
@@ -1770,6 +1857,7 @@ const wheelYaw = new THREE.Quaternion();
 const seatTurn = new THREE.Quaternion();
 const wheelAxle = new THREE.Vector3();
 const seatCam = new THREE.Vector3();
+const camAt = { x: 0, y: 0, z: 0 };
 
 /** Fly the loose camera: WASD along the view, Space or E up, Q or C down,
     Shift for faster; never into the ground */
@@ -1879,15 +1967,35 @@ function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
   }
 }
 
+/** How quickly a turn of the body gets going (rad/s²) */
+const TURN_GATHER = 150;
+/** and in a game, where there's a ball to get round to */
+const TURN_GATHER_GAME = 260;
+
+/** Which frame it is, and the last one the chase camera drew */
+const chasing = { frame: 0, last: -9 };
+
 /**
  * A camera behind and above a point, looking along the yaw and pitch, that
- * pulls in at once when something is in the way and eases back out. It
+ * pulls in quickly when something is in the way and eases back out. It
  * keeps a ball of CAM_CLEAR clear round it (camera.ts), so neither it nor
  * its near plane ever ends up inside a wall, a roof or the hill; in a tight
  * spot it comes right in to the runner's head (and the runner hides).
  */
 function chase(camera: THREE.Camera, s: PlayerState, aimY: number, want: number, dt: number, settle: number) {
-  s.camY += (aimY - s.camY) * Math.min(1, dt * settle);
+  // (back behind you after some other camera: from where it'd be, not from
+  // wherever it was left)
+  const fresh = chasing.last !== chasing.frame - 1;
+  chasing.last = chasing.frame;
+  if (fresh) {
+    s.camY = aimY;
+    s.camWant = want;
+  }
+  // (the further it's fallen behind, the faster it follows, so a long drop
+  // ends without a jolt)
+  const behind = Math.abs(aimY - s.camY);
+  s.camY += (aimY - s.camY) * Math.min(1, dt * (settle + Math.max(0, 10 - settle) * THREE.MathUtils.smoothstep(behind, 0.5, 2.2)));
+  s.camWant += (want - s.camWant) * Math.min(1, dt * 6);
   const sides = viewSides(s.yaw, s.pitch);
   const { x: dx, y: dy, z: dz } = sides.forward;
   const cam = camera as THREE.PerspectiveCamera;
@@ -1898,10 +2006,10 @@ function chase(camera: THREE.Camera, s: PlayerState, aimY: number, want: number,
     at.z = z;
     return cameraFits(at, sides, cam.fov, cam.aspect, solidAt);
   };
-  const room = cameraRoom(s.x, s.camY, s.z, dx, dy, dz, want, solidAt, CAM_CLEAR, fits);
-  s.camDist = room < s.camDist ? room : s.camDist + (room - s.camDist) * Math.min(1, dt * 2.5);
-  // easing back out, it can pass something beside the line that the ball
-  // at full room cleared: in again, then
+  const room = cameraRoom(s.x, s.camY, s.z, dx, dy, dz, s.camWant, solidAt, CAM_CLEAR, fits);
+  // in quickly, out again gently
+  s.camDist = fresh ? room : s.camDist + (room - s.camDist) * Math.min(1, dt * (room < s.camDist ? 16 : 2.5));
+  // (and at once, if where it is is in something)
   while (s.camDist > 0 && !fits(s.x - dx * s.camDist, s.camY - dy * s.camDist, s.z - dz * s.camDist)) s.camDist = Math.max(0, s.camDist - 0.1);
   s.camClose = s.camDist < 0.7;
   camera.position.set(s.x - dx * s.camDist, s.camY - dy * s.camDist, s.z - dz * s.camDist);
@@ -1915,6 +2023,11 @@ const ferrisTurn = new THREE.Quaternion();
 const ferrisAxle = new THREE.Vector3();
 /** How far round the camera settles behind you once you're sat in a car. */
 const SIT_ASIDE = 0.45;
+/** Stepping in and out of a car the camera comes in this close, over this long (m, s) */
+const WHEEL_HEAD = 0.35;
+const WHEEL_IN = 0.7;
+/** how long it's been coming in, and from how far out */
+const wheelIn = { t: 0, from: 0 };
 
 /**
  * A frame of the Ferris wheel: walking onto its deck while your car comes
@@ -1932,6 +2045,8 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
   Object.assign(s, { vx: 0, vz: 0, vy: 0, airborne: false, turnRate: 0 });
   const pose = riderPose(r);
   let eye: { x: number; y: number; z: number };
+  /** on the deck where you step in */
+  let there = false;
   if (!pose) {
     // your car's coming round: over to where you step in, and wait there
     // facing the car
@@ -1949,11 +2064,15 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     } else {
       s.speed = 0;
       s.facing += wrap(facingFor(r.side) + Math.PI - s.facing) * Math.min(1, dt * 8);
-      r.ready = true;
+      // (in you get once the camera's come in: see below)
+      r.ready = eyes || s.camDist < WHEEL_HEAD + 0.1;
+      there = true;
     }
     s.turnRate = dt > 0 ? wrap(s.facing - before) / dt : 0;
-    const floor = standAt(s.x, s.z, s.y + 0.6);
-    s.y = feetOn(s.y, floor.y, dt);
+    // (the deck's a tall step: up it as you come to it, not all at once)
+    const ahead = d > 0.03 ? Math.min(d, 0.32) / d : 0;
+    const floor = Math.max(standAt(s.x, s.z, s.y + 0.6).y, standAt(s.x + dx * ahead, s.z + dz * ahead, s.y + 0.6).y);
+    s.y = floor > s.y + 0.05 ? Math.min(floor, s.y + 2.6 * dt) : feetOn(s.y, floor, dt);
     s.onDeck = false;
     eye = { x: s.x, y: s.y + 1.66, z: s.z };
   } else {
@@ -1969,8 +2088,9 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     // stepping in and out, the view turns with you, unless you're looking
     // about: from behind, sitting down, a little to one side, so the spoke
     // your car hangs from isn't between you and the camera
-    const aside = !eyes && r.phase === 'board' && pose.sitting ? SIT_ASIDE : 0;
-    if ((r.phase === 'board' || r.phase === 'leave') && s.lookIdle > 0.4) s.yaw += wrap(pose.facing + aside - s.yaw) * Math.min(1, dt * 2.5);
+    const settling = r.phase === 'ride' && r.stage === 0 && r.t < 1;
+    const aside = !eyes && (settling || (r.phase === 'board' && pose.sitting)) ? SIT_ASIDE : 0;
+    if ((r.phase === 'board' || r.phase === 'leave' || settling) && s.lookIdle > 0.4) s.yaw += wrap(pose.facing + aside - s.yaw) * Math.min(1, dt * (r.phase === 'board' && pose.sitting ? 8 : 2.5));
   }
   if (eyes) {
     // at your eyes, rocking with the car (not under reduced motion)
@@ -1987,7 +2107,9 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     const { x: dx, y: dy, z: dz } = sides.forward;
     const cam = camera as THREE.PerspectiveCamera;
     const at = { x: 0, y: 0, z: 0 };
-    const ay = eye.y + 0.12;
+    // (up onto the deck, eased; in the car, with it)
+    s.camY = pose ? eye.y + 0.12 : s.camY + (eye.y + 0.12 - s.camY) * Math.min(1, dt * 10);
+    const ay = s.camY;
     const fits = (x: number, y: number, z: number) => {
       at.x = x;
       at.y = y;
@@ -1996,10 +2118,21 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     };
     const want = pose ? s.zoom * 0.8 : s.zoom;
     const room = cameraRoom(eye.x, ay, eye.z, dx, dy, dz, want, solid, CAM_CLEAR, fits);
-    s.camDist = room < s.camDist ? room : s.camDist + (room - s.camDist) * Math.min(1, dt * 2.5);
-    while (s.camDist > 0 && !fits(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist)) s.camDist = Math.max(0, s.camDist - 0.1);
+    // (in ahead of what's swinging round into the way, quickly rather than
+    // at once: only a building has it in there and then)
+    s.camDist += (room - s.camDist) * Math.min(1, dt * (room < s.camDist ? 14 : 2.5));
+    // stepping in or out there's a rim, a spoke or a car the way the camera
+    // has to come round: it comes in to your eyes as the car draws up,
+    // smoothly, and is there while you turn or walk through, rather than
+    // being knocked in
+    const drawingUp = r.target !== null && Math.abs(r.target - wheel.angle) < 0.02 && (r.phase === 'call' ? there : r.phase === 'down' || (r.phase === 'ride' && r.stage === 1));
+    if (drawingUp || r.phase === 'board' || r.phase === 'leave') {
+      if (wheelIn.t === 0) wheelIn.from = s.camDist;
+      wheelIn.t += dt;
+      s.camDist = Math.min(s.camDist, THREE.MathUtils.lerp(wheelIn.from, WHEEL_HEAD, still ? 1 : THREE.MathUtils.smootherstep(wheelIn.t, 0, WHEEL_IN)));
+    } else wheelIn.t = 0;
+    while (s.camDist > 0 && !ballClear(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist, CAM_CLEAR, solidAt)) s.camDist = Math.max(0, s.camDist - 0.1);
     s.camClose = s.camDist < 0.7;
-    s.camY = ay;
     camera.position.set(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist);
     camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
   }
@@ -2161,6 +2294,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
   const show = useRef({ angle: 0.9, time: 0 });
   // and the closet's, round you
   const dress = useRef({ angle: 0, on: false });
+  /** easing over from one camera to the next */
+  const over = useRef(makeCameraFlow());
 
   useFrame(({ size }, delta) => {
     const s = player.current;
@@ -2173,12 +2308,14 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     if (!sim.paused) sim.time += real * sim.rate;
     const dt = real * sim.rate;
     const cam = camera as THREE.PerspectiveCamera;
+    chasing.frame++;
     // (the chase camera says when it's come in to the head)
-    s.camClose = false;
+    s.camClose = s.camOut = false;
     // the Ferris wheel turns (and takes you round, if you're on it)
     stepWheel(sim.paused ? 0 : Math.min(delta, 0.05) * sim.rate);
     if (photo.on) {
       flyPhoto(s, cam, Math.min(delta, 0.1), graphics.distance);
+      flowCamera(over.current, cam, 'photo', 0, { cut: true, fits: () => true });
       return;
     }
     const eyes = graphics.view === 'eyes';
@@ -2257,7 +2394,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         const lx = cx - uz * v.aside;
         const lz = cz + ux * v.aside;
         seatCam.set(lx + ux * v.back, gy + CHESS_TOP_Y + v.up, lz + uz * v.back);
-        camera.position.lerp(seatCam, Math.min(1, dt * 4));
+        camera.position.copy(seatCam);
         // (and shaken, a moment, by a piece landing hard)
         const jolt = tablePlay.jolt * 0.012;
         camera.lookAt(lx + Math.sin(sim.time * 97) * jolt, gy + CHESS_TOP_Y, lz + Math.cos(sim.time * 83) * jolt);
@@ -2448,11 +2585,17 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // turn the body toward where it's going (or where the eyes look, or
       // where a snowball's just gone)
       const before = s.facing;
-      if (inArena && arena.face !== null) s.facing += wrap(arena.face - s.facing) * Math.min(1, dt * 14);
+      // (up to speed over a few frames, and slowing as it gets there)
+      const turnTo = (to: number, rate: number, gather = TURN_GATHER) => {
+        const w = wrap(to - s.facing) * Math.min(rate, 1 / Math.max(dt, 1e-4));
+        s.facing += (Math.abs(w) < Math.abs(s.turnRate) && w * s.turnRate > 0 ? w : s.turnRate + THREE.MathUtils.clamp(w - s.turnRate, -gather * dt, gather * dt)) * dt;
+      };
+      if (inArena && arena.face !== null) turnTo(arena.face, 14, TURN_GATHER_GAME);
       else if (inArena) {
-        if (s.speed > 0.35) s.facing += wrap(Math.atan2(-s.vx, -s.vz) - s.facing) * Math.min(1, dt * 13);
-      } else if (eyes || s.throwT < 0.3) s.facing += wrap(s.yaw - s.facing) * (eyes ? 1 : Math.min(1, dt * 18));
-      else if (s.speed > 0.35) s.facing += wrap(Math.atan2(-s.vx, -s.vz) - s.facing) * Math.min(1, dt * 11);
+        if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 13, TURN_GATHER_GAME);
+      } else if (eyes && over.current.key === 'walk eyes' && !over.current.on) s.facing = s.yaw;
+      else if (eyes || s.throwT < 0.3) turnTo(s.yaw, 18);
+      else if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 11);
       // thrown: the body stays pointed the way it was flung, through the
       // tumble, the slide and getting up
       if (thrown) {
@@ -2574,7 +2717,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // left alone, the view swings round behind the ride, leading into turns
       // so a drift shows the ride's flank without losing the road ahead
       if (s.lookIdle > 0.7) {
-        const k = Math.min(1, dt * (Math.abs(r.speed) > 1 ? 5 : 0.8));
+        // (the faster you're going the sooner, and never off with a jerk)
+        const k = Math.min(1, dt * (0.8 + 4.2 * THREE.MathUtils.smoothstep(Math.abs(r.speed), 0.5, 7)) * THREE.MathUtils.smoothstep(s.lookIdle, 0.6, 1.3));
         // (round to one side of whoever's pushing a buggy, to see it past them)
         s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
         s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over) - s.pitch) * Math.min(1, dt * 1.6);
@@ -2656,12 +2800,57 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     }
     dress.current.on = dressing;
 
+    // which camera that was, and over from the last one's place to its (a
+    // game's own cuts, and its cranes, are its own business)
+    const from = eyes ? 'eyes' : 'behind';
+    const showing = s.showroom && s.mode !== 'fly';
+    const which = dressing
+      ? 'closet'
+      : showing
+      ? 'garage'
+      : s.mode === 'fly'
+      ? 'fly'
+      : s.mode === 'ride'
+      ? `ride ${from}`
+      : aboard()
+      ? `wheel ${from}`
+      : fieldGoal.phase !== 'off'
+      ? fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter'
+        ? 'line up'
+        : 'kick'
+      : topple.on
+      ? 'track'
+      : s.seat
+      ? 'table'
+      : arena.on
+      ? 'court'
+      : `walk ${from}`;
+    const swoop = (which === 'fly') !== (over.current.key === 'fly') || (over.current.on && over.current.how === 'swoop');
+    const easing = flowCamera(over.current, cam, which, real, {
+      cut: reducedMotion,
+      swoop,
+      pivot: showing && !dressing ? s.ride : s,
+      fits: (x, y, z, yaw, pitch) => {
+        camAt.x = x;
+        camAt.y = y;
+        camAt.z = z;
+        return cameraFits(camAt, viewSides(yaw, pitch), cam.fov, cam.aspect, solidAt);
+      },
+    });
+    if (easing) {
+      // (you're there to be seen, unless it's in your head)
+      const near = Math.hypot(cam.position.x - s.x, cam.position.y - (s.y + 1.6), cam.position.z - s.z) < 0.8;
+      s.camClose = near;
+      s.camOut = !near;
+    }
+    const swooping = easing && over.current.how === 'swoop';
+
     // (sat at the chess table: a long lens, from overhead)
     const fov = arena.on && arena.cam.fov ? arena.cam.fov : s.mode === 'walk' && s.seat ? SEAT_FOV : graphics.fov + kick * effects;
     // (a game's camera opening up to keep you in: quickly, or you're out of it)
     const nextFov = cam.fov + (fov - cam.fov) * Math.min(1, real * (arena.on && arena.cam.fov && fov > cam.fov ? 12 : 4));
     // render distance: the far plane (the flyover always sees the whole campus)
-    const far = (s.mode === 'fly' ? Math.max(graphics.distance, 2200) : graphics.distance) * 1.06 + 40;
+    const far = (s.mode === 'fly' || swooping ? Math.max(graphics.distance, 2200) : graphics.distance) * 1.06 + 40;
     // and the near plane in close to a wall, so it never cuts into it
     const near = fitNear(cam, nextFov);
     if (Math.abs(nextFov - cam.fov) > 0.01 || Math.abs(cam.far - far) > 0.5 || cam.near !== near) {

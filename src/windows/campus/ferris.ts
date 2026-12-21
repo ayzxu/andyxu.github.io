@@ -32,10 +32,10 @@ export const WHOLE_RIDE = 2 * TAU;
 /** A car: its floor below the pin it hangs from, the hips of someone sat on
     its bench, and their eyes (m) */
 export const CAR_FLOOR = 1.9;
-export const CAR_HIPS = 1.45;
+export const CAR_HIPS = 1.35;
 export const CAR_EYES = 0.72;
 /** the bench's back from the car's middle, toward the side you got in */
-export const BENCH_BACK = 0.28;
+export const BENCH_BACK = 0.36;
 /** the pin to the car's weight, for its rocking (m) */
 const HANG = 1.25;
 /** how quickly the rocking dies away (1/s), and how far a car may swing */
@@ -90,6 +90,8 @@ export const wheel = {
   swing: new Float64Array(WHEEL.cars),
   swingV: new Float64Array(WHEEL.cars),
   ride: null as FerrisRide | null,
+  /** cars with other people in them (wheelRiders.ts) */
+  taken: new Set<number>(),
   /** bumped whenever the ride starts, ends or changes phase */
   version: 0,
 };
@@ -187,8 +189,8 @@ export const seated = () => !!wheel.ride && wheel.ride.phase !== 'call';
 const stopping = (v: number) => (v * v) / (2 * ACCEL);
 
 /**
- * Ask for a ride from where you're standing: the next car round that the
- * wheel can stop at the deck without lurching is yours. False if you're
+ * Ask for a ride from where you're standing: the next empty car round that
+ * the wheel can stop at the deck without lurching is yours. False if you're
  * not by the wheel or someone (you) is on it.
  */
 export function startFerris(x: number, z: number): boolean {
@@ -199,6 +201,7 @@ export function startFerris(x: number, z: number): boolean {
   let best = -1;
   let ahead = Infinity;
   for (let k = 0; k < WHEEL.cars; k++) {
+    if (wheel.taken.has(k)) continue;
     let d = mod(bottomAngle(k) - wheel.angle, TAU);
     if (d < need) d += TAU;
     if (d < ahead) {

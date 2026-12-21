@@ -18,6 +18,7 @@ import type { PlayerState } from './runner';
 import { sfx, type YellWord } from './sfx';
 import type { Play } from './fieldPlay';
 import type { Busk } from './busking';
+import type { Aloft } from './wheelRiders';
 import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
@@ -129,12 +130,16 @@ export type Person = {
   play?: Play;
   /** playing music at a spot, or sat listening (busking.ts) */
   busk?: Busk;
+  /** in a car of the Ferris wheel (wheelRiders.ts) */
+  aloft?: Aloft;
 };
 
 /** Everyone on campus now (Crowd.tsx fills this and steps it) */
 export const people: Person[] = [];
 /** At most this many stand or sit about in groups, on top of the walkers */
 export const GROUP_ROOM = 120;
+/** How far a group keeps from the next (m, middle to middle) */
+const GROUPS_APART = 6;
 
 /** Snowballs thrown by people, for Snowballs.tsx to launch: from, velocity,
     and who threw it (so it doesn't hit them) */
@@ -269,8 +274,9 @@ function turnRound(net: Network, w: Person) {
 }
 
 /** Fill the campus: walkers on the paths around (x, z), and groups standing
-    and sitting about on the lawns near the landmarks */
-export function populate(walkers: number, x: number, z: number) {
+    and sitting about on the lawns near the landmarks, wherever there's
+    `room` for one (elbowRoom.ts: not in the middle of a picnic, or a game) */
+export function populate(walkers: number, x: number, z: number, room: (x: number, z: number, r: number) => boolean = () => true) {
   people.length = 0;
   const net = network(false);
   for (let i = 0; i < walkers; i++) {
@@ -284,10 +290,11 @@ export function populate(walkers: number, x: number, z: number) {
   // groups: two near each landmark on campus, and near where you start
   const centres: [number, number][] = [[x, z], [x - 60, z - 30]];
   for (const l of LANDMARKS) if (Math.hypot(l.x + 100, l.z - 50) < 420) centres.push([l.x, l.z]);
-  let room = GROUP_ROOM;
+  let left = GROUP_ROOM;
+  const groups: [number, number][] = [];
   for (const [cx, cz] of centres) {
     for (let g = 0; g < 2; g++) {
-      for (let tries = 0; tries < 20; tries++) {
+      for (let tries = 0; tries < 40; tries++) {
         const a = Math.random() * Math.PI * 2;
         const dist = 10 + Math.random() * 34;
         const gx = cx + Math.cos(a) * dist;
@@ -295,9 +302,20 @@ export function populate(walkers: number, x: number, z: number) {
         const ground = groundAt(gx, gz);
         // on open ground: not in a building, not on a road or path
         if (!isFree(gx, gz, 2.4) || floorAt(gx, gz).y > ground + 0.02) continue;
+        // (all of them: one with their feet in a bench or a step is no better)
+        let level = true;
+        for (let k = 0; k < 6 && level; k++) {
+          const ex = gx + Math.cos((k * Math.PI) / 3) * 1.4;
+          const ez = gz + Math.sin((k * Math.PI) / 3) * 1.4;
+          level = floorAt(ex, ez).y <= groundAt(ex, ez) + 0.02;
+        }
+        if (!level) continue;
+        // (nor in the middle of something, nor on top of the last group)
+        if (groups.some(([ox, oz]) => Math.hypot(ox - gx, oz - gz) < GROUPS_APART) || !room(gx, gz, 1.2)) continue;
+        groups.push([gx, gz]);
         const sit = Math.random() < 0.35;
-        const n = Math.min(room, 2 + idx(sit ? 2 : 3));
-        room -= n;
+        const n = Math.min(left, 2 + idx(sit ? 2 : 3));
+        left -= n;
         const ring = (sit ? 0.85 : 0.62) + n * 0.08;
         for (let k = 0; k < n; k++) {
           const b = (k / n) * Math.PI * 2 + Math.random() * 0.4;
@@ -511,6 +529,9 @@ const GET_UP = 1.1;
 const bins = new Map<number, Person[]>();
 const binKey = (x: number, z: number) => (Math.floor(x) + 4096) * 8192 + (Math.floor(z) + 4096);
 
+/** How far a stride goes (both feet, m), at a pace (m/s), for someone of size 1 */
+export const strideLength = (pace: number) => 0.75 + 0.55 * pace;
+
 /** One frame for everyone: walking, reacting to the player, the ride and
     snowballs, and bumping into each other and the traffic. `unseen` says
     whether a spot is out of the camera's sight. */
@@ -688,7 +709,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     }
 
     /* walking the path */
-    const facePlayer = w.react === Act.Shake || w.react === Act.Throw || w.react === Act.Wave;
+    // (sat down, they wave as they are: only the head comes round)
+    const facePlayer = w.react === Act.Shake || w.react === Act.Throw || (w.react === Act.Wave && w.kind !== 'sit');
     const out = floored(w);
     if (w.kind === 'walk') {
       if (w.pause > 0) w.pause -= dt;
@@ -803,7 +825,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     if (w.far < 260) w.y += (floorAt(w.x, w.z, w.y + 0.6).y - w.y) * Math.min(1, dt * 12);
 
     /* the stride: steps as long as the legs and the pace allow */
-    w.phase = (w.phase + ((Math.PI * 2 * w.gait) / ((0.75 + 0.55 * w.gait) * w.look.size)) * dt) % (Math.PI * 200);
+    w.phase = (w.phase + ((Math.PI * 2 * w.gait) / (strideLength(w.gait) * w.look.size)) * dt) % (Math.PI * 200);
   }
 
   /* bumping: people step round each other, and out of the way of cars */

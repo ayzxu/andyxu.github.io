@@ -131,10 +131,366 @@ async function load(): Promise<HumanSet> {
       g.addGroup(0, L.split, 0);
       g.addGroup(L.split, index.length - L.split, 1);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.2);
-      return g;
+      return beneath(tuckIn(hangOver(g), m.skeleton.neck[1] + 0.02), m.skeleton.neck[1]);
     }),
   }));
   return { models, atlas };
+}
+
+/* --- Over the trousers ------------------------------------------------------------ */
+
+/** How far outside the trousers a top hangs (m), and the most it's let out by */
+const HANG = 0.007;
+const LET_OUT = 0.04;
+/** The trousers go on up under the top this far past its hem (m) */
+const TURN_UP = 0.05;
+/** The trousers are looked up by the way round the body they are, in this many parts */
+const ROUND = 48;
+
+/** How far out from the middle of the body, or of an arm or a leg, some cloth
+    is (the corners that are `mine`), from one height to another: looking out
+    along (dx, dz), at a height (-1 where there's none). (mx, mz) is that
+    middle, the middle of the cloth over `mid` (the body's own is at x 0) */
+function around(g: THREE.BufferGeometry, mine: (i: number) => boolean, body: boolean, from: number, mid = from, to = Infinity) {
+  const index = g.index!.array;
+  const pos = g.getAttribute('position').array;
+  const part = g.getAttribute('partId').array;
+  let xs = 0;
+  let zs = 0;
+  let n = 0;
+  for (let i = 0; i < part.length; i++) {
+    if (!mine(i) || pos[3 * i + 1] < mid || pos[3 * i + 1] > to) continue;
+    xs += pos[3 * i];
+    zs += pos[3 * i + 2];
+    n++;
+  }
+  const mx = body ? 0 : xs / Math.max(1, n);
+  const mz = zs / Math.max(1, n);
+  const sector = (dx: number, dz: number) => Math.floor(((Math.atan2(dz, dx) / (Math.PI * 2) + 1) % 1) * ROUND) % ROUND;
+  // their triangles, by the ways round they cover
+  const round: number[][] = Array.from({ length: ROUND }, () => []);
+  for (let t = 0; t < index.length; t += 3) {
+    const v = [index[t], index[t + 1], index[t + 2]];
+    if (!mine(v[0]) || Math.max(...v.map((i) => pos[3 * i + 1])) < from || Math.min(...v.map((i) => pos[3 * i + 1])) > to) continue;
+    const s = v.map((i) => sector(pos[3 * i] - mx, pos[3 * i + 2] - mz));
+    const first = s[0];
+    // (a triangle is small: whichever way round from its first corner is nearer)
+    const turn = s.map((q) => ((q - first + ROUND * 1.5) % ROUND) - ROUND / 2);
+    for (let q = Math.min(...turn); q <= Math.max(...turn); q++) round[(first + q + ROUND) % ROUND].push(t);
+  }
+  const far = (dx: number, dz: number, y: number): number => {
+    let most = -1;
+    for (const t of round[sector(dx, dz)]) {
+      const [a, b, c] = [index[t] * 3, index[t + 1] * 3, index[t + 2] * 3];
+      // across (dx, dz) and up: where the line out goes through the triangle
+      const across = (k: number) => (pos[k + 2] - mz) * dx - (pos[k] - mx) * dz;
+      const [au, bu, cu] = [across(a), across(b), across(c)];
+      const ay = pos[a + 1] - y;
+      const by = pos[b + 1] - y;
+      const cy = pos[c + 1] - y;
+      const wa = bu * cy - cu * by;
+      const wb = cu * ay - au * cy;
+      const wc = au * by - bu * ay;
+      const sum = wa + wb + wc;
+      if (!sum || Math.min(wa / sum, wb / sum, wc / sum) < -1e-4) continue;
+      const out = (k: number) => (pos[k] - mx) * dx + (pos[k + 2] - mz) * dz;
+      most = Math.max(most, (wa * out(a) + wb * out(b) + wc * out(c)) / sum);
+    }
+    return most;
+  };
+  return { mx, mz, far };
+}
+
+/** How much of a corner is carried by the joints that are `which` (0 to 1) */
+function carried(g: THREE.BufferGeometry, i: number, which: (bone: number) => boolean): number {
+  const bones = g.getAttribute('boneIndex')?.array;
+  const weights = g.getAttribute('boneWeight')?.array;
+  if (!bones || !weights) return 0;
+  let w = 0;
+  for (let k = 0; k < 4; k++) if (which(bones[4 * i + k])) w += weights[4 * i + k];
+  return w;
+}
+
+/** Whether a corner goes with an arm rather than the body */
+const onArm = (g: THREE.BufferGeometry, i: number) => carried(g, i, (bone) => bone >= Joint.UpperL) > 0.2;
+
+/**
+ * A top worn outside the trousers hangs outside them. They were made apart,
+ * each to fit the body, and a jumper that fits as closely as the waistband
+ * under it had the waistband coming through it in a ragged stripe. So
+ * wherever the trousers are further out from the middle than the top over
+ * them, the top's let out to clear them; and there it goes with the hips as
+ * the trousers do, so they stay clear when it moves. What of the trousers is
+ * well up under the top is never seen, and it's cut away: on a lighter
+ * figure, with few corners to let out, a hip still came through between two
+ * of them. (In place: positions, and the joints that carry them; and what's
+ * drawn.)
+ */
+export function hangOver(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = g.getAttribute('position').array;
+  const part = g.getAttribute('partId').array;
+  let hem = Infinity;
+  let waist = -Infinity;
+  for (let i = 0; i < part.length; i++) {
+    if (part[i] === 2) hem = Math.min(hem, pos[3 * i + 1]);
+    else if (part[i] === 3) waist = Math.max(waist, pos[3 * i + 1]);
+  }
+  if (!(hem < waist)) return g;
+  const { mz, far } = around(g, (i) => part[i] === 3, true, hem - 0.02, hem);
+  const bones = g.getAttribute('boneIndex')?.array;
+  const weights = g.getAttribute('boneWeight')?.array;
+  const under: number[] = [];
+  if (bones && weights) for (let i = 0; i < part.length; i++) if (part[i] === 3 && pos[3 * i + 1] > hem - 0.03) under.push(i);
+  const carry: [number, number][] = [];
+  for (let i = 0; i < part.length; i++) {
+    const [x, y, z] = [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2] - mz];
+    // (a cuff's down by the hip too, with the arms at the sides, and it's no hem)
+    if (part[i] !== 2 || y > waist || onArm(g, i)) continue;
+    const r = Math.hypot(x, z);
+    if (r < 1e-3) continue;
+    // (as far out as the trousers get within a finger's width up or down: it's cloth)
+    const out = Math.max(far(x / r, z / r, y), far(x / r, z / r, y - 0.012), far(x / r, z / r, y + 0.012));
+    const need = out + HANG - r;
+    if (out < 0 || need <= 0 || need > LET_OUT) continue;
+    pos[3 * i] += (x / r) * need;
+    pos[3 * i + 2] += (z / r) * need;
+    let near = -1;
+    let best = Infinity;
+    for (const j of under) {
+      const d = (pos[3 * j] - pos[3 * i]) ** 2 + (pos[3 * j + 1] - y) ** 2 + (pos[3 * j + 2] - pos[3 * i + 2]) ** 2;
+      if (d < best) [near, best] = [j, d];
+    }
+    if (near >= 0) carry.push([i, near]);
+  }
+  for (const [i, j] of carry) {
+    for (let k = 0; k < 4; k++) {
+      bones[4 * i + k] = bones[4 * j + k];
+      weights[4 * i + k] = weights[4 * j + k];
+    }
+  }
+  const top = around(g, (i) => part[i] === 2 && !onArm(g, i), true, hem);
+  const hidden = Array.from(part, (id, i) => {
+    const [x, y, z] = [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2] - top.mz];
+    if (id !== 3 || y < hem + TURN_UP) return false;
+    const r = Math.hypot(x, z);
+    return r > 1e-3 && top.far(x / r, z / r, y) > r - 0.02;
+  });
+  const index = g.index!.array;
+  const kept: number[] = [];
+  const groups = g.groups.map(({ start, count, materialIndex }) => {
+    const from = kept.length;
+    for (let t = start; t < start + count; t += 3) if (!(hidden[index[t]] && hidden[index[t + 1]] && hidden[index[t + 2]])) kept.push(index[t], index[t + 1], index[t + 2]);
+    return { from, count: kept.length - from, materialIndex };
+  });
+  if (groups.length) {
+    g.setIndex(new THREE.BufferAttribute(index.slice(0, kept.length), 1));
+    g.index!.array.set(kept);
+    g.clearGroups();
+    for (const q of groups) g.addGroup(q.from, q.count, q.materialIndex);
+  }
+  return g;
+}
+
+/* --- Under the clothes ------------------------------------------------------------ */
+
+/** How far inside a top the skin under it is kept (m), and the most it's taken in by */
+const INSIDE = 0.01;
+const TAKE_IN = 0.045;
+/** No sock comes higher than this (m) */
+const SOCK = 0.42;
+
+/**
+ * What's under the clothes stays under them. The skin a top covers was cut
+ * away, all but the edge of it, and at an armhole that came through; and a
+ * sock goes up inside a trouser leg, and came through the slimmer ones at
+ * the shin. So where cloth's behind either at the same height, it's taken
+ * in to just inside: the body, each arm and each leg by itself. (In place,
+ * and nothing over the `neck`.)
+ */
+export function beneath(g: THREE.BufferGeometry, neck: number): THREE.BufferGeometry {
+  const pos = g.getAttribute('position').array;
+  const part = g.getAttribute('partId').array;
+  const arm = Array.from(part, (_, i) => onArm(g, i));
+  /** the skin (and a sock) that's `mine`, in under the cloth that's `over` it */
+  const takeIn = (over: (i: number) => boolean, mine: (i: number) => boolean, body: boolean, to: number) => {
+    let hem = Infinity;
+    for (let i = 0; i < part.length; i++) if (over(i)) hem = Math.min(hem, pos[3 * i + 1]);
+    if (!(hem < to)) return;
+    const { mx, mz, far } = around(g, over, body, hem, hem, to);
+    for (let i = 0; i < part.length; i++) {
+      const [x, y, z] = [pos[3 * i] - mx, pos[3 * i + 1], pos[3 * i + 2] - mz];
+      if (y < hem || y > to || !mine(i)) continue;
+      const r = Math.hypot(x, z);
+      if (r < 1e-3) continue;
+      const cloth = far(x / r, z / r, y);
+      const out = r - (cloth - INSIDE);
+      if (cloth < 0 || out <= 0 || out > TAKE_IN) continue;
+      const k = Math.max(0.2, 1 - out / r);
+      pos[3 * i] = mx + x * k;
+      pos[3 * i + 2] = mz + z * k;
+    }
+  };
+  takeIn((i) => part[i] === 2 && !arm[i], (i) => part[i] === 0 && !arm[i], true, neck);
+  for (const side of [-1, 1]) {
+    const here = (i: number) => pos[3 * i] * side > 0;
+    takeIn((i) => part[i] === 2 && arm[i] && here(i), (i) => part[i] === 0 && arm[i] && here(i), false, neck);
+    takeIn((i) => part[i] === 3 && here(i), (i) => (part[i] === 0 || part[i] === 4) && here(i), false, SOCK);
+  }
+  return g;
+}
+
+/** How far skin goes on under a hem (m), and how far in from it: just past
+    the edge, and further up */
+const TUCKS: [number, number][] = [
+  [0.035, 0.011],
+  [0.095, 0.05],
+];
+/** A hole that starts under the chin's line and is over by this much above it is in the throat (m) */
+const THROAT = 0.06;
+/** (for a limb this far across from the middle, a thigh; less for a thinner one) */
+const LIMB = 0.085;
+
+/**
+ * The skin ends where the clothes begin (what's under them was cut away),
+ * edge to edge on a figure stood still. Walking, a thigh swings and the
+ * shorts over it don't, quite: the edges part, and there was daylight
+ * between a leg and its shorts, and a shin and its sock. So at each hem the
+ * skin goes on a hand's width further in under the cloth, moving as the
+ * edge of it does. (Not on the head, over `below`: a mouth's edge is meant
+ * to be one; nor round anything that isn't a hem.)
+ */
+export function tuckIn(g: THREE.BufferGeometry, below: number): THREE.BufferGeometry {
+  const index = g.index!.array;
+  const pos = g.getAttribute('position').array;
+  const nrm = g.getAttribute('normal') as THREE.BufferAttribute;
+  const part = g.getAttribute('partId').array;
+  const count = part.length;
+  const split = g.groups[0].count;
+  // vertices in one place are one (they're doubled along the texture's seams)
+  const at = new Map<string, number>();
+  const one = new Int32Array(count);
+  for (let i = 0; i < count; i++) {
+    const k = `${Math.round(pos[3 * i] * 5000)},${Math.round(pos[3 * i + 1] * 5000)},${Math.round(pos[3 * i + 2] * 5000)}`;
+    const was = at.get(k);
+    if (was === undefined) at.set(k, i);
+    one[i] = was ?? i;
+  }
+  // the skin's edges with a triangle on one side only: from, to, and that triangle's other corner
+  const edges = new Map<string, [number, number, number] | null>();
+  for (let t = 0; t < split; t += 3) {
+    if (part[index[t]] !== 0) continue;
+    const v = [one[index[t]], one[index[t + 1]], one[index[t + 2]]];
+    for (let e = 0; e < 3; e++) {
+      const a = v[e];
+      const b = v[(e + 1) % 3];
+      if (a === b) continue;
+      const k = a < b ? `${a} ${b}` : `${b} ${a}`;
+      edges.set(k, edges.has(k) ? null : [a, b, v[(e + 2) % 3]]);
+    }
+  }
+  const next = new Map<number, [number, number][]>();
+  for (const e of edges.values()) if (e) next.set(e[0], [...(next.get(e[0]) ?? []), [e[1], e[2]]]);
+  // round each hem in turn, a simple loop of them
+  const hems: { ring: number[]; inner: number[] }[] = [];
+  const holes: number[][] = [];
+  const seen = new Set<number>();
+  for (const start of next.keys()) {
+    if (seen.has(start)) continue;
+    const ring: number[] = [];
+    const inner: number[] = [];
+    let v = start;
+    while (!seen.has(v)) {
+      seen.add(v);
+      const on = next.get(v);
+      if (on?.length !== 1) break;
+      ring.push(v);
+      inner.push(on[0][1]);
+      v = on[0][0];
+    }
+    const ys = ring.map((i) => pos[3 * i + 1]);
+    if (v !== start || ring.length < 3 || ring.length > 64) continue;
+    const top = Math.max(...ys);
+    const low = Math.min(...ys);
+    // (one shirt's fit cut a hole in the throat, over its collar, that you saw through)
+    if (low < below && top >= below && top < below + THROAT) {
+      holes.push(ring);
+      continue;
+    }
+    if (top >= below || top - low >= 0.2) continue;
+    // (round a limb: a bare middle, under a short top, goes in under nothing
+    // that moves apart from it, and only came out through the front. A
+    // neckline's round the middle too, but it's up by the neck, which turns)
+    const middle = ring.reduce((sum, i) => sum + carried(g, i, (bone) => bone === Joint.Body), 0) / ring.length > 0.5;
+    if (!middle || top > below - 0.12) hems.push({ ring, inner });
+  }
+  if (!hems.length && !holes.length) return g;
+
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const more: { from: number; p: THREE.Vector3 }[] = [];
+  const tris: number[] = [];
+  const P = (i: number, out: THREE.Vector3) => out.set(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
+  for (const { ring, inner } of hems) {
+    const N = ring.length;
+    // the way the skin was going as it ended: away from the triangle's far
+    // corner, square to the hem, evened out with its neighbours'
+    let way = ring.map((v, i) => {
+      const w = ring[(i + 1) % N];
+      P(v, a).add(P(w, b)).multiplyScalar(0.5).sub(P(inner[i], n));
+      const along = P(w, b).sub(P(v, n)).normalize();
+      return a.addScaledVector(along, -a.dot(along)).normalize().clone();
+    });
+    for (let k = 0; k < 3; k++) way = way.map((d, i) => d.clone().add(way[(i + N - 1) % N]).add(way[(i + 1) % N]).normalize());
+    const mid = ring.reduce((m, v) => m.add(P(v, a)), new THREE.Vector3()).divideScalar(N);
+    const size = ring.reduce((sum, v) => sum + P(v, a).sub(mid).length(), 0) / N;
+    let was = ring;
+    for (const [far, into] of TUCKS) {
+      const now = ring.map((v, i) => {
+        n.set(nrm.getX(v), nrm.getY(v), nrm.getZ(v));
+        // (in towards the middle of the limb, but never through it)
+        const k = Math.min(1, size / LIMB);
+        const p = P(v, new THREE.Vector3()).addScaledVector(way[i], far * k).addScaledVector(n, -into * k);
+        more.push({ from: v, p });
+        return count + more.length - 1;
+      });
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        // (the other way along the edge from the triangle it joins)
+        tris.push(was[j], was[i], now[i], was[j], now[i], now[j]);
+      }
+      was = now;
+    }
+  }
+
+  for (const ring of holes) {
+    const mid = ring.reduce((m, v) => m.add(P(v, a)), new THREE.Vector3()).divideScalar(ring.length);
+    const near = ring.reduce((m, v) => (P(v, a).distanceTo(mid) < P(m, b).distanceTo(mid) ? v : m));
+    more.push({ from: near, p: mid });
+    for (let i = 0; i < ring.length; i++) tris.push(ring[(i + 1) % ring.length], ring[i], count + more.length - 1);
+  }
+
+  const total = count + more.length;
+  const out = new THREE.BufferGeometry();
+  for (const name of Object.keys(g.attributes)) {
+    const src = g.getAttribute(name) as THREE.BufferAttribute;
+    const size = src.itemSize;
+    const array = new (src.array.constructor as new (n: number) => THREE.TypedArray)(total * size);
+    array.set(src.array);
+    more.forEach(({ from, p }, i) => {
+      for (let k = 0; k < size; k++) array[(count + i) * size + k] = name === 'position' ? p.getComponent(k) : src.array[from * size + k];
+    });
+    out.setAttribute(name, new THREE.BufferAttribute(array, size, src.normalized));
+  }
+  const all = new (total > 65535 ? Uint32Array : Uint16Array)(index.length + tris.length);
+  all.set(index.subarray(0, split));
+  all.set(tris, split);
+  all.set(index.subarray(split), split + tris.length);
+  out.setIndex(new THREE.BufferAttribute(all, 1));
+  out.addGroup(0, split + tris.length, 0);
+  out.addGroup(split + tris.length, index.length - split, 1);
+  out.boundingSphere = g.boundingSphere;
+  return out;
 }
 
 /* --- Someone else's hair -------------------------------------------------------- */

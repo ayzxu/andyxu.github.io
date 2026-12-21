@@ -29,7 +29,9 @@ import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, HANG_ARMS, type Arm, type DunkId } from './dunks';
 import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
+import { restOnKnees, type KneeRest } from './kneeRest';
 import { blendTime } from './poseFlow';
+import { cadenceAt, hipHeight, legAt, standing as standOn, standingHeight, strideAt, type Leg, type LegSize } from './gait';
 
 export type Mode = 'walk' | 'fly' | 'ride';
 
@@ -62,9 +64,14 @@ export type PlayerState = {
   /** how far behind the runner the camera would like to be, and is */
   zoom: number;
   camDist: number;
+  /** and how far back it's asked to be, eased (speeding up, a zoom) */
+  camWant: number;
   /** the chase camera's come right in to the runner's head (a tight spot):
       the runner hides, as they would fill the view */
   camClose: boolean;
+  /** the camera's easing over from one place to another (cameraFlow.ts),
+      and isn't in your head: you're to be seen, whichever view it is */
+  camOut: boolean;
   /** the camera's aim height, smoothed so steps and jumps don't jolt it */
   camY: number;
   mode: Mode;
@@ -128,7 +135,9 @@ export function initialPlayer(): PlayerState {
     pitch: -0.14,
     zoom: 5.2,
     camDist: 5.2,
+    camWant: 5.2,
     camClose: false,
+    camOut: false,
     camY: groundAt(x, z) + 1.75,
     mode: 'walk',
     keys: new Set(),
@@ -200,7 +209,25 @@ export type Rig = {
   dispose(): void;
 };
 
-export type RunnerAnim = { phase: number; time: number; air: number; bank: number };
+export type RunnerAnim = {
+  phase: number;
+  time: number;
+  air: number;
+  bank: number;
+  /** how much a landing gives in the knees (all the way, unless it's said:
+      a game on a court has landings of its own) */
+  give?: number;
+  /** the speed the legs are stepping at, and the arms swinging: a moment
+      behind, so a dead stop or a standing start isn't a jump in the stride */
+  pace?: number;
+  swing?: number;
+  /** the limbs' joints, last frame */
+  limbs?: number[];
+  /** kept from frame to frame: the ground under each foot against the
+      ground under the body, how far the hips are down for it, the landing
+      they're sinking into, and what it's all measured from */
+  feet?: { ground: [number, number]; lift: number; dip: number; dipV: number; y: number; vy: number; off: boolean };
+};
 
 /* Proportions, metres: about 1.78 m tall */
 const THIGH = 0.42;
@@ -640,12 +667,38 @@ function reach(hip: number, knee: number) {
 }
 
 const solePoint = new THREE.Vector3();
+const gaitLeg: Leg = { hip: 0, knee: 0, ankle: 0 };
+const idleLeg: Leg = { hip: 0, knee: 0, ankle: 0 };
+
+/** The legs this rig walks on: the turned body's, or the figure's it's been fitted to */
+const legSize = (rig: Rig): LegSize => ({
+  thigh: -rig.knee[0].position.y,
+  shin: -rig.ankle[0].position.y,
+  foot: -rig.soles[0].position.y,
+  toe: rig.soles[1].position.z,
+  heel: -rig.soles[0].position.z,
+});
+
+/** The floor's height at a spot by the rig, across it and ahead (`here`: where it stands) */
+function groundUnder(rig: Rig, floor: (x: number, z: number) => number, x: number, z: number, here: boolean) {
+  if (here) return rig.root.position.y;
+  rig.root.localToWorld(solePoint.set(x, 0, z));
+  return floor(solePoint.x, solePoint.z);
+}
+
+/** The most one foot's ground is taken to be above or below the body's (m): a stair, or a kerb */
+const STEP = 0.32;
+/** and the most the hips come down for a foot that's lower */
+const DEEPEST = 0.16;
 
 /**
  * Pose the runner for this frame, standing where rig.root has been put.
  * speed: metres a second over the ground; turnRate: radians a second;
  * airborne: off the ground (jumping or falling); floor: the height of the
  * floor at a point, so the shoes rest on it rather than in or above it.
+ *
+ * The legs are gait.ts's: a planted foot stays where it was put down, at
+ * the height the floor is there, whatever the hips do over it.
  */
 export function animateRunner(
   rig: Rig,
@@ -658,23 +711,75 @@ export function animateRunner(
 ) {
   a.time += dt;
   a.air += ((airborne ? 1 : 0) - a.air) * Math.min(1, dt * (airborne ? 9 : 14));
-  const move = smooth(0.08, 1.1, speed);
+  const pace = (a.pace = a.pace === undefined || dt <= 0 ? speed : a.pace + (speed - a.pace) * Math.min(1, dt * 11));
+  const swing = (a.swing = a.swing === undefined || dt <= 0 ? speed : a.swing + (speed - a.swing) * Math.min(1, dt * 8));
+  const move = smooth(0.08, 1.1, swing);
+  // (the legs step sooner than the rest of the body's into it: short steps, not a slide)
+  const steps = smooth(0.05, 0.5, pace);
   // (for poseArena, which comes after: a new frame, how much in the air, how much moving)
   const st = blendOf(rig);
   st.frame++;
   st.air = a.air;
   st.move = move;
-  const run = smooth(2.4, 5.2, speed);
-  const sprint = smooth(7.5, 11.5, speed);
-  const cadence = speed < 0.05 ? 0 : Math.min(2.15, 0.85 + 0.12 * speed);
-  a.phase = (a.phase + Math.PI * 2 * cadence * dt) % (Math.PI * 2);
+  const run = smooth(2.4, 5.2, swing);
+  const sprint = smooth(7.5, 11.5, swing);
+  a.phase = (a.phase + Math.PI * 2 * cadenceAt(pace) * dt) % (Math.PI * 2);
   const p = a.phase;
   const t = a.time;
+  const air = a.air;
 
-  /* gait amplitudes, from walk to run to sprint */
-  const hipAmp = mix(0.42, 0.82, run) + 0.16 * sprint;
-  const kneeAmp = mix(0.95, 1.85, run) + 0.2 * sprint;
-  const kneeBase = mix(0.07, 0.3, run);
+  /* lean into turns, more the faster you go */
+  const targetBank = THREE.MathUtils.clamp(-turnRate * speed * 0.022, -0.32, 0.32);
+  a.bank += (targetBank - a.bank) * Math.min(1, dt * 8);
+  rig.root.rotation.z = a.bank;
+  rig.root.updateMatrixWorld(true);
+
+  /* the ground under each foot, against the ground the body's on: where
+     it's planted, or where it's coming down */
+  const leg = legSize(rig);
+  const stride = strideAt(pace, leg);
+  const feet = (a.feet ??= { ground: [0, 0], lift: 0, dip: 0, dipV: 0, y: rig.root.position.y, vy: 0, off: airborne });
+  const at = [0, 0];
+  for (let i = 0; i < 2; i++) {
+    // (the heel comes down a quarter of the way round, and half a turn later the other's)
+    const c = (((p + i * Math.PI - Math.PI / 2) / (Math.PI * 2)) % 1 + 1) % 1;
+    at[i] = c;
+    let want = 0;
+    if (!airborne) {
+      const down = c < stride.duty;
+      // how far on the body will be when it comes down, and the foot from there
+      const on = down ? 0 : ((1 - c) / stride.cadence) * pace;
+      const z = down ? stride.ahead - (stride.ahead + stride.behind) * (c / stride.duty) : stride.ahead;
+      const x = rig.hip[i].position.x;
+      const under = groundUnder(rig, floor, 0, on, down);
+      want = THREE.MathUtils.clamp(groundUnder(rig, floor, x, rig.hip[i].position.z + z * steps + on, false) - under, -STEP, STEP) - x * Math.sin(a.bank);
+      // (a foot in the air gets there in its own time; one on the ground is on it)
+      if (dt > 0 && !down) want = feet.ground[i] + (want - feet.ground[i]) * Math.min(1, dt * 14);
+      else if (dt > 0) want = feet.ground[i] + THREE.MathUtils.clamp(want - feet.ground[i], -2.4 * dt, 2.4 * dt);
+    }
+    feet.ground[i] = want;
+  }
+  // the hips come down for the lower of the two to be reached, and sink
+  // into a landing, the harder for a harder one
+  const lower = airborne ? 0 : Math.max(-DEEPEST, Math.min(feet.ground[0], feet.ground[1]));
+  // (up a kerb or a step in one go, the body follows the feet)
+  const rise = rig.root.position.y - feet.y;
+  if (dt > 0 && !airborne && !feet.off && rise < 0.8 && rise > 0.04 + speed * dt * 0.6) feet.lift = Math.max(-0.4, feet.lift - rise);
+  feet.lift = dt > 0 ? feet.lift + (lower - feet.lift) * Math.min(1, dt * 11) : lower;
+  if (dt > 0) {
+    if (feet.off && !airborne) feet.dipV = -(a.give ?? 1) * THREE.MathUtils.clamp((-feet.vy - 1) * 0.66, 0, 4.84);
+    const vy = (rig.root.position.y - feet.y) / dt;
+    // (not a jump from place to place)
+    feet.vy = airborne && Math.abs(vy) < 60 ? vy : 0;
+    feet.off = airborne;
+    // (a spring that comes to rest without going past)
+    feet.dipV += (-121 * feet.dip - 22 * feet.dipV) * dt;
+    feet.dip = airborne ? 0 : THREE.MathUtils.clamp(feet.dip + feet.dipV * dt, -0.26, 0);
+  }
+  feet.y = rig.root.position.y;
+  const lift = feet.lift + feet.dip;
+
+  /* the rest of the gait, from walk to run to sprint */
   const armAmp = mix(0.3, 0.72, run) + 0.12 * sprint;
   const elbowBase = mix(0.28, 1.5, run) + 0.12 * sprint;
   const lean = mix(0.04, 0.17, run) + 0.1 * sprint;
@@ -684,26 +789,26 @@ export function animateRunner(
   const ankles = [0, 0];
   const shoulders = [0, 0];
   const elbows = [0, 0];
+  const tall = standingHeight(leg);
+  // how far off the ground the lower shoe is: both are, between the feet of a run
+  let low = Infinity;
+  const high = mix(tall, hipHeight(stride, at[0]), steps);
   for (let i = 0; i < 2; i++) {
     const pi = p + i * Math.PI;
-    // gait
-    const gh = -hipAmp * Math.sin(pi);
-    const swingT = ((pi + Math.PI / 2) % (Math.PI * 2)) / Math.PI; // 0…1 in swing, 1…2 in stance
-    const inSwing = swingT < 1;
-    const gk = kneeBase + (inSwing ? kneeAmp * Math.sin(Math.PI * Math.pow(swingT, mix(1, 0.75, run))) : 0.08 * run * Math.sin(Math.PI * (swingT - 1)));
-    // toe off at the end of stance, toe up through the swing
-    const toeOff = !inSwing ? smooth(1.55, 1.95, swingT) * mix(0.35, 0.7, run) : -0.12 * Math.sin(Math.PI * swingT);
-    // idle: weight a little on one leg, knees soft
-    const ih = i === 0 ? 0.03 : -0.02;
-    const ik = i === 0 ? 0.05 : 0.09;
-    const h = mix(ih, gh, move);
-    const k = mix(ik, gk, move);
-    hips[i] = h;
-    knees[i] = k;
-    ankles[i] = -(h + k) + toeOff * move;
+    const g = feet.ground[i];
+    legAt(stride, at[i], gaitLeg, g, lift);
+    // idle: a foot a little in front of the other
+    standOn(leg, tall + lift - g - leg.foot, idleLeg);
+    const soft = i === 0 ? 0.025 : -0.025;
+    hips[i] = mix(idleLeg.hip + soft, gaitLeg.hip, steps);
+    knees[i] = mix(idleLeg.knee, gaitLeg.knee, steps);
+    ankles[i] = mix(idleLeg.ankle - soft, gaitLeg.ankle, steps);
+    const f = hips[i] + knees[i] + ankles[i];
+    const ankle = high + lift - g - leg.thigh * Math.cos(hips[i]) - leg.shin * Math.cos(hips[i] + knees[i]);
+    low = Math.min(low, ankle - leg.foot * Math.cos(f) + Math.min(-leg.toe * Math.sin(f), leg.heel * Math.sin(f)));
     // arms swing against the legs
     const ga = armAmp * Math.sin(pi);
-    const ge = -(elbowBase + 0.22 * run * Math.max(0, -Math.sin(pi)));
+    const ge = -(elbowBase + 0.22 * run * smooth(-0.15, 1, -Math.sin(pi)));
     const ia = 0.04 * Math.sin(t * 0.8 + i * 2);
     const ie = -0.14;
     shoulders[i] = mix(ia, ga, move);
@@ -711,7 +816,6 @@ export function animateRunner(
   }
 
   /* in the air: a tuck, arms up for balance */
-  const air = a.air;
   const airHip = [-0.75, -0.2];
   const airKnee = [1.35, 0.75];
   for (let i = 0; i < 2; i++) {
@@ -722,50 +826,74 @@ export function animateRunner(
     elbows[i] = mix(elbows[i], -1.25, air);
   }
 
+  /* getting going, or pulling up, the stride's changing under them: the
+     legs go over to it rather than keep up with every change (the arms too) */
+  const rush = dt > 0 && a.limbs ? 0.03 * smooth(0.4, 3, Math.abs(speed - pace)) : 0;
+  const limbs = (a.limbs ??= []);
   for (let i = 0; i < 2; i++) {
-    rig.hip[i].rotation.set(hips[i], 0, (i === 0 ? 1 : -1) * 0.02);
+    [hips, knees, ankles, shoulders, elbows].forEach((j, k) => {
+      const n = i * 5 + k;
+      if (rush > 0) j[i] = limbs[n] + ((j[i] - limbs[n]) * dt) / (rush + dt);
+      limbs[n] = j[i];
+    });
+  }
+
+  /* the weight goes from one foot to the other, walking (and the legs lean
+     back to where the feet are) */
+  const sway = (1 - run) * move * 0.016 * Math.sin(p);
+  for (let i = 0; i < 2; i++) {
+    rig.hip[i].rotation.set(hips[i], 0, (i === 0 ? 1 : -1) * 0.02 - sway / (leg.thigh + leg.shin));
     rig.knee[i].rotation.x = knees[i];
     rig.ankle[i].rotation.x = ankles[i];
     rig.shoulder[i].rotation.set(shoulders[i], 0, (i === 0 ? 1 : -1) * mix(0.09, 0.16, run));
     rig.elbow[i].rotation.x = elbows[i];
   }
 
-  /* the hips ride on whichever leg reaches lower; a little flight in a run */
-  const standing = Math.max(reach(hips[0], knees[0]), reach(hips[1], knees[1]));
-  const flight = run * move * 0.035 * Math.max(0, Math.sin(2 * p - 0.6));
-  const breathe = (1 - move) * 0.004 * Math.sin(t * 1.7);
-  rig.body.position.y = mix(standing, HIP_Y - 0.05, air) + flight + breathe;
-  rig.body.position.x = (1 - run) * move * 0.016 * Math.sin(p);
+  /* the hips where the stride has them over the ground */
+  rig.body.position.y = mix(high + lift - rig.hip[0].position.y, HIP_Y - 0.05, air);
+  rig.body.position.x = sway;
 
+  /* the shoulders turn against the legs (the hips stay square, or the
+     planted foot would be dragged round with them) */
   const twist = move * mix(0.1, 0.2, run) * Math.sin(p);
-  rig.pelvis.rotation.y = -twist * 0.6;
+  rig.pelvis.rotation.y = 0;
   rig.spine.rotation.set(
-    mix(0.015 * Math.sin(t * 1.7), lean, move) + air * 0.12,
+    mix(0.015 * Math.sin(t * 1.7), lean, move) + air * 0.12 - feet.dip * 1.3,
     twist,
     move * (1 - run) * 0.025 * Math.sin(p),
   );
-  rig.neck.rotation.set(-lean * move * 0.75, -twist * 0.7 + (1 - move) * 0.18 * Math.sin(t * 0.33), 0);
+  rig.neck.rotation.set(-lean * move * 0.75 + feet.dip * 0.9, -twist * 0.7 + (1 - move) * 0.18 * Math.sin(t * 0.33), 0);
 
-  /* lean into turns, more the faster you go */
-  const targetBank = THREE.MathUtils.clamp(-turnRate * speed * 0.022, -0.32, 0.32);
-  a.bank += (targetBank - a.bank) * Math.min(1, dt * 8);
-  rig.root.rotation.z = a.bank;
-
-  settleSoles(rig, airborne, floor);
+  // (between the ground and the air the legs are neither's: the soles say
+  // how high the body is)
+  if (airborne || rush > 0) settleSoles(rig, true, floor);
+  if (!airborne && air > 0.002) settleSoles(rig, false, floor, Math.max(0, low) * (1 - air), Math.min(1, air * 12));
 }
 
-/** Settle the body so the lowest heel or toe rests on the floor under it;
-    in the air, only keep the shoes out of the ground */
-function settleSoles(rig: Rig, airborne: boolean, floor: (x: number, z: number) => number) {
+/** Something worn on the back, `w` (0..1) of the way on: grown out of the
+    body it sits against, and gone altogether at nothing. */
+export function wear(part: THREE.Object3D, w: number) {
+  part.visible = w > 0.01;
+  part.scale.setScalar(w > 0.99 ? 1 : Math.max(w, 0.01));
+}
+
+/** Keep the shoes out of the floor, whatever's been done to the legs since
+    they were put on it */
+export const keepOffFloor = (rig: Rig, floor: (x: number, z: number) => number) => settleSoles(rig, true, floor);
+
+/** Settle the body so the lowest heel or toe rests on the floor under it
+    (or `loft` over it), all the way or some of it; in the air, only keep
+    the shoes out of the ground */
+function settleSoles(rig: Rig, airborne: boolean, floor: (x: number, z: number) => number, loft = 0, w = 1) {
   rig.root.updateMatrixWorld(true);
   let clearance = Infinity;
   for (const m of rig.soles) {
     m.getWorldPosition(solePoint);
     clearance = Math.min(clearance, solePoint.y - floor(solePoint.x, solePoint.z));
   }
-  const settle = airborne ? Math.max(0, -clearance) : -clearance;
+  const settle = airborne ? Math.max(0, -clearance) : loft - clearance;
   // (it may rise further than it sinks: a toe over a drop shouldn't pull the body down)
-  rig.body.position.y += THREE.MathUtils.clamp(settle, -0.35, 0.8);
+  rig.body.position.y += THREE.MathUtils.clamp(settle, -0.35, 0.8) * w;
 }
 
 /* --- Kicking a field goal ------------------------------------------------------- */
@@ -976,7 +1104,7 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
     if (w.wasAir && !feel.airborne) w.land = Math.min(1, 0.35 + 0.65 * w.up);
     w.land = Math.max(0, w.land - dt * 3.2);
     const jolt = Math.min(1, Math.max(feel.bump, w.land));
-    w.sink += (jolt - w.sink) * Math.min(1, dt * (jolt > w.sink ? 30 : 7));
+    w.sink += (jolt - w.sink) * Math.min(1, dt * (jolt > w.sink ? 19 : 7));
     w.up += ((feel.airborne ? 1 : 0) - w.up) * Math.min(1, dt * (feel.airborne ? 9 : 14));
   }
   w.was = feel.speed;
@@ -1228,6 +1356,52 @@ export function poseSeated(rig: Rig, a: RunnerAnim, dt: number, reach: number, t
   }
   rig.spine.rotation.set(P.spine + breathe * 2 + reach * 0, 0, 0);
   rig.neck.rotation.set(P.neck + Math.sin(a.time * 0.4) * 0.05 - think * 0.08, Math.sin(a.time * 0.27) * 0.14, think * 0.08);
+}
+
+const kneeRest: KneeRest = { hip: 0, knee: 0, ankle: 0, shoulder: 0, elbow: 0 };
+
+/**
+ * Pose someone riding the Ferris wheel (rig.root at the hips, `drop` over
+ * the car's floor, facing across the car): sat back with a hand on each
+ * knee, taking in the view, now one way and now the other, leaning a little
+ * towards whatever it is.
+ */
+export function poseAloft(rig: Rig, a: RunnerAnim, dt: number, drop = SEAT_HIPS) {
+  poseSeated(rig, a, dt, 1, 0);
+  const T = a.time;
+  const lean = -0.06 + 0.008 * Math.sin(T * 1.5);
+  // (a long look, held, then round to the other side)
+  const look = Math.tanh(2.2 * Math.sin(T * 0.36)) * (0.75 + 0.25 * Math.sin(T * 0.83 + 1));
+  rig.body.position.set(0, 0, 0);
+  const hip = rig.hip[0].position;
+  const shoulder = rig.shoulder[0].position;
+  const palm = rig.hands[0].position;
+  restOnKnees(
+    {
+      thigh: -rig.knee[0].position.y,
+      shin: -rig.ankle[0].position.y,
+      ankle: -rig.soles[0].position.y,
+      up: rig.spine.position.y + shoulder.y - hip.y,
+      ahead: shoulder.z - hip.z,
+      upper: -rig.elbow[0].position.y,
+      fore: Math.hypot(palm.y, palm.z),
+    },
+    drop + hip.y,
+    lean,
+    kneeRest,
+  );
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    rig.hip[i].rotation.set(kneeRest.hip, 0, side * 0.1);
+    rig.knee[i].rotation.x = kneeRest.knee;
+    rig.ankle[i].rotation.x = kneeRest.ankle;
+    // (in to the knees, and giving what the lean takes, so the hands stay put)
+    rig.shoulder[i].rotation.set(kneeRest.shoulder, 0, side * -0.1 - look * 0.03);
+    // (the palm's a little ahead of the forearm's line)
+    rig.elbow[i].rotation.x = kneeRest.elbow + Math.atan2(palm.z, -palm.y);
+  }
+  rig.spine.rotation.set(lean, look * 0.05, look * -0.03);
+  rig.neck.rotation.set(0.06 + 0.05 * Math.sin(T * 0.5), look * 0.72, look * -0.05);
 }
 
 /**
@@ -2013,24 +2187,27 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
   st.drop = drop;
 }
 
-/** The throwing arm, over the top of whatever else the body is doing: a
-    flick from behind the head through to the follow-through, then back */
+/** When in a throw (s) the arm's drawn back, lets go, and has come through */
+const COCKED = 0.085;
+export const THROW_RELEASE = 0.13;
+const THROUGH = 0.19;
+const THROWN = 0.58;
+
+/** The throwing arm, over the top of whatever else the body is doing: up
+    and back behind the head, a flick through to out in front (the ball gone
+    on the way), and down again */
 export function poseThrow(rig: Rig, t: number) {
-  if (t > 0.5) return;
+  if (t > THROWN) return;
   const sh = rig.shoulder[1].rotation;
   const el = rig.elbow[1].rotation;
-  if (t < 0.13) {
-    const u = t / 0.13;
-    sh.x = mix(-3.3, -0.75, u * u);
-    sh.z = -0.25;
-    el.x = mix(-1.7, -0.2, u);
-    rig.spine.rotation.y += mix(0.35, -0.3, u);
-  } else {
-    const u = smooth(0.13, 0.5, t);
-    sh.x = mix(-0.75, sh.x, u);
-    el.x = mix(-0.2, el.x, u);
-    rig.spine.rotation.y += mix(-0.3, 0, u);
-  }
+  // (how much of the arm is the throw's, how far back it is, how far through)
+  const w = smooth(0, COCKED, t) * (1 - smooth(THROUGH, THROWN, t));
+  const u = smooth(COCKED * 0.8, THROUGH, t);
+  sh.x = mix(sh.x, mix(-2.95, -0.7, u), w);
+  sh.z = mix(sh.z, -0.28, w);
+  el.x = mix(el.x, mix(-1.85, -0.2, u), w);
+  rig.spine.rotation.y += mix(0.38, -0.32, u) * w;
+  rig.spine.rotation.x += mix(-0.08, 0.14, u) * w;
 }
 
 /* --- As one of the people ----------------------------------------------------- */
