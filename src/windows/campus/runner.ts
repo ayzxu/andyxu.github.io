@@ -751,8 +751,12 @@ export function animateRunner(
   a.bank += (targetBank - a.bank) * Math.min(1, dt * 8);
   rig.root.rotation.z = a.bank;
 
-  /* settle the body so the lowest heel or toe rests on the floor under it;
-     in the air, only keep the shoes out of the ground */
+  settleSoles(rig, airborne, floor);
+}
+
+/** Settle the body so the lowest heel or toe rests on the floor under it;
+    in the air, only keep the shoes out of the ground */
+function settleSoles(rig: Rig, airborne: boolean, floor: (x: number, z: number) => number) {
   rig.root.updateMatrixWorld(true);
   let clearance = Infinity;
   for (const m of rig.soles) {
@@ -762,6 +766,78 @@ export function animateRunner(
   const settle = airborne ? Math.max(0, -clearance) : -clearance;
   // (it may rise further than it sinks: a toe over a drop shouldn't pull the body down)
   rig.body.position.y += THREE.MathUtils.clamp(settle, -0.35, 0.8);
+}
+
+/* --- Pushing a buggy ------------------------------------------------------------ */
+
+export type PusherPose = {
+  speed: number;
+  turn: number;
+  dt: number;
+  floor: (x: number, z: number) => number;
+  /** 0 … 1 of each: leant into the push; down in the set on the line; bent
+      over, hands on knees; arms up; looking back over the shoulder */
+  drive: number;
+  set: number;
+  spent: number;
+  cheer: number;
+  look: number;
+};
+
+/**
+ * One of a buggy's pushers, over the run animateRunner gives them: leant in
+ * behind the bar, the head up to see the road; set on the line, one foot
+ * forward and both knees deep; bent over with their hands on their knees
+ * once they've let go; arms up at the finish. (The hands go on the bar
+ * after this, by reachRig.) rig.root is at their feet.
+ */
+export function posePusher(rig: Rig, a: RunnerAnim, o: PusherPose) {
+  animateRunner(rig, a, o.speed, false, o.turn, o.dt, o.floor);
+  const t = a.time;
+  const legs = o.set > 0.001 || o.spent > 0.001;
+  if (o.set > 0.001) {
+    // the front knee over its foot, the back leg bent behind, up on its toes
+    const stance: [number, number, number][] = [
+      [-1.0, 1.45, 0.05],
+      [0.3, 1.0, 0.6],
+    ];
+    for (let i = 0; i < 2; i++) {
+      const [h, k, toe] = stance[i];
+      rig.hip[i].rotation.x = mix(rig.hip[i].rotation.x, h, o.set);
+      rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, k, o.set);
+      rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, -(h + k) + toe, o.set);
+    }
+  }
+  if (o.spent > 0.001) {
+    // feet apart, knees soft, the hands down onto them
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 1 : -1;
+      rig.hip[i].rotation.set(mix(rig.hip[i].rotation.x, -0.5, o.spent), 0, mix(rig.hip[i].rotation.z, side * 0.14, o.spent));
+      rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, 0.62, o.spent);
+      rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, -0.12, o.spent);
+      // (heaving for breath)
+      rig.shoulder[i].rotation.set(mix(rig.shoulder[i].rotation.x, -0.42 + 0.03 * Math.sin(t * 5.2), o.spent), 0, mix(rig.shoulder[i].rotation.z, side * 0.1, o.spent));
+      rig.elbow[i].rotation.x = mix(rig.elbow[i].rotation.x, -0.12, o.spent);
+    }
+  }
+  if (o.cheer > 0.001) {
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 1 : -1;
+      const pump = 0.16 * Math.sin(t * 8.5 + i * 1.3);
+      rig.shoulder[i].rotation.set(mix(rig.shoulder[i].rotation.x, -2.75 + pump, o.cheer), 0, mix(rig.shoulder[i].rotation.z, side * 0.4, o.cheer));
+      rig.elbow[i].rotation.x = mix(rig.elbow[i].rotation.x, -0.3 - pump, o.cheer);
+    }
+  }
+  const lean = 0.6 * o.drive + 0.3 * o.set + (0.8 + 0.035 * Math.sin(t * 5.2)) * o.spent - 0.1 * o.cheer;
+  rig.spine.rotation.x += lean;
+  rig.spine.rotation.y += 0.45 * o.look;
+  // the head stays up, on the road ahead (hung, when they're done), or round to see you coming
+  rig.neck.rotation.x += -0.85 * (0.6 * o.drive + 0.3 * o.set) - 0.35 * o.spent - 0.15 * o.cheer;
+  rig.neck.rotation.y += 0.95 * o.look;
+  if (legs) {
+    rig.body.position.y = HIP_Y;
+    settleSoles(rig, false, o.floor);
+  }
 }
 
 /* --- Riding --------------------------------------------------------------------- */

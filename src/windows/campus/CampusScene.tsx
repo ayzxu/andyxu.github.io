@@ -84,6 +84,8 @@ import { specFor, type Garage, type Spec } from './vehicle';
 import { Ride } from './Ride';
 import { Snowballs } from './Snowballs';
 import { Trial } from './Trial';
+import { Pushers } from './PusherCrew';
+import { pushView } from './pushers';
 import { FieldGoal } from './FieldGoal';
 import { Topple } from './ToppleScene';
 import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
@@ -291,6 +293,7 @@ export default function CampusScene({
       <CampusLife player={player} />
       <Snowballs player={player} />
       <Trial />
+      <Pushers player={player} />
       <FieldGoal />
       <Topple />
       <Crowd player={player} walkers={quality.crowd} near={quality.figures} still={reducedMotion} />
@@ -2543,7 +2546,9 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       } else {
         // (further back and higher for a car, the more so the bigger it is)
         const view = jack.car ? carView(jack.car.type) : null;
-        chase(camera, s, r.y + (view ? view.aim : 1.3), s.zoom * 0.88 + (view ? view.back : 0) + Math.abs(r.speed) * 0.045, dt, r.airborne ? 5 : 12);
+        // (and up and back in a buggy with someone on the bar, to see it over them)
+        const over = spec.roll && trial.phase !== 'off' ? pushView() : 0;
+        chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, s.zoom * 0.88 + (view ? view.back : 0) + Math.abs(r.speed) * 0.045 + 1.7 * over, dt, r.airborne ? 5 : 12);
         camera.position.y += Math.sin(r.rolled * 2.3) * shake;
       }
       kick = THREE.MathUtils.smoothstep(Math.abs(r.speed), 8, spec.maxSpeed + 3) * 8 + (r.boost > 0 ? 6 : 0);

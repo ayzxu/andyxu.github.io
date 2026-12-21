@@ -216,6 +216,12 @@ export const DEFAULT_GARAGE: Garage = { body: 'sport', wheels: 'standard', paint
 /** The time trial's buggy */
 export const BUGGY: Garage = { body: 'buggy', wheels: 'slick', paint: 'cmu' };
 
+/** A buggy's push bar, in the buggy's own space: how high over the road,
+    how far behind its middle (z is forward), and half its width */
+export function pushBarOf(g: Garage) {
+  return { y: BASE_R[g.body] * WHEEL_SCALE[g.wheels] + 0.95, z: -1.18, half: 0.16 };
+}
+
 export function loadGarage(): Garage {
   try {
     const g = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Record<keyof Garage, unknown>>;
@@ -479,8 +485,9 @@ export function buildVehicle(g: Garage): VehicleRig {
     for (const sx of [-1, 1]) root.add(blob(0.012, 0.09, 0.16, chrome, sx * 0.29, R + 0.22, -0.1));
     root.add(mesh(new THREE.BoxGeometry(0.16, 0.04, 0.03), tail, 0, R + 0.24, -1.24));
     // the push bar, for the pushers on the hills
-    root.add(rod([0, R + 0.38, -0.95], [0, R + 0.95, -1.18], 0.022, chrome));
-    root.add(rod([-0.16, R + 0.95, -1.18], [0.16, R + 0.95, -1.18], 0.02, chrome));
+    const bar = pushBarOf(g);
+    root.add(rod([0, R + 0.38, -0.95], [0, bar.y, bar.z], 0.022, chrome));
+    root.add(rod([-bar.half, bar.y, bar.z], [bar.half, bar.y, bar.z], 0.02, chrome));
     // two wheels behind, half inside the shell, one steering in front
     for (const sx of [-spec.track, spec.track]) {
       const back = group(sx, R, -half);
