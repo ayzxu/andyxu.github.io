@@ -51,7 +51,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 import { floorAt } from './world';
-import { CHEST, FORE, HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, finishPlayer, floorLimbs, limb, poseOf, type Pose } from './crowdPose';
+import { CHEST, FORE, HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, LYING, fallenTilt, finishPlayer, floorLimbs, limb, poseOf, rise, type Pose } from './crowdPose';
 
 function parts() {
   const hairCap = () => new THREE.SphereGeometry(0.113, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.53).translate(0, 0.148, -0.008);
@@ -324,8 +324,10 @@ export function Crowd({ player, walkers, near, still }: Props) {
       // knocked over: tipped about the feet onto the back (or front), lying
       // a body's depth off the ground
       const f = w.fall * w.fall * (3 - 2 * w.fall);
+      // getting up: sat up (or pushed up), the hips over the feet, then stood
+      const up = w.react === Act.GetUp ? rise(pose, 1 - w.fall, w.fallBack, w.seed) : null;
       // (no arm or shin through the ground they're lying on)
-      floorLimbs(pose, f, w.fallBack);
+      if (!up) floorLimbs(pose, f, w.fallBack);
       // laid along the ground as it is there: on a slope, with it (their
       // head's end of the grass against their feet's), not through it
       let slope = 0;
@@ -335,9 +337,21 @@ export function Crowd({ player, walkers, near, still }: Props) {
         const hz = w.z + gz + Math.cos(w.yaw + w.spin) * way * 1.5 * size;
         slope = Math.atan2(floorAt(hx, hz, w.y + 1).y - w.y, 1.5 * size) * f;
       }
-      tmp.e.set(pose.lean - f * w.fallBack * (Math.PI / 2 - slope), w.yaw + w.spin, 0, 'YXZ');
-      tmp.q.setFromEuler(tmp.e);
-      tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + 0.13 * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
+      if (up) {
+        // (the slope they lay along, let go of as they sit up)
+        const lie = Math.max(0, 1 - (1 - w.fall) / 0.3);
+        // (and back into however they stand, as they come upright)
+        const stood = Math.max(0, 1 - w.fall / 0.3);
+        tmp.e.set(up.tilt + w.fallBack * slope * lie + pose.lean * stood, w.yaw + w.spin, 0, 'YXZ');
+        tmp.q.setFromEuler(tmp.e);
+        const ax = Math.sin(w.yaw + w.spin) * up.along * size;
+        const az = Math.cos(w.yaw + w.spin) * up.along * size;
+        tmp.base.compose(tmp.v.set(w.x + gx + ax, w.y + w.hop + (up.lift + pose.lift * stood) * size, w.z + gz + az), tmp.q, tmp.sc.setScalar(size));
+      } else {
+        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, 0, 'YXZ');
+        tmp.q.setFromEuler(tmp.e);
+        tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + LYING * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
+      }
       if (w.busk) {
         // for the instrument in their hands (Buskers.tsx)
         w.busk.frame.copy(tmp.base);

@@ -7,7 +7,7 @@ import { along, initialRide, stepRide, type RideState } from '../drive';
 import { specFor, type Garage } from '../vehicle';
 import { buildRunner, initialPlayer, poseThrown } from '../runner';
 import { GET_UP, LIE, LYING, THROW_SPEED, stepThrown, throwOff, thrownBody } from '../thrown';
-import { floorLimbs, limb, type Pose } from '../crowdPose';
+import { HIP, LYING as LAID, SHIN, THIGH, fallenTilt, floorLimbs, limb, rise, type Pose } from '../crowdPose';
 
 const DT = 1 / 60;
 const go = { throttle: 1, brake: 0, steer: 0, drift: false };
@@ -242,5 +242,90 @@ describe('someone knocked down', () => {
     floorLimbs(p, 0, 1);
     expect(p.armL.rx).toBe(0.9);
     expect(p.legL.bend).toBe(0.4);
+  });
+});
+
+describe('someone getting up', () => {
+  const blank = (): Pose => ({ legL: limb(), legR: limb(), armL: limb(), armR: limb(), nod: 0, turn: 0, lean: 0, lift: 0 });
+  /** where the joints are in the plane they face along (z forward, y up), from the feet they lay with */
+  const drawn = (pose: Pose, at: { tilt: number; along: number; lift: number }) => {
+    const hip = { z: at.along + Math.sin(at.tilt) * HIP[1], y: at.lift + Math.cos(at.tilt) * HIP[1] };
+    const head = { z: at.along + Math.sin(at.tilt) * 1.62, y: at.lift + Math.cos(at.tilt) * 1.62 };
+    const legs = [pose.legL, pose.legR].map((l) => {
+      const thigh = at.tilt + l.rx;
+      const knee = { z: hip.z - Math.sin(thigh) * THIGH, y: hip.y - Math.cos(thigh) * THIGH };
+      const shin = thigh + l.bend;
+      return { knee, ankle: { z: knee.z - Math.sin(shin) * SHIN, y: knee.y - Math.cos(shin) * SHIN }, foot: shin + l.end };
+    });
+    return { hip, head, legs };
+  };
+
+  it('starts as they lay and ends stood, feet where they were all the way: off the back and off the front', () => {
+    for (const back of [1, -1]) {
+      const pose = blank();
+      // flat: the body as Crowd.tsx lays it (tipped right over about the feet, a body's depth up)
+      let at = rise(pose, 0, back, 0.4);
+      expect(at.tilt).toBeCloseTo((-back * Math.PI) / 2, 9);
+      expect(at.along).toBeCloseTo(0, 9);
+      expect(at.lift).toBeCloseTo(LAID, 9);
+      let was = drawn(pose, at);
+      let hips = was.hip.y;
+      for (let u = 0; u <= 1.0001; u += 1 / 90) {
+        at = rise(pose, Math.min(1, u), back, 0.4);
+        const d = drawn(pose, at);
+        const what = `${back > 0 ? 'back' : 'front'} at ${u.toFixed(2)}`;
+        for (const l of d.legs) {
+          // the feet stay where they lay (one a little ahead), on the ground: not in it, not off it
+          expect(Math.abs(l.ankle.z), what).toBeLessThan(0.09);
+          expect(l.ankle.y, what).toBeGreaterThan(0.06);
+          expect(l.ankle.y, what).toBeLessThan(LAID + 0.01);
+          // no knee through the ground (down on it, off the front, is the lowest it goes)
+          expect(l.knee.y, what).toBeGreaterThan(0.035);
+        }
+        expect(d.head.y, what).toBeGreaterThan(0.1);
+        expect(d.hip.y, what).toBeGreaterThan(LAID - 0.005);
+        // the hips only ever come up, and nothing jumps
+        expect(d.hip.y, what).toBeGreaterThan(hips - 1e-6);
+        hips = d.hip.y;
+        expect(Math.hypot(d.hip.z - was.hip.z, d.hip.y - was.hip.y), what).toBeLessThan(0.04);
+        expect(Math.hypot(d.head.z - was.head.z, d.head.y - was.head.y), what).toBeLessThan(0.08);
+        was = d;
+      }
+      // stood: upright over the feet, legs straight, soles flat
+      expect(Math.abs(at.tilt) + Math.abs(at.along) + Math.abs(at.lift)).toBeLessThan(1e-9);
+      for (const l of [pose.legL, pose.legR]) {
+        expect(Math.abs(l.rx)).toBeLessThan(0.08);
+        expect(l.bend).toBeLessThan(0.12);
+        expect(Math.abs(l.rx + l.bend + l.end)).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it('is never a plank swung up about its heels: the hips are over the feet before the body is upright', () => {
+    for (const back of [1, -1]) {
+      const pose = blank();
+      const at = rise(pose, back > 0 ? 0.64 : 0.66, back, 0.4);
+      const d = drawn(pose, at);
+      // squatting: the hips low and nearly over the feet, the knees deep, the chest forward
+      expect(Math.abs(d.hip.z)).toBeLessThan(0.15);
+      expect(d.hip.y).toBeLessThan(0.55);
+      expect(pose.legL.bend).toBeGreaterThan(1.6);
+      expect(at.tilt).toBeGreaterThan(0.4);
+    }
+  });
+});
+
+describe('someone knocked flat', () => {
+  it('lies along the ground however they stood: a player in their crouch does not end up head down through the court', () => {
+    // (a ball player stands leant 0.22 forward; a runner, 0.2)
+    for (const lean of [0, 0.22, -0.38]) {
+      expect(fallenTilt(lean, 1, 1, 0)).toBeCloseTo(-Math.PI / 2, 9);
+      expect(fallenTilt(lean, 1, -1, 0)).toBeCloseTo(Math.PI / 2, 9);
+      // upright, they're as they stood
+      expect(fallenTilt(lean, 0, 1, 0)).toBe(lean);
+      // on a slope up toward the head, tipped that much less: along it
+      expect(fallenTilt(lean, 1, 1, 0.2)).toBeCloseTo(-Math.PI / 2 + 0.2, 9);
+      expect(fallenTilt(lean, 1, -1, 0.2)).toBeCloseTo(Math.PI / 2 - 0.2, 9);
+    }
   });
 });

@@ -226,6 +226,105 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
 }
 
 /**
+ * How far someone going over is tipped (+ forward): from however they
+ * stood (`lean`: a ball player's crouch, a runner's) to flat along the
+ * ground, onto their back (`back` +1) or their front (−1), the ground
+ * sloping `slope` up toward their head. `f` 0 upright … 1 down. (What they
+ * leant as they stood is gone by the time they're down: left in, a player
+ * knocked onto their front lay head down through the court.)
+ */
+export const fallenTilt = (lean: number, f: number, back: number, slope: number) => lean * (1 - f) - f * back * (Math.PI / 2 - slope);
+
+/** How high off the ground someone lying down is drawn (their middle), metres */
+export const LYING = 0.13;
+
+const ease = (x: number, a: number, b: number) => {
+  const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+};
+/** [how far through, the body's tip (+ forward), the hips behind the feet (m), the hips' height (m)] */
+type RiseKey = [number, number, number, number];
+/** Off the back: sat up with the knees drawn up, rocked forward over the feet into a squat, stood */
+const RISE_BACK: RiseKey[] = [
+  [0, -Math.PI / 2, HIP[1], LYING],
+  [0.36, -0.55, 0.47, 0.19],
+  [0.64, 0.5, 0.08, 0.43],
+  [1, 0, 0, HIP[1]],
+];
+/** Off the front: pushed up onto the hands and knees, the hips back over the feet into a squat, stood */
+const RISE_FRONT: RiseKey[] = [
+  [0, Math.PI / 2, -HIP[1], LYING],
+  // (the hips up first, the legs still out straight behind: no knee ground into the floor)
+  [0.17, 1.33, -0.88, 0.31],
+  [0.4, 1.0, -0.6, 0.5],
+  [0.66, 0.55, -0.1, 0.5],
+  [1, 0, 0, HIP[1]],
+];
+
+/**
+ * Someone getting up off the ground, `u` of the way (0 flat … 1 stood),
+ * off their back (`back` +1) or their front (−1). Their feet stay where
+ * they lay, and they're never a plank swung up about its heels: the hips
+ * come over the feet and then up, the legs bent to reach from one to the
+ * other, the hands on the ground while they're needed. Sets the limbs in
+ * `pose`; returns the body's tip (in place of pose.lean, + forward), and
+ * where its origin goes from the feet: `along` the way they face, and
+ * `lift` up (metres, for someone of size 1).
+ */
+export function rise(pose: Pose, u: number, back: number, seed = 0): { tilt: number; along: number; lift: number } {
+  const keys = back > 0 ? RISE_BACK : RISE_FRONT;
+  let i = 0;
+  while (i < keys.length - 2 && u > keys[i + 1][0]) i++;
+  const a = keys[i];
+  const b = keys[i + 1];
+  const k = ease(u, a[0], b[0]);
+  const tilt = a[1] + (b[1] - a[1]) * k;
+  const behind = a[2] + (b[2] - a[2]) * k;
+  const h = a[3] + (b[3] - a[3]) * k;
+  // the ankles: level with the body lying, at their own height once the feet are under it
+  const ankle = HIP[1] - THIGH - SHIN;
+  const footY = LYING + (ankle - LYING) * ease(u, 0, 0.3);
+  const legs = [pose.legL, pose.legR];
+  for (let n = 0; n < 2; n++) {
+    const leg = legs[n];
+    // (one foot a little ahead of the other, whichever it is for them)
+    const lead = (n === Math.floor(seed * 7) % 2 ? 0.07 : -0.03) * Math.sin(Math.PI * u);
+    // from the hip to the ankle, in the plane they face along: z forward, y up
+    const vz = lead + behind;
+    const vy = footY - h;
+    const L = Math.min(THIGH + SHIN - 0.0005, Math.max(0.12, Math.hypot(vz, vy)));
+    // (angles from straight down, + behind: as the limbs' own)
+    const to = Math.atan2(-vz, -vy);
+    const atHip = Math.acos(Math.max(-1, Math.min(1, (THIGH * THIGH + L * L - SHIN * SHIN) / (2 * THIGH * L))));
+    const knee = Math.PI - Math.acos(Math.max(-1, Math.min(1, (THIGH * THIGH + SHIN * SHIN - L * L) / (2 * THIGH * SHIN))));
+    const thigh = to - atHip;
+    leg.rx = thigh - tilt;
+    leg.rz = (n === 0 ? 1 : -1) * 0.1;
+    leg.bend = knee;
+    // the sole flat on the ground once it's under them (lying, the foot's as the shin is)
+    leg.end = -(thigh + knee) * ease(u, 0.08, 0.34);
+  }
+  // the arms, from straight down (+ behind): propping them up, then out for balance, then by their sides
+  const prop = ease(u, 0, 0.14) * (1 - ease(u, 0.3, 0.6));
+  const bal = ease(u, 0.3, 0.55) * (1 - ease(u, 0.72, 1));
+  const lie = 1 - ease(u, 0, 0.16);
+  const arms = [pose.armL, pose.armR];
+  for (let n = 0; n < 2; n++) {
+    const side = n === 0 ? 1 : -1;
+    // (the hands behind the hips off the back; under the shoulders off the front)
+    const down = back > 0 ? 0.42 : -0.12;
+    const abs = down * prop - 0.55 * bal + 0.04 * (1 - prop - bal - lie);
+    arms[n].rx = lie * (back > 0 ? -0.1 : 0.1) + (1 - lie) * (abs - tilt);
+    arms[n].rz = side * (lie * 1.0 + prop * 0.28 + bal * 0.4 + 0.08);
+    arms[n].bend = -(0.12 * prop + 0.55 * bal + 0.15 * (1 - prop - bal));
+    arms[n].end = 0;
+  }
+  pose.nod = -0.25 * (1 - ease(u, 0.1, 0.5)) + 0.15 * bal;
+  pose.turn = 0;
+  return { tilt, along: -behind - Math.sin(tilt) * HIP[1], lift: h - Math.cos(tilt) * HIP[1] };
+}
+
+/**
  * Someone going over, down, or getting up: their limbs kept out of the
  * ground. Lying on their back the ground's behind them, so nothing (an arm
  * flung back, a bent knee's shin) may point behind the body; on their front
