@@ -374,6 +374,9 @@ const JUMP = 6.0;
 const REACH = 1.6;
 const REACH_UP = 2.55;
 const BUFFER = 0.35;
+/** nearer than this the ball's in your hands: a pressed hit waits for it to come this near, if it's coming (m); and a frame, to see where it'll be next */
+const NEAR = 0.75;
+const FRAME = 1 / 60;
 /** a ball this close on the first touch is put up for you, pressing nothing */
 const AUTO_REACH = 0.7;
 /** your dive: how much further than your reach it gets you (m), how high
@@ -2531,6 +2534,16 @@ function stepYou(you: LawnYou) {
     return;
   }
   if (p) {
+    // met as near as it's going to come while the press still counts, not
+    // at the edge of your reach the moment it's in range: so your hands
+    // are on the ball when it goes, not swung at it from a stride away
+    if (dist > NEAR) {
+      const [nu, nv] = toLocal(you.x + you.vx * FRAME, you.z + you.vz * FRAME);
+      const next = Math.hypot(f.u + f.vu * FRAME - nu, f.v + f.vv * FRAME - nv);
+      const relNext = rel + f.vh * FRAME;
+      const stillIn = f.u + f.vu * FRAME <= 0.3 && next <= REACH && relNext >= (air ? 0.35 : 0.1) + 0.05 && relNext <= REACH_UP + (air ? 0.2 : 0.05);
+      if (next < dist - 1e-4 && stillIn && p.t < BUFFER - 2 * FRAME) return;
+    }
     S.press = null;
     const stretch = clamp((dist - 0.6) / (REACH - 0.6), 0, 1);
     if (air && !p.alt) yourSpike(you, rel, stretch);
