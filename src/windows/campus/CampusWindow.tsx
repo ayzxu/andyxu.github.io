@@ -293,10 +293,10 @@ const FAR = '__far:';
 const farId = (world: string, place: string) => `${FAR}${world}:${place}`;
 /** the Go to… entry for the chess table (the tour stops there) */
 const CHESS = '__chess' satisfies ActivityId;
-/** Andy Chess, played at the table in a panel over the view (its own chunk) */
-const ChessApp = lazy(() => import('../ChessWindow'));
+/** The game at the table, played on the table itself (its own chunk: the engine comes with it) */
+const TableChess = lazy(() => import('./TableChess'));
 // (the chess app is loaded while the challenge plays)
-const loadChessApp = () => import('../ChessWindow');
+const loadChessApp = () => import('./TableChess');
 
 /** The browser's Keyboard Lock (Chrome, Edge): in full screen, Esc comes to
     the page instead of leaving full screen (held down, it still leaves) */
@@ -1933,17 +1933,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           />
         )}
         {seated && !intro && (
-          <div className="campus-panel campus-chess" role="dialog" aria-label="Chess at the table">
-            <div className="campus-chess-head">
-              <p className="campus-panel-title">At the chess table · Andy Chess, ~1900</p>
-              <button type="button" className="mac-button" onClick={standUp}>
-                Stand up
-              </button>
-            </div>
-            <Suspense fallback={<p className="window-loading">Setting out the pieces…</p>}>
-              <ChessApp />
-            </Suspense>
-          </div>
+          <Suspense fallback={<p className="campus-race campus-tablechess">Setting out the pieces…</p>}>
+            <TableChess touch={touch} onStand={standUp} />
+          </Suspense>
         )}
 
         {!shooting && !seated && (
@@ -2581,8 +2573,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             )
           ) : touch ? (
             <>
-              {/* (none on the Ferris wheel: it takes you round) */}
-              {!onFerris && (
+              {/* (none on the Ferris wheel: it takes you round; nor sat at the chess table) */}
+              {!onFerris && !seated && (
                 <div
                   ref={stick}
                   className={`campus-stick${touch && guideMove === 'move' ? ' campus-guide-pulse' : ''}`}
@@ -2598,7 +2590,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               {/* the pad, by the right thumb: the main button big in the
                   corner, the rest around it */}
               <div className="campus-touch-buttons campus-pad">
-                {shooting ? (
+                {seated ? null : shooting ? (
                   <>
                     <button type="button" className="mac-button campus-pad-main" {...holdKey('Space')}>
                       Up

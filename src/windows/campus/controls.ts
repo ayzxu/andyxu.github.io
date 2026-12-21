@@ -61,7 +61,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['M'], what: 'Sound off or on' },
       { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
-      { keys: ['C'], what: 'By the chess table: play chess' },
+      { keys: ['C'], what: 'By the chess table: sit down and play. Click a piece on the board, then where it goes; Esc stands you up' },
       { keys: ['T'], what: 'On the stadium’s track: run Tartan Topple' },
     ],
   },

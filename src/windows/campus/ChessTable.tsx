@@ -1,23 +1,27 @@
 /* ChessTable — a stone chess table on the Cut, by the Fence, with a seat at
    either side and someone always sat at the far one, chin in hand. Sit down
-   opposite and you play them (Andy Chess, in a panel over the view); the
-   pieces on the table follow the game move by move, your colour on your
-   side, and whoever moves reaches out over the board to do it. */
+   opposite and you play them on the table itself: click a piece, then where
+   it goes (TableChess.tsx holds the game). Every move is made by hand:
+   whoever's moving leans in, takes the piece by its head, carries it over
+   and sets it down; what's taken is knocked off the board to lie beside
+   it; a king in check rocks, and a king that's lost goes over (chessPlay.ts
+   says where everything is, chessSeat.ts poses the two of you). */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { CHESS_SEAT as SEAT, CHESS_TABLE, groundAt } from './world';
-import { chessLive, lastMover } from '../../lib/chessLive';
-import { buildRunner, fitRig, poseFigure, poseSeated, SEAT_HIPS, type FigureRest, type RunnerAnim } from './runner';
+import { CHESS_SEAT as SEAT, CHESS_TABLE, CHESS_TOP, groundAt } from './world';
+import { chessLive } from '../../lib/chessLive';
+import { playChessSound, type ChessSound } from '../../lib/sounds';
+import { buildRunner, fitRig, poseFigure, SEAT_HIPS, type FigureRest, type RunnerAnim } from './runner';
 import { HumanCrowd, loadHumans } from './humans';
+import { PIECE_SCALE, SQUARE, TOP, boardOf, hopAt, knockedAt, squareAt, squareIndex, squareName, squareUnder, stepTable, tablePlay, takenOf, tiltLift, tippedKing, trayAt } from './chessPlay';
+import { poseAtTable, seated } from './chessSeat';
+import { sim } from './sim';
 
-/** The board's squares (m), and the table top's height */
-const SQUARE = 0.068;
-/** the pieces' profiles are for 55 mm squares: scaled up to these */
-const PIECE_SCALE = SQUARE / 0.055;
-const TOP = 0.76;
+/** The clip for a move, as the piece lands */
+const landed = (name: string) => playChessSound(name as ChessSound);
 
 /** Turned profiles (radius, height) for each piece, a club set's sizes */
 const PROFILES: Record<string, [number, number][]> = {
@@ -133,7 +137,7 @@ function boardTexture(): THREE.CanvasTexture {
   return t;
 }
 
-export function ChessTable() {
+export function ChessTable({ still = false }: { still?: boolean }) {
   const table = CHESS_TABLE;
   const built = useMemo(() => {
     const stone = new THREE.MeshStandardMaterial({
@@ -153,10 +157,10 @@ export function ChessTable() {
       g.translate(x, y, z);
       parts.push(g.index ? g.toNonIndexed() : g);
     };
-    add(new THREE.CylinderGeometry(0.6, 0.6, 0.07, 40), 0, TOP - 0.035, 0);
+    add(new THREE.CylinderGeometry(CHESS_TOP, CHESS_TOP, 0.07, 40), 0, TOP - 0.035, 0);
     add(new THREE.CylinderGeometry(0.11, 0.16, TOP - 0.1, 20), 0, (TOP - 0.1) / 2 + 0.04, 0);
     add(new THREE.CylinderGeometry(0.32, 0.36, 0.06, 28), 0, 0.03, 0);
-    for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.2, 0.17, 0.46, 24), 0, 0.23, 0.95 * s);
+    for (const s of [-1, 1]) add(new THREE.CylinderGeometry(0.2, 0.17, 0.46, 24), 0, 0.23, SEAT * s);
     const body = mergeGeometries(parts) ?? parts[0];
     const top = new THREE.PlaneGeometry(SQUARE * 8 * (256 / 224), SQUARE * 8 * (256 / 224));
     top.rotateX(-Math.PI / 2);
@@ -191,73 +195,203 @@ export function ChessTable() {
   }, []);
   useEffect(() => () => built.dispose(), [built]);
 
-  // set the pieces out as the game stands, whenever it moves
-  const seen = useRef(-1);
+  // the marks on the board: the last move's squares, the piece you've
+  // picked up and where it can go, a king in check, the square under the pointer
+  const marks = useMemo(() => {
+    const flat = (g: THREE.BufferGeometry) => g.rotateX(-Math.PI / 2);
+    const mat = (opacity: number) => new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity, depthWrite: false, toneMapped: false });
+    const squares = new THREE.InstancedMesh(flat(new THREE.PlaneGeometry(SQUARE, SQUARE)), mat(0.5), 8);
+    const dots = new THREE.InstancedMesh(flat(new THREE.CircleGeometry(SQUARE * 0.17, 20)), mat(0.42), 32);
+    const rings = new THREE.InstancedMesh(flat(new THREE.RingGeometry(SQUARE * 0.36, SQUARE * 0.47, 28)), mat(0.5), 16);
+    for (const m of [squares, dots, rings]) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.renderOrder = 2;
+    }
+    return {
+      squares,
+      dots,
+      rings,
+      dispose() {
+        for (const m of [squares, dots, rings]) {
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+          m.dispose();
+        }
+      },
+    };
+  }, []);
+  useEffect(() => () => marks.dispose(), [marks]);
+
+  const group = useRef<THREE.Group>(null);
+  const hover = useRef(-1);
+  const drawn = useRef({ dirty: -1, marked: -1, marks: null as unknown, hover: -1, check: false });
   const tmp = useMemo(
     () => ({
       m: new THREE.Matrix4(),
       q: new THREE.Quaternion(),
+      q2: new THREE.Quaternion(),
       v: new THREE.Vector3(),
+      a: new THREE.Vector3(),
+      b: new THREE.Vector3(),
       s: new THREE.Vector3(PIECE_SCALE, PIECE_SCALE, PIECE_SCALE),
+      one: new THREE.Vector3(1, 1, 1),
       up: new THREE.Vector3(0, 1, 0),
+      x: new THREE.Vector3(1, 0, 0),
+      z: new THREE.Vector3(0, 0, 1),
+      spot: { x: 0, y: 0, z: 0 },
+      roll: { x: 0, y: 0, z: 0, roll: 0 },
+      c: new THREE.Color(),
     }),
     [],
   );
-  useFrame(() => {
-    if (seen.current === chessLive.version) return;
-    seen.current = chessLive.version;
-    const counts: Record<string, number> = {};
-    for (const p of built.pieces) counts[p.kind] = 0;
-    const rows = chessLive.fen.split(' ')[0].split('/');
-    rows.forEach((row, r) => {
-      let f = 0;
-      for (const ch of row) {
-        if (ch >= '1' && ch <= '8') {
-          f += Number(ch);
-          continue;
-        }
+
+  /** the square of the board a pointer's ray crosses, at half a piece's height (so a tall piece is picked by its middle, not the square behind its head); −1 off it */
+  const squareOf = (ray: THREE.Ray) => {
+    const g = group.current;
+    if (!g) return -1;
+    g.worldToLocal(tmp.a.copy(ray.origin));
+    g.worldToLocal(tmp.b.copy(ray.origin).add(ray.direction));
+    const dy = tmp.b.y - tmp.a.y;
+    if (Math.abs(dy) < 1e-6) return -1;
+    const k = (TOP + 0.03 - tmp.a.y) / dy;
+    if (k <= 0) return -1;
+    return squareUnder(tmp.a.x + (tmp.b.x - tmp.a.x) * k, tmp.a.z + (tmp.b.z - tmp.a.z) * k, tablePlay.userWhite);
+  };
+
+  useFrame((state, delta) => {
+    stepTable(state.clock.elapsedTime, sim.paused ? 0 : Math.min(delta, 0.05) * sim.rate, still, landed);
+    const T = tablePlay;
+    const d = drawn.current;
+    if (d.dirty !== T.dirty) {
+      d.dirty = T.dirty;
+      const counts: Record<string, number> = {};
+      for (const p of built.pieces) counts[p.kind] = 0;
+      /** a piece (its FEN letter) stood at a spot of the table, tipped over by `tilt` (toward +x) or turning over by `roll` */
+      const put = (ch: string, at: { x: number; y: number; z: number }, tilt = 0, roll = 0) => {
         const kind = ch.toLowerCase();
         const entry = built.pieces.find((p) => p.kind === kind);
-        if (entry && counts[kind] < entry.mesh.instanceMatrix.count) {
-          const white = ch !== kind;
-          // your colour on your side (+z, the visitor's seat)
-          const flip = chessLive.userColor === 'black' ? -1 : 1;
-          tmp.v.set((f - 3.5) * SQUARE * flip, TOP + 0.001, (r - 3.5) * SQUARE * flip);
-          // knights look across the board, at the other side
-          tmp.q.setFromAxisAngle(tmp.up, white === flip > 0 ? Math.PI : 0);
-          tmp.m.compose(tmp.v, tmp.q, tmp.s);
-          const i = counts[kind]++;
-          entry.mesh.setMatrixAt(i, tmp.m);
-          entry.mesh.setColorAt(i, white ? WHITE : BLACK);
+        if (!entry || counts[kind] >= entry.mesh.instanceMatrix.count) return;
+        const white = ch !== kind;
+        // knights look across the board, at the other side
+        tmp.q.setFromAxisAngle(tmp.up, white === T.userWhite ? Math.PI : 0);
+        if (tilt) tmp.q.premultiply(tmp.q2.setFromAxisAngle(tmp.z, -tilt));
+        if (roll) tmp.q.premultiply(tmp.q2.setFromAxisAngle(tmp.x, roll));
+        tmp.v.set(at.x, at.y + 0.001 + tiltLift(tilt), at.z);
+        tmp.m.compose(tmp.v, tmp.q, tmp.s);
+        const i = counts[kind]++;
+        entry.mesh.setMatrixAt(i, tmp.m);
+        entry.mesh.setColorAt(i, white ? WHITE : BLACK);
+      };
+      const board = boardOf(T.base);
+      const a = T.anim;
+      const tip = tippedKing();
+      if (board) {
+        for (let i = 0; i < 64; i++) {
+          let ch = board[i];
+          if (!ch) continue;
+          const k = a ? a.move.hops.findIndex((h) => h.from === i) : -1;
+          if (a && k >= 0) {
+            // in the mover's hand (and a pawn that's got there is what it becomes, as it's set down)
+            if (k === 0 && a.move.promote && a.t >= a.grips[0].land) ch = a.move.promote;
+            put(ch, hopAt(a, k, a.t, tmp.spot));
+            continue;
+          }
+          // (taken: off its square the moment the taker lands on it)
+          if (a && a.move.captured?.at === i && a.t >= a.contact) continue;
+          put(ch, squareAt(i, T.userWhite, tmp.spot), tip && tip.at === i ? tip.tilt : 0);
         }
-        f++;
+        // what's been taken, beside the board; and what's being taken now, on its way there
+        const taken = takenOf(board);
+        for (const ch of Object.keys(taken)) for (let n = 0; n < taken[ch]; n++) put(ch, trayAt(ch, n, tmp.spot));
+        if (a?.move.captured) {
+          const c = a.move.captured;
+          const fly = knockedAt(a, a.t, taken[c.piece] ?? 0, tmp.roll);
+          if (fly) put(c.piece, fly, 0, fly.roll);
+        }
       }
-    });
-    for (const p of built.pieces) {
-      p.mesh.count = counts[p.kind];
-      p.mesh.instanceMatrix.needsUpdate = true;
-      if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true;
+      for (const p of built.pieces) {
+        p.mesh.count = counts[p.kind];
+        p.mesh.instanceMatrix.needsUpdate = true;
+        if (p.mesh.instanceColor) p.mesh.instanceColor.needsUpdate = true;
+      }
+    }
+    // the marks, when anything about them has changed
+    const check = chessLive.state.check && (!T.anim || T.anim.sounded);
+    if (d.marks !== chessLive.marks || d.hover !== hover.current || d.check !== check || d.marked !== T.dirty) {
+      d.marked = T.dirty;
+      d.marks = chessLive.marks;
+      d.hover = hover.current;
+      d.check = check;
+      const lay = (mesh: THREE.InstancedMesh, n: number, i: number, colour: string) => {
+        squareAt(i, T.userWhite, tmp.spot);
+        tmp.m.compose(tmp.v.set(tmp.spot.x, TOP + 0.0025 + n * 0.0002, tmp.spot.z), tmp.q.identity(), tmp.one);
+        mesh.setMatrixAt(n, tmp.m);
+        mesh.setColorAt(n, tmp.c.set(colour));
+      };
+      let n = 0;
+      // (the last move's squares once it's down; not while it's in the air)
+      if (!T.anim) for (const i of T.last) if (i >= 0) lay(marks.squares, n++, i, '#f2c230');
+      const board = boardOf(T.base);
+      if (check && board) lay(marks.squares, n++, board.indexOf(chessLive.fen.split(' ')[1] === 'w' ? 'K' : 'k'), '#e23b2e');
+      const sel = chessLive.marks.selected;
+      if (sel) lay(marks.squares, n++, squareIndex(sel), '#ffe27a');
+      if (hover.current >= 0 && chessLive.pick) lay(marks.squares, n++, hover.current, '#ffffff');
+      marks.squares.count = n;
+      let dots = 0;
+      let rings = 0;
+      for (const t of chessLive.marks.targets) {
+        if (t.capture) {
+          if (rings < 16) lay(marks.rings, rings++, squareIndex(t.square), '#1c1c1c');
+        } else if (dots < 32) lay(marks.dots, dots++, squareIndex(t.square), '#1c1c1c');
+      }
+      marks.dots.count = dots;
+      marks.rings.count = rings;
+      for (const m of [marks.squares, marks.dots, marks.rings]) {
+        m.instanceMatrix.needsUpdate = true;
+        if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      }
     }
   });
 
   if (!table) return null;
   return (
     <>
-      <group position={[table.x, groundAt(table.x, table.z), table.z]} rotation={[0, table.yaw, 0]}>
+      <group ref={group} position={[table.x, groundAt(table.x, table.z), table.z]} rotation={[0, table.yaw, 0]}>
         <mesh geometry={built.body} material={built.stone} castShadow receiveShadow />
-        <mesh geometry={built.top} material={built.board} receiveShadow />
+        <mesh
+          geometry={built.top}
+          material={built.board}
+          receiveShadow
+          onClick={(e) => {
+            // sat at it, the board's yours to play on
+            if (!chessLive.pick) return;
+            e.stopPropagation();
+            const i = squareOf(e.ray);
+            if (i >= 0) chessLive.pick(squareName(i));
+          }}
+          onPointerMove={(e) => {
+            hover.current = chessLive.pick ? squareOf(e.ray) : -1;
+          }}
+          onPointerOut={() => {
+            hover.current = -1;
+          }}
+        />
+        <primitive object={marks.squares} />
+        <primitive object={marks.dots} />
+        <primitive object={marks.rings} />
         {built.pieces.map((p) => (
           <primitive key={p.kind} object={p.mesh} />
         ))}
       </group>
-      <Opponent x={table.x - Math.sin(table.yaw) * SEAT} z={table.z - Math.cos(table.yaw) * SEAT} facing={table.yaw} />
+      <Opponent x={table.x - Math.sin(table.yaw) * SEAT} z={table.z - Math.cos(table.yaw) * SEAT} facing={table.yaw} still={still} />
     </>
   );
 }
 
 /** Whoever's always at the table: sat at the far seat, thinking, and
     reaching over to move whenever Andy does */
-function Opponent({ x, z, facing }: { x: number; z: number; facing: number }) {
+function Opponent({ x, z, facing, still }: { x: number; z: number; facing: number; still: boolean }) {
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
   const anim = useRef<RunnerAnim>({ phase: 0, time: 3, air: 0, bank: 0 });
@@ -287,17 +421,15 @@ function Opponent({ x, z, facing }: { x: number; z: number; facing: number }) {
     };
   }, [rig]);
   // the figure is drawn in the world; it follows the rig's world matrices
-  const reach = useRef(1);
-  const seen = useRef(chessLive.version);
+  const mood = useRef(seated());
+  const thinking = useRef(0);
   useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
-    if (seen.current !== chessLive.version) {
-      seen.current = chessLive.version;
-      if (lastMover() === 'andy') reach.current = 0;
-    }
-    reach.current += dt / 0.9;
-    const think = THREE.MathUtils.smoothstep((Math.sin(anim.current.time * 0.21) + 1) / 2, 0.35, 0.65) * (reach.current >= 1 ? 1 : 0);
-    poseSeated(rig, anim.current, dt, reach.current, think);
+    const dt = sim.paused ? 0 : Math.min(delta, 0.05) * sim.rate;
+    stepTable(state.clock.elapsedTime, dt, still, landed);
+    // chin in hand: while they're working out a move; now and then, with nobody to play
+    const want = chessLive.pick ? (chessLive.state.mood === 'thinking' ? 1 : 0) : THREE.MathUtils.smoothstep((Math.sin(anim.current.time * 0.21) + 1) / 2, 0.35, 0.65);
+    thinking.current += (want - thinking.current) * Math.min(1, dt * 3);
+    poseAtTable(rig, anim.current, dt, 'andy', thinking.current, mood.current);
     if (!figure) return;
     const { human, model, rest } = figure;
     human.begin();

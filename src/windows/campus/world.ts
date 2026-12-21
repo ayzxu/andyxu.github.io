@@ -1827,10 +1827,12 @@ export const CHESS_TABLE: { x: number; z: number; yaw: number } | null = (() => 
 })();
 /** How far each seat is from the table's middle, along its axis: the
     visitor's at +1, the one who's always sat there at −1 */
-export const CHESS_SEAT = 0.95;
+export const CHESS_SEAT = 0.8;
+/** The table top's radius (m) */
+export const CHESS_TOP = 0.5;
 if (CHESS_TABLE) {
   const { x, z, yaw } = CHESS_TABLE;
-  addPost(x, z, 0.62, 0.78, 'pier');
+  addPost(x, z, CHESS_TOP + 0.02, 0.78, 'pier');
   // and its two seats
   for (const s of [-1, 1]) addPost(x + Math.sin(yaw) * CHESS_SEAT * s, z + Math.cos(yaw) * CHESS_SEAT * s, 0.22, 0.46, 'pier');
 }
