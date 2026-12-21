@@ -58,7 +58,8 @@ describe('the campus on a touch screen', () => {
     // every rule that places the prompt, in order; the last word on `bottom` outside a media query must be the first
     const rules = [...css.matchAll(/\.campus-(?:hoops|lawn)-clear\s*\{([^}]*)\}/g)].map((m) => m[1]);
     const setsBottom = rules.map((r) => /(?:^|;|\s)bottom:\s*([^;]+);/.exec(r)?.[1]?.trim());
-    expect(setsBottom[0]).toBe('76px');
+    // (over the line of keys at the bottom, two rows of it on a narrow window)
+    expect(setsBottom[0]).toBe('96px');
     // after the base rule, nothing gives it a bottom again: only the phone rules, which take it away
     for (const b of setsBottom.slice(1)) if (b !== undefined) expect(b).toBe('auto');
     // and each phone rule that gives it a top takes the bottom away

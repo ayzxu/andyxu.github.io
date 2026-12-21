@@ -2129,7 +2129,7 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     if (drawingUp || r.phase === 'board' || r.phase === 'leave') {
       if (wheelIn.t === 0) wheelIn.from = s.camDist;
       wheelIn.t += dt;
-      s.camDist = Math.min(s.camDist, THREE.MathUtils.lerp(wheelIn.from, WHEEL_HEAD, THREE.MathUtils.smootherstep(wheelIn.t, 0, WHEEL_IN)));
+      s.camDist = Math.min(s.camDist, THREE.MathUtils.lerp(wheelIn.from, WHEEL_HEAD, still ? 1 : THREE.MathUtils.smootherstep(wheelIn.t, 0, WHEEL_IN)));
     } else wheelIn.t = 0;
     while (s.camDist > 0 && !ballClear(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist, CAM_CLEAR, solidAt)) s.camDist = Math.max(0, s.camDist - 0.1);
     s.camClose = s.camDist < 0.7;

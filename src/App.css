@@ -5078,7 +5078,7 @@ button.chess-move-san.current {
 
 .campus-hoops-banner {
   position: absolute;
-  top: var(--banner-top, 26%);
+  top: var(--call-y, 26%);
   left: 50%;
   margin: 0;
   max-width: calc(100% - 32px);
@@ -5810,7 +5810,7 @@ button.chess-move-san.current {
 }
 
 /* taking photos, the toolbar's up there: over the stick instead */
-.is-touch.is-photo .campus-credit {
+.campus-content.is-touch.is-photo .campus-credit {
   top: auto;
   bottom: calc(var(--touch-bottom) + 100px);
 }
@@ -6178,12 +6178,13 @@ button.chess-move-san.current {
 /* what to do right now: under the score, or (2-on-2, with its turbo there)
    under the big calls */
 .is-touch .campus-hoops-clear {
-  top: calc(var(--banner-top, 26%) + 48px);
+  top: calc(var(--call-y, 26%) + 48px);
   bottom: auto;
 }
 
 .is-touch .campus-lawn-clear {
   top: calc(var(--touch-top) + 132px);
+  bottom: auto;
   max-width: calc(100% - 24px);
   white-space: normal;
   text-align: center;
@@ -6195,11 +6196,11 @@ button.chess-move-san.current {
 @container campus-hud (max-width: 820px) {
   .campus-hoops-banner,
   .campus-hoops-clear {
-    --banner-top: max(26%, 210px);
+    --call-y: max(26%, 210px);
   }
 
   .is-touch :is(.campus-hoops-banner, .campus-hoops-clear) {
-    --banner-top: max(26%, calc(var(--touch-top) + 184px));
+    --call-y: max(26%, calc(var(--touch-top) + 184px));
   }
 }
 
@@ -6207,7 +6208,7 @@ button.chess-move-san.current {
    its top row is free) */
 @container campus-hud (max-height: 440px) {
   .is-touch :is(.campus-hoops-banner, .campus-hoops-clear) {
-    --banner-top: calc(var(--touch-top) + 4px);
+    --call-y: calc(var(--touch-top) + 4px);
   }
 }
 
@@ -6273,6 +6274,26 @@ button.chess-move-san.current {
 
 .is-touch .campus-topple .campus-race-time {
   white-space: nowrap;
+}
+
+/* the narrowest phones: nothing's beside these two cards, so they can be as
+   wide as their words, and the field goal's buttons come in a little */
+@container campus-hud (max-width: 350px) {
+  .is-touch :is(.campus-topple, .campus-race.campus-kick) {
+    max-width: calc(100% - 24px);
+  }
+
+  .is-touch .campus-kick-panel {
+    padding-inline: 6px;
+  }
+
+  .is-touch .campus-kick-distance {
+    gap: 2px;
+  }
+
+  .is-touch .campus-kick-distance span {
+    min-width: 0;
+  }
 }
 
 @container campus-hud (max-height: 440px) {

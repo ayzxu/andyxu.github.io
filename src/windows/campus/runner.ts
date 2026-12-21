@@ -767,13 +767,13 @@ export function animateRunner(
   if (dt > 0 && !airborne && !feet.off && rise < 0.8 && rise > 0.04 + speed * dt * 0.6) feet.lift = Math.max(-0.4, feet.lift - rise);
   feet.lift = dt > 0 ? feet.lift + (lower - feet.lift) * Math.min(1, dt * 11) : lower;
   if (dt > 0) {
-    if (feet.off && !airborne) feet.dipV = -(a.give ?? 1) * THREE.MathUtils.clamp((-feet.vy - 1) * 0.6, 0, 4.4);
+    if (feet.off && !airborne) feet.dipV = -(a.give ?? 1) * THREE.MathUtils.clamp((-feet.vy - 1) * 0.66, 0, 4.84);
     const vy = (rig.root.position.y - feet.y) / dt;
     // (not a jump from place to place)
     feet.vy = airborne && Math.abs(vy) < 60 ? vy : 0;
     feet.off = airborne;
     // (a spring that comes to rest without going past)
-    feet.dipV += (-100 * feet.dip - 20 * feet.dipV) * dt;
+    feet.dipV += (-121 * feet.dip - 22 * feet.dipV) * dt;
     feet.dip = airborne ? 0 : THREE.MathUtils.clamp(feet.dip + feet.dipV * dt, -0.26, 0);
   }
   feet.y = rig.root.position.y;

@@ -1099,6 +1099,16 @@
   :root[data-theme="modern"] .is-touch .campus-hoops-banner,
   :root[data-theme="modern"] .is-touch .campus-hoops-banner[data-tone="big"] {
     max-width: calc(100% - 480px);
-    font-size: 24px;
+    font-size: 20px;
+    line-height: 1.15;
+  }
+}
+
+/* (and on the narrowest phone, small enough to be done above the buttons' hint) */
+@container campus-hud (max-width: 350px) {
+  :root[data-theme="modern"] .is-touch .campus-hoops-banner,
+  :root[data-theme="modern"] .is-touch .campus-hoops-banner[data-tone="big"] {
+    font-size: 21px;
+    line-height: 1.15;
   }
 }
