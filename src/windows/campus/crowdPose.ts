@@ -191,13 +191,21 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
         set(armR, 2.2 * k, -0.25, -1.4 * k, 0);
       } else set(armR, -1.7, -0.1, -0.2, 0);
       break;
-    case Act.Knocked:
-      set(armL, -0.4, 1.5 + 0.4 * jig(19), -0.4, 0);
-      set(armR, -0.2, -(1.4 + 0.4 * jig(17)), -0.6, 0);
-      set(legL, -0.5, 0.25, 0.7, 0);
-      set(legR, 0.25, -0.2, 0.4, 0);
+    case Act.Knocked: {
+      // going over: the arms thrown out and round to catch themselves
+      // (circling, out of step with each other, not held out stiff), one
+      // leg kicked out from under them and the other folding, chin tucked
+      const k = Math.min(1, w.reactT / 0.3);
+      const e = k * k * (3 - 2 * k);
+      const sw = w.reactT * 8.5 + seed;
+      set(armL, -1.1 * e + 0.8 * e * Math.sin(sw), 0.3 + e * (0.75 + 0.3 * Math.cos(sw * 0.8)), -0.3 - 0.35 * e * (1 + Math.sin(sw * 1.3)), 0);
+      set(armR, -0.8 * e + 0.8 * e * Math.sin(sw + 2.1), -0.3 - e * (0.65 + 0.3 * Math.cos(sw * 0.9 + 1)), -0.35 - 0.3 * e * (1 + Math.sin(sw * 1.1 + 0.7)), 0);
+      set(legL, -0.85 * e, 0.22, 0.95 * e, 0);
+      set(legR, 0.3 * e, -0.18, 0.55 * e, 0);
       out.turn = 0;
+      out.nod = 0.3 * e;
       break;
+    }
     case Act.Down:
     case Act.GetUp: {
       // sprawled: limbs out; getting up, through a crouch

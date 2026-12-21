@@ -6,7 +6,7 @@ import { initialPlayer } from '../runner';
 import { people, stepCrowd } from '../crowdSim';
 import { joinGames, stepGames } from '../fieldPlay';
 import { stepBalls } from '../ballPhysics';
-import { hoopsKeep, inApron, match, startMatch, stepMatch, toWorld, type YouInput } from '../hoopsGame';
+import { hoopsBody, hoopsKeep, inApron, match, startMatch, stepMatch, toWorld, type YouInput } from '../hoopsGame';
 import { HOOPS, type Hoop } from '../venues';
 import { floorAt } from '../world';
 import { arena, flightAt } from '../arena';
@@ -187,6 +187,11 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   }
   const keep = arena.flight ? null : hoopsKeep(s.x, s.z);
   if (keep) [s.x, s.z] = keep;
+  const body = hoopsBody(s.x, s.z, s.y - floorAt(s.x, s.z, s.y + 0.3).y);
+  if (body) {
+    s.x += body[0];
+    s.z += body[1];
+  }
   const fl = floorAt(s.x, s.z, s.y + 0.3).y;
   const you: YouInput = { x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz, facing: s.facing, up: s.y - fl, shoot, press, pass, turbo, dunk, dunkPress, ...extra };
   stepGames(dt, { x: s.x, z: s.z, holding: null });

@@ -24,7 +24,7 @@ import { stepTennis, tennis, tennisCourtNear, tennisInput, tennisKeep } from './
 import { lawnInput } from './lawn';
 import { spike, spikeKeep, spikeNear, stepSpike, type LawnYou } from './spikeballGame';
 import { stepVolley, volley, volleyKeep, volleyNear } from './volleyGame';
-import { courtNear, endMatch, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
+import { courtNear, endMatch, hoopsBody, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
 import type { PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim, stepOf } from './sim';
@@ -555,6 +555,12 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         }
         s.x = keep[0];
         s.z = keep[1];
+      }
+      // (and out of anyone you're standing in: bodies are solid)
+      const body = walking ? hoopsBody(s.x, s.z, s.y - floorAt(s.x, s.z, s.y + 0.3).y) : null;
+      if (body) {
+        s.x += body[0];
+        s.z += body[1];
       }
       const floor = floorAt(s.x, s.z, s.y + 0.3).y;
       // Space, just pressed, skips a scene (as F and Q do)

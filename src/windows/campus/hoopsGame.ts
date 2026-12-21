@@ -195,6 +195,8 @@ type Match = {
   /** your pass on its way out of your hands: who to, and how long so far
       (it leaves them at PASS_RELEASE, or LOB_RELEASE) */
   passing: { to: Person; oop: boolean; t: number } | null;
+  /** one of them winding up a pass: who to, and how long so far (it leaves their hands at NPC_PASS) */
+  throwing: { w: Person; to: Who; oop: boolean; t: number; from: [number, number, number] } | null;
   /** your moves with the ball: how far you've turned lately (a spin),
       where you faced last frame, how long since your last sharp cut, and
       how long till a defender's ankles can go again */
@@ -251,7 +253,8 @@ type Match = {
   shut: { w: Who; t: number } | null;
   /** the check: the ball on its way (a bounce pass) from whoever's giving
       it to whoever's taking it, and how far, game seconds */
-  toss: { t: number; T: number; from: [number, number, number] } | null;
+  /** (`lead`: seconds it's still in the giver's hands, going out with the push of their pass) */
+  toss: { t: number; T: number; from: [number, number, number]; lead: number } | null;
   /** the check, before that pass: the ball on its way back to whoever's
       giving it (from where, how far along, how long it takes; T 0 till
       it's set off), in their hands yet, and whether you've been told
@@ -302,6 +305,7 @@ export const match: Match = {
   turnT: 0,
   crossCool: 0,
   passing: null,
+  throwing: null,
   spun: 0,
   spunFrom: 0,
   sinceCut: 9,
@@ -457,6 +461,36 @@ export function hoopsKeep(x: number, z: number): [number, number] | null {
   if (!match.on || !match.court || match.phase === 'over') return null;
   return intoApron(x, z);
 }
+/** how near the middles of two bodies on their feet can come (m): shoulder
+    to shoulder; and how much of the way out of one of them is yours (they
+    stand their ground: you lean on a defender, you don't run them over) */
+const BODY = 0.56;
+const YOUR_SHARE = 0.7;
+/** someone stood on the floor in the way (not up in the air, hung on the rim or going over) */
+const inTheWay = (w: Person) => !hanging(w) && w.hop < 0.35 && w.fall === 0 && w.react !== Act.Knocked && w.react !== Act.Down;
+/**
+ * Bodies are solid: you can't stand in (or run through) another player.
+ * Where you overlap one, most of the way out of them is yours (the rest is
+ * theirs, stepMatch): how far to move you, or null. Leaning on a defender
+ * moves them back, slowly; getting by them takes going round.
+ */
+export function hoopsBody(x: number, z: number, up: number): [number, number] | null {
+  if (!match.on || match.phase === 'over' || arena.flight || up > 0.35) return null;
+  let dx = 0;
+  let dz = 0;
+  for (const w of players()) {
+    if (!inTheWay(w)) continue;
+    const ax = x - w.x;
+    const az = z - w.z;
+    const d = Math.hypot(ax, az);
+    if (d >= BODY) continue;
+    // (right on top of each other: out toward the top of the key)
+    const [ux, uz] = d > 1e-3 ? [ax / d, az / d] : [match.hoop!.nx, match.hoop!.nz];
+    dx += ux * (BODY - d) * YOUR_SHARE;
+    dz += uz * (BODY - d) * YOUR_SHARE;
+  }
+  return dx || dz ? [dx, dz] : null;
+}
 const hoopDist = (x: number, z: number) => Math.hypot(x - match.hoop!.x, z - match.hoop!.z);
 const beyondArc = (x: number, z: number) => hoopDist(x, z) > frame.arc + 0.15;
 
@@ -573,7 +607,7 @@ export function startMatch(h: Hoop) {
   match.poss = 'us';
   match.winner = null;
   match.turbo = 1;
-  Object.assign(match, { passing: null, spun: 0, sinceCut: 9, ankleCool: 0 });
+  Object.assign(match, { passing: null, throwing: null, spun: 0, sinceCut: 9, ankleCool: 0 });
   match.fHeld = false;
   match.streak = new Map();
   match.hot = null;
@@ -677,7 +711,7 @@ export function rematch() {
   match.coldNews = null;
   match.spike = null;
   match.turbo = 1;
-  Object.assign(match, { passing: null, spun: 0, sinceCut: 9, ankleCool: 0 });
+  Object.assign(match, { passing: null, throwing: null, spun: 0, sinceCut: 9, ankleCool: 0 });
   match.placeYou = toWorld(frame.arc + 2.2, 0);
   enter('check');
   say('Run it back', 'big');
@@ -692,6 +726,7 @@ function enter(phase: Phase) {
   match.flight = null;
   match.windup = null;
   match.passing = null;
+  match.throwing = null;
   if (match.slam) match.slam.w.spinRate = 0;
   match.slam = null;
   match.jumper = null;
@@ -1068,6 +1103,51 @@ export function stepMatch(dt: number, you: YouInput) {
     w.rz += w.oz;
     w.ox = w.oz = 0;
   }
+  // bodies are solid: nobody stands in anybody (their share of the way out
+  // of you; half each, out of one another)
+  {
+    const ps = players();
+    // (their spot itself, not an offset from it: the crowd would walk an
+    // offset straight back; and no more than a step a frame, so someone
+    // landed on is eased out of the way, not put there)
+    const shift = (w: Person, x: number, z: number) => {
+      const l = Math.hypot(x, z);
+      const k = l > 0.14 ? 0.14 / l : 1;
+      w.x += x * k;
+      w.z += z * k;
+      w.home[0] += x * k;
+      w.home[1] += z * k;
+      w.rx += x * k;
+      w.rz += z * k;
+    };
+    const youIn = !arena.flight && you.up <= 0.35 && match.phase !== 'over';
+    for (let i = 0; i < ps.length; i++) {
+      const w = ps[i];
+      if (!inTheWay(w)) continue;
+      if (youIn) {
+        const ax = w.x - you.x;
+        const az = w.z - you.z;
+        const d = Math.hypot(ax, az);
+        if (d < BODY) {
+          const [ux, uz] = d > 1e-3 ? [ax / d, az / d] : [-match.hoop!.nx, -match.hoop!.nz];
+          // (most of what's left: your share was taken before this frame's step, hoopsBody)
+          shift(w, ux * (BODY - d) * 0.6, uz * (BODY - d) * 0.6);
+        }
+      }
+      for (let j = i + 1; j < ps.length; j++) {
+        const o = ps[j];
+        if (!inTheWay(o)) continue;
+        const ax = o.x - w.x;
+        const az = o.z - w.z;
+        const d = Math.hypot(ax, az);
+        if (d >= BODY) continue;
+        const [ux, uz] = d > 1e-3 ? [ax / d, az / d] : [1, 0];
+        const k = (BODY - d) * 0.5;
+        shift(o, ux * k, uz * k);
+        shift(w, -ux * k, -uz * k);
+      }
+    }
+  }
   // the backboard is solid for the players too: nobody jumps up through it
   // or stands inside it
   for (const w of players()) {
@@ -1118,6 +1198,15 @@ function stepCheck(dt: number, you: YouInput) {
     // script wherever they are (a real pass could go astray, out, and back
     // the other way for ever), where it used to jump there in a frame
     const tt = match.toss;
+    if (tt.lead > 0) {
+      // still in the giver's hands, carried out with the push: it leaves
+      // them at the end of it, not as the arms set off
+      tt.lead -= dt;
+      if (giver === 'you') placeHeldBall(b, { x: you.x, y: you.y, z: you.z, vx: you.vx, vz: you.vz, facing: you.facing, airborne: you.up > 0.05 }, dt);
+      else holdAt(b, hands(giver, 0.36 + 0.3 * (1 - Math.max(0, tt.lead) / NPC_PASS), 1.12));
+      if (tt.lead > 0) return;
+      tt.from = [b.x, b.y, b.z];
+    }
     const before = tt.t;
     tt.t += dt;
     const u = Math.min(1, tt.t / tt.T);
@@ -1189,7 +1278,7 @@ function stepCheck(dt: number, you: YouInput) {
     }
     // (a long way still: a longer pass, not a faster one)
     const [cx, cz] = posOf(checker, you);
-    match.toss = { t: 0, T: clamp(Math.hypot(cx - b.x, cz - b.z) / TOSS_SPEED, TOSS, 0.9), from: [b.x, b.y, b.z] };
+    match.toss = { t: 0, T: clamp(Math.hypot(cx - b.x, cz - b.z) / TOSS_SPEED, TOSS, 0.9), from: [b.x, b.y, b.z], lead: giver === 'you' ? PASS_RELEASE : NPC_PASS };
     if (giver !== 'you') setMove(giver, 'pass');
     else setPose('pass');
     return;
@@ -1552,6 +1641,8 @@ function reachOdds(holder: Who, fromX: number, fromZ: number, you: YouInput): nu
 }
 
 function stepNpcs(dt: number, you: YouInput) {
+  // (a pass being wound up that's no longer theirs to make: stripped, knocked over)
+  if (match.throwing && (match.holder !== match.throwing.w || knocked(match.throwing.w))) match.throwing = null;
   if (match.windup) stepWindup(dt, you);
   if (match.slam) stepSlam(dt, you);
   for (const w of players()) {
@@ -1870,9 +1961,42 @@ function dribble(w: Person, dt: number, you: YouInput) {
   if (k < 0.08 && p.t > 0.1 && Math.abs(Math.sin((p.t - 1 / 60) * BOUNCE)) >= 0.08) sfx('hoopsBounce', b.x, b.y, b.z, 0.45);
 }
 
+/** How long one of them takes to push a pass out, from the chest to the ends of their arms (s): the ball leaves there */
+export const NPC_PASS = 0.12;
+
+/** One of them starts a pass: wound up first, let go at the end of the push (stepHolder) */
+function windPass(w: Person, to: Who, oop: boolean) {
+  const b = match.ball!;
+  match.throwing = { w, to, oop, t: 0, from: [b.x, b.y, b.z] };
+  setMove(w, 'pass');
+}
+
 function stepHolder(w: Person, dt: number, you: YouInput) {
   const h = match.hoop!;
   const p = w.play!;
+  const th = match.throwing;
+  if (th && th.w === w) {
+    // a pass on its way out: stood, turned to whoever it's for, the ball
+    // carried out from the chest in both hands (up over the head, for a
+    // lob), and let go at the end of the push
+    th.t += dt;
+    const [tx, tz] = th.to === 'you' ? [you.x + you.vx * 0.35, you.z + you.vz * 0.35] : [th.to.x, th.to.z];
+    p.tx = w.home[0];
+    p.tz = w.home[1];
+    p.face = yawTo(w.x, w.z, tx, tz);
+    const k = Math.min(1, th.t / NPC_PASS);
+    const b = match.ball!;
+    // (gathered from wherever the dribble had it, as it goes: no jump to the chest)
+    const to = hands(w, 0.36 + 0.3 * k, th.oop ? 1.15 + 0.7 * k : 1.12 + 0.1 * k);
+    const g = 1 - (1 - k) * (1 - k);
+    const at: [number, number, number] = [th.from[0] + (to[0] - th.from[0]) * g, th.from[1] + (to[1] - th.from[1]) * g, th.from[2] + (to[2] - th.from[2]) * g];
+    holdAt(b, at);
+    if (th.t >= NPC_PASS) {
+      match.throwing = null;
+      passTo(w, th.to, at[0], at[1], at[2], tx, tz, you, th.oop, true);
+    }
+    return;
+  }
   dribble(w, dt, you);
   const inside = inBounds(w.x, w.z, 0.4);
   if (inside) match.wasIn = true;
@@ -1897,7 +2021,7 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
     if (mate === 'you' && ballClock() - match.called < 1.5 && inBounds(you.x, you.z, 0.3)) {
       match.called = -10;
       const oop = hoopDist(you.x, you.z) < 3.6;
-      passTo(w, 'you', w.x, w.y + 1.2, w.z, you.x + you.vx * 0.35, you.z + you.vz * 0.35, you, oop);
+      windPass(w, 'you', oop);
       return;
     }
     if (!match.clear) {
@@ -1911,15 +2035,15 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
       // a teammate cutting to the rim: the lob
       const mateD = hoopDist(mx, mz);
       if (mateD < 3.4 && mateFoe > 1.3 && mate !== 'you' && Math.random() < 0.5) {
-        passTo(w, mate, w.x, w.y + 1.2, w.z, mx, mz, you, true);
+        windPass(w, mate, true);
         return;
       }
       if (mateFoe > 2.6 && Math.random() < (mate === 'you' ? 0.3 : 0.25) && match.held > 0.8 && (mate !== 'you' || inBounds(you.x, you.z, 0))) {
-        passTo(w, mate, w.x, w.y + 1.2, w.z, mx, mz, you, false);
+        windPass(w, mate, false);
         return;
       }
     } else if (match.held > 6 && mateFoe > 2.5 && (mate !== 'you' || inBounds(you.x, you.z, 0))) {
-      passTo(w, mate, w.x, w.y + 1.2, w.z, mx, mz, you, false);
+      windPass(w, mate, false);
       return;
     }
     let [a, bb] = toLocal(w.x, w.z);
@@ -2220,7 +2344,7 @@ function passTo(from: Who, to: Who, x: number, y: number, z: number, tx: number,
   // (your own is already under way: it's wound up to this)
   if (from === 'you') {
     if (!wound) setPose(oop ? 'lob' : 'pass');
-  } else setMove(from, 'pass');
+  } else if (!wound) setMove(from, 'pass');
   sfx('throw', x, y, z, 0.5);
   if (oop) say('Alley—', 'info');
   else changed();

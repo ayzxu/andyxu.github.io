@@ -1175,6 +1175,9 @@ export type ArenaPoseOpts = {
  * forehand, backhand, serve or the toss before it, or the racket drawn back
  * while a shot charges. `t` is seconds in.
  */
+/** The ball held in both hands at the chest (shoulder forward, in across the body, the elbow's bend) */
+const HOLD = { rx: -0.3, rz: 0.24, bend: -1.42 };
+
 /** A jump shot's set point: the shooting arm (the right) and the guide hand's
     (shoulder forward and up, across (+ in, for the right; − in, for the left), the elbow's bend) */
 const SET_R = { rx: -2.0, rz: 0.08, bend: -1.4 };
@@ -1344,18 +1347,37 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
         // (the forearm down over the ball, the fingers on top of it: up
         // with it at the top of the bounce, pushed down after it)
         put(ball, { rx: -0.3 - 0.05 * k - 0.2 * fast, rz: 0.18, bend: -0.15 - 0.3 * k });
-        put(guard, { rx: mix(-0.95, -1.3, fast), rz: mix(0.4, 0.55, fast), bend: mix(-0.75, -1.15, fast) });
+        // (stood with it, the forearm's a bar across in front of the chest)
+        put(guard, { rx: mix(-0.85, -1.3, fast), rz: mix(0.12, 0.55, fast), bend: mix(-1.35, -1.15, fast) });
         // leaning over to the ball's side a touch, down with each bounce
         rig.spine.rotation.z -= h * 0.05;
+      }
+      // stood with it (or only shuffling): sat down into a stance, knees
+      // bent and feet apart, the ball-side foot back a little, the weight
+      // down with each bounce and up with the ball; over the ball, head up
+      const low = 1 - smooth(1.2, 4, o.speed ?? 0);
+      if (low > 0 && air < 0.5) {
+        const dip = 0.07 * (1 - k);
+        const b = ball === R ? R : L;
+        const g = ball === R ? L : R;
+        leg(b, -0.42 - dip, 0.95 + 2 * dip, -0.42, low);
+        leg(g, -0.78 - dip, 1.05 + 2 * dip, -0.3, low);
+        rig.hip[L].rotation.z += 0.1 * low;
+        rig.hip[R].rotation.z -= 0.1 * low;
+        rig.spine.rotation.x += (0.2 + 0.05 * (1 - k)) * low;
+        rig.neck.rotation.x -= 0.2 * low;
+        ground = Math.max(ground, low);
       }
       rig.spine.rotation.x += 0.14 + 0.06 * (1 - k);
       rig.neck.rotation.x -= 0.08;
       break;
     }
     case 'hold':
-      // both hands on the ball at the chest
-      set(L, -1.0, -0.38, -1.3);
-      set(R, -1.0, 0.38, -1.3);
+      // both hands on the ball at the chest: the upper arms down by the
+      // ribs, the forearms out level, a palm on either side of it
+      set(L, HOLD.rx, -HOLD.rz, HOLD.bend);
+      set(R, HOLD.rx, HOLD.rz, HOLD.bend);
+      rig.spine.rotation.x += 0.05;
       break;
     case 'pass': {
       // a chest pass: the ball at the chest in both hands, a step into it,
