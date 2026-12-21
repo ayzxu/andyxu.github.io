@@ -1064,6 +1064,38 @@ export function poseGlider(rig: Rig, open: number, boost: number, time: number) 
   rig.body.position.y *= 1 - open;
 }
 
+/**
+ * Up on the jetpack (the wings shut): hung from the pack on your back rather
+ * than stood in the air. The legs hang loose and trail behind as you go,
+ * knees soft, toes down, drifting a little out of step; the arms are out low
+ * to either side for balance; dropping, the knees come up to meet the
+ * ground. `w`: how much of it (0 … 1, eased in as you leave the ground);
+ * `fwd`, `side`: your speed over the ground along your facing and to your
+ * right, each as a share of a run (−1 … 1); `vy`: m/s up.
+ */
+export function poseJet(rig: Rig, w: number, fwd: number, side: number, vy: number, time: number) {
+  if (w <= 0.001) return;
+  const lerp = (o: THREE.Euler, x: number, z: number) => {
+    o.x = mix(o.x, x, w);
+    o.z = mix(o.z, z, w);
+  };
+  const drop = Math.min(1, Math.max(0, -vy / 9));
+  for (let i = 0; i < 2; i++) {
+    const s = i === 0 ? 1 : -1;
+    // (each limb on its own slow sway, so nothing's stamped out)
+    const sway = Math.sin(time * 2.1 + i * 2.2);
+    const drift = Math.sin(time * 1.4 + 1 + i * 1.7);
+    lerp(rig.shoulder[i].rotation, 0.12 + 0.4 * fwd + 0.06 * sway, s * (0.5 + 0.07 * drift - 0.15 * s * side));
+    rig.elbow[i].rotation.x = mix(rig.elbow[i].rotation.x, -0.4 - 0.1 * sway, w);
+    lerp(rig.hip[i].rotation, 0.08 + 0.45 * fwd - 0.5 * drop + s * 0.1 + 0.05 * drift, s * 0.06 - 0.12 * side);
+    rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, 0.35 + 0.2 * fwd + 0.7 * drop + 0.06 * sway, w);
+    rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, 0.5 - 0.5 * drop, w);
+  }
+  rig.spine.rotation.x = mix(rig.spine.rotation.x, -0.06 - 0.1 * fwd, w);
+  // (the head stays level, looking where you're going, as the body tips)
+  rig.neck.rotation.x = mix(rig.neck.rotation.x, -0.38 * Math.max(0, fwd), w);
+}
+
 /* --- One pose into the next ----------------------------------------------------- */
 
 /** What's blended: each shoulder (x, y, z), elbow, hip (x, z), knee and

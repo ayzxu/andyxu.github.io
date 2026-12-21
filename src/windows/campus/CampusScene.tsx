@@ -56,7 +56,7 @@ import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -1398,6 +1398,8 @@ function Runner({
 }) {
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
+  /** how much of the jetpack's hang is in the body (eased) */
+  const jetW = useRef(0);
   const anim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
   // in a game: easing from one pose into the next, landings in the knees
   const flow = useMemo(() => makeFlow(), []);
@@ -1544,9 +1546,26 @@ function Runner({
       yourHand.at = performance.now();
     }
     if (fieldGoal.phase === 'runup' || fieldGoal.phase === 'flight') kickLeg(rig, fieldGoal.phase === 'runup' ? fieldGoal.t - RUNUP : fieldGoal.t);
+    const g = s.glide;
+    // up on the jetpack: hung from it, tipped the way you're going (about
+    // the hips), the legs trailing
+    {
+      const up = s.mode === 'walk' && s.jet.equipped && s.airborne && !arena.on;
+      jetW.current += ((up ? 1 : 0) - jetW.current) * Math.min(1, dt * (up ? 5 : 9));
+      const w = jetW.current * (1 - g.open);
+      if (w > 0.001) {
+        const fx = -Math.sin(s.facing);
+        const fz = -Math.cos(s.facing);
+        const fwd = THREE.MathUtils.clamp((s.vx * fx + s.vz * fz) / 9, -0.5, 1);
+        const side = THREE.MathUtils.clamp((s.vx * -fz + s.vz * fx) / 9, -1, 1);
+        poseJet(rig, w, fwd, side, s.vy, anim.current.time);
+        rig.root.rotation.set(w * 0.42 * fwd, s.facing + Math.PI, -w * 0.28 * side, 'YZX');
+        hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
+        rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
+      }
+    }
     // gliding: laid out flat along the flight, banked into turns, turned
     // about the hips rather than the feet
-    const g = s.glide;
     poseGlider(rig, g.open, g.boost, anim.current.time);
     if (g.open > 0.001) {
       const tilt = g.open * (Math.PI / 2 - 0.1 - g.climb * 0.85);
