@@ -14,6 +14,7 @@ import { sfx } from './sfx';
 import { addBlock, blockTop } from './blocks';
 import { BOOTHS, WHEEL, WHEEL_DECK, boothCorners, wheelPoint } from './carnival';
 import { smoothTerrain } from './terrain';
+import { clearRoadways, settleBridges } from './pathsTidy';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
 
@@ -177,6 +178,74 @@ const { heights, T } = (() => {
   const tiles = Float32Array.from(new Int16Array(bytes.buffer), (v) => v / 10);
   const g = smoothTerrain(tiles, tiles8.cols, tiles8.rows, REFINE);
   return { heights: g.heights, T: { cols: g.cols, rows: g.rows, x0: tiles8.x0, z0: tiles8.z0, cell: tiles8.cell / REFINE } };
+})();
+
+/* --- Streets cut level ---------------------------------------------------------- */
+
+/** Level the ground across each street: the terrain knows nothing of
+    streets, so on a hillside one lay tilted, with its pavements a step above
+    it on one side and below it on the other. Now the ground across a
+    street and its pavements is at the height of the street's middle, easing
+    back to the hill over the next 9 m. (Bridges are left alone: there the
+    ground is whatever is under them.) */
+(function grade() {
+  const before = Float32Array.from(heights);
+  const at = (x: number, z: number) => {
+    const gx = Math.min(T.cols - 1.001, Math.max(0, (x - T.x0) / T.cell));
+    const gz = Math.min(T.rows - 1.001, Math.max(0, (z - T.z0) / T.cell));
+    const c = Math.floor(gx);
+    const r = Math.floor(gz);
+    const fx = gx - c;
+    const fz = gz - r;
+    const i = r * T.cols + c;
+    return before[i] * (1 - fx) * (1 - fz) + before[i + 1] * fx * (1 - fz) + before[i + T.cols] * (1 - fx) * fz + before[i + T.cols + 1] * fx * fz;
+  };
+  /** how far past the street's edge is level, and where the easing ends */
+  const FLAT = 3.6;
+  const EASE = 9;
+  /** the most the ground is moved (m) */
+  const MOST = 1.2;
+  // for each grid point: the nearest street's middle (by how far past its edge), and the height there
+  const off = new Float32Array(heights.length).fill(Infinity);
+  const target = new Float32Array(heights.length);
+  for (const p of data.paths) {
+    if (p.k !== 'road' || p.b) continue;
+    const pts = points(p.p);
+    const half = p.w / 2;
+    const reach = half + FLAT + EASE;
+    for (let k = 1; k < pts.length; k++) {
+      const [ax, az] = pts[k - 1];
+      const [bx, bz] = pts[k];
+      const len = Math.hypot(bx - ax, bz - az);
+      const steps = Math.max(1, Math.ceil(len / 2));
+      for (let s = 0; s <= steps; s++) {
+        const x = ax + ((bx - ax) * s) / steps;
+        const z = az + ((bz - az) * s) / steps;
+        const h = at(x, z);
+        const c0 = Math.max(0, Math.ceil((x - reach - T.x0) / T.cell));
+        const c1 = Math.min(T.cols - 1, Math.floor((x + reach - T.x0) / T.cell));
+        const r0 = Math.max(0, Math.ceil((z - reach - T.z0) / T.cell));
+        const r1 = Math.min(T.rows - 1, Math.floor((z + reach - T.z0) / T.cell));
+        for (let r = r0; r <= r1; r++)
+          for (let c = c0; c <= c1; c++) {
+            const d = Math.hypot(T.x0 + c * T.cell - x, T.z0 + r * T.cell - z) - half;
+            const i = r * T.cols + c;
+            if (d < off[i]) {
+              off[i] = d;
+              target[i] = h;
+            }
+          }
+      }
+    }
+  }
+  for (let i = 0; i < heights.length; i++) {
+    if (off[i] >= FLAT + EASE) continue;
+    const t = off[i] <= FLAT ? 1 : 1 - (off[i] - FLAT) / EASE;
+    // (only a hillside's tilt is taken out: where the street's middle is far
+    // above or below, that's a bank or a cutting, and it stays one)
+    const by = Math.max(-MOST, Math.min(MOST, target[i] - heights[i]));
+    heights[i] += by * t * t * (3 - 2 * t);
+  }
 })();
 
 /* --- The playing fields, and the level ground they're laid on ------------------ */
@@ -1046,9 +1115,11 @@ export function solidAt(x: number, y: number, z: number): boolean {
 
 /** A stretch of road or path short enough to follow the hill: its ends, its
     half-width, and the height of its surface at each end */
-export type Strip = { ax: number; az: number; bx: number; bz: number; half: number; ya: number; yb: number; bridge: boolean; road: boolean; at: number };
+/** rail: which sides of a bridge's deck have a parapet (pathsTidy.ts): 1 the
+    +side, 2 the −side, 3 both */
+export type Strip = { ax: number; az: number; bx: number; bz: number; half: number; ya: number; yb: number; bridge: boolean; road: boolean; at: number; rail?: number };
 
-type RawPath = RawWorld['paths'][number];
+type RawPath = RawWorld['paths'][number] & { rail?: number; flush?: boolean; fill?: [number | null, number | null] };
 
 /** A road or path as the strips it's drawn and walked on */
 function stripsOf(p: RawPath): Strip[] {
@@ -1066,10 +1137,20 @@ function stripsOf(p: RawPath): Strip[] {
   // a bridge's deck runs straight between its two ends' heights, never into
   // the ground; everything else lies on the ground, a little proud of it
   const [y0, y1] = p.y ?? [0, 0];
-  const lift = p.b ? 0.4 : p.k === 'road' ? 0.12 : 0.2;
+  // (a deck that's been settled, pathsTidy.ts, is as proud of the ground as
+  // the road or walk that runs onto it: no step where they meet)
+  const lift = p.b && !p.flush ? 0.4 : p.k === 'road' ? 0.12 : 0.2;
   let run = 0;
+  // (a way that runs onto a deck is held up to the deck's height at that
+  // end, pathsTidy.ts, easing down to the ground at 4 in 100 behind it)
+  const held = (g: number) => {
+    let h = g;
+    if (p.fill?.[0] != null) h = Math.max(h, p.fill[0] - run * 0.04);
+    if (p.fill?.[1] != null) h = Math.max(h, p.fill[1] - (total - run) * 0.04);
+    return h;
+  };
   const heightAt = (x: number, z: number) =>
-    (p.b ? Math.max(y0 + ((y1 - y0) * run) / (total || 1), groundAt(x, z)) : groundAt(x, z)) + lift;
+    (p.b ? Math.max(y0 + ((y1 - y0) * run) / (total || 1), groundAt(x, z)) : p.fill ? held(groundAt(x, z)) : groundAt(x, z)) + lift;
   let prev = heightAt(...dense[0]);
   for (let i = 1; i < dense.length; i++) {
     const [ax, az] = dense[i - 1];
@@ -1077,13 +1158,19 @@ function stripsOf(p: RawPath): Strip[] {
     const at = run;
     run += Math.hypot(bx - ax, bz - az);
     const next = heightAt(bx, bz);
-    out.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b, road: p.k === 'road', at });
+    // (held well clear of the ground, it's on a slab like the deck it runs onto, open at the sides)
+    const raised = !p.b && !!p.fill && Math.min(prev - groundAt(ax, az), next - groundAt(bx, bz)) > 0.45;
+    out.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b || raised, road: p.k === 'road', at, rail: raised ? 0 : (p.rail ?? 3) });
     prev = next;
   }
   return out;
 }
 
-const STRIPS: Strip[] = data.paths.flatMap(stripsOf);
+/** The map's ways made buildable (pathsTidy.ts): each crossing's decks one
+    bridge, and no pavement inside a roadway */
+const tidy = (paths: RawPath[]): RawPath[] => settleBridges(clearRoadways(paths), groundAt);
+
+const STRIPS: Strip[] = tidy(data.paths).flatMap(stripsOf);
 
 const stripGrid = grid<Strip>(16);
 const fileStrip = (s: Strip) =>
@@ -1093,7 +1180,9 @@ for (const s of STRIPS) fileStrip(s);
 /** Roads and paths from beyond the campus (outskirts.ts), walkable from now
     on: each one's strips, in the order given */
 export function addPaths(raw: RawPath[]): Strip[][] {
-  return raw.map((p) => {
+  // (a chunk's bridges come already made one by the world's builder: only
+  // its pavements are moved out of its roadways)
+  return clearRoadways(raw).map((p) => {
     const strips = stripsOf(p);
     for (const s of strips) fileStrip(s);
     return strips;
@@ -1247,6 +1336,8 @@ export function bridgeGeometry(strips: Strip[] = STRIPS, origin: [number, number
     box(s.ax, s.az, s.bx, s.bz, s.half * 2, s.ya - thick, s.ya, s.yb - thick, s.yb);
     const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
     for (const side of [1, -1]) {
+      // (no parapet between a deck and its own footway, or across a crossing)
+      if (!((s.rail ?? 3) & (side > 0 ? 1 : 2))) continue;
       const ox = (-(s.bz - s.az) / len) * (s.half - 0.12) * side;
       const oz = ((s.bx - s.ax) / len) * (s.half - 0.12) * side;
       box(s.ax + ox, s.az + oz, s.bx + ox, s.bz + oz, 0.24, s.ya, s.ya + 1.05, s.yb, s.yb + 1.05);
@@ -1773,6 +1864,21 @@ export function groundMask() {
   g.globalCompositeOperation = 'lighter';
   g.fillStyle = 'rgb(255,255,0)';
   for (const a of areas) if (a.k === 'grass' || a.k === 'field') fillRing(a.ring);
+  // round the houses and halls out beyond the campus's own quads, a garden:
+  // the map draws few lawns there, and without them those streets are bare
+  // paving from wall to wall (the campus itself is left as the map has it)
+  g.strokeStyle = 'rgb(255,255,0)';
+  g.lineJoin = 'round';
+  g.lineWidth = 13;
+  for (const b of BUILDINGS) {
+    if ((b.style !== 'house' && b.style !== 'plain') || b.bottom - b.base > 2) continue;
+    const [x, z] = b.centre;
+    if (z > -165 && z < 340 && Math.abs(x) < 470) continue;
+    g.beginPath();
+    b.ring.forEach(([px, pz], i) => (i ? g.lineTo(px, pz) : g.moveTo(px, pz)));
+    g.closePath();
+    g.stroke();
+  }
   g.fillStyle = 'rgb(0,0,255)';
   for (const a of areas) if (a.k === 'wood') fillRing(a.ring);
   g.globalCompositeOperation = 'multiply';

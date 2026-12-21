@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILDINGS, groundAt } from "../world";
+import { BUILDINGS, groundAt, standAt } from "../world";
 import {
   ATLAS_WIDTH,
   ENTERED,
@@ -153,5 +153,26 @@ describe("the campus signs", () => {
     const one = signGeometry([s]);
     expect(one.lettered.normal[0]).toBeCloseTo(s.facing[0], 5);
     expect(one.lettered.normal[2]).toBeCloseTo(s.facing[1], 5);
+  });
+  it("builds Hamerschlag Hall's steps: up from the Mall to its door, and climbable", () => {
+    const flight = SIGNS.find((s) => s.id === "steps:Hamerschlag Hall")!;
+    const door = SIGNS.find((s) => s.id === "door:Hamerschlag Hall")!;
+    expect(flight && door).toBeTruthy();
+    expect(flight.boxes.length).toBeGreaterThan(20);
+    // walked from the foot of the flight to the door: always up, a step at a time
+    const [fx, fz] = flight.facing;
+    const far = flight.half[1] * 2 + 1.5;
+    let last = standAt(door.x + fx * far, door.z + fz * far).y;
+    const foot = last;
+    for (let d = far; d >= 1; d -= 0.1) {
+      const y = standAt(door.x + fx * d, door.z + fz * d, last).y;
+      expect(y - last, `a step at ${d.toFixed(1)} m`).toBeLessThan(0.5);
+      expect(y - last).toBeGreaterThan(-0.5);
+      last = y;
+    }
+    // …to the terrace, a storey up, where the door is
+    expect(last - foot).toBeGreaterThan(1.5);
+    const sill = Math.min(...door.faces.map((f) => f.at[1] - f.h / 2));
+    expect(Math.abs(sill - last)).toBeLessThan(0.4);
   });
 });
