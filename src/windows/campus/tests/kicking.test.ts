@@ -156,10 +156,11 @@ describe('the kicker', () => {
       was = at;
     };
     let struck: { back: number; side: number } | null = null;
-    while (kick.phase === 'runup') {
+    const phase = (): string => kick.phase;
+    while (phase() === 'runup') {
       stepKick(DT);
       moved();
-      if (kick.phase === 'flight') struck = kickerAt();
+      if (phase() === 'flight') struck = kickerAt();
     }
     // the plant: where the kicking foot reaches the ball
     expect(struck!.back).toBeCloseTo(0.26, 6);
