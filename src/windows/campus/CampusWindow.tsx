@@ -1662,8 +1662,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         </optgroup>
         {farPlaces.map((g) => (
           <optgroup key={g.world} label={g.menu}>
-            {g.places.map((p) => (
-              <option key={p.n} value={farId(g.world, p.n)}>
+            {g.places.map((p, i) => (
+              // (two places in one town can share a name: the key can't be the name alone)
+              <option key={`${p.n}:${i}`} value={farId(g.world, p.n)}>
                 {p.n}
               </option>
             ))}

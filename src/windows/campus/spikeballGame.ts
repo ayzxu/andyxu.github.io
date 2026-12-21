@@ -81,8 +81,8 @@ import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { balls, makeBall, type Ball } from './ballPhysics';
 import { free, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
-import { LAWN_END, SPIKE_HIT } from './lawnMoves';
-import { arena, leaveArena, setPose } from './arena';
+import { LAWN_END, LAWN_LEAD, SPIKE_HIT } from './lawnMoves';
+import { arena, leaveArena, setPose, type ArenaPose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { sfx } from './sfx';
 import { followThrough, inPalm, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
@@ -358,6 +358,8 @@ const g = {
   dipV: 0,
   /** your dive: seconds of it left, and which way (you're flung that way, spike.pull) */
   lunge: 0,
+  /** the touch your arms are getting ready for (held just short of it till the ball's there), or null */
+  ant: null as null | 'bump' | 'set' | 'slap' | 'spike',
   lungeX: 0,
   lungeZ: 0,
 };
@@ -1215,7 +1217,11 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
   if (isYou(k)) {
     g.sinceYou = 0;
     g.pending = null;
-    setPose(move === 'spike' ? 'spike' : move === 'set' ? 'set' : move === 'bump' ? 'bump' : 'slap');
+    // (the move you'd begun for it taken on through the touch, or begun at it)
+    const pose: ArenaPose = move === 'spike' ? 'spike' : move === 'set' ? 'set' : move === 'bump' ? 'bump' : 'slap';
+    if (arena.pose === pose && g.ant === pose) arena.poseT = Math.max(arena.poseT, pose === 'spike' ? -0.03 : 0);
+    else setPose(pose, 0);
+    g.ant = null;
     g.poseT = 0;
     g.face = Math.atan2(-(g.cx - g.you.x), -(g.cz - g.you.z));
     g.faceT = 0.45;
@@ -1580,6 +1586,7 @@ export function stepSpike(dt: number, you: LawnYou) {
       if (g.plan) g.plan.t -= dt;
       if (spike.phase !== 'rally') break;
       if (spike.on) stepYou(you, dt);
+      if (spike.on) anticipate(you);
       if (spike.phase !== 'rally') break;
       stepPeople(dt);
       break;
@@ -2027,6 +2034,55 @@ function stepYou(you: LawnYou, dt: number) {
   }
 }
 
+/* Your arms get to the ball before it gets to you (as in the volleyball):
+   each touch's move has its wind-up before the moment the ball's struck, so
+   it begins as the ball comes (the plan knows when), runs up to just short
+   of the touch and waits; the touch takes it on through. The move's the one
+   for what you look about to do: a smash (Q down, or the third touch) is a
+   slap down, a swing in the air; anything else a pass off the forearms if
+   it's coming in low, off the fingers if not. */
+
+/** where each move waits for the ball (seconds from its touch) */
+const WAIT: Record<'bump' | 'set' | 'slap' | 'spike', number> = { bump: -0.07, set: -0.07, slap: -0.08, spike: -0.1 };
+
+function anticipate(you: LawnYou) {
+  const f = g.fly;
+  const pl = g.plan;
+  let want: typeof g.ant = null;
+  let left = 0;
+  // (yours by the plan; or nobody's been picked yet and it isn't your own touch coming back down)
+  const mine = pl ? pl.k === 0 : g.last !== 0;
+  if (spike.phase === 'rally' && f && mine && g.side === 0 && !(g.netHits === 0 && g.toNet) && g.lunge <= 0 && !(g.last === 0 && g.sinceYou < SAME_PRESS) && offNet(f)) {
+    // how long till it's down to where you'd meet it (the plan's moment, or its own fall to chest height)
+    const meet = pl ? pl.h : 1.15;
+    const hb = f.y - (you.y - you.up);
+    const fall = f.vy * f.vy + 2 * G * (hb - meet);
+    left = pl ? pl.t : hb <= meet ? (f.vy < 0 && hb > meet - 0.5 ? 0 : 9) : (f.vy + Math.sqrt(Math.max(0, fall))) / G;
+    const near = Math.min(pl ? Math.hypot(pl.x - you.x, pl.z - you.z) : 9, Math.hypot(f.x + f.vx * left - you.x, f.z + f.vz * left - you.z)) < REACH + 0.35;
+    if (near && left > -0.15) {
+      const smash = !!g.pending?.alt || g.touches >= 2;
+      want = smash ? (you.airborne ? 'spike' : 'slap') : meet < 1.0 ? 'bump' : 'set';
+    } else if (g.ant && Math.hypot(f.x - you.x, f.z - you.z) < REACH + 0.8 && hb > 0.15) want = g.ant;
+  }
+  if (!want) {
+    // (not coming, or gone by: the move's let go, and plays out)
+    g.ant = null;
+    return;
+  }
+  if (g.ant !== want) {
+    if (left > LAWN_LEAD[want]) return;
+    // (a swing you're already through isn't begun again)
+    if (arena.pose === want && arena.poseT > 0) return;
+    const lead = Math.max(0.03, Math.min(left, LAWN_LEAD[want]));
+    setPose(want, lead);
+    g.poseT = -lead;
+    g.ant = want;
+  }
+  const hold = WAIT[want];
+  if (arena.pose === want && arena.poseT > hold) arena.poseT = hold;
+  if (g.poseT > hold) g.poseT = hold;
+}
+
 /** Your arms back down after a touch; facing the net a moment after one */
 function yourArms(dt: number) {
   g.poseT += dt;
@@ -2296,6 +2352,12 @@ function stepPeople(dt: number) {
       // fingers over a set, the palm on one to be slapped down
       // (how soon: the plan's moment, or sooner if it's already right there)
       const soon = Math.min(plan.t, Math.max(0, d - 0.4) / Math.max(2, Math.hypot(f.vx, f.vy, f.vz)));
+      // (and the move itself begun before the ball's there, its wind-up first)
+      if (plan.get && plan.react <= 0 && !diving && soon > 0.03 && free(w)) {
+        const kind = npcKind(k, f.x, f.z, hb, plan.roll);
+        const move: Move = kind === 'smash' ? (plan.h > 1.9 ? 'spike' : 'slap') : plan.h < 1.0 ? 'bump' : 'set';
+        if (move !== 'spike' && soon <= LAWN_LEAD[move] && w.play!.move !== move) setMove(w, move, soon);
+      }
       if (plan.get && soon < 0.3 && plan.react <= 0) reachFor(w, armsFor(npcKind(k, f.x, f.z, hb, plan.roll), hb), f.x, f.y, f.z, R, -1, strikeWeight(-Math.max(0, soon)));
       if (plan.get) {
         if (d <= reach && hb > 0.04 && hb < 2.4 && (plan.t <= 0.02 || (d < 0.4 && hb < plan.h + 0.3)) && offNet(f) && (free(w) || diving)) npcTouch(k, d);

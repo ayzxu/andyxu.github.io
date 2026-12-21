@@ -201,6 +201,36 @@ function midRally(touches: number, last: number) {
 }
 
 describe('spikeball', () => {
+  it('your arms are on their way before the ball is, and the touch takes the move on through', () => {
+    // your partner's pop, dropping to you: the second touch, yours to play
+    const g = midRally(1, 1);
+    const [me] = spikePlayers();
+    g.fly = { x: me.x + 0.3, y: g.gy + 3.2, z: me.z, vx: 0, vy: 0, vz: 0, spin: 0 };
+    const you = standing();
+    let early = 0;
+    let touched = false;
+    const t0 = spikeStats.touches;
+    for (let k = 0; k < 240 && !touched; k++) {
+      const f = g.fly!;
+      // (pressed as it gets to about chest height)
+      const hit = f.vy < 0 && f.y - g.gy < 1.35;
+      stepSpike(DT, { ...you, hit });
+      // (the scene's own clock for your arms)
+      arena.poseT += DT;
+      touched = spikeStats.touches > t0;
+      if (!touched && (arena.pose === 'set' || arena.pose === 'bump')) {
+        early++;
+        // held short of the touch till the ball's there
+        expect(arena.poseT).toBeLessThan(-0.07 + DT + 1e-9);
+      }
+    }
+    expect(touched).toBe(true);
+    expect(early).toBeGreaterThan(6);
+    expect(['set', 'bump']).toContain(arena.pose);
+    expect(arena.poseT).toBeGreaterThanOrEqual(0);
+    expect(arena.poseT).toBeLessThan(0.05);
+  });
+
   it('has a set on the lawn and lets you join from beside it', () => {
     expect(court).toBeTruthy();
     setup();
