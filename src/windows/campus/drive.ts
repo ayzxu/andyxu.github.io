@@ -11,6 +11,7 @@
    again from across campus and it comes to you. */
 
 import { sfx } from './sfx';
+import { THROW_SPEED } from './thrown';
 import type { PlayerState } from './runner';
 import { SMASH_SPEED, clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, postAt, smash, standAt, type Post } from './world';
 import { bumpCar, carAt, outOfCars, type Car } from './trafficSim';
@@ -56,6 +57,10 @@ export type RideState = {
   launched: boolean;
   /** a knock: 1 on hitting something, fading */
   bump: number;
+  /** a crash that throws the rider (thrown.ts): how fast you were going (0: none), and which way */
+  thrown: number;
+  thrownX: number;
+  thrownZ: number;
   /** a skateboard's tricks (skate.ts); idle on anything else */
   skate: SkateState;
 };
@@ -110,6 +115,9 @@ export function initialRide(x: number, z: number, heading: number): RideState {
     groundVy: 0,
     launched: false,
     bump: 0,
+    thrown: 0,
+    thrownX: 0,
+    thrownZ: 0,
     skate: initialSkate(),
   };
 }
@@ -523,6 +531,12 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       // head on: bounce back, and the drift is lost
       r.bump = Math.min(1, Math.abs(r.speed) / 14);
       if (Math.abs(r.speed) > 2.5) sfx('crash', r.x, r.y + 0.6, r.z, Math.abs(r.speed) / 14);
+      // on two wheels, at any speed: over the bars (the scene throws you, thrown.ts)
+      if (input && spec.track === 0 && !spec.roll && Math.abs(r.speed) > THROW_SPEED) {
+        r.thrown = Math.abs(r.speed);
+        r.thrownX = dir.x;
+        r.thrownZ = dir.z;
+      }
       r.speed = -r.speed * 0.3;
       r.drift = 0;
       r.tier = 0;

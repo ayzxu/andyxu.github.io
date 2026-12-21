@@ -569,6 +569,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const onNearChess = useCallback((near: boolean) => setNearChess(near), []);
   const onNearCar = useCallback((near: boolean) => setNearCar(near), []);
   const onNearWheel = useCallback((near: boolean) => setNearWheel(near), []);
+  /** thrown off the ride in a crash: on foot (the scene's already put you there) */
+  const onThrown = useCallback(() => {
+    setMode('walk');
+    setInCar(false);
+  }, []);
   const onNearCourt = useCallback((near: NearCourt) => setNearCourt(near), []);
   // at the chess table: the Chess app opens on the desktop, the mouse freed for it
   // sat at the chess table, playing whoever's there
@@ -800,6 +805,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       rideWheel();
       return;
     }
+    // (thrown off it and not yet on your feet: not yet)
+    if (s.thrown) return;
     if (s.mode === 'ride') {
       // (still getting on: not yet)
       if (s.boarding) return;
@@ -1873,6 +1880,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           onNearChess={onNearChess}
           onNearCar={onNearCar}
           onNearWheel={onNearWheel}
+          onThrown={onThrown}
           onNearCourt={onNearCourt}
           touch={touch}
         />

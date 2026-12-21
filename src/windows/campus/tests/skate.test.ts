@@ -110,6 +110,16 @@ describe('the skateboard', () => {
     expect(r.skate.call).toMatchObject({ bail: true });
     expect(r.speed).toBeLessThan(3);
     expect(skateLine(r.skate)).toEqual({ text: 'Bail', state: 'bail' });
+    // (rolling gently, you only stumble; at speed the board stops and you don't: marked
+    // for the scene to throw you, kept negative for a bail, the way you were going)
+    expect(r.thrown).toBe(0);
+    const fast = onTheField();
+    fast.speed = 11;
+    ollie(fast);
+    fly(fast, () => ({ ...idle, steer: 0.35 }));
+    expect(fast.skate.call).toMatchObject({ bail: true });
+    expect(fast.thrown).toBeLessThan(-7);
+    expect(fast.thrownX * -Math.sin(fast.heading) + fast.thrownZ * -Math.cos(fast.heading)).toBeGreaterThan(0.9);
     // a quarter of the way round is near enough straight
     const off = onTheField();
     ollie(off);

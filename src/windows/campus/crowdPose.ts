@@ -226,6 +226,41 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1]): Pose {
 }
 
 /**
+ * Someone going over, down, or getting up: their limbs kept out of the
+ * ground. Lying on their back the ground's behind them, so nothing (an arm
+ * flung back, a bent knee's shin) may point behind the body; on their front
+ * it's before them, so nothing may point forward. `f`: how far over they
+ * are (0 upright … 1 flat), `back`: onto their back (+1) or their front (−1).
+ */
+export function floorLimbs(pose: Pose, f: number, back: number) {
+  if (f <= 0) return;
+  const k = Math.min(1, f * 1.25);
+  const mixTo = (a: number, b: number) => a + (b - a) * k;
+  if (back > 0) {
+    for (const arm of [pose.armL, pose.armR]) {
+      arm.rx = mixTo(arm.rx, Math.min(arm.rx, -0.08));
+      // (an elbow bends the forearm forward: up off the ground, fine)
+    }
+    for (const leg of [pose.legL, pose.legR]) {
+      leg.rx = mixTo(leg.rx, Math.min(leg.rx, -0.04));
+      // the shin's angle off the body is the thigh's plus the knee's: not behind it
+      leg.bend = mixTo(leg.bend, Math.min(leg.bend, Math.max(0, -leg.rx)));
+    }
+  } else {
+    for (const arm of [pose.armL, pose.armR]) {
+      arm.rx = mixTo(arm.rx, Math.max(arm.rx, 0.06));
+      arm.bend = mixTo(arm.bend, Math.max(arm.bend, -0.12));
+      // (out to the side rather than under them)
+      arm.rz = mixTo(arm.rz, arm.rz + Math.sign(arm.rz || 1) * 0.35);
+    }
+    for (const leg of [pose.legL, pose.legR]) {
+      leg.rx = mixTo(leg.rx, Math.max(leg.rx, 0.03));
+      leg.bend = mixTo(leg.bend, Math.max(leg.bend, 0));
+    }
+  }
+}
+
+/**
  * A player's last touches, after poseOf (Crowd.tsx draws them so): a
  * basketball player's crossfade and hands on the ball (npcMotion.ts), the
  * ball held by a lawn game's player in both hands, and whatever the game
