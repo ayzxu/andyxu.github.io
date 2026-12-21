@@ -1422,6 +1422,30 @@ export function lotGeometry(palette: { parking: THREE.Color; plaza: THREE.Color 
 /** How high a step can be: onto a kerb, or the end of a bridge */
 const STEP = 0.7;
 
+/** How far in from a deck's lip its parapet's inner face is, metres
+    (bridgeGeometry stands the parapet on the last 24 cm) */
+export const PARAPET = 0.24;
+const RING = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)]);
+
+/** Whether somewhere on a deck at height y is within `reach` of its lip: a
+    drop of more than a step, that near. (With reach 0, whether it's over
+    the lip itself.) */
+export function overLip(x: number, z: number, y: number, reach: number): boolean {
+  if (y - floorAt(x, z, y).y > 1.2) return true;
+  if (reach <= 0) return false;
+  for (const [cx, cz] of RING) if (y - floorAt(x + cx * reach, z + cz * reach, y).y > 1.2) return true;
+  return false;
+}
+
+/** Whether a move on a deck from (fx, fz) to (x, z) runs into its parapet:
+    `room` is how far whatever's moving sticks out. (Already in against
+    it, as something put down there is, it can still move, short of over
+    the lip.) */
+export function lipStops(fx: number, fz: number, x: number, z: number, y: number, room: number): boolean {
+  if (!overLip(x, z, y, PARAPET + room)) return false;
+  return !overLip(fx, fz, y, PARAPET + room) || overLip(x, z, y, 0);
+}
+
 /** The floor under a point: the ground, or the path, car park or plaza laid
     on it, or a bridge deck no higher than a step above `y` (so you can walk
     under a bridge without being lifted onto it). `deck` says the floor is a

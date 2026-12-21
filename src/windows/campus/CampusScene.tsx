@@ -43,7 +43,7 @@ import {
   terrainGeometry,
   STYLES,
   type Fall,
-} from './world';
+ lipStops } from './world';
 import { carAt, outOfCars } from './trafficSim';
 import { bumpPeople, outOfPeople } from './crowdSim';
 import { Traffic } from './Traffic';
@@ -2354,7 +2354,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // you can walk out of it, and are shoved clear below
       const inCar = !!carAt(s.x, s.z, BODY, s.y);
       const canStand = (x: number, z: number) => {
-        if (!isFree(x, z, 0.38, s.y, -1) || (s.onDeck && s.y - floorAt(x, z, s.y).y > 1.2) || (!inCar && carAt(x, z, BODY, s.y))) return false;
+        if (!isFree(x, z, 0.38, s.y, -1) || (s.onDeck && lipStops(s.x, s.z, x, z, s.y, 0.2)) || (!inCar && carAt(x, z, BODY, s.y))) return false;
         const post = postAt(x, z, BODY, s.y);
         if (post && sprinting && smash(post, s.vx, s.vz)) {
           s.vx *= 0.55;
