@@ -30,7 +30,8 @@ public/campus/people.webp (the texture atlas). Sources are downloaded to
 tools/campus/cache/makehuman.
 
     pip install numpy scipy pillow fast-simplification
-    python3 tools/campus/people.py
+    python3 tools/campus/people.py             # everything
+    python3 tools/campus/people.py --lighter   # just the lighter versions, from the full ones
 """
 
 import gzip
@@ -645,48 +646,146 @@ def build(base, atlas, name, sex, items, brows):
     return {'name': name, 'sex': sex, 'skeleton': skeleton, 'lods': lods}
 
 
+def closest(p, a, b, c):
+    """The nearest points to p on triangles a b c: their weights of the corners, and how far"""
+    ab, ac = b - a, c - a
+    n = np.cross(ab, ac)
+    nn = (n * n).sum(1) + 1e-18
+    ap = p - a
+    w2 = (np.cross(ab, ap) * n).sum(1) / nn
+    w1 = (np.cross(ap, ac) * n).sum(1) / nn
+    w = np.stack([1 - w1 - w2, w1, w2], 1)
+    # outside it: the nearest on its three edges
+    d = np.linalg.norm((w[:, :, None] * np.stack([a, b, c], 1)).sum(1) - p, axis=1)
+    best = np.where((w >= 0).all(1), d, np.inf)
+    out = w.copy()
+    for i, j, u, v in ((0, 1, a, b), (1, 2, b, c), (2, 0, c, a)):
+        e = v - u
+        t = np.clip(((p - u) * e).sum(1) / ((e * e).sum(1) + 1e-18), 0, 1)
+        d = np.linalg.norm(u + e * t[:, None] - p, axis=1)
+        near = d < best
+        best = np.where(near, d, best)
+        edge = np.zeros_like(w)
+        edge[:, i] = 1 - t
+        edge[:, j] = t
+        out[near] = edge[near]
+    return out, best
+
+
+def islands(tris, n):
+    """Which piece of its texture each triangle is in: those joined by shared corners"""
+    up = np.arange(n)
+
+    def root(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+
+    for t in tris:
+        a = root(t[0])
+        up[root(t[1])] = a
+        up[root(t[2])] = a
+    return np.array([root(t[0]) for t in tris])
+
+
 def decimate(keep, P, N, UV, SI, SW, PT, H, tris, double):
-    """A lighter mesh, part by part (so colours keep their edges). Each kept
-    vertex takes its attributes from the nearest of the vertices collapsed
-    into it, so the two sides of a texture seam stay apart."""
+    """A lighter mesh, part by part (so colours keep their edges).
+
+    A corner is doubled wherever the texture has a seam, so as it stands a
+    face or a pair of shorts is several sheets lying edge to edge, and
+    simplified like that each sheet's edge was drawn in by itself: people a
+    little way off had tears across their faces and daylight round their
+    sleeves. So the sheets are joined first, simplified as one, and only then
+    parted along the seams again: each triangle left takes the piece of
+    texture it lies over, and its corners take what's at the nearest point of
+    that piece on the full mesh."""
+    if keep >= 1:
+        return P, N, UV, SI, SW, PT, H, tris, double
     import fast_simplification as fs
-    outP, outI, src, outD = [], [], [], []
+    out = {k: [] for k in ('P', 'N', 'UV', 'SI', 'SW', 'PT', 'H', 'I', 'D')}
     base = 0
+    dense = np.zeros((len(P), len(DRIVERS)))
+    for k in range(4):
+        np.add.at(dense, (np.arange(len(P)), SI[:, k]), SW[:, k])
     for part in np.unique(PT):
         for dbl in (False, True):
             sel = (PT[tris[:, 0]] == part) & (double == dbl)
             if not sel.any():
                 continue
             t = tris[sel]
-            used = np.unique(t)
-            remap = -np.ones(len(P), int)
-            remap[used] = np.arange(len(used))
-            pts = P[used].astype(np.float32)
-            tt = remap[t].astype(np.int64)
-            if len(tt) > 300 and keep < 1:
-                _, _, coll = fs.simplify(pts, tt, target_reduction=1 - keep, return_collapses=True)
-                pts2, tt2, mapping = fs.replay_simplification(pts, tt, coll)
-                d = np.linalg.norm(pts - pts2[mapping], axis=1)
-                order = np.lexsort((d, mapping))
-                first = np.ones(len(order), bool)
-                first[1:] = mapping[order][1:] != mapping[order][:-1]
-                pick = np.empty(len(pts2), int)
-                pick[mapping[order][first]] = order[first]
+            if len(t) <= 300:
+                used, tt = np.unique(t, return_inverse=True)
+                got = P[used], N[used], UV[used], SI[used], SW[used], H[used], tt.reshape(-1, 3)
             else:
-                pts2, tt2, pick = pts, tt, np.arange(len(pts))
-            outP.append(np.asarray(pts2, np.float64))
-            src.append(used[pick])
-            outI.append(np.asarray(tt2) + base)
-            outD.append(np.full(len(tt2), dbl))
-            base += len(pts2)
-    src = np.concatenate(src)
-    P2 = np.concatenate(outP)
-    I2 = np.concatenate(outI)
-    D2 = np.concatenate(outD)
-    N2 = vertex_normals(P2, I2)
-    # keep the original normals where they agree (smooth over seams)
-    N2 = np.where((N2 * N[src]).sum(1, keepdims=True) > 0.5, N[src], N2)
-    return P2, N2, UV[src], SI[src], SW[src], PT[src], H[src], I2, D2
+                got = lighter(fs, keep, P, N, UV, dense, H, t)
+            for k, v in zip(('P', 'N', 'UV', 'SI', 'SW', 'H'), got[:6]):
+                out[k].append(np.asarray(v, np.float64) if k != 'SI' else v)
+            out['PT'].append(np.full(len(got[0]), part))
+            out['I'].append(got[6] + base)
+            out['D'].append(np.full(len(got[6]), dbl))
+            base += len(got[0])
+    g = {k: np.concatenate(v) for k, v in out.items()}
+    return g['P'], g['N'], g['UV'], g['SI'], g['SW'], g['PT'], g['H'], g['I'], g['D']
+
+
+def lighter(fs, keep, P, N, UV, dense, H, t):
+    """One part of a figure with about `keep` of its triangles (see decimate)"""
+    _, first, one = np.unique(np.round(P * 1e4).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    whole = one.reshape(-1)[t]
+    whole = whole[(whole[:, 0] != whole[:, 1]) & (whole[:, 1] != whole[:, 2]) & (whole[:, 2] != whole[:, 0])]
+    used, tt = np.unique(whole, return_inverse=True)
+    pts = P[first[used]]
+    pts2, tt2 = fs.simplify(pts.astype(np.float32), tt.reshape(-1, 3).astype(np.int64), target_reduction=1 - keep, agg=4)
+    pts2 = np.asarray(pts2, np.float64)
+    tt2 = np.asarray(tt2)
+
+    isle = islands(t, len(P))
+    mid = P[t].mean(1)
+    face = np.cross(P[t[:, 1]] - P[t[:, 0]], P[t[:, 2]] - P[t[:, 0]])
+    face /= np.linalg.norm(face, axis=1, keepdims=True) + 1e-12
+    trees = {}
+    for i in np.unique(isle):
+        mine = np.nonzero(isle == i)[0]
+        trees[i] = (mine, cKDTree(mid[mine]))
+    every = cKDTree(mid)
+    mid2 = pts2[tt2].mean(1)
+    face2 = np.cross(pts2[tt2[:, 1]] - pts2[tt2[:, 0]], pts2[tt2[:, 2]] - pts2[tt2[:, 0]])
+    face2 /= np.linalg.norm(face2, axis=1, keepdims=True) + 1e-12
+
+    key, corners, index = {}, [], []
+    for f, tri in enumerate(tt2):
+        # the piece it lies over: what's nearest its middle and faces its way
+        _, near = every.query(mid2[f], k=min(16, len(t)))
+        near = np.atleast_1d(near)
+        near = near[(face[near] @ face2[f]) > 0.2] if ((face[near] @ face2[f]) > 0.2).any() else near
+        _, d = closest(mid2[f][None].repeat(len(near), 0), *(P[t[near, k]] for k in range(3)))
+        i = isle[near[np.argmin(d)]]
+        row = []
+        for v in tri:
+            at = key.get((v, i))
+            if at is None:
+                at = key[(v, i)] = len(corners)
+                mine, tree = trees[i]
+                _, c = tree.query(pts2[v], k=min(24, len(mine)))
+                c = mine[np.atleast_1d(c)]
+                w, d = closest(pts2[v][None].repeat(len(c), 0), *(P[t[c, k]] for k in range(3)))
+                q = np.argmin(d)
+                corners.append((v, t[c[q]], w[q]))
+            row.append(at)
+        index.append(row)
+    index = np.array(index)
+    at = np.array([c[0] for c in corners])
+    of = np.array([c[1] for c in corners])
+    w = np.array([c[2] for c in corners])[:, :, None]
+    P2 = pts2[at]
+    n = (N[of] * w).sum(1)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    W = (dense[of] * w).sum(1)
+    order = np.argsort(-W, 1)[:, :4]
+    w4 = np.take_along_axis(W, order, 1)
+    w4 /= w4.sum(1, keepdims=True)
+    return P2, n, (UV[of] * w).sum(1), order, w4, (H[of] * w).sum(1), index
 
 
 def pack(P, N, UV, SI, SW, PT, H, tris, double):
@@ -719,11 +818,18 @@ ARRAYS = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight', 'part', 'heavy'
 
 def write(models, atlas):
     os.makedirs(OUT, exist_ok=True)
-    blob = io.BytesIO()
     h = atlas.bottom + (-atlas.bottom) % 4
     # uvs count pixels from the top of a 4096-high atlas; the image is cropped to h
     header = {'version': 1, 'drivers': DRIVERS, 'parts': PART, 'scale': {'position': 2.5, 'heavy': 0.12},
-              'atlas': {'width': ATLAS, 'height': h, 'vScale': ATLAS_H / h}, 'models': []}
+              'atlas': {'width': ATLAS, 'height': h, 'vScale': ATLAS_H / h}}
+    save(header, models)
+    Image.fromarray(atlas.img[:h]).save(os.path.join(OUT, 'people.webp'), quality=82, method=6)
+    print('wrote', os.path.getsize(os.path.join(OUT, 'people.webp')) // 1024, 'KB atlas', f'({ATLAS}x{h})')
+
+
+def save(header, models):
+    blob = io.BytesIO()
+    header = {**header, 'models': []}
     for m in models:
         hm = {'name': m['name'], 'sex': m['sex'], 'skeleton': m['skeleton'], 'lods': []}
         for lod in m['lods']:
@@ -739,13 +845,38 @@ def write(models, atlas):
     head = json.dumps(header).encode()
     head += b' ' * ((-len(head)) % 4)
     data = struct.pack('<I', len(head)) + head + blob.getvalue()
-    with gzip.open(os.path.join(OUT, 'people.bin.gz'), 'wb', 9) as f:
+    path = os.path.join(OUT, 'people.bin.gz')
+    with open(path, 'wb') as out, gzip.GzipFile('', 'wb', 9, out, mtime=0) as f:
         f.write(data)
-    Image.fromarray(atlas.img[:h]).save(os.path.join(OUT, 'people.webp'), quality=82, method=6)
-    print('wrote', os.path.getsize(os.path.join(OUT, 'people.bin.gz')) // 1024, 'KB +', os.path.getsize(os.path.join(OUT, 'people.webp')) // 1024, 'KB atlas', f'({ATLAS}x{h})')
+    print('wrote', os.path.getsize(path) // 1024, 'KB')
+
+
+def relight():
+    """Only the lighter versions again, from the full ones already baked (so
+    without the sources: nothing nearest you changes)"""
+    raw = gzip.open(os.path.join(OUT, 'people.bin.gz')).read()
+    n = struct.unpack('<I', raw[:4])[0]
+    header = json.loads(raw[4:4 + n])
+    data = raw[4 + n:]
+    models = []
+    for m in header['models']:
+        L = m['lods'][0]
+        a = {k: np.frombuffer(data, L[k][2], L[k][1], L[k][0]) for k in ARRAYS}
+        full = {**a, 'count': L['count'], 'split': L['split']}
+        tris = a['index'].reshape(-1, 3).astype(int)
+        mesh = (a['position'].reshape(-1, 3) / 32767 * 2.5, a['normal'].reshape(-1, 3) / 127, a['uv'].reshape(-1, 2) / 65535,
+                a['skinIndex'].reshape(-1, 4).astype(int), a['skinWeight'].reshape(-1, 4) / 255, a['part'],
+                a['heavy'].reshape(-1, 3) / 127 * 0.12, tris, np.arange(len(tris)) * 3 >= L['split'])
+        lods = [full] + [pack(*decimate(k, *mesh)) for k in LODS[1:]]
+        print(f'{m["sex"]:6s} {m["name"]:12s}', '  '.join(f'{l["count"]:5d} v {len(l["index"]) // 3:5d} t' for l in lods))
+        models.append({**m, 'lods': lods})
+    del header['models']
+    save(header, models)
 
 
 def main():
+    if '--lighter' in sys.argv:
+        return relight()
     fetch()
     base = Base()
     atlas = Atlas()
