@@ -5304,6 +5304,155 @@ button.chess-move-san.current {
   font-size: 22px;
 }
 
+/* A penalty shootout (PenaltyHud.tsx): each side's kicks as marks by its
+   score, and along the bottom what to press, the power and the button */
+.campus-pen-side {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+}
+
+.campus-hoops-team[data-side="them"] .campus-pen-side {
+  justify-items: end;
+}
+
+.campus-pen-pips {
+  display: flex;
+  gap: 4px;
+}
+
+.campus-pen-pips i {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 2px solid #000000;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.campus-pen-pips i[data-kick="goal"] {
+  background: #1f8a3d;
+}
+
+.campus-pen-pips i[data-kick="miss"] {
+  background: #d8d6cf;
+}
+
+.campus-pen-pips i[data-kick="miss"]::after {
+  content: "";
+  position: absolute;
+  inset: 3px -2px;
+  background: #c41230;
+  transform: rotate(-45deg);
+}
+
+.campus-pen-pips i[data-kick="next"] {
+  outline: 2px solid #f2b134;
+  outline-offset: 1px;
+}
+
+.campus-pen-foot {
+  position: absolute;
+  z-index: 2;
+  bottom: 44px;
+  left: 50%;
+  /* (in a line along the bottom, clear of the ball; one over the other where
+     that won't fit) */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.campus-pen-now {
+  margin: 0;
+  padding: 4px 12px;
+  background: #000000;
+  color: #ffffff;
+  font-size: 13px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.campus-pen-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.campus-pen-power {
+  --power: 0%;
+  position: relative;
+  display: block;
+  width: min(320px, 60vw);
+  height: 20px;
+  box-sizing: border-box;
+  border: 2px solid #000000;
+  background: #ffffff;
+  box-shadow: 3px 3px 0 #000000;
+  overflow: hidden;
+}
+
+.campus-pen-power i {
+  position: absolute;
+  inset-block: 0;
+}
+
+.campus-pen-sweet {
+  background: #8fd6a2;
+}
+
+.campus-pen-perfect {
+  background: #1f8a3d;
+}
+
+.campus-pen-fill {
+  left: 0;
+  width: var(--power);
+  background: #000000;
+  opacity: 0.35;
+}
+
+.campus-pen-power[data-at="over"] .campus-pen-fill {
+  background: #c41230;
+  opacity: 0.6;
+}
+
+.campus-pen-needle {
+  left: var(--power);
+  width: 4px;
+  margin-left: -2px;
+  background: #000000;
+}
+
+.campus-pen-power[data-set="yes"] .campus-pen-needle {
+  width: 6px;
+  margin-left: -3px;
+  background: #c41230;
+}
+
+.campus-pen-button {
+  min-width: 96px;
+  pointer-events: auto;
+}
+
+.campus-pen-record {
+  font-size: 13px;
+}
+
+/* (low down, so you can see who's celebrating) */
+.campus-pen-final {
+  top: auto;
+  bottom: 44px;
+  transform: translateX(-50%);
+}
+
 @media (max-width: 560px) {
   .campus-hoops {
     top: 96px;
@@ -6147,6 +6296,39 @@ button.chess-move-san.current {
 
 .is-touch .campus-hoops-team b {
   font-size: 18px;
+}
+
+/* a shootout's power and what to do, over the thumbs */
+.is-touch .campus-pen-foot {
+  bottom: calc(var(--touch-bottom) + 186px);
+}
+
+/* (a phone on its side: between the stick and the button) */
+@media (max-height: 500px) {
+  .is-touch .campus-pen-foot {
+    bottom: calc(var(--touch-bottom) + 8px);
+    max-width: calc(100% - 250px);
+  }
+}
+
+.is-touch .campus-pen .campus-hoops-team {
+  flex-direction: row;
+  gap: 8px;
+  padding: 5px 10px;
+}
+
+.is-touch .campus-pen-final {
+  bottom: calc(var(--touch-bottom) + 24px);
+}
+
+.is-touch .campus-pen-pips {
+  gap: 3px;
+  margin-block: 2px;
+}
+
+.is-touch .campus-pen-pips i {
+  width: 10px;
+  height: 10px;
 }
 
 /* turbo (and tennis power) under the score, with a dark chip behind its

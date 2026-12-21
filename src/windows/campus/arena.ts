@@ -6,6 +6,7 @@
    No THREE here beyond plain numbers, so the games stay testable. */
 
 import { dunkAt, LIFT, type DunkId, type DunkWay } from './dunks';
+import type { Dive } from './keeping';
 
 export type ArenaPose =
   | 'none'
@@ -41,7 +42,13 @@ export type ArenaPose =
   | 'block'
   | 'spike'
   | 'slap'
-  | 'dive';
+  | 'dive'
+  /** a penalty shootout (penalty.ts): in goal, set and thrown across it
+      (keeping.ts); off round the pitch after a goal, arms out like wings;
+      and hands on the head, after one that didn't go in */
+  | 'save'
+  | 'soar'
+  | 'rue';
 
 /** Hanging off the rim: how far the hands are over the feet */
 export const HANG_REACH = 2.12;
@@ -131,6 +138,10 @@ export const arena = {
   /** a game showing something again (a replay): you're put where it says,
       each frame, whatever the keys and the ground say; `done`: this once
       more, then you're your own again */
+  /** in goal: the dive you're in (keeping.ts), and how far it has you tipped
+      over (radians, + to your left) */
+  save: null as Dive | null,
+  roll: 0,
   puppet: null as { x: number; y: number; z: number; facing: number; speed: number; airborne: boolean; done: boolean } | null,
   /** what your hand's on, a game says (contact.ts): a racket's face on the
       ball (`racket`), or a palm (`hand` 1 left, −1 right, 0 both, side by
@@ -166,6 +177,8 @@ export function leaveArena() {
   arena.handsAt = -1;
   arena.steer.on = false;
   arena.puppet = null;
+  arena.save = null;
+  arena.roll = 0;
   arena.touch.w = 0;
 }
 

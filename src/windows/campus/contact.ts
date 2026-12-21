@@ -161,8 +161,11 @@ export function toBody(w: Person, o: PoseLike, size: number, x: number, y: numbe
   const lz = dx * s + dz * c;
   const cl = Math.cos(o.lean);
   const sl = Math.sin(o.lean);
-  out[0] = lx;
-  out[1] = dy * cl + lz * sl;
+  const up = dy * cl + lz * sl;
+  // (tipped over to one side: a keeper in a dive)
+  const roll = w.play?.roll ?? 0;
+  out[0] = roll ? lx * Math.cos(roll) + up * Math.sin(roll) : lx;
+  out[1] = roll ? -lx * Math.sin(roll) + up * Math.cos(roll) : up;
   out[2] = -dy * sl + lz * cl;
   return out;
 }

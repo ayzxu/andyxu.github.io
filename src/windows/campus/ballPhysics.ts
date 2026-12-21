@@ -15,6 +15,7 @@ import { hitPerson, personAt, type Person } from './crowdSim';
 import { BOARD, HOOPS, RIM, type Hoop } from './venues';
 import { SNOW } from './materials';
 import { sfx } from './sfx';
+import { goalBy, goalLocal, goalWorld, hitGoal, type Goal, type InGoal } from './goal';
 
 /** volley: a volleyball; spike: a spikeball (roundnet) ball, small and soft */
 export type BallKind = 'basket' | 'soccer' | 'tennis' | 'volley' | 'spike';
@@ -346,6 +347,35 @@ function hoopHits(b: Ball, h: Hoop, prev: [number, number, number]) {
   }
 }
 
+/** Soccer balls lying in a net, or on their way into one */
+const inNet = new WeakSet<Ball>();
+const inGoal: InGoal = { s: 0, y: 0, d: 0, vs: 0, vy: 0, vd: 0, in: false };
+
+/** A loose soccer ball by a goal, just moved `h` seconds from `prev`: off
+    the bar, or into the net and held there; and a cheer if you put it in */
+function goalHits(b: Ball, g: Goal, prev: [number, number, number], h: number) {
+  const o = inGoal;
+  [o.s, o.d] = goalLocal(g, b.x, b.z);
+  o.y = b.y - g.y;
+  o.vs = b.vx * g.rx + b.vz * g.rz;
+  o.vd = b.vx * g.ox + b.vz * g.oz;
+  o.vy = b.vy;
+  const was = (o.in = inNet.has(b));
+  const { hit, hard } = hitGoal(g, o, b.r, h, goalLocal(g, prev[0], prev[2])[1]);
+  if (o.in !== was) {
+    if (o.in) inNet.add(b);
+    else inNet.delete(b);
+    if (o.in && b.by === 'you' && !b.held) sfx('cheer', g.x, g.y + 1.5, g.z, 0.6);
+  }
+  if (!hit && !o.in && (o.d > 0.2 || o.d < -3)) return;
+  [b.x, b.z] = goalWorld(g, o.s, o.d);
+  b.y = g.y + o.y;
+  b.vx = o.vs * g.rx + o.vd * g.ox;
+  b.vz = o.vs * g.rz + o.vd * g.oz;
+  b.vy = o.vy;
+  if (hit && hard > 1.5) sfx(hit === 'net' ? 'net' : 'doink', b.x, b.y, b.z, Math.min(1.3, hard / 12));
+}
+
 /**
  * Move every loose ball on by dt. `px, pz` is where you are: balls far from
  * you and at rest are left alone.
@@ -364,6 +394,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
     // (the hoops it could reach this frame, however fast it's going)
     const near = 4 + speed * dt;
     const hoops = b.kind === 'basket' ? HOOPS.filter((o) => Math.abs(o.x - b.x) < near && Math.abs(o.z - b.z) < near) : [];
+    const goal = b.kind === 'soccer' ? goalBy(b.x, b.z, 4 + speed * dt) : null;
     const e = BOUNCE[b.kind] * (1 - 0.45 * snowy);
     const [rollK, rollC] = ROLL[b.kind];
     let grounded = false;
@@ -415,6 +446,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
         }
       }
       for (const o of hoops) hoopHits(b, o, prev);
+      if (goal) goalHits(b, goal, prev, h);
       // the floor (or a stand's tier, or a roof) under it
       // (from the higher of where it was and where it is: a fast drop would
       // otherwise look below a roof or a tier it went through in one step)

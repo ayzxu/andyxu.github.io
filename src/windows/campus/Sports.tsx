@@ -11,6 +11,8 @@ import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { groundAt, PITCHES, terrainTriangles, TRACK } from './world';
+import { NET_FOOT, NET_TOP } from './goal';
+import { meshTexture } from './netTexture';
 import { GOAL, TENNIS_POST, UPRIGHTS, baseFor, pitchLocal, pitchPosts, pitchWorld, type Pitch, type Track } from './pitches';
 import { SNOW } from './materials';
 
@@ -602,24 +604,23 @@ function furnish(p: Pitch, kit: Kit) {
       kit.white.push(rod(on(p, neck.u, 0, 0, g), on(p, neck.u, 0, 1.9, g), neck.r, 10));
     }
   } else if (p.kind === 'soccer') {
+    // (the frame and its stays; the net's hung on it by GoalNets.tsx)
     const H = GOAL.height;
-    const D = 1.8;
+    const D = NET_FOOT;
+    const T = NET_TOP;
     for (const post of posts) {
       const s = Math.sign(post.u);
       const e = post.u;
       const v = post.v;
       const g = groundAt(...pitchWorld(p, e, 0));
       kit.white.push(rod(on(p, e, v, 0, g), on(p, e, v, H, g), post.r));
-      kit.white.push(rod(on(p, e + s * D, v, 0, g), on(p, e + s * 0.8, v, H, g), 0.03));
-      kit.white.push(rod(on(p, e, v, H, g), on(p, e + s * 0.8, v, H, g), 0.03));
-      kit.net.push(panel(on(p, e, v, 0, g), on(p, e + s * D, v, 0, g), on(p, e + s * 0.8, v, H, g), on(p, e, v, H, g), 8, 10));
+      kit.white.push(rod(on(p, e + s * D, v, 0, g), on(p, e + s * T, v, H, g), 0.03));
+      kit.white.push(rod(on(p, e, v, H, g), on(p, e + s * T, v, H, g), 0.03));
       if (v > 0) continue;
-      // once a goal: the crossbar, the net's foot, its back and its roof
+      // once a goal: the crossbar, and the rail along the net's foot
       const G = GOAL.half;
       kit.white.push(rod(on(p, e, -G, H, g), on(p, e, G, H, g), 0.06));
       kit.white.push(rod(on(p, e + s * D, -G, 0.03, g), on(p, e + s * D, G, 0.03, g), 0.03));
-      kit.net.push(panel(on(p, e + s * D, -G, 0, g), on(p, e + s * D, G, 0, g), on(p, e + s * 0.8, G, H, g), on(p, e + s * 0.8, -G, H, g), 30, 10));
-      kit.net.push(panel(on(p, e, -G, H, g), on(p, e, G, H, g), on(p, e + s * 0.8, G, H, g), on(p, e + s * 0.8, -G, H, g), 30, 4));
     }
   } else if (p.kind === 'basketball') {
     const { rim } = basketFor(p);
@@ -662,18 +663,6 @@ function furnish(p: Pitch, kit: Kit) {
     kit.net.push(panel(on(p, 0, -W - 0.5, 1.43, g0), on(p, 0, W + 0.5, 1.43, g0), on(p, 0, W + 0.5, 2.38, g0), on(p, 0, -W - 0.5, 2.38, g0), 90, 10));
     kit.white.push(rod(on(p, 0, -post, 2.41, g0), on(p, 0, post, 2.41, g0), 0.03, 5));
   }
-}
-
-function netTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 32;
-  const g = canvas.getContext('2d')!;
-  g.strokeStyle = 'rgba(245,245,240,1)';
-  g.lineWidth = 3;
-  g.strokeRect(0, 0, 32, 32);
-  const t = new THREE.CanvasTexture(canvas);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
 }
 
 /* --- The component ------------------------------------------------------------------ */
@@ -744,7 +733,7 @@ export function Sports() {
 
     const kit: Kit = { yellow: [], white: [], dark: [], orange: [], net: [] };
     for (const p of PITCHES) furnish(p, kit);
-    const net = netTexture();
+    const net = meshTexture();
     const mats = {
       yellow: new THREE.MeshStandardMaterial({ color: '#f2c230', roughness: 0.5, metalness: 0.2 }),
       white: new THREE.MeshStandardMaterial({ color: '#f1f1ec', roughness: 0.6, side: THREE.DoubleSide }),

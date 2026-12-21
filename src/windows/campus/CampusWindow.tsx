@@ -58,6 +58,8 @@ import { TennisHud } from './TennisHud';
 import { lawnInput } from './lawn';
 import { endSpike, rematchSpike, spike, spikeNear, startSpike, subscribeSpike } from './spikeballGame';
 import { SpikeHud } from './SpikeHud';
+import { endPenalties, penalty, penaltyButton, penaltyNear, rematchPenalties, startPenalties, subscribePenalty } from './penalty';
+import { PenaltyHud } from './PenaltyHud';
 import { endVolley, rematchVolley, startVolley, subscribeVolley, volley, volleyNear } from './volleyGame';
 import { VolleyHud } from './VolleyHud';
 import type { NearCourt } from './Ballgames';
@@ -510,6 +512,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       endTennis();
       endVolley();
       endSpike();
+      endPenalties();
       leaveTopple();
       if (kick.phase !== 'off') leaveKick();
       if (trial.phase !== 'off') leaveTrial();
@@ -524,6 +527,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const [nearTrack, setNearTrack] = useState(false);
   const playingVolley = useSyncExternalStore(subscribeVolley, () => volley.on);
   const playingSpike = useSyncExternalStore(subscribeSpike, () => spike.on);
+  const takingPenalties = useSyncExternalStore(subscribePenalty, () => penalty.on);
+  /** what a shootout's button does now ('' : nothing) */
+  const penaltyDoes = useSyncExternalStore(subscribePenalty, penaltyButton);
   /** on the grass, in the volleyball or the spikeball */
   const onLawn = playingVolley || playingSpike;
   const [kicking, setKicking] = useState<KickPhase>('off');
@@ -927,6 +933,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     endTennis();
     endVolley();
     endSpike();
+    endPenalties();
     s.jet.equipped = false;
     s.glide.on = false;
     setJetOn(false);
@@ -963,6 +970,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     else if (t) startTennis(t, s.x, s.z);
     else if (volleyNear(s.x, s.z)) startVolley(s.x, s.z);
     else if (spikeNear(s.x, s.z)) startSpike(s.x, s.z);
+    else if (penaltyNear(s.x, s.z)) startPenalties(s.x, s.z);
     setPanel(null);
     setTourAt(null);
     focusView();
@@ -972,8 +980,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     endTennis();
     endVolley();
     endSpike();
+    endPenalties();
     focusView();
     backToView();
+  };
+  /** The shootout's button: run up, then shoot */
+  const pressPenalty = () => {
+    player.current.throwAsk = true;
+    focusView();
   };
   /** A rematch, from the result's button */
   const again = (rematchIt: () => void) => () => {
@@ -981,7 +995,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
     backToView();
   };
-  const inGame = hooping || playingTennis || onLawn;
+  const inGame = hooping || playingTennis || onLawn || takingPenalties;
 
   /* --- The buggy race ---------------------------------------------------------- */
   const startRace = () => {
@@ -994,6 +1008,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     endTennis();
     endVolley();
     endSpike();
+    endPenalties();
     leaveTopple();
     s.jet.equipped = false;
     setJetOn(false);
@@ -1394,6 +1409,22 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           return;
       }
     }
+    if (penalty.on && s.mode === 'walk') {
+      // a penalty shootout: Space (or F, Enter, a click) runs up, then
+      // shoots; the arrows or WASD aim, or dive (below); nothing else mid-kick
+      switch (e.code) {
+        case 'Space':
+        case 'Enter':
+        case 'KeyF':
+          e.preventDefault();
+          if (!e.repeat) s.throwAsk = true;
+          return;
+        case 'KeyE':
+        case 'KeyJ':
+        case 'KeyQ':
+          return;
+      }
+    }
     // the 2-on-2: E dunks (held, you hang on the rim after); no ride mid-game
     if (match.on && s.mode === 'walk' && e.code === 'KeyE') {
       if (!e.repeat) matchInput.dunk = true;
@@ -1413,7 +1444,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         if (!e.repeat && nearChess && mode === 'walk') playChess();
         return;
       case 'KeyB':
-        if (!e.repeat && (match.on || tennis.on || volley.on || spike.on)) leaveHoops();
+        if (!e.repeat && (match.on || tennis.on || volley.on || spike.on || penalty.on)) leaveHoops();
         else if (!e.repeat && nearCourt && mode === 'walk') startHoops();
         return;
       case 'KeyQ':
@@ -1645,6 +1676,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 ? 'volley'
                 : playingSpike
                   ? 'spike'
+                  : takingPenalties
+                  ? 'penalty'
                   : onFerris
                     ? 'wheel'
                   : mode === 'ride'
@@ -1861,7 +1894,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       aria-roledescription="3D campus"
       aria-label={
         mode === 'walk'
-          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, ` to switch the look between 1984 and today, M to mute. H opens the controls page with every key; O puts the view in full screen.'
+          ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block; by a soccer goal it starts a penalty shootout: the arrow keys aim, Space runs up, and Space again in the green shoots), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, ` to switch the look between 1984 and today, M to mute. H opens the controls page with every key; O puts the view in full screen.'
           : mode === 'ride'
             ? `Carnegie Mellon campus, ${inCar ? 'driving a car you took' : 'riding'}. W to go, S to brake, A and D to steer; hold Shift while steering to drift and let go to boost. E to ${inCar ? 'get out' : 'get off'}. H for the controls, O for full screen.`
             : 'Carnegie Mellon campus, flyover. Move the mouse to turn and climb; scroll to come closer. H for the controls, O for full screen.'
@@ -1873,7 +1906,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       onContextMenu={(e) => {
         // (a right click slices in tennis, and sets or smashes on the grass:
         // no menu over the court)
-        if (tennis.on || volley.on || spike.on) e.preventDefault();
+        if (tennis.on || volley.on || spike.on || penalty.on) e.preventDefault();
       }}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => {
@@ -2552,6 +2585,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {playingTennis && !shooting && <TennisHud touch={touch} onRematch={again(rematchTennis)} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={again(rematchVolley)} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {takingPenalties && !shooting && <PenaltyHud touch={touch} onPress={pressPenalty} onRematch={again(rematchPenalties)} onLeave={leaveHoops} onOver={freeCursor} />}
 
         {mode === 'walk' && jetOn && !panel && !shooting && (
           <div
@@ -2729,6 +2763,28 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                       Dash
                     </button>
                   </>
+                ) : takingPenalties ? (
+                  // (in goal, it's the stick)
+                  penaltyDoes && (
+                    <button
+                      type="button"
+                      className="mac-button campus-pad-main"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        pressPenalty();
+                      }}
+                    >
+                      {penaltyDoes === 'Shoot' ? (
+                        'Shoot'
+                      ) : (
+                        <>
+                          Run
+                          <br />
+                          up
+                        </>
+                      )}
+                    </button>
+                  )
                 ) : hooping ? (
                   <>
                     <button type="button" className="mac-button campus-pad-main" {...holdKey('KeyF', () => (player.current.throwAsk = true))}>
@@ -2834,4 +2890,4 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 }
 
 /** what B (or the button) starts by each court */
-const COURT_NAME: Record<NonNullable<NearCourt>, string> = { hoops: '2-on-2', tennis: 'tennis', volley: 'volleyball', spike: 'spikeball' };
+const COURT_NAME: Record<NonNullable<NearCourt>, string> = { hoops: '2-on-2', tennis: 'tennis', volley: 'volleyball', spike: 'spikeball', penalty: 'a penalty shootout' };

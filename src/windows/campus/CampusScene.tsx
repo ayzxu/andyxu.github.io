@@ -92,6 +92,10 @@ import { Trial } from './Trial';
 import { Pushers } from './PusherCrew';
 import { pushView } from './pushers';
 import { FieldGoal } from './FieldGoal';
+import { GoalNets } from './GoalNets';
+import { PenaltyFx } from './PenaltyFx';
+import { SPOT, kickWay, penalty, yourKickT } from './penalty';
+import { goalWorld } from './goal';
 import { Topple } from './ToppleScene';
 import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
 import { P as PIECE } from './topple';
@@ -303,6 +307,8 @@ export default function CampusScene({
       <Trial />
       <Pushers player={player} />
       <FieldGoal />
+      <GoalNets />
+      <PenaltyFx />
       <Topple />
       <Crowd player={player} walkers={quality.crowd} near={quality.figures} still={reducedMotion} />
       <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
@@ -1616,7 +1622,11 @@ function Runner({
     // (another throw, before the arm's back from the last one or not: up from where it is)
     if (s.throwT < throws.current.t) throws.current.n++;
     throws.current.t = s.throwT;
-    if (fieldGoal.phase === 'runup' || fieldGoal.phase === 'flight') kickLeg(rig, fieldGoal.phase === 'runup' ? fieldGoal.t - RUNUP : fieldGoal.t);
+    if (fieldGoal.phase === 'runup' || fieldGoal.phase === 'flight') {
+      const { x, z } = fieldGoal.spot;
+      const h = aimHeading();
+      kickLeg(rig, fieldGoal.phase === 'runup' ? fieldGoal.t - RUNUP : fieldGoal.t, x, groundAt(x, z) + 0.18, z, -Math.sin(h), -Math.cos(h), 0.085);
+    }
     // thrown off the ride: tumbling through the air, sprawled, getting up
     // (tipped about the hips, which come down to the ground as you land)
     if (s.thrown && s.mode === 'walk') {
@@ -1699,6 +1709,7 @@ function Runner({
         speed: s.speed,
         air: anim.current.air,
         up: s.airborne && arena.pose === 'dunk' ? s.y - floorAt(s.x, s.z, s.y + 0.3).y : 0,
+        save: arena.save,
       });
       // (eased in from the pose before, rather than snapped to)
       flowIn.pose = arena.pose;
@@ -1726,6 +1737,16 @@ function Runner({
           hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
           rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
         }
+      }
+      // in goal, thrown across it: tipped over about the feet (local x is your left)
+      if (arena.roll) rig.root.rotation.set(0, s.facing + Math.PI, -arena.roll, 'YXZ');
+      // your penalty: the leg through the ball, over whatever the run has it doing
+      const struck = yourKickT();
+      if (struck !== null) {
+        const g = penalty.goal!;
+        const [fs, fd] = kickWay();
+        const [bx, bz] = goalWorld(g, 0, SPOT);
+        kickLeg(rig, struck, bx, g.y + 0.11, bz, g.rx * fs + g.ox * fd, g.rz * fs + g.oz * fd, 0.11);
       }
       // (up off the floor, onto the rim, off it again: from where you were)
       flowRoot(rig, flow, f, dt);
@@ -2246,12 +2267,13 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
 const kickBall = new THREE.Vector3();
 
 /**
- * Your kicking leg in a field goal, `t` seconds from the moment the ball's
- * struck (negative on the run-up): drawn back over the last strides, the
- * knee folded; the instep through the ball on its block as it goes; then
- * swung on up after it, the knee straight, and down again.
+ * Your kicking leg in a field goal or a penalty, `t` seconds from the
+ * moment the ball's struck (negative on the run-up): drawn back over the
+ * last strides, the knee folded; the instep through the ball at (bx, by,
+ * bz), radius r, the way (fx, fz) as it goes; then swung on up after it,
+ * the knee straight, and down again.
  */
-function kickLeg(rig: Rig, t: number) {
+function kickLeg(rig: Rig, t: number, bx: number, by: number, bz: number, fx: number, fz: number, r: number) {
   const R = 1;
   if (t < -0.22 || t > 0.6) return;
   const leg = (hip: number, knee: number, ankle: number, w: number) => {
@@ -2273,10 +2295,8 @@ function kickLeg(rig: Rig, t: number) {
   // through the ball
   const w = strikeWeight(t, 0.08, 0.05);
   if (w > 0) {
-    const h = aimHeading();
-    const g = groundAt(fieldGoal.spot.x, fieldGoal.spot.z);
     rig.root.updateMatrixWorld(true);
-    footRig(rig.hip[R], rig.knee[R], rig.ankle[R], -1, kickBall.set(fieldGoal.spot.x, g + 0.18, fieldGoal.spot.z), 0.085, -Math.sin(h), -Math.cos(h), w);
+    footRig(rig.hip[R], rig.knee[R], rig.ankle[R], -1, kickBall.set(bx, by, bz), r, fx, fz, w);
   }
 }
 

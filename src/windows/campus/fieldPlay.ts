@@ -18,6 +18,7 @@ import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } f
 import { motionOf } from './npcMotion';
 import { rackets, strikeWeight, touch } from './contact';
 import { sim } from './sim';
+import { SET, diveAt, savePose, sinkOf, type Dive } from './keeping';
 
 export type Move =
   | 'none'
@@ -67,7 +68,10 @@ export type Move =
   | 'hang'
   | 'shove'
   | 'swipe'
-  | 'pass';
+  | 'pass'
+  // a penalty shootout: a keeper set or diving, hands on the head after a miss
+  | 'save'
+  | 'rue';
 
 /** What a player's doing, on top of what crowd.ts knows */
 export type Play = {
@@ -88,6 +92,10 @@ export type Play = {
   bounce?: number;
   cross?: number;
   style?: DunkId;
+  /** in goal: the dive (keeping.ts), and how far it has them tipped over
+      (radians, + to their right) */
+  save?: Dive | null;
+  roll?: number;
   /** tennis: the stroke they're playing (the swing's clock is seconds from
       the strike: it starts before nought) */
   stroke?: Stroke;
@@ -1222,6 +1230,40 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       cheerFrame(t, lawnF);
       lawn(lawnF);
       break;
+    case 'save': {
+      // a keeper, facing out: +s, across the goal, is on their left
+      const d = p.save ?? SET;
+      const s = savePose(d, t, 0.5 - 0.5 * Math.cos(sim.time * 7 + w.seed * 6));
+      const [l, r] = d.way < 0 ? [s.far, s.near] : [s.near, s.far];
+      set(out.armL, l.arm.rx, l.arm.rz, l.arm.bend, 0);
+      set(out.armR, r.arm.rx, -r.arm.rz, r.arm.bend, 0);
+      const a = diveAt(d, t);
+      // (flat on the ground while they're on it; the toes pointed, thrown out)
+      const flat = t < 0 ? 1 : 1 - Math.max(a.out, a.laid);
+      for (const [leg, q, side] of [
+        [out.legL, l.leg, 1],
+        [out.legR, r.leg, -1],
+      ] as const) {
+        leg.rx = q.rx;
+        leg.rz = side * q.rz;
+        leg.bend = q.bend;
+        leg.end = -(q.rx + q.bend) * flat + 0.5 * (1 - flat);
+      }
+      out.lean = s.lean;
+      out.nod = s.nod;
+      out.turn = 0;
+      out.lift = -sinkOf(s) * flat * (1 - a.rise);
+      break;
+    }
+    case 'rue': {
+      // hands on the head, elbows out
+      const k = ease(t / 0.35);
+      set(out.armL, -2.35 * k, 0.75 * k, -0.2 - 2.0 * k, 0);
+      set(out.armR, -2.35 * k, -0.75 * k, -0.2 - 2.0 * k, 0);
+      out.nod = 0.28 * k;
+      out.turn = 0;
+      break;
+    }
     case 'block':
       if (mo) {
         // up with both hands, reached full at the top, coming down after

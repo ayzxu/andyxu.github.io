@@ -11,8 +11,9 @@ import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { ENCLOSURES, HOOPS } from './venues';
 import { SPIKE, VOLLEY, lawnCourts } from './lawn';
 import { MIDWAY_ARRIVE, WHEEL } from './carnival';
+import { goalWorld, goals } from './goal';
 
-export type ActivityId = '__chess' | '__carnival' | '__hoops' | '__tennis' | '__volley' | '__spike' | '__kick' | '__topple' | '__ferris' | '__fence';
+export type ActivityId = '__chess' | '__carnival' | '__hoops' | '__tennis' | '__volley' | '__spike' | '__penalty' | '__kick' | '__topple' | '__ferris' | '__fence';
 
 export type Activity = {
   id: ActivityId;
@@ -132,6 +133,18 @@ export const ACTIVITIES: Activity[] = [
         yaw: CHESS_TABLE.yaw,
         pitch: -0.28,
       },
+  },
+  {
+    id: '__penalty',
+    label: 'Penalty shootout',
+    place: 'The soccer pitch',
+    // behind the spot, looking at the goal with the ball left out by it
+    arrive: () => {
+      const g = goals().find((o) => o.end === 1) ?? goals()[0];
+      if (!g) return null;
+      const [x, z] = goalWorld(g, 0, 17);
+      return facing(x, z, g.x, g.z, -0.05);
+    },
   },
   {
     id: '__kick',

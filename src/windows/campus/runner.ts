@@ -29,6 +29,7 @@ import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, bodyAt, HANG_ARMS, LIFT, offRim, type Arm, type DunkId } from './dunks';
 import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
+import { SET, savePose, type Dive } from './keeping';
 import { restOnKnees, type KneeRest } from './kneeRest';
 import { blendTime } from './poseFlow';
 import { cadenceAt, hipHeight, legAt, standing as standOn, standingHeight, strideAt, type Leg, type LegSize } from './gait';
@@ -1741,6 +1742,8 @@ export type ArenaPoseOpts = {
   air?: number;
   /** the feet's height off the floor, metres (coming down off a dunk) */
   up?: number;
+  /** in goal: the dive (none: set on the line) */
+  save?: Dive | null;
 };
 
 /**
@@ -2050,6 +2053,45 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(L, mix(-0.2, -2.6 + pump, k), mix(0.1, 0.55, k), -0.35);
       set(R, mix(-0.2, -2.6 - pump, k), mix(-0.1, -0.55, k), -0.35);
       rig.neck.rotation.x = -0.3 * k;
+      break;
+    }
+    case 'save': {
+      // in goal, facing out: across it to a kicker's right is on your left
+      const d = o.save ?? SET;
+      const s = savePose(d, o.save ? t : -1, 0.5 - 0.5 * Math.cos(t * 7));
+      const [l, r] = d.way < 0 ? [s.far, s.near] : [s.near, s.far];
+      for (const [i, q] of [
+        [L, l],
+        [R, r],
+      ] as const) {
+        put(i, q.arm);
+        const { rx, rz, bend } = q.leg;
+        // (flat on the ground, or the toes pointed as you go)
+        leg(i, rx, bend, mix(-(rx + bend), 0.5, air), 1);
+        rig.hip[i].rotation.z = i === L ? rz : -rz;
+      }
+      rig.spine.rotation.x += s.lean;
+      rig.neck.rotation.x = s.nod;
+      ground = 1;
+      break;
+    }
+    case 'soar': {
+      // round the pitch like an aeroplane, banking a little each way
+      const k = smooth(0, 0.3, t);
+      const bank = Math.sin(t * 3.2) * 0.22;
+      set(L, mix(sh[L].rotation.x, -0.12, k), mix(sh[L].rotation.z, 1.42 + bank, k), mix(el[L].rotation.x, -0.06, k));
+      set(R, mix(sh[R].rotation.x, -0.12, k), mix(sh[R].rotation.z, -1.42 + bank, k), mix(el[R].rotation.x, -0.06, k));
+      rig.spine.rotation.z += bank * 0.5 * k;
+      rig.neck.rotation.x = -0.18 * k;
+      break;
+    }
+    case 'rue': {
+      // hands on the head, elbows out, looking at the ground
+      const k = smooth(0, 0.35, t);
+      set(L, mix(sh[L].rotation.x, -2.35, k), mix(sh[L].rotation.z, 0.75, k), mix(el[L].rotation.x, -2.2, k));
+      set(R, mix(sh[R].rotation.x, -2.35, k), mix(sh[R].rotation.z, -0.75, k), mix(el[R].rotation.x, -2.2, k));
+      rig.neck.rotation.x = 0.28 * k;
+      rig.spine.rotation.x += 0.08 * k;
       break;
     }
     case 'charge':

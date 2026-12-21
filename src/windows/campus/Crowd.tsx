@@ -361,7 +361,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         const az = Math.cos(w.yaw + w.spin) * up.along * size;
         tmp.base.compose(tmp.v.set(w.x + gx + ax, w.y + w.hop + (up.lift + pose.lift * stood) * size, w.z + gz + az), tmp.q, tmp.sc.setScalar(size));
       } else {
-        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, w.aloft?.roll ?? 0, 'YXZ');
+        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, w.aloft?.roll ?? w.play?.roll ?? 0, 'YXZ');
         tmp.q.setFromEuler(tmp.e);
         tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + LYING * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
       }
