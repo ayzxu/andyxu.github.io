@@ -2,7 +2,7 @@
    the knees coming up as you drop. */
 
 import { describe, expect, it } from 'vitest';
-import { buildRunner, JET_TIP, poseJet } from '../runner';
+import { buildRunner, JET_TIP, jetSwing, poseJet, stepJetSwing } from '../runner';
 
 const snapshot = (rig: ReturnType<typeof buildRunner>) => [0, 1].flatMap((i) => [rig.shoulder[i].rotation.x, rig.shoulder[i].rotation.z, rig.elbow[i].rotation.x, rig.hip[i].rotation.x, rig.knee[i].rotation.x, rig.ankle[i].rotation.x]);
 
@@ -54,5 +54,74 @@ describe('the jetpack hang', () => {
     }
     // the head stays level as the body tips forward
     expect(going.neck.rotation.x).toBeLessThan(-0.3);
+  });
+});
+
+describe('what hangs from the jetpack swings', () => {
+  const DT = 1 / 60;
+
+  it('trails behind a push, carries on past a stop, and settles: a weight on a string', () => {
+    const sw = jetSwing();
+    // a hard push forward for half a second: the legs go back
+    let back = 0;
+    for (let t = 0; t < 0.5; t += DT) {
+      stepJetSwing(sw, 12, 0, 0, DT);
+      back = Math.max(back, sw.x);
+    }
+    expect(back).toBeGreaterThan(0.3);
+    // (past where a steady push would hold them: it overshoots)
+    expect(back).toBeGreaterThan(12 * 0.03 + 0.02);
+    // the push stops: they swing through, forward of straight down, before coming to rest
+    let fore = 0;
+    let frames = 0;
+    for (let t = 0; t < 3; t += DT) {
+      stepJetSwing(sw, 0, 0, 0, DT);
+      fore = Math.min(fore, sw.x);
+      frames++;
+      if (frames === 2) expect(sw.x).toBeGreaterThan(0.2);
+    }
+    expect(fore).toBeLessThan(-0.06);
+    expect(Math.abs(sw.x)).toBeLessThan(0.005);
+    expect(Math.abs(sw.vx)).toBeLessThan(0.02);
+  });
+
+  it('never flails: however hard the shove, and on a long frame, it stays within a swing', () => {
+    const sw = jetSwing();
+    for (let k = 0; k < 200; k++) {
+      stepJetSwing(sw, k % 7 < 3 ? 400 : -400, k % 5 < 2 ? 300 : -300, k % 3 ? 200 : -200, k % 11 === 0 ? 0.25 : DT);
+      for (const v of [sw.x, sw.z, sw.y]) expect(Math.abs(v)).toBeLessThan(0.6);
+    }
+  });
+
+  it('moves the body with it: legs forward as you pull up, hardly back at all in a push, arms floating up as you drop', () => {
+    const still = buildRunner();
+    const pushed = buildRunner();
+    const pulled = buildRunner();
+    const dropped = buildRunner();
+    poseJet(still, 1, 0, 0, 0, 0.4, jetSwing());
+    poseJet(pushed, 1, 0, 0, 0, 0.4, { ...jetSwing(), x: 0.3 });
+    poseJet(pulled, 1, 0, 0, 0, 0.4, { ...jetSwing(), x: -0.3, vx: -1 });
+    poseJet(dropped, 1, 0, 0, 0, 0.4, { ...jetSwing(), y: -0.3 });
+    for (let i = 0; i < 2; i++) {
+      // pulling up from a flight: the legs swing on forward, bending at the knee
+      expect(pulled.hip[i].rotation.x).toBeLessThan(still.hip[i].rotation.x - 0.2);
+      expect(pulled.knee[i].rotation.x).toBeGreaterThan(still.knee[i].rotation.x + 0.1);
+      // pushing off: they stay hanging under you, not folded back behind (a tenth of a radian at most)
+      expect(pushed.hip[i].rotation.x - still.hip[i].rotation.x).toBeGreaterThan(0.02);
+      expect(pushed.hip[i].rotation.x - still.hip[i].rotation.x).toBeLessThan(0.1);
+    }
+    // the right leg's a beat behind the left: not two legs moving as one
+    expect(still.hip[0].rotation.x - pulled.hip[0].rotation.x).toBeGreaterThan(still.hip[1].rotation.x - pulled.hip[1].rotation.x + 0.03);
+    // the arms and chest do trail a push: the chest against it
+    expect(pushed.shoulder[0].rotation.x).toBeGreaterThan(still.shoulder[0].rotation.x + 0.1);
+    expect(pushed.spine.rotation.x).toBeLessThan(still.spine.rotation.x - 0.05);
+    // let drop: the arms come up and out, the knees up
+    expect(dropped.shoulder[0].rotation.z).toBeGreaterThan(still.shoulder[0].rotation.z + 0.15);
+    expect(dropped.shoulder[1].rotation.z).toBeLessThan(still.shoulder[1].rotation.z - 0.15);
+    expect(dropped.knee[0].rotation.x).toBeGreaterThan(still.knee[0].rotation.x + 0.1);
+    // and no swing given, nothing changes from before
+    const plain = buildRunner();
+    poseJet(plain, 1, 0, 0, 0, 0.4);
+    expect(plain.hip[0].rotation.x).toBeCloseTo(still.hip[0].rotation.x, 9);
   });
 });
