@@ -125,6 +125,14 @@ export function thrownBody(th: Thrown): { tilt: number; hips: number; down: numb
   return { tilt, hips, down: 1 - ease(u / 0.3), up: u };
 }
 
+/**
+ * Lying on a slope, you lie along it, not level through it: the tip of the
+ * body for ground that rises `slope` (radians) from your feet's end toward
+ * your head's. `face`: onto your front (1, head the way you face) or your
+ * back (−1); `down`: how far flat you are (thrownBody's).
+ */
+export const lieAlong = (tilt: number, face: 1 | -1, slope: number, down: number) => tilt - face * slope * down;
+
 /** how high the hips are in the squat you come up through (m) */
 const SQUAT = 0.5;
 
