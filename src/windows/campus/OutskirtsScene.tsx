@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { bridgeGeometry, groundAt, pathGeometry } from './world';
 import { CITY_MATERIALS, cityGeometry, planChunk } from './city';
 import { makeCityLook } from './cityLook';
+import { landmarks } from './cityLandmarks';
 import { groundTexture, mottlePatch, paintGround } from './cityGround';
 import { PROPS, placeProps, propShapes } from './cityProps';
 import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
@@ -147,7 +148,7 @@ function CityGrass({ count, still, season }: { count: number; still: boolean; se
     c.strokeStyle = c.fillStyle = '#000';
     for (const chunk of near) {
       for (const f of chunk.features) {
-        if (f.kind === 'park') continue;
+        if (f.kind === 'park' || f.kind === 'school') continue;
         trace(f.ring);
         c.fill();
         c.lineWidth = f.kind === 'track' ? 10.5 : 1.2;
@@ -377,10 +378,11 @@ export function Outskirts({
         add(trussGeometry(chunk.trusses, origin), materials.steel, true);
       },
       () => {
-        if (!chunk.buildings.length) return;
+        if (!chunk.buildings.length && !chunk.features.length) return;
         // each worked out from what it is and where it stands (city.ts);
         // the 1-bit look keeps to greys, which dither cleanly
-        const meshes = cityGeometry(plan, origin, west, !modern);
+        const mine = (x: number, z: number) => x >= chunk.x0 && x < chunk.x0 + chunk.size && z >= chunk.z0 && z < chunk.z0 + chunk.size;
+        const meshes = cityGeometry(plan, origin, west, !modern, landmarks(chunk.features, mine, west));
         for (const m of CITY_MATERIALS) add(meshes[m] ?? null, materials.city.materials[m], true);
       },
       () => {

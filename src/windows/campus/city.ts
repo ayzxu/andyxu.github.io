@@ -38,7 +38,7 @@ type Plain = 'plaster' | 'brick' | 'siding' | 'metal';
 /** How many metres one repeat of a plain wall's texture covers */
 export const TILE: Record<Plain | 'shingle' | 'flat', number> = { plaster: 4, brick: 2.4, siding: 2.4, metal: 3, shingle: 4, flat: 24 };
 /** How wide a module's bay would like to be (m) */
-const BAY: Record<Module, number> = { punched: 3.2, ribbon: 3.6, curtain: 3, storefront: 4.2, slots: 6 };
+export const BAY: Record<Module, number> = { punched: 3.2, ribbon: 3.6, curtain: 3, storefront: 4.2, slots: 6 };
 
 export const KIT_SIZE = 1024;
 /** The kit's parts: where each is in the atlas (px) and how big it is built (m) */
@@ -60,7 +60,7 @@ export type KitPart = keyof typeof KIT;
 
 /* --- Colours ----------------------------------------------------------------------- */
 
-const lin = (hex: string): RGB => {
+export const lin = (hex: string): RGB => {
   const c = new THREE.Color(hex);
   return [c.r, c.g, c.b];
 };
@@ -83,21 +83,21 @@ const DOORS = pal(['#7a2e28', '#2f4a5e', '#3f5a3c', '#4a3628', '#d9d4c8', '#2628
 const GARAGES = pal(['#f1ede4', '#e2d9c6', '#c9bfae', '#8a7660', '#d8dcdc']);
 const ROOF_FLAT = pal(['#b9b6ae', '#a8a59e', '#c9c6bd', '#8f8d88', '#d6d3ca']);
 
-const shade = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
+export const shade = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
 
 /** A whole number from a place, and from it shares of one */
-function hashOf(x: number, z: number): number {
+export function hashOf(x: number, z: number): number {
   let h = (Math.round(x * 10) * 374761393 + Math.round(z * 10) * 668265263) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return (h ^ (h >>> 16)) >>> 0;
 }
-const share = (seed: number, k: number) => {
+export const share = (seed: number, k: number) => {
   let h = (seed + Math.imul(k + 1, 0x9e3779b1)) | 0;
   h = Math.imul(h ^ (h >>> 15), 2246822519);
   h = Math.imul(h ^ (h >>> 13), 3266489917);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
-const pick = <T>(list: T[], seed: number, k: number): T => list[Math.floor(share(seed, k) * list.length) % list.length];
+export const pick = <T>(list: T[], seed: number, k: number): T => list[Math.floor(share(seed, k) * list.length) % list.length];
 
 const tmp = new THREE.Color();
 const hsl = { h: 0, s: 0, l: 0 };
@@ -124,7 +124,7 @@ export function roofColour(tint: number | undefined, seed: number, pitched: bool
 export type Kind = 'home' | 'flats' | 'shop' | 'office' | 'works' | 'school' | 'civic' | 'parking' | 'minor' | 'tower';
 const KINDS: Kind[] = ['home', 'flats', 'shop', 'office', 'works', 'school', 'civic', 'parking', 'minor', 'tower'];
 
-function areaOf(ring: V2[]): number {
+export function areaOf(ring: V2[]): number {
   let a = 0;
   for (let i = 0; i < ring.length; i++) {
     const [ax, az] = ring[i];
@@ -184,7 +184,7 @@ function roadFrom(x: number, z: number, roads: Strip[]): { d: number; dir: V2 } 
   return best;
 }
 
-const edgeOf = (ring: V2[], i: number) => {
+export const edgeOf = (ring: V2[], i: number) => {
   const [ax, az] = ring[i];
   const [bx, bz] = ring[(i + 1) % ring.length];
   const len = Math.hypot(bx - ax, bz - az) || 1e-6;
@@ -241,12 +241,12 @@ export function planChunk(buildings: Building[], strips: Strip[], stucco: boolea
 
 /* --- Geometry ------------------------------------------------------------------------ */
 
-type Parts = { pos: number[]; nor: number[]; uv: number[]; col: number[]; glow: number[] };
+export type Parts = { pos: number[]; nor: number[]; uv: number[]; col: number[]; glow: number[] };
 const parts = (): Parts => ({ pos: [], nor: [], uv: [], col: [], glow: [] });
 
 /** A wall's worth of quad: from a to b along the ground, y0 to y1, facing
     (nx, nz), pushed `out` off the wall; darker at its foot when `foot` */
-function quad(p: Parts, ax: number, az: number, bx: number, bz: number, y0: number, y1: number, nx: number, nz: number, u0: number, u1: number, v0: number, v1: number, c: RGB, glow = 0, out = 0, foot = 1) {
+export function quad(p: Parts, ax: number, az: number, bx: number, bz: number, y0: number, y1: number, nx: number, nz: number, u0: number, u1: number, v0: number, v1: number, c: RGB, glow = 0, out = 0, foot = 1) {
   const ox = nx * out;
   const oz = nz * out;
   p.pos.push(ax + ox, y0, az + oz, bx + ox, y1, bz + oz, bx + ox, y0, bz + oz, ax + ox, y0, az + oz, ax + ox, y1, az + oz, bx + ox, y1, bz + oz);
@@ -259,7 +259,7 @@ function quad(p: Parts, ax: number, az: number, bx: number, bz: number, y0: numb
 
 /** A flat polygon (a roof slope, a gable), facing as it's wound; its uvs
     along (tx, tz) and up the slope */
-function face(p: Parts, pts: [number, number, number][], tx: number, tz: number, tile: number, c: RGB) {
+export function face(p: Parts, pts: [number, number, number][], tx: number, tz: number, tile: number, c: RGB) {
   const [a, b, d] = pts;
   const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
   const vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
@@ -283,7 +283,7 @@ function face(p: Parts, pts: [number, number, number][], tx: number, tz: number,
 }
 
 /** A box on a roof or beside a wall: four sides and a top */
-function box(sides: Parts, top: Parts, cx: number, cz: number, ux: number, uz: number, hl: number, hw: number, y0: number, y1: number, c: RGB, tile: number, topC = c) {
+export function box(sides: Parts, top: Parts, cx: number, cz: number, ux: number, uz: number, hl: number, hw: number, y0: number, y1: number, c: RGB, tile: number, topC = c) {
   const corner = (a: number, w: number): V2 => [cx + ux * a * hl - uz * w * hw, cz + uz * a * hl + ux * w * hw];
   const ring = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
   let area = 0;
@@ -296,7 +296,7 @@ function box(sides: Parts, top: Parts, cx: number, cz: number, ux: number, uz: n
   face(top, ring.map(([x, z]) => [x, y1, z] as [number, number, number]).reverse(), 1, 0, TILE.flat, topC);
 }
 
-function cap(p: Parts, b: Building, y: number, up: boolean, c: RGB) {
+export function cap(p: Parts, b: Building, y: number, up: boolean, c: RGB) {
   const contour = b.ring.map(([x, z]) => new THREE.Vector2(x, z));
   const holes = b.holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
   const all = [...contour, ...holes.flat()];
@@ -313,7 +313,7 @@ function cap(p: Parts, b: Building, y: number, up: boolean, c: RGB) {
   }
 }
 
-function inRing(x: number, z: number, ring: V2[]): boolean {
+export function inRing(x: number, z: number, ring: V2[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, zi] = ring[i];
@@ -326,10 +326,10 @@ function inRing(x: number, z: number, ring: V2[]): boolean {
 /** How far a pitched roof reaches past its walls */
 const OVERHANG = 0.5;
 
-type Acc = Record<CityMaterial, Parts>;
+export type Acc = Record<CityMaterial, Parts>;
 
 /** One part of the kit on a wall: centred `at` metres along it, its foot at y */
-function fit(acc: Acc, e: ReturnType<typeof edgeOf>, part: KitPart, at: number, y: number, c: RGB, glow: number, scale = 1) {
+export function fit(acc: Acc, e: ReturnType<typeof edgeOf>, part: KitPart, at: number, y: number, c: RGB, glow: number, scale = 1) {
   const k = KIT[part];
   const hw = (k.wide * scale) / 2;
   const ax = e.ax + e.tx * (at - hw);
@@ -503,7 +503,7 @@ function buildOf(p: Planned): Build {
   }
 }
 
-const isModule = (m: Module | Plain): m is Module => m === 'punched' || m === 'ribbon' || m === 'curtain' || m === 'storefront' || m === 'slots';
+export const isModule = (m: Module | Plain): m is Module => m === 'punched' || m === 'ribbon' || m === 'curtain' || m === 'storefront' || m === 'slots';
 
 /** The floors a wall of this height is cut into: the ground floor's top,
     and how many above it */
@@ -600,13 +600,23 @@ function toGeometry(p: Parts, origin: V2, mono: boolean): THREE.BufferGeometry |
 
 /** A chunk's buildings as one mesh a material, measured from `origin`.
     `stucco`: a western town (garages, low hipped roofs); else an eastern one. */
-export function cityGeometry(plan: Planned[], origin: V2, stucco: boolean, mono = false): Partial<Record<CityMaterial, THREE.BufferGeometry>> {
+export function cityGeometry(
+  plan: Planned[],
+  origin: V2,
+  stucco: boolean,
+  mono = false,
+  /** the buildings that are built their own way (cityLandmarks.ts): `building`
+      says whether it built this one; `extra` adds what isn't a building at all */
+  own?: { building(acc: Acc, p: Planned): boolean; extra(acc: Acc): void },
+): Partial<Record<CityMaterial, THREE.BufferGeometry>> {
   const acc = Object.fromEntries(CITY_MATERIALS.map((m) => [m, parts()])) as Acc;
   for (const p of plan) {
     if (p.b.ring.length < 3) continue;
+    if (own?.building(acc, p)) continue;
     if (p.kind === 'home') home(acc, p, stucco);
     else block(acc, p);
   }
+  own?.extra(acc);
   const out: Partial<Record<CityMaterial, THREE.BufferGeometry>> = {};
   for (const m of CITY_MATERIALS) {
     const g = toGeometry(acc[m], origin, mono);
