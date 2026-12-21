@@ -3,7 +3,10 @@
    off the inside of a drift. */
 
 import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { reachRig } from '../contact';
 import { buildRunner, poseRider, type RideFeel } from '../runner';
+import { buildVehicle, specFor, type Garage } from '../vehicle';
 
 const DT = 1 / 60;
 const feel = (more: Partial<RideFeel> = {}): RideFeel => ({ speed: 10, bump: 0, drift: 0, boost: false, airborne: false, ...more });
@@ -44,9 +47,10 @@ describe('a rider\'s weight', () => {
 
   it('is thrown back as it pulls away, further still in a boost', () => {
     const go = ride('sport', 25, (k) => feel({ speed: 10 + 12 * DT * (k + 1) }));
-    expect(go.least).toBeLessThan(-0.1);
+    // (only as far as the arms let you: the hands stay on the grips)
+    expect(go.least).toBeLessThan(-0.05);
     const boost = ride('sport', 25, (k) => feel({ speed: 10 + 12 * DT * (k + 1), boost: true }));
-    expect(boost.least).toBeLessThan(go.least - 0.03);
+    expect(boost.least).toBeLessThan(go.least - 0.012);
   });
 
   it('sinks into a jolt and stands up off the seat in the air: not in a kart', () => {
@@ -73,9 +77,76 @@ describe('a rider\'s weight', () => {
   it('and with nothing said about the ride, sits as it always did', () => {
     const a = buildRunner();
     const b = buildRunner();
-    poseRider(a, { phase: 0, time: 0, air: 0, bank: 0 }, 'sport', 0.3, 0.2, 8, DT);
-    poseRider(b, { phase: 0, time: 0, air: 0, bank: 0 }, 'sport', 0.3, 0.2, 8, DT, feel({ speed: 8 }));
+    poseRider(a, { phase: 0, time: 0, air: 0, bank: 0 }, 'sport', 0, 0.2, 8, DT);
+    poseRider(b, { phase: 0, time: 0, air: 0, bank: 0 }, 'sport', 0, 0.2, 8, DT, feel({ speed: 8 }));
     expect(b.spine.rotation.x).toBeCloseTo(a.spine.rotation.x, 9);
     expect(b.elbow[0].rotation.x).toBeCloseTo(a.elbow[0].rotation.x, 9);
+  });
+});
+
+describe('a rider\'s hands', () => {
+  it('are on the grips: on every ride that has them, steering either way, braking hard and pulling away', () => {
+    const v = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    for (const body of ['sport', 'scooter', 'kart'] as const) {
+      const g: Garage = { body, wheels: 'standard', paint: 'cmu' };
+      const ride = buildVehicle(g);
+      const rig = buildRunner();
+      const a = { phase: 0, time: 0, air: 0, bank: 0 };
+      expect(ride.grips.length, body).toBe(2);
+      for (const [steer, accel] of [
+        [0, 0],
+        [1, 0],
+        [-1, 0],
+        [0, -15],
+        [0, 10],
+      ]) {
+        // the bars turned as Ride.tsx turns them, the ride pitched and leant a little
+        const lock = specFor(g).steerAngle;
+        for (const st of ride.steer) st.rotation.y = steer * lock;
+        if (ride.steeringWheel) ride.steeringWheel.rotation.y = steer * lock * 2.6;
+        ride.root.position.set(3, 1, -2);
+        ride.root.rotation.set(0.05, 0.7, steer * 0.3, 'YXZ');
+        ride.root.updateMatrixWorld(true);
+        let speed = 10;
+        let worst = 0;
+        for (let k = 0; k < 30; k++) {
+          speed = Math.max(0, speed + accel / 60);
+          // sat on it, as the scene sits you
+          ride.seat.getWorldPosition(rig.root.position);
+          ride.seat.getWorldQuaternion(q);
+          rig.root.quaternion.copy(q);
+          poseRider(rig, a, body, steer, steer * 0.3, speed, 1 / 60, { speed, bump: 0, drift: 0, boost: false, airborne: false });
+          for (let i = 0; i < 2; i++) {
+            rig.root.updateMatrixWorld(true);
+            reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, ride.grips[i].getWorldPosition(v), 1);
+          }
+          rig.root.updateMatrixWorld(true);
+          if (k < 5) continue;
+          for (let i = 0; i < 2; i++) {
+            const grip = ride.grips[i].getWorldPosition(new THREE.Vector3());
+            worst = Math.max(worst, rig.hands[i].getWorldPosition(v).distanceTo(grip));
+          }
+        }
+        // (the middle of the hand, a palm's 3 cm off the bar's middle)
+        expect(worst, `${body} steer ${steer} accel ${accel}`).toBeLessThan(0.045);
+      }
+      // the left grip's on the rider's left
+      ride.root.position.set(0, 0, 0);
+      ride.root.rotation.set(0, 0, 0);
+      for (const st of ride.steer) st.rotation.y = 0;
+      if (ride.steeringWheel) ride.steeringWheel.rotation.y = 0;
+      ride.root.updateMatrixWorld(true);
+      expect(ride.grips[0].getWorldPosition(v).x, body).toBeGreaterThan(0.1);
+      expect(ride.grips[1].getWorldPosition(v).x, body).toBeLessThan(-0.1);
+      ride.dispose();
+      rig.dispose();
+    }
+    // nothing to hold on a skateboard or in a buggy
+    for (const body of ['skate', 'buggy'] as const) {
+      const ride = buildVehicle({ body, wheels: 'standard', paint: 'cmu' });
+      expect(ride.grips.length, body).toBe(0);
+      ride.dispose();
+    }
   });
 });

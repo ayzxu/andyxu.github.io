@@ -962,20 +962,25 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   if (!w) riderWeights.set(rig, (w = { p: 0, vp: 0, sink: 0, up: 0, was: feel.speed, primed: false }));
   if (dt > 0) {
     const accel = w.primed ? THREE.MathUtils.clamp((feel.speed - w.was) / dt, -30, 30) : 0;
-    const to = THREE.MathUtils.clamp(-accel * WEIGHT_PULL - (feel.boost ? 0.1 : 0), -0.24, 0.3);
+    // (back only as far as your arms let you: your hands are on the grips)
+    const back = body === 'kart' ? 0.19 : body === 'scooter' ? 0.03 : 0.1;
+    const to = THREE.MathUtils.clamp(-accel * WEIGHT_PULL, -back * 0.65, 0.3) - (feel.boost ? back * 0.3 : 0);
     const n = Math.max(1, Math.ceil(dt / 0.008));
     const h = dt / n;
     for (let k = 0; k < n; k++) {
       w.vp += (-WEIGHT_W * WEIGHT_W * (w.p - to) - 2 * WEIGHT_DAMP * WEIGHT_W * w.vp) * h;
       w.p += w.vp * h;
     }
-    w.p = THREE.MathUtils.clamp(w.p, -0.34, 0.4);
+    w.p = THREE.MathUtils.clamp(w.p, -back, 0.4);
     w.sink += (Math.min(1, feel.bump) - w.sink) * Math.min(1, dt * (feel.bump > w.sink ? 30 : 7));
     w.up += ((feel.airborne ? 1 : 0) - w.up) * Math.min(1, dt * (feel.airborne ? 9 : 14));
   }
   w.was = feel.speed;
   w.primed = true;
   const pitch = w.p + 0.12 * w.sink - 0.06 * w.up;
+  // (the shoulders turn with the bars, and you come over them a little: the outside hand has further to go)
+  rig.spine.rotation.y += steer * 0.34;
+  rig.spine.rotation.x += Math.abs(steer) * 0.16;
   // (sat in a kart there's less of you to throw about, and nothing to stand on)
   const seated = body === 'kart' ? 0.55 : 1;
   rig.spine.rotation.x += pitch * seated;
