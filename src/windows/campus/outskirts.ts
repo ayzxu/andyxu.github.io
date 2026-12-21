@@ -99,7 +99,13 @@ export type RawChunk = {
   /** t: a truss; g: which ends of a bridge's deck sit on the ground */
   p?: (Parameters<typeof addPaths>[0][number] & { t?: 1; g?: [number, number] })[];
   t?: number[];
+  /** things on the ground with a shape: k what (pitch, track, pool, play,
+      sand, green, lot), s a pitch's sport, p its outline */
+  f?: { k: string; s?: string; p: number[] }[];
 };
+
+/** Something on the ground with a shape of its own (cityGround.ts paints it) */
+export type Feature = { kind: string; sport?: string; ring: [number, number][] };
 
 export type Chunk = {
   /** "<world>/<i>_<j>" */
@@ -126,6 +132,8 @@ export type Chunk = {
   trees: number[];
   /** a picture of the ground's real colours, a pixel a cover cell, north up */
   ground: string | null;
+  /** pitches, pools, playgrounds, car parks: whatever of each reaches into this chunk */
+  features: Feature[];
 };
 
 /* --- Small things ------------------------------------------------------------------ */
@@ -283,7 +291,7 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
   }
   const heights = metres(raw.h);
   if (heights.length !== (w.chunk / CELL + 3) ** 2) throw new Error(`${key}: ground size`);
-  const chunk: Chunk = { key, world: w, i, j, x0, z0, size: w.chunk, heights, cover, n, water: raw.wl ?? null, buildings: [], strips: [], trusses: [], trees: [], ground: null };
+  const chunk: Chunk = { key, world: w, i, j, x0, z0, size: w.chunk, heights, cover, n, water: raw.wl ?? null, buildings: [], strips: [], trusses: [], trees: [], ground: null, features: [] };
   // (the file holds decimetres from the chunk's own corner)
   const place = (flat: number[]) => flat.map((v, k) => v + (k % 2 ? z0 : x0) * 10);
   onChunk(chunk, () => {
@@ -306,6 +314,12 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
     chunk.trusses = strips.filter((_, k) => paths[k].t === 1);
   });
   chunk.trees = place(raw.t ?? []).map((v) => v / 10);
+  chunk.features = (raw.f ?? []).map((f) => {
+    const flat = place(f.p);
+    const ring: [number, number][] = [];
+    for (let k = 0; k + 1 < flat.length; k += 2) ring.push([flat[k] / 10, flat[k + 1] / 10]);
+    return { kind: f.k, sport: f.s, ring };
+  });
   chunk.ground = raw.g ? `${DATA}${w.def.id}/ground/${i}_${j}.png` : null;
   w.loaded.set(slot(i, j), chunk);
   outskirts.chunks.set(key, chunk);

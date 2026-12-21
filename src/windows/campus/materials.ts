@@ -727,7 +727,21 @@ export type Grass = {
 /** About this many blades a square metre */
 const DENSITY = 70;
 
-export function createGrass(count: number, colours: { base: THREE.Color; tip: THREE.Color }): Grass {
+/** Where grass may grow and how the ground lies, for grass that isn't the
+    campus's own: a mask (R: grass grows) over `maskSize` metres from
+    `maskOrigin`, and heights on a grid. The vectors are read every frame,
+    so whoever owns them can move the window. */
+export type GrassField = {
+  mask: THREE.Texture;
+  maskOrigin: THREE.Vector2;
+  maskSize: THREE.Vector2;
+  heights: THREE.Texture;
+  gridOrigin: THREE.Vector2;
+  gridCell: number;
+  gridSize: THREE.Vector2;
+};
+
+export function createGrass(count: number, colours: { base: THREE.Color; tip: THREE.Color }, field?: GrassField): Grass {
   const tile = Math.sqrt(count / DENSITY);
 
   // one blade: a tapering strip in 4 segments, 0…1 tall, centred on x
@@ -759,8 +773,8 @@ export function createGrass(count: number, colours: { base: THREE.Color; tip: TH
   geometry.setAttribute('aBlade', new THREE.InstancedBufferAttribute(seeds, 4));
   geometry.instanceCount = count;
 
-  const m = groundMask();
-  const t = terrainTexture();
+  const m = field ? { texture: field.mask, origin: field.maskOrigin, size: field.maskSize } : groundMask();
+  const t = field ? { texture: field.heights, origin: field.gridOrigin, cell: field.gridCell, size: field.gridSize } : terrainTexture();
   const uniforms = {
     uTime: { value: 0 },
     uCentre: { value: new THREE.Vector2() },

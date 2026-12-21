@@ -155,6 +155,34 @@ function coverKind(t) {
   return null;
 }
 
+/** Things on the ground with a shape of their own (the engine's cityGround.ts
+    paints each): a pitch and its sport, a running track, a pool, a
+    playground, sand, a car park */
+const features = [];
+function featureKind(t) {
+  if (!t) return null;
+  if (t.leisure === 'pitch') return { k: 'pitch', s: (t.sport ?? '').split(';')[0] || undefined };
+  if (t.leisure === 'track' && (!t.sport || /running|athletics/.test(t.sport))) return { k: 'track' };
+  if (t.leisure === 'swimming_pool') return { k: 'pool' };
+  if (t.leisure === 'playground') return { k: 'play' };
+  if (t.natural === 'sand' || t.natural === 'beach' || t.golf === 'bunker') return { k: 'sand' };
+  if (t.golf === 'green') return { k: 'green' };
+  if (t.amenity === 'parking' && t.parking !== 'underground' && t.parking !== 'multi-storey' && !t.building) return { k: 'lot' };
+  if (t.leisure === 'park' || t.leisure === 'garden' || t.leisure === 'dog_park') return { k: 'park' };
+  return null;
+}
+function addFeature(t, ring) {
+  const f = featureKind(t);
+  if (!f) return;
+  ring = cleanRing(ring);
+  if (ring.length < 3) return;
+  const area = Math.abs(signedArea(ring));
+  if (area < 12 || area > (f.k === 'park' ? 3e6 : 120000)) return;
+  const [cx, cz] = centre(ring);
+  if (!wanted(cx, cz)) return;
+  features.push({ ...f, ring });
+}
+
 function zoneKind(t) {
   if (!t) return 0;
   if (['school', 'college', 'university', 'kindergarten'].includes(t.amenity) || t.landuse === 'education') return 4;
@@ -466,6 +494,7 @@ for (const [n, file] of osmFiles.entries()) {
           if (['pitch', 'track'].includes(t.leisure)) paint([ring], 1, paved);
         }
       }
+      addFeature(t, toLocal(w.nodes));
       if (t.building && t.building !== 'no') addBuilding(t, w.id, toLocal(w.nodes));
       if (worth(t)) addNamed(t, toLocal(w.nodes));
     }
@@ -517,6 +546,7 @@ for (const [n, file] of osmFiles.entries()) {
         if (k === 'yard') paint(rings, 1, yards);
       }
     }
+    if (featureKind(r.tags)) for (const o of outers()) addFeature(r.tags, o);
     if (r.tags.building) for (const o of outers()) addBuilding(r.tags, r.id, o, inners());
     if (worth(r.tags)) for (const o of outers()) addNamed(r.tags, o);
   }
@@ -643,7 +673,7 @@ const bankAt = (x, z) => rawGround(x, z) - base;
 const chunks = new Map();
 const chunk = (key) => {
   let c = chunks.get(key);
-  if (!c) chunks.set(key, (c = { b: [], p: [], t: [] }));
+  if (!c) chunks.set(key, (c = { b: [], p: [], t: [], f: [] }));
   return c;
 };
 /** points as decimetres from a chunk's corner */
@@ -999,6 +1029,20 @@ for (const b of buildings) {
 }
 log(`${buildings.length} buildings`);
 
+// a feature goes in every chunk it reaches into (each paints its own part of it)
+for (const f of features) {
+  const xs = f.ring.map((p) => p[0]);
+  const zs = f.ring.map((p) => p[1]);
+  for (let i = Math.floor(Math.min(...xs) / CHUNK); i <= Math.floor(Math.max(...xs) / CHUNK); i++)
+    for (let j = Math.floor(Math.min(...zs) / CHUNK); j <= Math.floor(Math.max(...zs) / CHUNK); j++) {
+      const key = `${i}_${j}`;
+      const out = { k: f.k, p: local(f.ring, key) };
+      if (f.s) out.s = f.s;
+      chunk(key).f.push(out);
+    }
+}
+log(`${features.length} pitches, pools, playgrounds and car parks`);
+
 /* --- Trees the map marks; and, with no picture to find them in, scattered ---------- */
 
 let treeCount = 0;
@@ -1201,6 +1245,7 @@ for (let i = ci0; i <= ci1; i++) {
     if (c.b.length) out.b = c.b;
     if (c.p.length) out.p = c.p;
     if (c.t.length) out.t = c.t;
+    if (c.f?.length) out.f = c.f;
     const json = JSON.stringify(out);
     writeFileSync(join(outDir, 'chunks', `${key}.json`), json);
     bytes += json.length;

@@ -17,14 +17,19 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { bridgeGeometry, pathGeometry } from './world';
+import { bridgeGeometry, groundAt, pathGeometry } from './world';
 import { CITY_MATERIALS, cityGeometry, planChunk } from './city';
 import { makeCityLook } from './cityLook';
 import { groundTexture, mottlePatch, paintGround } from './cityGround';
+import { PROPS, placeProps, propShapes } from './cityProps';
 import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours } from './outskirtsGeometry';
 import { palettes } from './palettes';
-import { barkColour, isConifer, leafColour, patchPathMaterial, snowPatch } from './materials';
+import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, snowPatch, type GrassField } from './materials';
+import { CORE } from './world';
+import { COVER, chunkKeyAt } from './outskirts';
+import type { Planned } from './city';
+import { sim } from './sim';
 import type { Lighting, Season } from './graphics';
 
 /** Chunks are drawn out to the render distance, but no further than this (m) */
@@ -43,12 +48,168 @@ type Shown = { group: THREE.Group; geometries: THREE.BufferGeometry[]; own: { di
 /** A chunk's ground picture: on its way, in, or not to be had (null) */
 type Picture = THREE.Texture | 'loading' | null;
 
+/** Each drawn chunk's plan (what its buildings are, their drives), for the
+    grass to keep off them; and a count that moves whenever the set changes */
+const plans = new Map<string, Planned[]>();
+const drawn = { version: 0 };
+
+/** Blade colours, base and tip (the lawns' own greens, cityGround.ts) */
+const BLADES: Record<Season, [string, string]> = {
+  spring: ['#4f8434', '#9cc45a'],
+  summer: ['#55803a', '#93b057'],
+  autumn: ['#637536', '#a8a457'],
+  winter: ['#5f6b45', '#9a9c80'],
+};
+
+/** The window the grass knows about: this many metres square round the
+    camera, at a metre a pixel; the ground's height every 2 m across it */
+const WINDOW = 128;
+const GRID = 2;
+const ahead = new THREE.Vector3();
+
+/** Grass on the city's lawns: the campus's own blades (materials.ts), told
+    where they may grow by a small picture that follows the camera. It's
+    painted from the land cover, and then everything that isn't lawn is
+    blacked out of it: buildings, streets and their pavements, drives,
+    pitches, pools, car parks. */
+function CityGrass({ count, still, season }: { count: number; still: boolean; season: Season }) {
+  const made = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = WINDOW;
+    const mask = new THREE.CanvasTexture(canvas);
+    mask.flipY = false;
+    mask.generateMipmaps = false;
+    mask.minFilter = mask.magFilter = THREE.LinearFilter;
+    const n = WINDOW / GRID + 1;
+    const data = new Float32Array(n * n);
+    const heights = new THREE.DataTexture(data, n, n, THREE.RedFormat, THREE.FloatType);
+    heights.magFilter = heights.minFilter = THREE.NearestFilter;
+    heights.needsUpdate = true;
+    const field: GrassField = { mask, maskOrigin: new THREE.Vector2(1e9, 1e9), maskSize: new THREE.Vector2(WINDOW, WINDOW), heights, gridOrigin: new THREE.Vector2(1e9, 1e9), gridCell: GRID, gridSize: new THREE.Vector2(n, n) };
+    const grass = createGrass(count, { base: new THREE.Color(BLADES[season][0]), tip: new THREE.Color(BLADES[season][1]) }, field);
+    return { canvas, data, field, grass, n };
+  }, [count, season]);
+  useEffect(
+    () => () => {
+      made.grass.dispose();
+      made.field.mask.dispose();
+      made.field.heights.dispose();
+    },
+    [made],
+  );
+  const state = useRef({ version: -1, any: false });
+
+  const repaint = (cx: number, cz: number) => {
+    const { canvas, data, field, n } = made;
+    // (snapped to the land cover's own 8 m, so its cells fall on whole pixels)
+    const x0 = Math.round((cx - WINDOW / 2) / 8) * 8;
+    const z0 = Math.round((cz - WINDOW / 2) / 8) * 8;
+    const c = canvas.getContext('2d')!;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, WINDOW, WINDOW);
+    const near = new Set<Chunk>();
+    let any = false;
+    c.fillStyle = '#fff';
+    for (let j = 0; j < WINDOW / 4; j++)
+      for (let i = 0; i < WINDOW / 4; i++) {
+        const x = x0 + i * 4 + 2;
+        const z = z0 + j * 4 + 2;
+        const key = chunkKeyAt(x, z);
+        const chunk = key ? outskirts.chunks.get(key) : undefined;
+        if (!chunk || !plans.has(chunk.key)) continue;
+        near.add(chunk);
+        const step = chunk.size / chunk.n;
+        const kind = chunk.cover[Math.min(chunk.n - 1, Math.floor((z - chunk.z0) / step)) * chunk.n + Math.min(chunk.n - 1, Math.floor((x - chunk.x0) / step))];
+        if (kind !== COVER.grass && kind !== COVER.canopy) continue;
+        c.fillRect(i * 4, j * 4, 4, 4);
+        any = true;
+      }
+    c.setTransform(1, 0, 0, 1, -x0, -z0);
+    c.lineJoin = c.lineCap = 'round';
+    const trace = (ring: [number, number][]) => {
+      c.beginPath();
+      ring.forEach(([x, z], i) => (i ? c.lineTo(x, z) : c.moveTo(x, z)));
+      c.closePath();
+    };
+    for (const chunk of near) {
+      const plan = plans.get(chunk.key)!;
+      // a garden round every house, as the ground's own picture has it
+      c.strokeStyle = c.fillStyle = '#fff';
+      c.lineWidth = 11;
+      for (const p of plan) {
+        if (p.kind !== 'home') continue;
+        trace(p.b.ring);
+        c.stroke();
+        any = true;
+      }
+    }
+    c.strokeStyle = c.fillStyle = '#000';
+    for (const chunk of near) {
+      for (const f of chunk.features) {
+        if (f.kind === 'park') continue;
+        trace(f.ring);
+        c.fill();
+        c.lineWidth = f.kind === 'track' ? 10.5 : 1.2;
+        c.stroke();
+      }
+      for (const s of chunk.strips) {
+        if (s.bridge) continue;
+        c.lineWidth = s.road ? s.half * 2 + (s.half >= 2.6 && s.half <= 7.5 ? 4.2 : 0.8) : s.half * 2 + 0.6;
+        c.beginPath();
+        c.moveTo(s.ax, s.az);
+        c.lineTo(s.bx, s.bz);
+        c.stroke();
+      }
+      for (const p of plans.get(chunk.key)!) {
+        if (p.drive) {
+          trace(p.drive);
+          c.fill();
+        }
+        trace(p.b.ring);
+        c.fill();
+        c.lineWidth = 0.9;
+        c.stroke();
+      }
+    }
+    field.mask.needsUpdate = true;
+    field.maskOrigin.set(x0, z0);
+    if (any) {
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) data[j * n + i] = groundAt(x0 + i * GRID, z0 + j * GRID);
+      field.heights.needsUpdate = true;
+      field.gridOrigin.set(x0, z0);
+    }
+    state.current.any = any;
+  };
+
+  useFrame(({ camera }) => {
+    const { field, grass } = made;
+    camera.getWorldDirection(ahead);
+    ahead.y = 0;
+    ahead.normalize();
+    const cx = camera.position.x + ahead.x * 9;
+    const cz = camera.position.z + ahead.z * 9;
+    // well inside the campus there's none of the city's lawn to grow
+    const deep = cx > CORE.minX + 70 && cx < CORE.maxX - 70 && cz > CORE.minZ + 70 && cz < CORE.maxZ - 70;
+    const s = state.current;
+    if (!deep && (s.version !== drawn.version || Math.abs(cx - (field.maskOrigin.x + WINDOW / 2)) > 22 || Math.abs(cz - (field.maskOrigin.y + WINDOW / 2)) > 22)) {
+      s.version = drawn.version;
+      repaint(cx, cz);
+    }
+    grass.mesh.visible = !deep && s.any && camera.position.y - groundAt(camera.position.x, camera.position.z) < 60;
+    if (grass.mesh.visible) grass.update(still ? 0 : sim.time, cx, cz);
+  });
+  return <primitive object={made.grass.mesh} />;
+}
+
 export function Outskirts({
   modern,
   light,
   reach,
   season,
   detail = false,
+  grass = 0,
+  still = false,
 }: {
   modern: boolean;
   light: React.RefObject<Lighting>;
@@ -56,6 +217,10 @@ export function Outskirts({
   reach: number;
   season: Season;
   detail?: boolean;
+  /** blades of grass to grow on the city's lawns (0 for none) */
+  grass?: number;
+  /** nothing sways */
+  still?: boolean;
 }) {
   const { gl, camera } = useThree();
   const root = useRef<THREE.Group>(null);
@@ -83,6 +248,8 @@ export function Outskirts({
       concrete: new THREE.MeshStandardMaterial({ color: pal.concrete, roughness: 0.85 }),
       steel: new THREE.MeshStandardMaterial({ color: modern ? '#3d4651' : '#3a3a3a', roughness: 0.6, metalness: 0.5 }),
       trunk: new THREE.MeshStandardMaterial({ roughness: 1 }),
+      // cars, lamps, goals and the rest (cityProps.ts): each in its own colours
+      props: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 }),
       crown,
       // the buildings' own walls, windows and roofs (cityLook.ts)
       city: makeCityLook(aniso, modern, detail),
@@ -98,7 +265,7 @@ export function Outskirts({
     leafy.translate(0, 5.2, 0);
     const conifer = new THREE.ConeGeometry(1.9, 6.4, 6);
     conifer.translate(0, 5.4, 0);
-    return { trunk, leafy, conifer };
+    return { trunk, leafy, conifer, ...propShapes() };
   }, []);
   useEffect(() => () => Object.values(shapes).forEach((g) => g.dispose()), [shapes]);
   const loader = useMemo(() => new THREE.TextureLoader(), []);
@@ -113,6 +280,7 @@ export function Outskirts({
   const hide = (key: string) => {
     const s = shown.current.get(key);
     const p = pictures.current.get(key);
+    if (plans.delete(key)) drawn.version++;
     pictures.current.delete(key);
     if (!s) {
       // (its picture had come, with nothing made to wear it yet)
@@ -183,6 +351,8 @@ export function Outskirts({
     // are made from this, and its drive is painted on the ground
     const west = !!chunk.world.def.west;
     const plan = planChunk(chunk.buildings, chunk.strips, west);
+    plans.set(chunk.key, plan);
+    drawn.version++;
     // the ground wears a picture of its own, in a material of its own:
     // painted from the land cover and the aerial colours (cityGround.ts),
     // or in the 1-bit look the land cover alone, a block a cell
@@ -214,7 +384,32 @@ export function Outskirts({
         for (const m of CITY_MATERIALS) add(meshes[m] ?? null, materials.city.materials[m], true);
       },
       () => {
-        const trees = chunkTrees(chunk);
+        // what stands about: cars, lamps, shrubs, goals… and the streets' own trees
+        const standing = placeProps(chunk, plan, west);
+        const trees = [...chunkTrees(chunk), ...standing.trees.map((t) => ({ x: t.x - chunk.x0, z: t.z - chunk.z0, y: groundAt(t.x, t.z), scale: t.scale, id: t.id }))];
+        {
+          const matrix = new THREE.Matrix4();
+          const turn = new THREE.Quaternion();
+          const up = new THREE.Vector3(0, 1, 0);
+          const at = new THREE.Vector3();
+          const size = new THREE.Vector3();
+          const colour = new THREE.Color();
+          for (const kind of PROPS) {
+            const list = standing.props[kind];
+            if (!list.length) continue;
+            const mesh = new THREE.InstancedMesh(shapes[kind], materials.props, list.length);
+            list.forEach((p, i) => {
+              matrix.compose(at.set(p.x - chunk.x0, groundAt(p.x, p.z), p.z - chunk.z0), turn.setFromAxisAngle(up, p.yaw), size.setScalar(p.scale));
+              mesh.setMatrixAt(i, matrix);
+              mesh.setColorAt(i, colour.set(modern ? p.colour : '#ffffff'));
+            });
+            mesh.castShadow = kind === 'car' || kind === 'palm' || kind === 'shrub';
+            mesh.receiveShadow = true;
+            mesh.matrixAutoUpdate = false;
+            mesh.computeBoundingSphere();
+            group.add(mesh);
+          }
+        }
         if (!trees.length) return;
         const matrix = new THREE.Matrix4();
         const size = new THREE.Vector3();
@@ -309,5 +504,10 @@ export function Outskirts({
     materials.city.night(light.current?.night ?? 0);
   });
 
-  return <group ref={root} />;
+  return (
+    <>
+      <group ref={root} />
+      {modern && grass > 0 && season !== 'winter' && <CityGrass count={grass} still={still} season={season} />}
+    </>
+  );
 }
