@@ -9,7 +9,7 @@
    The scene's shader mottles the result so no lawn is a flat sheet. */
 
 import * as THREE from 'three';
-import { COVER, type Chunk } from './outskirts';
+import { COVER, type Chunk, type Feature } from './outskirts';
 import type { Planned } from './city';
 
 type RGB = [number, number, number];
@@ -58,6 +58,260 @@ function cellColour(cover: number, r: number, g: number, b: number, known: boole
   }
 }
 
+/* --- Things with a shape: pitches, pools, playgrounds, car parks ------------------- */
+
+type V2 = [number, number];
+export type Rect = { x: number; z: number; ux: number; uz: number; len: number; wid: number };
+
+/** The smallest rectangle round a ring: its middle, the way its length runs, its sides */
+export function rectRound(ring: V2[]): Rect {
+  let best: Rect & { area: number } = { area: Infinity, x: 0, z: 0, ux: 1, uz: 0, len: 0, wid: 0 };
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const l = Math.hypot(bx - ax, bz - az);
+    if (l < 0.3) continue;
+    const c = (bx - ax) / l;
+    const s = (bz - az) / l;
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const [x, z] of ring) {
+      const u = x * c + z * s;
+      const v = -x * s + z * c;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    const area = (u1 - u0) * (v1 - v0);
+    if (area >= best.area) continue;
+    const cu = (u0 + u1) / 2;
+    const cv = (v0 + v1) / 2;
+    const long = u1 - u0 >= v1 - v0;
+    best = { area, x: cu * c - cv * s, z: cu * s + cv * c, ux: long ? c : -s, uz: long ? s : c, len: Math.max(u1 - u0, v1 - v0), wid: Math.min(u1 - u0, v1 - v0) };
+  }
+  return best;
+}
+
+/** How a car park is laid out: rows of stalls back to back, an aisle
+    between each pair (m, across the park from its middle) */
+export const LOT = { stall: 2.7, deep: 5.4, aisle: 7 };
+
+const COURTS = ['tennis', 'pickleball', 'padel', 'badminton'];
+const HARD = ['basketball', 'handball', 'american_handball', 'four_square', 'tetherball', 'funnel_ball', 'multi', 'volleyball', 'skateboard', 'sock_out', 'hockey', 'netball', 'futsal'];
+const SANDY = ['beachvolleyball', 'boules', 'horseshoes', 'long_jump'];
+const DIAMONDS = ['baseball', 'softball'];
+
+type Ctx = CanvasRenderingContext2D;
+
+/** Paint the things with shapes. `to`: metres to pixels; `first`: the car
+    parks only (they go under the pavements), else the rest. */
+function paintFeatures(c: Ctx, features: Feature[], px: (x: number) => number, pz: (z: number) => number, k: number, first: boolean) {
+  const trace = (ring: V2[]) => {
+    c.beginPath();
+    ring.forEach(([x, z], i) => (i ? c.lineTo(px(x), pz(z)) : c.moveTo(px(x), pz(z))));
+    c.closePath();
+  };
+  /** draw in a rectangle's own frame: u along its length, v across, in metres from its middle */
+  const within = (ring: V2[], r: Rect, draw: () => void) => {
+    c.save();
+    trace(ring);
+    c.clip();
+    c.transform(r.ux * k, r.uz * k, -r.uz * k, r.ux * k, px(r.x), pz(r.z));
+    draw();
+    c.restore();
+  };
+  const line = (w: number) => Math.max(1.2 / k, w);
+  const order = ['lot', 'sand', 'green', 'pitch', 'track', 'pool', 'play'];
+  for (const f of [...features].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))) {
+    if ((f.kind === 'lot') !== first || f.ring.length < 3 || f.kind === 'park') continue;
+    const r = rectRound(f.ring);
+    // (too small to line: just its colour)
+    if (f.kind === 'pitch' && (r.wid < 4 || r.len < 6)) {
+      trace(f.ring);
+      c.fillStyle = '#96938d';
+      c.fill();
+      continue;
+    }
+    switch (f.kind) {
+      case 'lot':
+        trace(f.ring);
+        c.fillStyle = '#77787b';
+        c.fill();
+        // the stalls' lines, row by row
+        within(f.ring, r, () => {
+          c.strokeStyle = 'rgba(236,234,226,0.7)';
+          c.lineWidth = line(0.14);
+          const pitch = LOT.deep * 2 + LOT.aisle;
+          c.beginPath();
+          for (let v = -Math.ceil(r.wid / 2 / pitch) * pitch; v < r.wid / 2; v += pitch) {
+            c.moveTo(-r.len / 2, v);
+            c.lineTo(r.len / 2, v);
+            for (let u = -r.len / 2; u <= r.len / 2; u += LOT.stall) {
+              c.moveTo(u, v - LOT.deep);
+              c.lineTo(u, v + LOT.deep);
+            }
+          }
+          c.stroke();
+        });
+        break;
+      case 'sand':
+      case 'green':
+        trace(f.ring);
+        c.fillStyle = f.kind === 'sand' ? '#dccb9e' : '#74b356';
+        c.fill();
+        break;
+      case 'pool':
+        trace(f.ring);
+        c.fillStyle = '#57b7dc';
+        c.fill();
+        c.strokeStyle = '#e4e0d6';
+        c.lineWidth = 1.3 * k;
+        c.stroke();
+        break;
+      case 'play':
+        trace(f.ring);
+        c.fillStyle = '#c8a46e';
+        c.fill();
+        c.strokeStyle = '#a98a5c';
+        c.lineWidth = 0.6 * k;
+        c.stroke();
+        break;
+      case 'track':
+        trace(f.ring);
+        c.strokeStyle = '#b4573f';
+        c.lineWidth = 9.8 * k;
+        c.stroke();
+        c.strokeStyle = 'rgba(255,255,255,0.55)';
+        c.lineWidth = Math.max(1, 0.2 * k);
+        c.stroke();
+        break;
+      case 'pitch': {
+        const sport = f.sport ?? '';
+        const white = 'rgba(245,245,240,0.9)';
+        if (SANDY.includes(sport)) {
+          trace(f.ring);
+          c.fillStyle = '#dccb9e';
+          c.fill();
+        } else if (COURTS.includes(sport)) {
+          trace(f.ring);
+          c.fillStyle = '#3f7d5a';
+          c.fill();
+          within(f.ring, r, () => {
+            // (several courts side by side in one outline: as many as fit)
+            const n = Math.max(1, Math.round(r.wid / 17));
+            const each = r.wid / n;
+            const [l, w] = [Math.min(23.8, r.len * 0.68), Math.min(10.97, each * 0.62)];
+            c.lineWidth = line(0.12);
+            c.strokeStyle = white;
+            for (let i = 0; i < n; i++) {
+              const v = -r.wid / 2 + each * (i + 0.5);
+              c.fillStyle = '#3d6fa3';
+              c.fillRect(-l / 2, v - w / 2, l, w);
+              c.strokeRect(-l / 2, v - w / 2, l, w);
+              c.beginPath();
+              c.moveTo(0, v - w / 2 - 0.9);
+              c.lineTo(0, v + w / 2 + 0.9);
+              c.moveTo(-l * 0.27, v - w * 0.37);
+              c.lineTo(-l * 0.27, v + w * 0.37);
+              c.moveTo(l * 0.27, v - w * 0.37);
+              c.lineTo(l * 0.27, v + w * 0.37);
+              c.moveTo(-l * 0.27, v);
+              c.lineTo(l * 0.27, v);
+              c.stroke();
+            }
+          });
+        } else if (HARD.includes(sport) || (r.len < 40 && !DIAMONDS.includes(sport) && sport !== 'soccer')) {
+          trace(f.ring);
+          c.fillStyle = sport === 'basketball' ? '#8d8a86' : '#96938d';
+          c.fill();
+          within(f.ring, r, () => {
+            c.lineWidth = line(0.1);
+            c.strokeStyle = white;
+            c.strokeRect(-r.len / 2 + 0.6, -r.wid / 2 + 0.6, r.len - 1.2, r.wid - 1.2);
+            if (sport === 'basketball' || sport === 'multi') {
+              c.beginPath();
+              c.moveTo(0, -r.wid / 2 + 0.6);
+              c.lineTo(0, r.wid / 2 - 0.6);
+              c.moveTo(1.8, 0);
+              c.arc(0, 0, 1.8, 0, Math.PI * 2);
+              for (const e of [-1, 1]) {
+                c.moveTo(e * (r.len / 2 - 0.6), -2.45);
+                c.lineTo(e * (r.len / 2 - 6.4), -2.45);
+                c.lineTo(e * (r.len / 2 - 6.4), 2.45);
+                c.lineTo(e * (r.len / 2 - 0.6), 2.45);
+              }
+              c.stroke();
+            }
+          });
+        } else if (DIAMONDS.includes(sport)) {
+          trace(f.ring);
+          c.fillStyle = '#6a9a48';
+          c.fill();
+          // home plate is at the sharpest corner: the infield's dirt fans out from it
+          let home = 0;
+          let sharp = Infinity;
+          const n = f.ring.length;
+          for (let i = 0; i < n; i++) {
+            const [ax, az] = f.ring[(i + n - 1) % n];
+            const [bx, bz] = f.ring[i];
+            const [dx, dz] = f.ring[(i + 1) % n];
+            const [l1, l2] = [Math.hypot(ax - bx, az - bz), Math.hypot(dx - bx, dz - bz)];
+            if (l1 < 8 || l2 < 8) continue;
+            const cos = ((ax - bx) * (dx - bx) + (az - bz) * (dz - bz)) / (l1 * l2);
+            if (cos > -0.2 && Math.acos(Math.max(-1, Math.min(1, cos))) < sharp) {
+              sharp = Math.acos(Math.max(-1, Math.min(1, cos)));
+              home = i;
+            }
+          }
+          const [hx, hz] = f.ring[home];
+          const toward = Math.atan2(pz(r.z) - pz(hz), px(r.x) - px(hx));
+          const reach = Math.min(29, Math.sqrt(r.len * r.wid) * 0.36);
+          c.save();
+          trace(f.ring);
+          c.clip();
+          c.fillStyle = '#c49a6c';
+          c.beginPath();
+          c.moveTo(px(hx), pz(hz));
+          c.arc(px(hx), pz(hz), reach * k, toward - Math.PI / 4, toward + Math.PI / 4);
+          c.closePath();
+          c.fill();
+          // the infield's grass: a square on its point
+          c.fillStyle = '#6a9a48';
+          c.translate(px(hx) + Math.cos(toward) * reach * 0.52 * k, pz(hz) + Math.sin(toward) * reach * 0.52 * k);
+          c.rotate(toward + Math.PI / 4);
+          c.fillRect(-reach * 0.27 * k, -reach * 0.27 * k, reach * 0.54 * k, reach * 0.54 * k);
+          c.restore();
+        } else {
+          // turf: mown in bands, lined
+          trace(f.ring);
+          c.fillStyle = '#5f9443';
+          c.fill();
+          within(f.ring, r, () => {
+            c.fillStyle = 'rgba(255,255,255,0.07)';
+            for (let u = -r.len / 2, i = 0; u < r.len / 2; u += 5.5, i++) if (i % 2) c.fillRect(u, -r.wid / 2, 5.5, r.wid);
+            c.lineWidth = line(0.14);
+            c.strokeStyle = white;
+            const [l, w] = [r.len - 3, r.wid - 3];
+            c.strokeRect(-l / 2, -w / 2, l, w);
+            c.beginPath();
+            if (sport === 'american_football')
+              for (let u = -l / 2 + 9.14; u < l / 2 - 1; u += 9.14) {
+                c.moveTo(u, -w / 2);
+                c.lineTo(u, w / 2);
+              }
+            else {
+              c.moveTo(0, -w / 2);
+              c.lineTo(0, w / 2);
+              c.moveTo(Math.min(9.15, w * 0.2), 0);
+              c.arc(0, 0, Math.min(9.15, w * 0.2), 0, Math.PI * 2);
+              for (const e of [-1, 1]) c.rect(e > 0 ? l / 2 - Math.min(16.5, l * 0.16) : -l / 2, -Math.min(20, w * 0.3), Math.min(16.5, l * 0.16), Math.min(40, w * 0.6));
+            }
+            c.stroke();
+          });
+        }
+        break;
+      }
+    }
+  }
+}
+
 /** The ground of a chunk as a canvas, `size` pixels a side, north up (row 0)
     and west left. `picture`: its aerial colours, a pixel a cell, if they came. */
 export function paintGround(chunk: Chunk, plan: Planned[], picture: CanvasImageSource | null, size: number): HTMLCanvasElement {
@@ -95,6 +349,7 @@ export function paintGround(chunk: Chunk, plan: Planned[], picture: CanvasImageS
   const k = size / chunk.size;
   const px = (x: number) => (x - chunk.x0) * k;
   const pz = (z: number) => (z - chunk.z0) * k;
+  paintFeatures(c, chunk.features, px, pz, k, true);
   // round every house, its garden, whatever the map made of the block
   c.lineJoin = 'round';
   c.strokeStyle = c.fillStyle = `rgb(${LAWN.map((v) => Math.round(v * 0.97)).join(',')})`;
@@ -119,6 +374,7 @@ export function paintGround(chunk: Chunk, plan: Planned[], picture: CanvasImageS
     c.lineTo(px(s.bx), pz(s.bz));
     c.stroke();
   }
+  paintFeatures(c, chunk.features, px, pz, k, false);
   // each house's drive
   c.fillStyle = DRIVE;
   for (const p of plan) {

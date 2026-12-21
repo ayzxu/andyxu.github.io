@@ -94,3 +94,7 @@ A world away from the campus is a place in the campus's own scene: you get there
 The builder gives every building a kind (`k`: home, flats, shop, office, works, school, civic, parking, minor), from its tags; where the map says only `building=yes`, from what the land round it is for (`landuse`, a school's grounds) and its size. The engine (`src/windows/campus/city.ts`) draws each kind its own way. `s` is kept for older engines.
 
 Where the map gives no height, a kind's default is used: the location's own (`heights` in its JSON, since a Californian school is one storey and a Pittsburgh one three), else the builder's. A home whose outline mostly fills the rectangle round it gets a pitched roof.
+
+## Things on the ground
+
+Each chunk also lists (`f`) the pitches (with their sport), running tracks, pools, playgrounds, sand, parks and car parks that reach into it. The engine paints them on the ground (`cityGround.ts`) and furnishes them (`cityProps.ts`).
