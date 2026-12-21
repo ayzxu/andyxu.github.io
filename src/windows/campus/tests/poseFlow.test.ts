@@ -119,11 +119,20 @@ describe('pose blending', () => {
     for (let k = 0; k <= 1; k += 0.02) frame({ pose: 'dunk', t: k, o: { dunk: 'windmill', k }, airborne: true, y: 2 });
     let last = arms();
     let worst = 0;
-    for (let t = 0; t < 0.4; t += DT) {
-      frame({ pose: 'none', t, airborne: true, y: 2 });
+    const step = () => {
       const now = arms();
       worst = Math.max(worst, biggestStep(now, last));
       last = now;
+    };
+    // down off the rim, then on your feet
+    for (let t = 0; t < 0.3; t += DT) {
+      const up = Math.max(0, 1.2 - 3 * t - 10 * t * t);
+      frame({ pose: 'dunk', t: 1 + t, o: { dunk: 'windmill', k: 1, up }, airborne: up > 0, y: up });
+      step();
+    }
+    for (let t = 0; t < 0.4; t += DT) {
+      frame({ pose: 'none', t });
+      step();
     }
     expect(worst).toBeLessThan(0.3);
     expect(Math.abs(rig.shoulder[1].rotation.x)).toBeLessThan(1.2);

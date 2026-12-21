@@ -815,7 +815,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       }
     }
     if (w.spinRate) w.spin += w.spinRate * dt;
-    else if (w.spin && !out) {
+    else if (w.spin && !out && !(w.hop > 0 && w.play?.move === 'dunk')) {
       // finish the turn the short way, back to facing forward
       const back = wrap(w.spin);
       w.spin = Math.abs(back) < 0.02 ? 0 : back * (1 - Math.min(1, dt * 6));

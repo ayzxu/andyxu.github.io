@@ -26,6 +26,8 @@
 import { Act, type Person } from './crowdSim';
 import type { Ball } from './ballPhysics';
 import type { Move } from './fieldPlay';
+import { armsAt, byRim, GRAB, NPC_DUNK, slamAt } from './dunks';
+import { HOOPS } from './venues';
 
 export type Limb = { rx: number; rz: number; bend: number; end: number };
 export type PoseLike = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number };
@@ -500,7 +502,6 @@ function stagger(w: Person, o: PoseLike) {
   o.lift = Math.min(o.lift, stand(o) - STAND0);
 }
 const at: number[] = [0, 0, 0];
-const palm: number[] = [0, 0, 0];
 
 /** Both hands on a ball at (bx, by, bz) on the body, radius r: either
     side of it, a little behind; for a shot, the shooting hand under and
@@ -545,19 +546,42 @@ function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arm
   const move = st.move;
   if (move === 'hang') return;
   const b = st.ball;
-  if (move === 'dunk' && !b) return;
+  if (move === 'dunk' && !b) {
+    // thrown down: the hands on to the front of the rim, and off it again
+    const k = Math.min(1, p.t / NPC_DUNK);
+    const s = slamAt(k);
+    const h = HOOPS.find((r) => Math.hypot(r.x - w.x, r.z - w.z) < 1.2);
+    if (!h || s.w <= 0) return;
+    const l = Math.hypot(w.x - h.x, w.z - h.z) || 1;
+    const ax = (w.x - h.x) / l;
+    const az = (w.z - h.z) / l;
+    const [px, py, pz] = byRim([h.x, h.y, h.z], ax, az, s.palm);
+    const has = armsAt(p.style ?? 'power', k).ball;
+    onBody(w, st, o, size, px, py, pz, at);
+    const [bx, by, bz] = at;
+    if (has !== 'right') reach(o.armL, 1, arms, bx + (has === 'both' ? GRAB.apart : 0), by, bz, s.w);
+    if (has !== 'left') reach(o.armR, -1, arms, bx - (has === 'both' ? GRAB.apart : 0), by, bz, s.w);
+    return;
+  }
   if (b) {
     onBody(w, st, o, size, b.x, b.y, b.z, at);
     const [bx, by, bz] = at;
     const r = b.r / size;
     if (move === 'dunk') {
-      // the dunk's own swing of the arms, with the hands put on the ball as
-      // it goes (both, if both are near it; else the nearer one, on top)
-      const dl = Math.hypot(...(palmOf(o.armL, 1, arms, palm) as [number, number, number]).map((v, i) => v - at[i]));
-      const dr = Math.hypot(...(palmOf(o.armR, -1, arms, palm) as [number, number, number]).map((v, i) => v - at[i]));
-      if (dl < 0.45 && dr < 0.45) return holdBall(o, arms, bx, by, bz, r, false);
-      if (dl < dr) reach(o.armL, 1, arms, bx + r * 0.3, by + r * 0.8, bz - r * 0.3, 1);
-      else reach(o.armR, -1, arms, bx - r * 0.3, by + r * 0.8, bz - r * 0.3, 1);
+      // the dunk's own swing of the arms, with the hand (or both) that has
+      // the ball put on it as it goes: on the end of the arm, then on top of
+      // it as it's thrown down
+      const k = Math.min(1, p.t / NPC_DUNK);
+      const has = armsAt(p.style ?? 'power', k).ball;
+      const { over } = slamAt(k);
+      if (has === 'both') return holdBall(o, arms, bx, by + r * 0.5 * over, bz, r, false);
+      const side = has === 'left' ? 1 : -1;
+      const sx = side * arms.sx - bx;
+      const sy = arms.sy - by;
+      const sz = arms.sz - bz;
+      const l = Math.hypot(sx, sy, sz) || 1;
+      const under = (r * 0.95 * (1 - over)) / l;
+      reach(has === 'left' ? o.armL : o.armR, side, arms, bx + sx * under, by + sy * under + r * 0.85 * over, bz + sz * under, 1);
       return;
     }
     // (up in the air with it, a board taken up high, say: in both hands)

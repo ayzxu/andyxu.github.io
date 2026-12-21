@@ -5,7 +5,7 @@
    arms. The Walker and the Runner (CampusScene.tsx) read it each frame.
    No THREE here beyond plain numbers, so the games stay testable. */
 
-import type { DunkId } from './dunks';
+import { dunkAt, LIFT, type DunkId, type DunkWay } from './dunks';
 
 export type ArenaPose =
   | 'none'
@@ -75,6 +75,8 @@ export type ArenaFlight = {
   turned?: number;
   /** hanging off the rim, by the hands: the body swings under them */
   hang?: boolean;
+  /** a dunk's: its own way up to the rim (dunks.ts); hanging after it, still the rim it's on */
+  dunk?: DunkWay;
 };
 
 export const arena = {
@@ -184,9 +186,18 @@ export function setPose(p: ArenaPose, lead?: number) {
   }
 }
 
+/** Still on the floor (a dunk's last stride) */
+export const flightDown = (f: ArenaFlight) => !!f.dunk && !f.hang && f.t < f.T * LIFT;
+/** How fast up you're going as one ends (− down), and which way it leaves you facing (a reverse, the way it turned you) */
+export const flightOut = (f: ArenaFlight): [number, number] => [f.dunk && !f.hang ? dunkAt(f, f.dunk, f.T)[3] : -0.5, f.face + ((f.turned ?? 0) + f.spin) * Math.PI * 2];
+
 /** Where a scripted flight has you at time t (and how far through, 0…1) */
 export function flightAt(f: ArenaFlight, t: number): [number, number, number, number] {
   const k = Math.min(1, Math.max(0, t / f.T));
+  if (f.dunk && !f.hang) {
+    const [x, y, z] = dunkAt(f, f.dunk, k * f.T);
+    return [x, y, z, k];
+  }
   // eased along, so the take-off's quick and the hang at the top lingers
   const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);
   const u = 0.35 * k + 0.65 * e;

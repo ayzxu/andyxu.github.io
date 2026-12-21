@@ -13,7 +13,7 @@ import { pitchLocal, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
 import { ballClock, balls, flyBall, gripFlat, launch, makeBall, quirk, returnHome, shotAt, spinAlong, stillBall, turnBall, turnHeld, type Ball } from './ballPhysics';
 import { sfx } from './sfx';
-import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
+import { armsAt, bodyAt, HANG_ARMS, NPC_DUNK, offRim, type Arm as DunkArm, type DunkId } from './dunks';
 import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
 import { motionOf } from './npcMotion';
 import { rackets, strikeWeight, touch } from './contact';
@@ -1294,25 +1294,26 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       break;
     }
     case 'dunk': {
-      // the dunk's own arms (dunks.ts): 0.9 of the way through as the ball
-      // goes down half a second up, then the follow-through
-      const a = armsAt(p.style ?? 'power', Math.min(1, t / 0.556));
-      put(out.armL, a.arms[0], 1);
-      put(out.armR, a.arms[1], -1);
-      // just off the floor the legs are still long from the push, the toes
-      // last to leave; then they come up under them
-      const push = 1 - ease(t / 0.16);
-      for (const [l, sd] of [
-        [out.legL, 1],
-        [out.legR, -1],
+      // all of it dunks.ts's: the arms (npcMotion.ts has the hands on the
+      // ball, and on the rim after), the legs, the back
+      const id = p.style ?? 'power';
+      const k = Math.min(1, t / NPC_DUNK);
+      const a = armsAt(id, k);
+      // (off the rim, and on down: the arms come down with them)
+      put(out.armL, k < 1 ? a.arms[0] : offRim(a.arms[0], w.hop), 1);
+      put(out.armR, k < 1 ? a.arms[1] : offRim(a.arms[1], w.hop), -1);
+      const b = bodyAt(id, k);
+      for (const [l, leg, sd] of [
+        [out.legL, b.left, 1],
+        [out.legR, b.right, -1],
       ] as const) {
-        l.rx = -1.1 * a.tuck * (1 - push) + (sd === 1 ? -0.25 : 0.15) * push;
-        l.rz = sd * (0.06 + 0.3 * a.legsApart);
-        l.bend = 1.5 * a.tuck * (1 - push) + 0.15 * push;
-        l.end = 0.3 + 0.35 * push;
+        l.rx = leg.hip;
+        l.rz = sd * (0.05 + 0.3 * b.apart);
+        l.bend = leg.knee;
+        l.end = leg.ankle;
       }
-      out.lean = Math.max(out.lean, 0.15 * push);
-      out.nod = -0.3;
+      out.lean = b.back * 0.6 + b.pitch;
+      out.nod = b.nod;
       break;
     }
     case 'hang': {
@@ -1370,21 +1371,6 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
     }
     case 'shoot': {
       const air = w.hop > 0.02;
-      if (mo?.prev === 'dunk' && p.style) {
-        // down off a dunk: the follow-through's arms coming down, the legs
-        // reaching for the floor (npcMotion.ts takes the landing)
-        const a = armsAt(p.style, 1);
-        const k = ease(t / 0.45);
-        for (const [l, arm, sd] of [
-          [out.armL, a.arms[0], 1],
-          [out.armR, a.arms[1], -1],
-        ] as const) {
-          set(l, arm.rx + (-0.45 - arm.rx) * k, sd * (arm.rz + (0.3 - arm.rz) * k), arm.bend + (-0.5 - arm.bend) * k, 0);
-        }
-        if (air) airLegs(0.3 * (1 - k));
-        out.nod = -0.2;
-        break;
-      }
       if (t < 0.45) {
         // the gather: the ball brought up from the chest to over the eyes
         // (npcMotion.ts keeps the hands on it), off the floor already or

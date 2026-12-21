@@ -72,7 +72,8 @@ import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from '
 import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
 import { Guide } from './GuideScene';
-import { arena, flightAt, HANG_REACH } from './arena';
+import { arena, flightAt, flightDown, flightOut, HANG_REACH } from './arena';
+import { armsAt, bodyAt, GRAB, slamAt, turnAt } from './dunks';
 import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
@@ -1697,6 +1698,7 @@ function Runner({
         cross: arena.cross,
         speed: s.speed,
         air: anim.current.air,
+        up: s.airborne && arena.pose === 'dunk' ? s.y - floorAt(s.x, s.z, s.y + 0.3).y : 0,
       });
       // (eased in from the pose before, rather than snapped to)
       flowIn.pose = arena.pose;
@@ -1710,16 +1712,17 @@ function Runner({
       flowPose(rig, flow, flowIn);
       if (f) {
         const k = Math.min(1, f.t / f.T);
-        const turn = f.hang ? 0 : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
+        const turn = f.hang ? 0 : f.dunk ? turnAt(k) : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
         const yaw = s.facing + Math.PI + ((f.turned ?? 0) + f.spin * turn) * Math.PI * 2;
         if (f.hang) {
-          // hanging by the hands from the rim, swinging under them
-          const sw = 0.3 * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9);
+          // hanging by the hands from the rim, swinging under them (on under
+          // it first, the way you were going)
+          const sw = -0.3 * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9);
           rig.root.rotation.set(sw, yaw, 0, 'YXZ');
           hipsAt.set(0, HANG_REACH, 0).applyEuler(rig.root.rotation);
           rig.root.position.set(s.x - hipsAt.x, s.y + HANG_REACH - hipsAt.y, s.z - hipsAt.z);
         } else {
-          rig.root.rotation.set(f.flip * Math.PI * 2 * turn, yaw, 0, 'YXZ');
+          rig.root.rotation.set(f.flip * Math.PI * 2 * turn + (f.dunk ? bodyAt(arena.dunk, k).pitch : 0), yaw, 0, 'YXZ');
           hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
           rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
         }
@@ -1760,6 +1763,33 @@ function Runner({
           // (both: a hand's width apart, either side of it)
           const apart = g.hand === 0 ? -side * PALMS_APART : 0;
           reachRig(rig.shoulder[i], rig.elbow[i], side, tip, hipsAt.set(g.x + Math.cos(s.facing) * apart, g.y, g.z - Math.sin(s.facing) * apart), g.w * g.w * (3 - 2 * g.w));
+        }
+      }
+      // a dunk: the hand (or both) carried over the rim with the ball and
+      // down through it, and on the rim after
+      if (f?.dunk) {
+        const { rim, ax, az } = f.dunk;
+        const at = slamAt(f.hang ? 0.92 : Math.min(f.dunk.hold ? 0.92 : 1, f.t / f.T));
+        const has = armsAt(arena.dunk, f.hang ? 1 : f.t / f.T).ball;
+        // (hanging, the other hand comes up to it too)
+        const two = f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0;
+        if (at.w > 0) {
+          rig.root.updateMatrixWorld(true);
+          // (across the body, from the right shoulder to the left)
+          rig.shoulder[0].getWorldPosition(hipsAt);
+          rig.shoulder[1].getWorldPosition(elbowAt);
+          const l = Math.hypot(hipsAt.x - elbowAt.x, hipsAt.z - elbowAt.z) || 1;
+          const lx = (hipsAt.x - elbowAt.x) / l;
+          const lz = (hipsAt.z - elbowAt.z) / l;
+          for (let i = 0; i < 2; i++) {
+            const side = i === 0 ? 1 : -1;
+            const its = has === 'both' || (has === 'left') === (side === 1);
+            if (!its && !two) continue;
+            // (both: one either side of it)
+            const apart = side * GRAB.apart * (has === 'both' || !its ? 1 : two);
+            const out = at.palm[0];
+            reachRig(rig.shoulder[i], rig.elbow[i], side, -rig.hands[i].position.y, hipsAt.set(rim[0] + ax * out + lx * apart, rim[1] + at.palm[1] - (has === 'both' ? at.over * 0.06 : 0), rim[2] + az * out + lz * apart), its ? at.w : two);
+          }
         }
       }
       // where your hands are now: the ball you're holding goes there
@@ -2422,15 +2452,14 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       f.t += dt;
       arena.poseT += dt;
       const [x, y, z, k] = flightAt(f, f.t);
-      Object.assign(s, { x, y, z, vx: 0, vz: 0, vy: 0, speed: 0, airborne: true, turnRate: 0 });
+      Object.assign(s, { x, y, z, vx: 0, vz: 0, vy: 0, speed: 0, airborne: !flightDown(f), turnRate: 0 });
       s.facing += wrap(f.face - s.facing) * Math.min(1, dt * 12);
       s.jump = false;
       s.lookDX = s.lookDY = 0;
       if (k >= 1) {
         arena.flight = null;
-        s.vy = -0.5;
         // (a reverse lands you facing the way it turned you)
-        s.facing = f.face + ((f.turned ?? 0) + f.spin) * Math.PI * 2;
+        [s.vy, s.facing] = flightOut(f);
       }
       arenaCamera(camera, real, reducedMotion);
       kick = 0;

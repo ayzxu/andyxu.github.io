@@ -8,7 +8,7 @@
    tests, with no scene) it falls back to the old fixed spots. */
 
 import { arena } from './arena';
-import { armsAt } from './dunks';
+import { armsAt, byRim, slamAt } from './dunks';
 import { floorAt } from './world';
 import { sfx } from './sfx';
 import { turnHeld, type Ball } from './ballPhysics';
@@ -63,6 +63,9 @@ function place(b: Ball, s: Holder, dt: number): boolean {
   // (handsAt −1: not drawn at all, however early in the page's life it is)
   const fresh = arena.handsAt >= 0 && performance.now() - arena.handsAt < 250;
   const grip = gripOf();
+  // (on its way to the rim in a dunk)
+  const f = arena.flight;
+  const going = f?.dunk && !f.hang ? { ...f.dunk, at: slamAt(Math.min(1, f.t / f.T)) } : null;
   const [hl, hr] = arena.hands;
   const [al, ar] = arena.arms;
   /** against a palm: out along the forearm from it, clear of the fingers */
@@ -77,6 +80,12 @@ function place(b: Ball, s: Holder, dt: number): boolean {
       b.x = s.x + fx * (up ? 0.12 : 0.38);
       b.z = s.z + fz * (up ? 0.12 : 0.38);
       b.y = s.y + (up ? 2.32 : 1.12);
+      if (going) {
+        const p = byRim(going.rim, going.ax, going.az, going.at.ball);
+        b.x += (p[0] - b.x) * going.at.w;
+        b.y += (p[1] - b.y) * going.at.w;
+        b.z += (p[2] - b.z) * going.at.w;
+      }
       return false;
     }
     if (grip === 'both') {
@@ -91,6 +100,15 @@ function place(b: Ball, s: Holder, dt: number): boolean {
       b.x = h[0] + a[0] * off;
       b.y = h[1] + a[1] * off;
       b.z = h[2] + a[2] * off;
+    }
+    // (over the rim in a dunk: the hand's on top of it, not behind)
+    if (going && going.at.over > 0) {
+      const { ball, palm, over } = going.at;
+      const h = grip === 'both' ? [(hl[0] + hr[0]) / 2, (hl[1] + hr[1]) / 2 + 0.06, (hl[2] + hr[2]) / 2] : grip === 'left' ? hl : hr;
+      const out = ball[0] - palm[0];
+      b.x += (h[0] + going.ax * out - b.x) * over;
+      b.y += (h[1] + ball[1] - palm[1] - b.y) * over;
+      b.z += (h[2] + going.az * out - b.z) * over;
     }
     return false;
   }
