@@ -98,3 +98,5 @@ Where the map gives no height, a kind's default is used: the location's own (`he
 ## Things on the ground
 
 Each chunk also lists (`f`) the pitches (with their sport), running tracks, pools, playgrounds, sand, parks and car parks that reach into it. The engine paints them on the ground (`cityGround.ts`) and furnishes them (`cityProps.ts`).
+
+Stadiums the map gives only as an outline, schools' grounds and fountains are listed too, the first two with their names (`n`): the engine builds a few well-known ones its own way (`cityLandmarks.ts`).

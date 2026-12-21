@@ -14,8 +14,9 @@
    - a doorway on each of the campus's own buildings, on the wall nearest a
      walk, under its name.
 
-   What the walls, blocks and pylons look like is from photographs; where
-   they stand is by eye. The plaques are beside what they describe (their
+   What the walls, blocks and pylons look like is from photographs. The
+   three walls and the pylon at Forbes and Morewood stand where Street View
+   shows them; the other pylons are where walks meet, by eye. The plaques are beside what they describe (their
    markers' coordinates agree with the campus's own to a couple of metres).
    The doors are placed by rule, not where the real ones are. Nothing here
    needs a
@@ -560,9 +561,17 @@ function dress(style: BuildingStyle): {
 
 /** The best wall of a building for its front door: long enough, on level
     open ground, and as near a walk as any */
+/** Where a building's real front door is, where that's known: the wall
+    nearest this spot gets it, not the wall nearest a walk */
+const DOOR_NEAR: Record<string, V2> = {
+  // on Forbes, under the canopy that carries the school's name
+  "Tepper School of Business": [-243, -160],
+};
+
 export function doorwayFor(
   name: string,
 ): { x: number; z: number; out: V2; style: BuildingStyle } | null {
+  const near = DOOR_NEAR[name];
   let best: { x: number; z: number; out: V2; style: BuildingStyle } | null =
     null;
   let bestScore = Infinity;
@@ -604,8 +613,9 @@ export function doorwayFor(
       )
         continue;
       const walk = nearestPath(mx + n[0] * 1.5, mz + n[1] * 1.5, 40, "walk");
-      const score =
-        (walk ? Math.max(0, walk.d - walk.half) : 60) -
+      const score = near
+        ? Math.hypot(mx - near[0], mz - near[1])
+        : (walk ? Math.max(0, walk.d - walk.half) : 60) -
         Math.min(len, 24) * 0.2 +
         tilt * 6;
       if (score < bestScore) {
@@ -729,15 +739,17 @@ function build(): Sign[] {
   const sky = LANDMARKS.find((l) => l.n === "Walking to the Sky");
   const scotty = LANDMARKS.find((l) => l.n === "Scotty");
 
-  // the university's name, between the sculpture and Forbes Avenue
+  // the university's name: on the long concrete wall at the back of the
+  // planting west of the steps up from Forbes and Morewood, before Warner
+  // Hall (where Street View has it, November 2024)
   out.push(
     wall(
       "entrance",
-      2,
-      -133,
-      [0.17, -0.985],
-      { len: 11, high: 1.15, deep: 0.6 },
-      "#7c746c",
+      -40,
+      -131.5,
+      [0.02, -1],
+      { len: 22, high: 1.25, deep: 0.5 },
+      "#9c978d",
       {
         kind: "letters",
         lines: [
@@ -750,28 +762,30 @@ function build(): Sign[] {
           },
         ],
         ink: STEEL,
-        ground: "#7c746c",
+        ground: "#9c978d",
         grain: true,
       },
     ),
   );
-  // the Tepper Quad: the block on its lawn, facing Forbes, and the wall by the building
+  // the Tepper Quad: its grey granite block in the planting by the Forbes
+  // crossing, and the dark wall at the building's corner beside it (both
+  // face Forbes; placed from Street View)
   out.push(
     wall(
       "tepper-quad",
-      -125,
-      -177,
+      -150,
+      -173,
       [0.03, 1],
-      { len: 4.4, high: 1.05, deep: 0.75 },
-      "#d2c8b0",
+      { len: 5.2, high: 1.05, deep: 0.75 },
+      "#a9a69e",
       {
         kind: "letters",
         lines: [
           { text: "DAVID A. TEPPER", size: 0.27, font: "sans", track: 0.14 },
           { text: "QUADRANGLE", size: 0.11, font: "sans", track: 0.3 },
         ],
-        ink: "#5b5446",
-        ground: "#d2c8b0",
+        ink: "#45433e",
+        ground: "#a9a69e",
         cut: true,
         grain: true,
       },
@@ -780,9 +794,9 @@ function build(): Sign[] {
   out.push(
     wall(
       "tepper-school",
-      -170.5,
-      -190,
-      [1, 0],
+      -172.5,
+      -169.5,
+      [0.03, 1],
       { len: 7.4, high: 1.5, deep: 0.5 },
       "#3b3c3f",
       {
@@ -852,7 +866,7 @@ function build(): Sign[] {
 
   // wayfinding, where the walks meet
   const corners: [string, number, number][] = [
-    ["forbes", -20, -140],
+    ["forbes", -11, -142],
     ["cut", -14, -6],
     ["fence", -48, 96],
     ["pausch", -98, 0],
