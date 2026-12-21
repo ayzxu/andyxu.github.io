@@ -16,7 +16,7 @@ import { chessLive } from '../../lib/chessLive';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { buildRunner, fitRig, poseFigure, SEAT_HIPS, type FigureRest, type RunnerAnim } from './runner';
 import { HumanCrowd, loadHumans } from './humans';
-import { PIECE_SCALE, SQUARE, TOP, boardOf, hopAt, knockedAt, squareAt, squareIndex, squareName, squareUnder, stepTable, tablePlay, takenOf, tiltLift, tippedKing, trayAt } from './chessPlay';
+import { PIECE_SCALE, SQUARE, TOP, attackerAt, boardOf, hopAt, shardAt, shardCount, squareAt, squareIndex, squareName, squareUnder, stepTable, tablePlay, takenOf, tiltLift, tippedKing, trayAt, victimAt, xf, type Xf } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
 import { sim } from './sim';
 
@@ -173,12 +173,19 @@ export function ChessTable({ still = false }: { still?: boolean }) {
       m.frustumCulled = false;
       return { kind, mesh: m };
     });
+    // what a piece breaks into: little blocks of the same stuff
+    const shardGeo = new THREE.BoxGeometry(1, 1, 1);
+    const shards = new THREE.InstancedMesh(shardGeo, piece, 16);
+    shards.count = 0;
+    shards.frustumCulled = false;
+    shards.castShadow = true;
     return {
       body,
       top,
       stone,
       board,
       pieces,
+      shards,
       dispose() {
         body.dispose();
         top.dispose();
@@ -186,6 +193,8 @@ export function ChessTable({ still = false }: { still?: boolean }) {
         board.map?.dispose();
         board.dispose();
         piece.dispose();
+        shardGeo.dispose();
+        shards.dispose();
         for (const p of pieces) {
           p.mesh.geometry.dispose();
           p.mesh.dispose();
@@ -240,7 +249,7 @@ export function ChessTable({ still = false }: { still?: boolean }) {
       x: new THREE.Vector3(1, 0, 0),
       z: new THREE.Vector3(0, 0, 1),
       spot: { x: 0, y: 0, z: 0 },
-      roll: { x: 0, y: 0, z: 0, roll: 0 },
+      X: xf(),
       c: new THREE.Color(),
     }),
     [],
@@ -268,20 +277,28 @@ export function ChessTable({ still = false }: { still?: boolean }) {
       const counts: Record<string, number> = {};
       for (const p of built.pieces) counts[p.kind] = 0;
       /** a piece (its FEN letter) stood at a spot of the table, tipped over by `tilt` (toward +x) or turning over by `roll` */
-      const put = (ch: string, at: { x: number; y: number; z: number }, tilt = 0, roll = 0) => {
+      /** a piece (its FEN letter) put on the table as `X` has it */
+      const place = (ch: string, X: Xf) => {
+        if (!X.show) return;
         const kind = ch.toLowerCase();
         const entry = built.pieces.find((p) => p.kind === kind);
         if (!entry || counts[kind] >= entry.mesh.instanceMatrix.count) return;
         const white = ch !== kind;
         // knights look across the board, at the other side
-        tmp.q.setFromAxisAngle(tmp.up, white === T.userWhite ? Math.PI : 0);
-        if (tilt) tmp.q.premultiply(tmp.q2.setFromAxisAngle(tmp.z, -tilt));
-        if (roll) tmp.q.premultiply(tmp.q2.setFromAxisAngle(tmp.x, roll));
-        tmp.v.set(at.x, at.y + 0.001 + tiltLift(tilt), at.z);
-        tmp.m.compose(tmp.v, tmp.q, tmp.s);
+        tmp.q.setFromAxisAngle(tmp.up, (white === T.userWhite ? Math.PI : 0) + X.yaw);
+        // (tipped toward (dx, dz): about the line across that)
+        if (X.tilt) tmp.q.premultiply(tmp.q2.setFromAxisAngle(tmp.a.set(X.dz, 0, -X.dx), X.tilt));
+        tmp.v.set(X.x, X.y + 0.001 + tiltLift(X.tilt), X.z);
+        tmp.m.compose(tmp.v, tmp.q, tmp.b.set(PIECE_SCALE * X.sx, PIECE_SCALE * X.sy, PIECE_SCALE * X.sz));
         const i = counts[kind]++;
         entry.mesh.setMatrixAt(i, tmp.m);
         entry.mesh.setColorAt(i, white ? WHITE : BLACK);
+      };
+      /** stood at a spot, tipped over by `tilt` (toward +x) */
+      const put = (ch: string, at: { x: number; y: number; z: number }, tilt = 0) => {
+        const X = tmp.X;
+        Object.assign(X, { x: at.x, y: at.y, z: at.z, yaw: 0, tilt, dx: 1, dz: 0, sx: 1, sy: 1, sz: 1, show: true });
+        place(ch, X);
       };
       const board = boardOf(T.base);
       const a = T.anim;
@@ -294,22 +311,39 @@ export function ChessTable({ still = false }: { still?: boolean }) {
           if (a && k >= 0) {
             // in the air (and a pawn that's got there is what it becomes, as it comes down)
             if (k === 0 && a.move.promote && a.t >= a.grips[0].land) ch = a.move.promote;
-            put(ch, hopAt(a, k, a.t, tmp.spot));
+            // (taking something, it goes at it this capture's way)
+            if (k === 0 && a.move.captured) place(ch, attackerAt(a, a.t, tmp.X));
+            else put(ch, hopAt(a, k, a.t, tmp.spot));
             continue;
           }
-          // (taken: off its square the moment the taker lands on it)
-          if (a && a.move.captured?.at === i && a.t >= a.contact) continue;
+          // (being taken: off the board whichever way this one goes)
+          if (a && a.move.captured?.at === i) continue;
           put(ch, squareAt(i, T.userWhite, tmp.spot), tip && tip.at === i ? tip.tilt : 0);
         }
         // what's been taken, beside the board; and what's being taken now, on its way there
         const taken = takenOf(board);
         for (const ch of Object.keys(taken)) for (let n = 0; n < taken[ch]; n++) put(ch, trayAt(ch, n, tmp.spot));
-        if (a?.move.captured) {
-          const c = a.move.captured;
-          const fly = knockedAt(a, a.t, taken[c.piece] ?? 0, tmp.roll);
-          if (fly) put(c.piece, fly, 0, fly.roll);
+        if (a?.move.captured) place(a.move.captured.piece, victimAt(a, a.t, taken[a.move.captured.piece] ?? 0, tmp.X));
+      }
+      // and its fragments, if it's gone to pieces
+      let shards = 0;
+      if (a?.move.captured) {
+        const n = shardCount(a.style);
+        const white = a.move.captured.piece !== a.move.captured.piece.toLowerCase();
+        for (let i = 0; i < n; i++) {
+          const X = shardAt(a, a.t, i, tmp.X);
+          if (!X.show || X.sy <= 1e-4) continue;
+          tmp.q.setFromAxisAngle(tmp.up, X.yaw);
+          if (X.tilt) tmp.q.premultiply(tmp.q2.setFromAxisAngle(tmp.a.set(X.dz, 0, -X.dx), X.tilt));
+          tmp.m.compose(tmp.v.set(X.x, X.y + X.sy / 2 + 0.001, X.z), tmp.q, tmp.b.set(X.sx, X.sy, X.sz));
+          built.shards.setMatrixAt(shards, tmp.m);
+          built.shards.setColorAt(shards, white ? WHITE : BLACK);
+          shards++;
         }
       }
+      built.shards.count = shards;
+      built.shards.instanceMatrix.needsUpdate = true;
+      if (built.shards.instanceColor) built.shards.instanceColor.needsUpdate = true;
       for (const p of built.pieces) {
         p.mesh.count = counts[p.kind];
         p.mesh.instanceMatrix.needsUpdate = true;
@@ -383,6 +417,7 @@ export function ChessTable({ still = false }: { still?: boolean }) {
         {built.pieces.map((p) => (
           <primitive key={p.kind} object={p.mesh} />
         ))}
+        <primitive object={built.shards} />
       </group>
       <Opponent x={table.x - Math.sin(table.yaw) * SEAT} z={table.z - Math.cos(table.yaw) * SEAT} facing={table.yaw} still={still} />
     </>

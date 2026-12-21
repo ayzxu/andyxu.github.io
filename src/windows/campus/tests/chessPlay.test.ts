@@ -5,11 +5,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { chessLive, publishChess, START_POSITION, type ChessState } from '../../../lib/chessLive';
 import {
+  CAPTURES,
   KNOCK,
   SEAT_FOV,
   PIECE_SCALE,
   PIECE_TOP,
   SQUARE,
+  attackerAt,
+  shardAt,
+  shardCount,
+  victimAt,
   TOP,
   boardOf,
   hopAt,
@@ -360,5 +365,157 @@ describe('the view, sat at the table', () => {
     // a wide view has the board right of the middle; a tall one has it in the middle
     expect(seatView(2.2).aside).toBeGreaterThan(0.1);
     expect(seatView(0.5).aside).toBe(0);
+  });
+});
+
+describe('ten ways to take a piece', () => {
+  // a bishop down the long diagonal, a knight, a pawn, and the queen next door
+  const cases: [string, string, string, string][] = [
+    ['4k3/8/8/8/8/2n5/1B6/4K3 w - - 0 1', 'b2', 'c3', 'near'],
+    ['4k3/6r1/8/8/8/8/1B6/4K3 w - - 0 1', 'b2', 'g7', 'far'],
+    ['4k3/8/8/3p4/8/4N3/8/4K3 w - - 0 1', 'e3', 'd5', 'knight'],
+    ['4k3/8/8/8/8/3p4/4P3/4K3 w - - 0 1', 'e2', 'd3', 'pawn'],
+  ];
+  const taking = (fen: string, from: string, to: string) => {
+    const g = new Chess(fen);
+    g.move({ from, to });
+    return tableMove(fen, g.fen())!;
+  };
+  const turns = (a: number) => Math.abs(a / (Math.PI * 2) - Math.round(a / (Math.PI * 2)));
+
+  it('each has the taker start where it stood and end stood on the square, the taken piece untouched till it is hit and stood in its place beside the board after', () => {
+    expect(CAPTURES.length).toBe(10);
+    expect(new Set(CAPTURES).size).toBe(10);
+    for (const style of CAPTURES) {
+      for (const [fen, from, to, name] of cases) {
+        const what = `${style} ${name}`;
+        const move = taking(fen, from, to);
+        const tl = timelineOf(move, true, style);
+        expect(tl.style, what).toBe(style);
+        expect(tl.contact, what).toBeGreaterThan(0.2);
+        expect(tl.end - tl.contact, what).toBeGreaterThan(0.4);
+        expect(tl.end, what).toBeLessThan(2.3);
+        const a0 = attackerAt(tl, 0);
+        const start = squareAt(squareIndex(from), true);
+        expect(Math.hypot(a0.x - start.x, a0.z - start.z), what).toBeLessThan(1e-9);
+        expect(a0.y, what).toBeCloseTo(TOP, 9);
+        const home = squareAt(squareIndex(to), true);
+        const tray = trayAt(move.captured!.piece, 0);
+        let was = { ...a0 };
+        let jump = 0;
+        for (let t = 0; t <= tl.end + 1e-9; t += DT) {
+          const a = attackerAt(tl, t);
+          const v = victimAt(tl, t, 0);
+          for (const X of [a, v]) for (const k of ['x', 'y', 'z', 'yaw', 'tilt', 'sx', 'sy', 'sz'] as const) expect(Number.isFinite(X[k]), `${what} ${k} at ${t.toFixed(2)}`).toBe(true);
+          // the taker's never in the stone, and is always there
+          expect(a.y, `${what} at ${t.toFixed(2)}`).toBeGreaterThan(TOP - 1e-9);
+          expect(a.show, what).toBe(true);
+          jump = Math.max(jump, Math.hypot(a.x - was.x, a.y - was.y, a.z - was.z));
+          was = { ...a };
+          if (t < tl.contact - 0.05) {
+            // not yet hit: where it stood, as it stood
+            expect(Math.hypot(v.x - home.x, v.z - home.z), `${what} at ${t.toFixed(2)}`).toBeLessThan(1e-9);
+            expect([v.y, v.sx, v.sy, v.sz, v.tilt, v.yaw, v.show], `${what} at ${t.toFixed(2)}`).toEqual([TOP, 1, 1, 1, 0, 0, true]);
+          }
+        }
+        // (nothing teleports: a frame of the fastest of them)
+        expect(jump, what).toBeLessThan(0.06);
+        const a = attackerAt(tl, tl.end);
+        expect(Math.hypot(a.x - home.x, a.z - home.z), what).toBeLessThan(1e-9);
+        expect(a.y - TOP, what).toBeLessThan(0.002);
+        expect(Math.abs(a.tilt), what).toBeLessThan(0.01);
+        expect(turns(a.yaw), what).toBeLessThan(0.005);
+        expect(Math.abs(a.sy - 1) + Math.abs(a.sx - 1), what).toBeLessThan(0.01);
+        const v = victimAt(tl, tl.end, 0);
+        expect(v.show, what).toBe(true);
+        expect(Math.hypot(v.x - tray.x, v.z - tray.z), what).toBeLessThan(1e-6);
+        expect(Math.abs(v.y - TOP), what).toBeLessThan(0.003);
+        expect(turns(v.tilt), what).toBeLessThan(0.005);
+        expect(turns(v.yaw), what).toBeLessThan(0.005);
+        expect(Math.abs(v.sy - 1) + Math.abs(v.sx - 1) + Math.abs(v.sz - 1), what).toBeLessThan(0.01);
+        // any fragments are there when it's hit, on or over the board, and gone by the end
+        const n = shardCount(style);
+        for (let i = 0; i < n; i++) {
+          expect(shardAt(tl, tl.contact - DT, i).show, what).toBe(false);
+          const mid = shardAt(tl, tl.contact + 0.1, i);
+          expect(mid.show && mid.sy > 0.003, what).toBe(true);
+          for (let t = tl.contact; t <= tl.end; t += DT) expect(shardAt(tl, t, i).y, `${what} shard ${i}`).toBeGreaterThan(TOP - 1e-9);
+          expect(shardAt(tl, tl.end, i).sy, what).toBeLessThan(1e-6);
+        }
+      }
+    }
+    expect(CAPTURES.filter((c) => shardCount(c) > 0)).toEqual(['shatter', 'crumble']);
+  });
+
+  it('each is its own thing: squashed flat, sent sky high, sunk in the board, slid along the stone, spun, felled', () => {
+    const move = taking(cases[1][0], 'b2', 'g7');
+    const at = (style: (typeof CAPTURES)[number], after: number) => {
+      const tl = timelineOf(move, true, style);
+      return { v: victimAt(tl, tl.contact + after, 0), a: attackerAt(tl, tl.contact + after), tl };
+    };
+    // stomped: flat as a coin, the taker stood on it; and the taker came from on high
+    const stomp = at('stomp', 0.15);
+    expect(stomp.v.sy).toBeLessThan(0.1);
+    expect(stomp.v.sx).toBeGreaterThan(1.4);
+    expect(stomp.a.y).toBeGreaterThan(TOP + 0.002);
+    let high = 0;
+    for (let t = 0; t < stomp.tl.contact; t += DT) high = Math.max(high, attackerAt(stomp.tl, t).y - TOP);
+    expect(high).toBeGreaterThan(0.2);
+    // pogo: flatter with each of three landings
+    const p = [at('pogo', 0.1).v.sy, at('pogo', 0.4).v.sy, at('pogo', 0.68).v.sy];
+    expect(p[0]).toBeGreaterThan(p[1] + 0.2);
+    expect(p[1]).toBeGreaterThan(p[2] + 0.15);
+    expect(at('pogo', 0.15).a.y).toBeGreaterThan(TOP + 0.08);
+    // launched: a third of a metre up, at your face
+    expect(at('launch', 0.375).v.y).toBeGreaterThan(TOP + 0.3);
+    // sunk: under the board's top
+    expect(at('sink', 0.3).v.y).toBeLessThan(TOP - 0.1);
+    // slid: the taker never leaves the stone on the way in, and the taken piece never does on the way out
+    const slide = timelineOf(move, true, 'slide');
+    for (let t = 0; t <= slide.end; t += DT) {
+      expect(attackerAt(slide, t).y).toBeCloseTo(TOP, 9);
+      expect(victimAt(slide, t, 0).y).toBeCloseTo(TOP, 9);
+    }
+    // (drawn back first: behind where it stood)
+    const back = attackerAt(slide, 0.13);
+    const from = squareAt(squareIndex('b2'), true);
+    const to = squareAt(squareIndex('g7'), true);
+    expect((back.x - from.x) * (to.x - from.x) + (back.z - from.z) * (to.z - from.z)).toBeLessThan(0);
+    // spun: both of them turning
+    expect(at('spin', 0.1).v.yaw).toBeGreaterThan(Math.PI);
+    expect(attackerAt(at('spin', 0).tl, at('spin', 0).tl.contact - 0.05).yaw).toBeGreaterThan(Math.PI * 4);
+    // felled: on its side
+    expect(at('topple', 0.3).v.tilt).toBeCloseTo(Math.PI / 2, 2);
+    // shattered and crumbled: the piece itself is gone while its pieces fly
+    expect(at('shatter', 0.2).v.show).toBe(false);
+    expect(at('crumble', 0.2).v.show).toBe(false);
+  });
+
+  it('the table takes them in turn, one for each capture, round and round; en passant is only ever a knock', () => {
+    const seen: string[] = [];
+    tablePlay.captures = 0;
+    for (let k = 0; k < 12; k++) {
+      const [fen, from, to] = cases[k % cases.length];
+      publishChess(fen, 'white', quiet);
+      step();
+      const g = new Chess(fen);
+      g.move({ from, to });
+      publishChess(g.fen(), 'white', { ...quiet, sound: 'capture' });
+      step();
+      seen.push(tablePlay.anim!.style);
+      // the board's jolted as it lands, and it dies away
+      while (inAir()) step();
+      expect(tablePlay.jolt, seen[k]).toBeGreaterThan(0.1);
+      while (tablePlay.anim) step();
+      for (let i = 0; i < 40; i++) step();
+      expect(tablePlay.jolt).toBeLessThan(0.02);
+    }
+    expect(seen.slice(0, 10)).toEqual([...CAPTURES]);
+    expect(seen.slice(10)).toEqual(['knock', 'slide']);
+    const ep = after('e4', 'a6', 'e5', 'd5', 'exd6');
+    for (const style of CAPTURES) expect(timelineOf(tableMove(ep.prev, ep.next)!, true, style).style).toBe('knock');
+    // and a move that takes nothing is just a move
+    const quietMove = after('e4');
+    expect(timelineOf(tableMove(quietMove.prev, quietMove.next)!, true, 'shatter').style).toBe('knock');
   });
 });

@@ -2258,7 +2258,9 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         const lz = cz + ux * v.aside;
         seatCam.set(lx + ux * v.back, gy + CHESS_TOP_Y + v.up, lz + uz * v.back);
         camera.position.lerp(seatCam, Math.min(1, dt * 4));
-        camera.lookAt(lx, gy + CHESS_TOP_Y, lz);
+        // (and shaken, a moment, by a piece landing hard)
+        const jolt = tablePlay.jolt * 0.012;
+        camera.lookAt(lx + Math.sin(sim.time * 97) * jolt, gy + CHESS_TOP_Y, lz + Math.cos(sim.time * 83) * jolt);
       }
       kick = 0;
     } else if (s.mode === 'walk' && arena.on && arena.puppet) {
