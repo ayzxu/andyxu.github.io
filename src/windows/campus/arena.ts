@@ -131,13 +131,14 @@ export const arena = {
       more, then you're your own again */
   puppet: null as { x: number; y: number; z: number; facing: number; speed: number; airborne: boolean; done: boolean } | null,
   /** what your hand's on, a game says (contact.ts): a racket's face on the
-      ball (`racket`), or a palm (`hand` 1 left, −1 right), at (x, y, z),
-      `w` of the way from the pose; asked for each frame (game clock `at`) */
-  touch: { racket: false, hand: -1 as 1 | -1, x: 0, y: 0, z: 0, w: 0, at: -1 },
+      ball (`racket`), or a palm (`hand` 1 left, −1 right, 0 both, side by
+      side), at (x, y, z), `w` of the way from the pose; asked for each
+      frame (game clock `at`) */
+  touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1 },
 };
 
 /** Your hand (or racket) on a thing at (x, y, z) this frame, `w` of the way */
-export function touchYou(x: number, y: number, z: number, w: number, racket: boolean, hand: 1 | -1 = -1) {
+export function touchYou(x: number, y: number, z: number, w: number, racket: boolean, hand: 1 | -1 | 0 = -1) {
   const t = arena.touch;
   t.x = x;
   t.y = y;

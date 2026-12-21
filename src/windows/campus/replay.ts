@@ -300,6 +300,18 @@ export function makeReplay(o: ReplayOpts) {
     return true;
   }
 
+  /** Your arms in the frames kept from `from` to `to` put into `pose`,
+      `at(t)` seconds in (or as far in as they were, if that's further).
+      Played, a press can come so late your arms are only on their way as
+      the ball's struck, and nobody sees it; slowed right down, everybody does */
+  function repose(from: number, to: number, pose: Frame['pose'], at: (t: number) => number) {
+    for (const f of tape) {
+      if (f.t < from || f.t > to) continue;
+      f.you[5] = f.pose === pose ? Math.max(f.you[5], at(f.t)) : at(f.t);
+      f.pose = pose;
+    }
+  }
+
   /** Its end: everything as it was when it cut in (the last frame kept), and the world's clock its own */
   function stop() {
     if (!st.on) return;
@@ -343,7 +355,7 @@ export function makeReplay(o: ReplayOpts) {
     now.clock = -1;
   }
 
-  return { st, record, start, step, stop, drop, frames: () => tape.length };
+  return { st, record, start, step, stop, repose, drop, frames: () => tape.length };
 }
 
 export type Replay = ReturnType<typeof makeReplay>;

@@ -69,6 +69,8 @@ export const tally = { home: 0, guest: 0 };
 /** Baskets just scored, for Ballgames.tsx to cheer (it empties this) */
 export const scored: { x: number; y: number; z: number; you: boolean; points: number }[] = [];
 
+/** a basketball let go for the rim: backspin off the fingertips (rad/s, a little over two turns a second) */
+export const SHOT_SPIN = -14;
 /** The world's clock as the balls see it */
 let clock = 0;
 export const ballClock = () => clock;
@@ -101,8 +103,21 @@ export function makeBall(kind: BallKind, x: number, y: number, z: number, free: 
   };
 }
 
-/** Send a ball off at (vx, vy, vz), touched by `by` */
-export function launch(b: Ball, vx: number, vy: number, vz: number, by: Ball['by']) {
+/** the fastest a ball's set spinning by a hand or a bounce (rad/s): any more and it only flickers */
+export const SPIN_MOST = 30;
+
+/** It turns end over end the way (vx, vz) goes, at w (rad/s: + over the top,
+    − back toward whoever sent it), with `side` of sidespin */
+export function spinAlong(b: Ball, vx: number, vz: number, w: number, side = 0) {
+  const v = Math.hypot(vx, vz) || 1;
+  b.wx = (vz / v) * w;
+  b.wy = side;
+  b.wz = (-vx / v) * w;
+}
+
+/** Send a ball off at (vx, vy, vz), touched by `by`, turning at `spin`
+    (spinAlong's; left out, as it usually would) */
+export function launch(b: Ball, vx: number, vy: number, vz: number, by: Ball['by'], spin?: number) {
   b.held = null;
   b.vx = vx;
   b.vy = vy;
@@ -112,11 +127,7 @@ export function launch(b: Ball, vx: number, vy: number, vz: number, by: Ball['by
   b.grounded = false;
   b.still = 0;
   // backspin on a shot, topspin on a kick
-  const flat = Math.hypot(vx, vz) || 1;
-  const spin = b.kind === 'basket' ? -6 : 4;
-  b.wx = (vz / flat) * spin;
-  b.wz = (-vx / flat) * spin;
-  b.wy = 0;
+  spinAlong(b, vx, vz, spin ?? (b.kind !== 'basket' ? 4 : vy > 3 ? SHOT_SPIN : -6));
 }
 
 /** Put a ball back where it belongs, at rest */
@@ -175,6 +186,41 @@ export function shotAt(px: number, py: number, pz: number, h: Hoop, error: numbe
 const tmpQ = new THREE.Quaternion();
 const tmpV = new THREE.Vector3();
 
+/** Turn a ball on by dt, as it's spinning (the balls below do it for
+    themselves; a game that moves its own ball asks for it) */
+export function turnBall(b: Ball, dt: number) {
+  const w = Math.hypot(b.wx, b.wy, b.wz);
+  if (w <= 1e-4) return;
+  tmpV.set(b.wx / w, b.wy / w, b.wz / w);
+  b.q.premultiply(tmpQ.setFromAxisAngle(tmpV, w * dt)).normalize();
+}
+
+/** A ball in someone's hands, on by dt: bounced along, it rolls forward off
+    the fingers, the way they face (fx, fz), more on the run; held, it's
+    gripped, and still */
+export function turnHeld(b: Ball, dt: number, bounced: boolean, fx: number, fz: number, speed = 0) {
+  const k = 1 - Math.exp(-(bounced ? 10 : 24) * dt);
+  const w = bounced ? 5 + 0.9 * speed : 0;
+  b.wx += (fz * w - b.wx) * k;
+  b.wy -= b.wy * k;
+  b.wz += (-fx * w - b.wz) * k;
+  turnBall(b, dt);
+}
+
+/** What it's bounced off (unit normal n) takes hold of it: `k` of the way
+    to rolling along it at (vx, vy, vz) */
+export function gripBall(b: Ball, nx: number, ny: number, nz: number, vx: number, vy: number, vz: number, k: number) {
+  b.wx += ((ny * vz - nz * vy) / b.r - b.wx) * k;
+  b.wy += ((nz * vx - nx * vz) / b.r - b.wy) * k;
+  b.wz += ((nx * vy - ny * vx) / b.r - b.wz) * k;
+  const w = Math.hypot(b.wx, b.wy, b.wz);
+  if (w > SPIN_MOST) {
+    b.wx *= SPIN_MOST / w;
+    b.wy *= SPIN_MOST / w;
+    b.wz *= SPIN_MOST / w;
+  }
+}
+
 /** Push a ball out along a unit normal (nx, ny, nz) to `gap`, bouncing it
     with restitution e if it's going in; how hard it hit */
 function bounceOff(b: Ball, nx: number, ny: number, nz: number, e: number): number {
@@ -187,6 +233,7 @@ function bounceOff(b: Ball, nx: number, ny: number, nz: number, e: number): numb
   const keep = 0.92;
   b.vx *= keep;
   b.vz *= keep;
+  if (vn < -0.4) gripBall(b, nx, ny, nz, b.vx, b.vy, b.vz, 0.4);
   return -vn;
 }
 
@@ -338,6 +385,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
           const hit = -b.vy;
           b.vy = hit * e;
           if (b.vy < 0.5) b.vy = 0;
+          else gripBall(b, 0, 1, 0, b.vx, 0, b.vz, 0.45);
           if (hit > 1.1)
             sfx(
               b.kind === 'basket' ? 'hoopsBounce' : b.kind === 'tennis' ? 'tennisBounce' : 'bounce',
@@ -366,11 +414,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
       b.wy = 0;
       b.wz = -b.vx / b.r;
     }
-    const w = Math.hypot(b.wx, b.wy, b.wz);
-    if (w > 1e-4) {
-      tmpV.set(b.wx / w, b.wy / w, b.wz / w);
-      b.q.premultiply(tmpQ.setFromAxisAngle(tmpV, w * dt));
-    }
+    turnBall(b, dt);
     const moving = Math.hypot(b.vx, b.vy, b.vz);
     if (grounded && moving < 0.04) {
       b.vx = b.vz = 0;

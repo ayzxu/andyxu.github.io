@@ -10,6 +10,7 @@ import { flowing, flowPose, flowRoot, gaitSpeed, makeFlow, type FlowIn } from '.
 import { arena, HANG_REACH } from '../arena';
 import { endMatch, match } from '../hoopsGame';
 import { floorAt } from '../world';
+import { HOOPS } from '../venues';
 import { DT, restoreRandom, startBotGame, stepBot } from './hoopsBot';
 
 afterAll(restoreRandom);
@@ -84,7 +85,11 @@ describe('your body through a game', () => {
     // off the court and standing: all of it run out, knees straight again
     arena.pose = 'none';
     arena.flight = null;
-    const s = { x: 0, y: 0, z: 0, vx: 0, vz: 0, facing: 0 };
+    // (on the flat of a court: on a slope or a step one knee's bent to stand)
+    const h = HOOPS[0];
+    const x = h.x + h.nx * 7.5;
+    const z = h.z + h.nz * 7.5;
+    const s = { x, y: floorAt(x, z).y, z, vx: 0, vz: 0, facing: 0 };
     for (let t = 0; t < 1.5; t += DT) pose(s, false, DT);
     expect(flowing(flow)).toBe(false);
     expect(rig.knee[0].rotation.x).toBeLessThan(0.15);
