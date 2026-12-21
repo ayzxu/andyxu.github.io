@@ -8,6 +8,7 @@ import {
   isGood,
   judge,
   kick,
+  kickAside,
   kickerAt,
   leaveKick,
   pressKick,
@@ -230,5 +231,27 @@ describe('the kicker', () => {
     expect(rig.neck.rotation.x).toBe(rest.neck);
     expect(rig.body.position.y).toBe(rest.hips);
     rig.dispose();
+  });
+});
+
+describe('the field goal camera', () => {
+  it('keeps the kicker on their mark and the ball both in a phone held upright, and sits on the aim line in a wide view', () => {
+    expect(kickAside(16 / 9)).toBe(0);
+    expect(kickAside(1)).toBe(0);
+    // 7 m behind the ball, looking down the aim line, 60° tall
+    const inView = (aspect: number) => {
+      const half = Math.tan((30 * Math.PI) / 180) * aspect;
+      const aside = kickAside(aspect);
+      // the kicker: 2.16 m behind the ball and 1.4 m left of it; the ball on the line
+      const kicker = Math.abs(1.4 - aside) / (7 - 2.16);
+      const ball = aside / 7;
+      return { kicker: kicker / half, ball: ball / half };
+    };
+    for (const aspect of [0.46, 0.5, 0.56, 0.75]) {
+      const v = inView(aspect);
+      // (each within the middle 85% of the view's width)
+      expect(v.kicker, `aspect ${aspect}`).toBeLessThan(0.85);
+      expect(v.ball, `aspect ${aspect}`).toBeLessThan(0.85);
+    }
   });
 });

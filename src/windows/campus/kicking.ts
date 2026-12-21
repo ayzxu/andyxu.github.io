@@ -229,6 +229,11 @@ export const CARRY = 0.42;
 const CARRY_TIME = 0.36;
 const WALK_BACK = 0.9;
 
+/** How far to the kicker's side of the aim line the camera sits (m), for a
+    view this shape (width over height): nothing in a wide one; in a tall
+    one, far enough that the kicker on their mark and the ball are both in it */
+export const kickAside = (aspect: number) => Math.max(0, Math.min(0.8, (1 - aspect) * 1.6));
+
 /** Where the kicker stands: metres behind the ball along the aim, and to its left */
 export function kickerAt(): { back: number; side: number } {
   return { back: 0.26 + 1.9 * (1 - kick.stand) - kick.carry, side: 0.3 + 1.1 * (1 - kick.stand) };
