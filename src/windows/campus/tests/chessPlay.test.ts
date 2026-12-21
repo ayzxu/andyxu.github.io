@@ -6,16 +6,17 @@ import { Chess } from 'chess.js';
 import { chessLive, publishChess, START_POSITION, type ChessState } from '../../../lib/chessLive';
 import {
   KNOCK,
+  SEAT_FOV,
   PIECE_SCALE,
   PIECE_TOP,
   SQUARE,
   TOP,
   boardOf,
-  handAt,
   hopAt,
   kingTilt,
   knockedAt,
   resetTable,
+  seatView,
   squareAt,
   squareIndex,
   squareName,
@@ -182,46 +183,21 @@ describe('a move, in time', () => {
     expect(high).toBeGreaterThan(PIECE_TOP.p * PIECE_SCALE + 0.01);
     // (nothing snaps: a frame's worth of a brisk carry)
     expect(jump).toBeLessThan(0.03);
-    expect(tl.contact).toBeGreaterThan(0.45);
-    expect(tl.contact).toBeLessThan(0.75);
+    // (it answers the click at once, and is down inside half a second)
+    expect(tl.grips[0].grasp).toBeLessThan(0.06);
+    expect(tl.contact).toBeGreaterThan(0.25);
+    expect(tl.contact).toBeLessThan(0.5);
   });
 
-  it('has the hand over the piece from taking hold to setting down, in from above and away after', () => {
-    const { prev, next } = after('e4');
-    const tl = timelineOf(tableMove(prev, next)!, true);
-    expect(handAt(tl, 0).w).toBe(0);
-    expect(handAt(tl, tl.end).w).toBeCloseTo(0, 6);
-    for (let t = tl.grips[0].grasp; t <= tl.contact; t += DT) {
-      const h = handAt(tl, t);
-      const p = hopAt(tl, 0, t);
-      expect(h.w).toBe(1);
-      expect(Math.hypot(h.x - p.x, h.z - p.z)).toBeLessThan(1e-9);
-      // the palm over the pawn's head, not in it
-      expect(h.y - p.y).toBeGreaterThan(PIECE_TOP.p * PIECE_SCALE + 0.02);
-    }
-    // coming in, it's above where it will take hold
-    expect(handAt(tl, tl.grips[0].grasp * 0.4).y).toBeGreaterThan(handAt(tl, tl.grips[0].grasp).y + 0.01);
-  });
-
-  it('castling: the king down, the hand across to the rook, the rook over', () => {
+  it('castling: the king down, then the rook over it', () => {
     const { prev, next } = after('e4', 'e5', 'Nf3', 'Nf6', 'Bc4', 'Bc5', 'O-O');
     const tl = timelineOf(tableMove(prev, next)!, true);
-    expect(tl.grips[1].grasp).toBeGreaterThan(tl.grips[0].land + 0.1);
+    expect(tl.grips[1].grasp).toBeGreaterThan(tl.grips[0].land);
     const rook = squareAt(squareIndex('h1'), true);
-    // the rook hasn't moved till it's taken hold of; the hand's on it then
+    // the rook hasn't moved till the king's down
     expect(hopAt(tl, 1, tl.grips[0].land)).toEqual(rook);
-    const h = handAt(tl, tl.grips[1].grasp);
-    expect(Math.hypot(h.x - rook.x, h.z - rook.z)).toBeLessThan(1e-9);
     expect(hopAt(tl, 1, tl.grips[1].land)).toEqual(squareAt(squareIndex('f1'), true));
-    // and the hand never jumps between them
-    let was = handAt(tl, 0);
-    let jump = 0;
-    for (let t = 0; t <= tl.end; t += DT) {
-      const now = handAt(tl, t);
-      if (now.w === 1 && was.w === 1) jump = Math.max(jump, Math.hypot(now.x - was.x, now.y - was.y, now.z - was.z));
-      was = { ...now };
-    }
-    expect(jump).toBeLessThan(0.04);
+    expect(tl.end).toBeLessThan(1.2);
   });
 
   it('what is taken leaves its square as the taker lands, and comes to rest in its place beside the board', () => {
@@ -357,5 +333,32 @@ describe('the table, frame by frame', () => {
     expect(most).toBeLessThan(0.25);
     expect(kingTilt(3, false)).toBeCloseTo(0, 4);
     expect(chessLive.state.check).toBe(true);
+  });
+});
+
+describe('the view, sat at the table', () => {
+  it('is from overhead, your side at the bottom, with the whole board and what is beside it in it: wide window or a phone held upright', () => {
+    const t = Math.tan((SEAT_FOV * Math.PI) / 360);
+    for (const aspect of [0.46, 0.56, 1, 1.5, 2.2]) {
+      const v = seatView(aspect);
+      const far = Math.hypot(v.up, v.back);
+      // overhead: tipped from your side by no more than 25°, so your own head (0.7 m out, half a metre up) isn't over the near rank
+      const tip = Math.atan2(v.back, v.up);
+      expect(tip).toBeGreaterThan(0.3);
+      expect(tip).toBeLessThan(0.44);
+      expect(0.31 + 0.5 * Math.tan(tip)).toBeLessThan(0.6);
+      // the board (0.62 m with its border) fits top to bottom, the taken pieces (to ±0.43 m) side to side, with the board moved aside
+      expect(2 * t * far, `aspect ${aspect}`).toBeGreaterThanOrEqual(0.62 * (256 / 224) * 0.98);
+      expect(t * far * aspect - v.aside, `aspect ${aspect}`).toBeGreaterThanOrEqual(0.43);
+      // and it fills at least half of the view's shorter side
+      expect(0.544 / (2 * t * far * Math.min(1, aspect)), `aspect ${aspect}`).toBeGreaterThan(0.5);
+      // over the heads of the two sat at it (theirs are half a metre over the table)
+      expect(v.up).toBeGreaterThan(1.2);
+    }
+    // in on the board when something's taken
+    expect(seatView(1.5, 1).up).toBeLessThan(seatView(1.5, 0).up * 0.9);
+    // a wide view has the board right of the middle; a tall one has it in the middle
+    expect(seatView(2.2).aside).toBeGreaterThan(0.1);
+    expect(seatView(0.5).aside).toBe(0);
   });
 });

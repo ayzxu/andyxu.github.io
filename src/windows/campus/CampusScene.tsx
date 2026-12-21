@@ -59,7 +59,7 @@ import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from 
 import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
 import { animateRunner, buildRunner, fitRig, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
-import { stepTable, tablePlay } from './chessPlay';
+import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -2246,22 +2246,19 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         const az = t.z - cz;
         const al = Math.hypot(ax, az) || 1;
         const [ux, uz] = [ax / al, az / al];
-        // from beside the table, above, round toward your side of it: the
-        // board in the middle of the view, the two of you either side of
-        // it, and nobody (you least of all) between it and the board;
-        // drifting a little (still, under reduced motion), and in on the
-        // board when something's taken or it's over
-        t.orbit = (t.orbit ?? 0) + (reducedMotion ? 0 : dt * 0.2);
-        const punch = tablePlay.punch;
-        const a = Math.atan2(uz, ux) - 1.22 + Math.sin(t.orbit) * 0.06;
-        // (a little further off in a tall, narrow view, at the same angle: the board's whole width still in it, as big as it can be)
-        const fit = THREE.MathUtils.clamp(0.66 / (camera as THREE.PerspectiveCamera).aspect, 1, 1.35);
-        const away = (1.12 - 0.3 * punch) * fit;
-        seatCam.set(cx + Math.cos(a) * away, gy + 0.8 + (0.92 - 0.3 * punch) * fit, cz + Math.sin(a) * away);
-        camera.position.lerp(seatCam, Math.min(1, dt * 3));
-        // (looking a little past the table in a tall view, so the board sits below the card in the corner)
-        const past = (fit - 1) * 0.85;
-        camera.lookAt(cx - Math.cos(a) * past, gy + 0.8, cz - Math.sin(a) * past);
+        // from overhead: straight down on the board through a long lens,
+        // your side of it at the bottom of the view, tipped a little from
+        // your side so the pieces stand up off it; high enough that a head
+        // leant in over the board is small and behind the hand it's
+        // following; and in a little when something's taken or it's over
+        const cam = camera as THREE.PerspectiveCamera;
+        const v = seatView(cam.aspect, tablePlay.punch);
+        // (the board a little right of the middle in a wide view, clear of the card in the corner: you sit at +u, your left is (−uz, ux))
+        const lx = cx - uz * v.aside;
+        const lz = cz + ux * v.aside;
+        seatCam.set(lx + ux * v.back, gy + CHESS_TOP_Y + v.up, lz + uz * v.back);
+        camera.position.lerp(seatCam, Math.min(1, dt * 4));
+        camera.lookAt(lx, gy + CHESS_TOP_Y, lz);
       }
       kick = 0;
     } else if (s.mode === 'walk' && arena.on && arena.puppet) {
@@ -2657,7 +2654,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     }
     dress.current.on = dressing;
 
-    const fov = arena.on && arena.cam.fov ? arena.cam.fov : graphics.fov + kick * effects;
+    // (sat at the chess table: a long lens, from overhead)
+    const fov = arena.on && arena.cam.fov ? arena.cam.fov : s.mode === 'walk' && s.seat ? SEAT_FOV : graphics.fov + kick * effects;
     // (a game's camera opening up to keep you in: quickly, or you're out of it)
     const nextFov = cam.fov + (fov - cam.fov) * Math.min(1, real * (arena.on && arena.cam.fov && fov > cam.fov ? 12 : 4));
     // render distance: the far plane (the flyover always sees the whole campus)

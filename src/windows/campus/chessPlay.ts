@@ -1,10 +1,9 @@
 /* chessPlay — the game on the stone chess table, as things that move. A
    new position is worked back to the move that made it (a piece from here
    to there; what it took; a rook going round its king; a pawn turned into
-   a queen), and the move to a timeline: a hand out to the piece, the piece
-   lifted and carried over and set down, whatever it took knocked off the
-   board to lie beside it, the hand back. Pure (no three.js): the table
-   draws what this says, and whoever's moving reaches where it says. */
+   a queen), and the move to a timeline: the piece up off its square, over
+   the others and down onto its new one, whatever it took knocked off the
+   board to lie beside it. Pure (no three.js): the table draws what this says. */
 
 import { chessLive, START_POSITION } from '../../lib/chessLive';
 
@@ -16,8 +15,6 @@ export const PIECE_SCALE = SQUARE / 0.055;
 /** How tall each piece stands (m, before PIECE_SCALE), and how wide its foot is */
 export const PIECE_TOP: Record<string, number> = { p: 0.042, r: 0.045, n: 0.054, b: 0.063, q: 0.071, k: 0.079 };
 const FOOT = 0.02 * PIECE_SCALE;
-/** How far over a piece's head the palm of the hand holding it is (m) */
-export const PALM_OVER = 0.035;
 
 /* --- From one position to the next ---------------------------------------- */
 
@@ -174,11 +171,12 @@ export function trayAt(piece: string, n: number, out: Spot = { x: 0, y: 0, z: 0 
 
 /* --- The move, in time ----------------------------------------------------- */
 
-/** Seconds: the hand out to the first piece; from one piece to the next,
-    castling; the hand back; and what's taken, through the air to the tray */
-export const REACH = 0.3;
-const BETWEEN = 0.24;
-export const BACK = 0.36;
+/** Seconds: before the piece lifts (it answers the click at once); between
+    the king and the rook, castling; settling after it's down; and what's
+    taken, through the air to the tray */
+export const REACH = 0.04;
+const BETWEEN = 0.1;
+export const BACK = 0.14;
 export const KNOCK = 0.46;
 /** How high a carried piece clears the board (m): over a pawn's head */
 const CARRY = 0.07;
@@ -232,50 +230,6 @@ export function hopAt(tl: Timeline, k: number, t: number, out: Spot = { x: 0, y:
   return out;
 }
 
-/**
- * Where the mover's hand is, and how much of it is the move's (0: wherever
- * it rests): out to the piece, on it as it's carried, across to the rook
- * when castling, and away once the last piece is down. The point is the
- * top of the piece, where the fingers have it.
- */
-export function handAt(tl: Timeline, t: number, out: Spot & { w: number } = { x: 0, y: 0, z: 0, w: 0 }): Spot & { w: number } {
-  const { hops } = tl.move;
-  // (the palm over the piece's head, the fingers down round it: not through it)
-  const top = (k: number) => PIECE_TOP[hops[k].piece.toLowerCase()] * PIECE_SCALE + PALM_OVER;
-  let k = 0;
-  while (k + 1 < hops.length && t > tl.grips[k].land + BETWEEN * 0.35) k++;
-  const g = tl.grips[k];
-  hopAt(tl, k, t, out);
-  out.y += top(k);
-  if (k > 0 && t < g.grasp) {
-    // from the king, set down, across to the rook
-    const u = ease((t - (tl.grips[k - 1].land + BETWEEN * 0.35)) / (BETWEEN * 0.65));
-    const was = hopAt(tl, k - 1, t, { x: 0, y: 0, z: 0 });
-    was.y += top(k - 1);
-    out.x = was.x + (out.x - was.x) * u;
-    out.z = was.z + (out.z - was.z) * u;
-    out.y = was.y + (out.y - was.y) * u + 0.03 * Math.sin(Math.PI * u);
-    out.w = 1;
-    return out;
-  }
-  if (k === 0 && t < g.grasp) {
-    // coming in from above the piece, not through its neighbours
-    const u = ease(t / g.grasp);
-    out.y += 0.05 * (1 - u);
-    out.w = u;
-    return out;
-  }
-  const last = tl.grips[hops.length - 1].land;
-  if (t > last) {
-    const u = ease((t - last) / BACK);
-    out.y += 0.05 * u;
-    out.w = 1 - u;
-    return out;
-  }
-  out.w = 1;
-  return out;
-}
-
 /** What was taken, knocked off its square as the taker lands: through the
     air to its place beside the board, turning over as it goes (`roll`,
     radians), with a little bounce as it lands. Null until it's hit. */
@@ -307,6 +261,35 @@ export function kingTilt(t: number, lost: boolean): number {
 /** How far a tipped piece's foot lifts its middle off the stone (m) */
 export const tiltLift = (tilt: number) => FOOT * Math.abs(Math.sin(tilt));
 
+/* --- The view of it ---------------------------------------------------------- */
+
+/** The lens you look down on the board through, sat at it (degrees, top to bottom of the view) */
+export const SEAT_FOV = 30;
+/** How much of the table has to be in the view (m): the board and its border top to bottom, and the taken pieces either side of it */
+const SEE_DEEP = 0.8;
+/** How far from straight down the view's tipped, from your side (rad) */
+export const SEAT_TIP = 0.4;
+const SEE_WIDE = 0.98;
+
+/**
+ * Where the view is from, sat at the table, for a view this shape (width
+ * over height): `up` metres over the table top and `back` toward your
+ * seat (it's tipped a little from your side), looking at the middle of
+ * the board moved `aside` to your left (so the board's right of the
+ * middle in a wide view, clear of the card). High enough that the whole
+ * board, and what's been taken beside it, is in the view whatever its
+ * shape. `punch`: 0 … 1, in on the board.
+ */
+export function seatView(aspect: number, punch = 0): { up: number; back: number; aside: number } {
+  const t = Math.tan((SEAT_FOV * Math.PI) / 360);
+  const far = Math.max(SEE_DEEP / (2 * t), SEE_WIDE / (2 * t * Math.max(0.3, aspect))) * (1 - 0.14 * punch);
+  // (tipped 23° from straight down: enough to tell a bishop from a pawn by its side, not so much your own head's in the way)
+  const tip = SEAT_TIP;
+  // what's spare either side of the table in a wide view, half of it given to the card's side
+  const spare = 2 * t * far * aspect - SEE_WIDE;
+  return { up: far * Math.cos(tip), back: far * Math.sin(tip), aside: Math.max(0, Math.min(0.34, spare * 0.42)) };
+}
+
 /* --- The table's state ------------------------------------------------------ */
 
 /** Seconds a king takes to go over, after the move that ended it lands */
@@ -327,8 +310,6 @@ export const tablePlay = {
   frame: -1,
   /** 0 … 1: the view pushed in on the board (something taken, or it's over) */
   punch: 0,
-  /** 0 … 1: how far you're leant in over the board, reaching (the view goes in with you) */
-  lean: 0,
   /** the last move's squares, to mark on the board (−1: none) */
   last: [-1, -1] as [number, number],
   /** bumped whenever what's drawn must be set out again */

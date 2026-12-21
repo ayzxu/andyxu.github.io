@@ -1,11 +1,11 @@
 /* ChessTable — a stone chess table on the Cut, by the Fence, with a seat at
    either side and someone always sat at the far one, chin in hand. Sit down
-   opposite and you play them on the table itself: click a piece, then where
-   it goes (TableChess.tsx holds the game). Every move is made by hand:
-   whoever's moving leans in, takes the piece by its head, carries it over
-   and sets it down; what's taken is knocked off the board to lie beside
-   it; a king in check rocks, and a king that's lost goes over (chessPlay.ts
-   says where everything is, chessSeat.ts poses the two of you). */
+   opposite and you play them on the table itself, seen from overhead:
+   click a piece, then where it goes (TableChess.tsx holds the game). A
+   piece lifts off its square, goes over the others and comes down on its
+   new one; what's taken is knocked off the board to lie beside it; a king
+   in check rocks, and a king that's lost goes over (chessPlay.ts says
+   where everything is, chessSeat.ts poses the two of you). */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
@@ -292,7 +292,7 @@ export function ChessTable({ still = false }: { still?: boolean }) {
           if (!ch) continue;
           const k = a ? a.move.hops.findIndex((h) => h.from === i) : -1;
           if (a && k >= 0) {
-            // in the mover's hand (and a pawn that's got there is what it becomes, as it's set down)
+            // in the air (and a pawn that's got there is what it becomes, as it comes down)
             if (k === 0 && a.move.promote && a.t >= a.grips[0].land) ch = a.move.promote;
             put(ch, hopAt(a, k, a.t, tmp.spot));
             continue;

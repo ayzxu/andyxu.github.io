@@ -1230,47 +1230,6 @@ export function poseSeated(rig: Rig, a: RunnerAnim, dt: number, reach: number, t
   rig.neck.rotation.set(P.neck + Math.sin(a.time * 0.4) * 0.05 - think * 0.08, Math.sin(a.time * 0.27) * 0.14, think * 0.08);
 }
 
-/** Where a seated ankle is from its hip, in the body's space (m): the thigh out level, the shin down */
-const SEAT_ANKLE: [number, number, number] = [0.06, -(SHIN + THIGH * Math.cos(1.5)), THIGH * Math.sin(1.5)];
-/** How far a reach across the board brings you up off the seat, and forward to the table's edge (m), and tips you over it (rad):
-    no further forward than leaves your hips clear of the table, and up enough that your chest clears its top */
-const RISE = 0.24;
-const FORWARD = 0.17;
-const TIP = 0.85;
-
-/**
- * Sat at the chess table (after poseSeated), leant in over the board by
- * `k` (0 … 1): for a piece at the far side you come half up off the seat
- * and over the table, your feet staying where they are (the legs are
- * solved back to them), the chest down toward the board and the head kept
- * up to see it. `across`: −1 … 1, how far the piece is to the other side of
- * you from the hand that's reaching for it (the left, if `left`): the
- * shoulders turn to let it.
- */
-export function leanSeated(rig: Rig, k: number, across = 0, left = false) {
-  if (k <= 0.001) return;
-  const e = k * k * (3 - 2 * k);
-  // (the reaching shoulder brought round and forward: more, for a piece off to the other side)
-  rig.spine.rotation.y += (left ? -1 : 1) * (0.3 + 0.35 * across) * e;
-  rig.body.position.y += RISE * e;
-  rig.body.position.z += FORWARD * e;
-  rig.spine.rotation.x += TIP * e;
-  rig.neck.rotation.x -= 0.5 * e;
-  const w = Math.min(1, e * 5);
-  for (let i = 0; i < 2; i++) {
-    const side = i === 0 ? 1 : -1;
-    const was = [rig.hip[i].rotation.x, rig.hip[i].rotation.z, rig.knee[i].rotation.x, rig.ankle[i].rotation.x];
-    reachLeg(rig, i, side * SEAT_ANKLE[0], SEAT_ANKLE[1] - RISE * e, SEAT_ANKLE[2] - FORWARD * e);
-    // (the same angle, the short way round from where it was)
-    rig.hip[i].rotation.x -= Math.round((rig.hip[i].rotation.x - was[0]) / (Math.PI * 2)) * Math.PI * 2;
-    rig.ankle[i].rotation.x -= Math.round((rig.ankle[i].rotation.x - was[3]) / (Math.PI * 2)) * Math.PI * 2;
-    rig.hip[i].rotation.x = mix(was[0], rig.hip[i].rotation.x, w);
-    rig.hip[i].rotation.z = mix(was[1], rig.hip[i].rotation.z, w);
-    rig.knee[i].rotation.x = mix(was[2], rig.knee[i].rotation.x, w);
-    rig.ankle[i].rotation.x = mix(was[3], rig.ankle[i].rotation.x, w);
-  }
-}
-
 /**
  * How someone at the chess table is taking it, over the seated pose, each
  * by its weight (0 … 1): `rattled`, a hand up to the forehead, the head
