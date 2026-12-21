@@ -6,7 +6,7 @@ import { joinGames } from '../fieldPlay';
 import { clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, postAt, PITCHES } from '../world';
 import { pitchLocal, pitchWorld } from '../pitches';
 import { arena } from '../arena';
-import { CHARGE_HOLD, CHARGE_RUN, endTennis, serveBox, startTennis, stepTennis, tennis, tennisAim, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
+import { CHARGE_HOLD, CHARGE_RUN, SERVE_WIND, SWING_CONTACT, endTennis, serveBox, startTennis, stepTennis, tennis, tennisAim, tennisKeep, tossQuality, type TennisYou } from '../tennisGame';
 
 /* Serving by the rules, the shot buttons doing what they say, and you
    kept on your side of the net and the fence. */
@@ -62,6 +62,9 @@ function yourServe(g: ReturnType<typeof game>, aimX: number, aimY: number) {
   g.me.aimY = aimY;
   g.me.f = true;
   g.frame();
+  // (the swing: the racket up to it, the ball struck SERVE_WIND after the press)
+  expect(tennis.flight).toBeNull();
+  expect(until(g.frame, () => !!tennis.flight, SERVE_WIND + 0.1)).toBe(true);
 }
 
 describe('tennis serves', () => {
@@ -103,6 +106,66 @@ describe('tennis serves', () => {
     }
     // a serve hit at the top of the toss nearly always goes in
     expect(ins / n).toBeGreaterThan(0.8);
+    endTennis();
+  });
+
+  it('your serve is struck at the top of the swing, a beat after the press', () => {
+    const g = game();
+    Object.assign(tennis, { server: 'you', phase: 'serve', t: 0, toss: null, tossAt: null, flight: null, faults: 0 });
+    until(g.frame, () => tennis.t > 0.25, 1);
+    g.me.f = true;
+    g.frame();
+    until(g.frame, () => !!tennis.toss && tossQuality(tennis.toss) > 0.97, 3);
+    g.me.f = true;
+    g.frame();
+    // the swing's begun: the racket on its way up, SERVE_WIND short of the ball
+    expect(arena.pose).toBe('serve');
+    expect(arena.poseT).toBeLessThan(0);
+    expect(tennis.flight).toBeNull();
+    let frames = 1;
+    for (; frames < 30 && !tennis.flight; frames++) {
+      // (the scene's own clock for your arms)
+      arena.poseT += DT;
+      g.frame();
+    }
+    expect(Math.abs(frames * DT - SERVE_WIND)).toBeLessThan(2 * DT);
+    // struck at the swing's contact: the racket at full reach
+    expect(arena.pose).toBe('serve');
+    expect(arena.poseT).toBeGreaterThanOrEqual(0);
+    expect(arena.poseT).toBeLessThan(0.04);
+    expect(tennis.flight!.serve).toBe(true);
+    endTennis();
+  });
+
+  it('a ground stroke: the racket is back before the ball is there, and the ball is met where it comes nearest', () => {
+    const g = game();
+    let hits = 0;
+    let early = 0;
+    for (let k = 0; k < 60 * 240 && hits < 6 && tennis.phase !== 'over'; k++) {
+      const f = tennis.flight;
+      // stood where their shot comes through, a racket's length to the side of it
+      if (tennis.phase === 'rally' && f && f.by === 'them' && tennis.landing) g.put(Math.max(-L - 1.5, tennis.landing.u - 2.2), tennis.landing.v - 0.9);
+      if (tennis.phase === 'serve' && tennis.server === 'you' && Math.random() < 0.1) g.me.f = true;
+      if (tennis.phase === 'rally' && f && f.by === 'them' && f.u < 3 && !tennis.pending) g.me.f = true;
+      const [yu, yv] = g.local(g.me.x, g.me.z);
+      const before = f && f.by === 'them' ? { d: Math.hypot(f.u - yu, f.v - yv), closing: (f.u - yu) * f.vu + (f.v - yv) * f.vv < 0, pose: arena.pose, t: arena.poseT } : null;
+      arena.poseT += DT;
+      g.frame();
+      const now = tennis.flight;
+      if (before && now && now.by === 'you' && !now.serve) {
+        hits++;
+        // not struck while it's still coming closer, unless it's near enough already
+        expect(!before.closing || before.d <= 1.05 + 25 * DT, `hit ${hits}: ${before.d.toFixed(2)} m off and still coming`).toBe(true);
+        // the swing was under way before it, and is at its contact now
+        if (before.pose === 'forehand' || before.pose === 'backhand') early++;
+        expect(['forehand', 'backhand', 'serve']).toContain(arena.pose);
+        if (arena.pose !== 'serve') expect(arena.poseT).toBeGreaterThanOrEqual(SWING_CONTACT - 0.04);
+      }
+      // (taken back and waiting: never past its contact before the ball's struck)
+      if (before && now && now.by === 'them' && (arena.pose === 'forehand' || arena.pose === 'backhand')) expect(arena.poseT).toBeLessThan(SWING_CONTACT + DT);
+    }
+    expect(hits).toBeGreaterThanOrEqual(4);
+    expect(early).toBeGreaterThanOrEqual(hits - 1);
     endTennis();
   });
 
@@ -409,6 +472,7 @@ describe('the aim marker', () => {
       expect(Math.sign(b.v)).toBe(serveBox());
       g.me.f = true;
       g.frame();
+      until(g.frame, () => !!tennis.landing, SERVE_WIND + 0.1);
       const land = tennis.landing!;
       expect(Math.abs(land.u - b.u)).toBeLessThanOrEqual(b.r + 0.05);
       expect(Math.abs(land.v - b.v)).toBeLessThanOrEqual(b.r + 0.05);
