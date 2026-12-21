@@ -185,7 +185,7 @@ describe('thrown: nothing of you in the ground', () => {
         rig.root.rotation.set(b.tilt, Math.PI, 0, 'YXZ');
         rig.root.position.set(0, b.hips, 0);
         rig.root.updateMatrixWorld(true);
-        const parts: [string, THREE.Object3D][] = [['ankle', rig.ankle[0]], ['ankle', rig.ankle[1]], ['hand', rig.hands[0]], ['hand', rig.hands[1]], ['knee', rig.knee[0]], ['knee', rig.knee[1]], ['neck', rig.neck]];
+        const parts: [string, THREE.Object3D][] = [['ankle', rig.ankle[0]], ['ankle', rig.ankle[1]], ['hand', rig.hands[0]], ['hand', rig.hands[1]], ['knee', rig.knee[0]], ['knee', rig.knee[1]], ['elbow', rig.elbow[0]], ['elbow', rig.elbow[1]], ['neck', rig.neck]];
         for (const [name, part] of parts) {
           const y = part.getWorldPosition(v).y;
           if (y < lowest) {
