@@ -56,7 +56,7 @@ import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, JET_TIP, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -1559,7 +1559,7 @@ function Runner({
         const fwd = THREE.MathUtils.clamp((s.vx * fx + s.vz * fz) / 9, -0.5, 1);
         const side = THREE.MathUtils.clamp((s.vx * -fz + s.vz * fx) / 9, -1, 1);
         poseJet(rig, w, fwd, side, s.vy, anim.current.time);
-        rig.root.rotation.set(w * 0.42 * fwd, s.facing + Math.PI, -w * 0.28 * side, 'YZX');
+        rig.root.rotation.set(w * JET_TIP * fwd, s.facing + Math.PI, -w * 0.28 * side, 'YZX');
         hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
         rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
       }
