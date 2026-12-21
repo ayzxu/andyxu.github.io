@@ -1438,6 +1438,8 @@ function Runner({
   // and from one thing you're doing into another
   const doing = useMemo(() => makeBodyFlow(rig), [rig]);
   const throws = useRef({ n: 0, t: 9 });
+  // the hand a game has on something, how much, and where you were
+  const grip = useRef({ w: 0, hand: -1 as 1 | -1, racket: false, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0 });
   const drift = useRef(0);
   const flowIn = useMemo<FlowIn>(() => ({ pose: 'none', poseT: 0, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: 0 }), []);
   // footprints in the snow, and the clock they fade by
@@ -1724,11 +1726,34 @@ function Runner({
       flowRoot(rig, flow, f, dt);
       // a hand or the racket put on what the game says you're touching
       const tch = arena.touch;
-      if (tch.w > 0 && performance.now() - tch.at < 150) {
+      const g = grip.current;
+      const on = tch.w > 0 && performance.now() - tch.at < 150;
+      // (a palm comes to what it holds, and any hand lets go, over a few
+      // frames; a racket's swing at a ball has its own time)
+      const go = g.w <= 0 || (on && (tch.hand !== g.hand || tch.racket !== g.racket)) ? 0 : g.w;
+      g.w = on ? (tch.racket ? Math.max(tch.w, go - dt / 0.12) : THREE.MathUtils.clamp(tch.w, go - dt / 0.12, go + dt / 0.12)) : Math.max(0, go - dt / 0.12);
+      if (on) {
+        g.hand = tch.hand;
+        g.racket = tch.racket;
+        // (what's in your hand goes with you: asked for last frame, so as far on as you've come since)
+        const [mx, my, mz] = tch.racket ? [0, 0, 0] : [s.x - g.sx, s.y - g.sy, s.z - g.sz];
+        const near = Math.hypot(mx, my, mz) < 0.6 ? 1 : 0;
+        g.x = tch.x + mx * near;
+        g.y = tch.y + my * near;
+        g.z = tch.z + mz * near;
+      } else {
+        g.x += s.x - g.sx;
+        g.y += s.y - g.sy;
+        g.z += s.z - g.sz;
+      }
+      g.sx = s.x;
+      g.sy = s.y;
+      g.sz = s.z;
+      if (g.w > 0) {
         rig.root.updateMatrixWorld(true);
-        const i = tch.hand === 1 ? 0 : 1;
-        const tip = tch.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
-        reachRig(rig.shoulder[i], rig.elbow[i], tch.hand, tip, hipsAt.set(tch.x, tch.y, tch.z), tch.w);
+        const i = g.hand === 1 ? 0 : 1;
+        const tip = g.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
+        reachRig(rig.shoulder[i], rig.elbow[i], g.hand, tip, hipsAt.set(g.x, g.y, g.z), g.w * g.w * (3 - 2 * g.w));
       }
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);
@@ -1747,7 +1772,10 @@ function Runner({
         a[2] = (hipsAt.z - elbowAt.z) / l;
       }
       arena.handsAt = performance.now();
-    } else if (flow.live) resetFlow(flow);
+    } else if (flow.live) {
+      resetFlow(flow);
+      grip.current.w = 0;
+    }
     const what = arena.on ? 'court' : fieldGoal.phase !== 'off' ? (fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter' ? 'line up' : 'kick') : `walk ${throws.current.n}`;
     posed(what, doing.key.startsWith('walk') && what.startsWith('walk') ? 0.075 : doing.key === 'table' || doing.key === 'wheel' ? 0.4 : 0.26);
     if (doing.on && !s.airborne) keepOffFloor(rig, (x, z) => standAt(x, z, feet).y);
@@ -1941,6 +1969,8 @@ function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
 
 /** How quickly a turn of the body gets going (rad/s²) */
 const TURN_GATHER = 150;
+/** and in a game, where there's a ball to get round to */
+const TURN_GATHER_GAME = 260;
 
 /** Which frame it is, and the last one the chase camera drew */
 const chasing = { frame: 0, last: -9 };
@@ -1993,6 +2023,11 @@ const ferrisTurn = new THREE.Quaternion();
 const ferrisAxle = new THREE.Vector3();
 /** How far round the camera settles behind you once you're sat in a car. */
 const SIT_ASIDE = 0.45;
+/** Stepping in and out of a car the camera comes in this close, over this long (m, s) */
+const WHEEL_HEAD = 0.35;
+const WHEEL_IN = 0.7;
+/** how long it's been coming in, and from how far out */
+const wheelIn = { t: 0, from: 0 };
 
 /**
  * A frame of the Ferris wheel: walking onto its deck while your car comes
@@ -2010,6 +2045,8 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
   Object.assign(s, { vx: 0, vz: 0, vy: 0, airborne: false, turnRate: 0 });
   const pose = riderPose(r);
   let eye: { x: number; y: number; z: number };
+  /** on the deck where you step in */
+  let there = false;
   if (!pose) {
     // your car's coming round: over to where you step in, and wait there
     // facing the car
@@ -2027,11 +2064,15 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     } else {
       s.speed = 0;
       s.facing += wrap(facingFor(r.side) + Math.PI - s.facing) * Math.min(1, dt * 8);
-      r.ready = true;
+      // (in you get once the camera's come in: see below)
+      r.ready = eyes || s.camDist < WHEEL_HEAD + 0.1;
+      there = true;
     }
     s.turnRate = dt > 0 ? wrap(s.facing - before) / dt : 0;
-    const floor = standAt(s.x, s.z, s.y + 0.6);
-    s.y = feetOn(s.y, floor.y, dt);
+    // (the deck's a tall step: up it as you come to it, not all at once)
+    const ahead = d > 0.03 ? Math.min(d, 0.32) / d : 0;
+    const floor = Math.max(standAt(s.x, s.z, s.y + 0.6).y, standAt(s.x + dx * ahead, s.z + dz * ahead, s.y + 0.6).y);
+    s.y = floor > s.y + 0.05 ? Math.min(floor, s.y + 2.6 * dt) : feetOn(s.y, floor, dt);
     s.onDeck = false;
     eye = { x: s.x, y: s.y + 1.66, z: s.z };
   } else {
@@ -2047,8 +2088,9 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     // stepping in and out, the view turns with you, unless you're looking
     // about: from behind, sitting down, a little to one side, so the spoke
     // your car hangs from isn't between you and the camera
-    const aside = !eyes && r.phase === 'board' && pose.sitting ? SIT_ASIDE : 0;
-    if ((r.phase === 'board' || r.phase === 'leave') && s.lookIdle > 0.4) s.yaw += wrap(pose.facing + aside - s.yaw) * Math.min(1, dt * 2.5);
+    const settling = r.phase === 'ride' && r.stage === 0 && r.t < 1;
+    const aside = !eyes && (settling || (r.phase === 'board' && pose.sitting)) ? SIT_ASIDE : 0;
+    if ((r.phase === 'board' || r.phase === 'leave' || settling) && s.lookIdle > 0.4) s.yaw += wrap(pose.facing + aside - s.yaw) * Math.min(1, dt * (r.phase === 'board' && pose.sitting ? 8 : 2.5));
   }
   if (eyes) {
     // at your eyes, rocking with the car (not under reduced motion)
@@ -2079,6 +2121,16 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
     // (in ahead of what's swinging round into the way, quickly rather than
     // at once: only a building has it in there and then)
     s.camDist += (room - s.camDist) * Math.min(1, dt * (room < s.camDist ? 14 : 2.5));
+    // stepping in or out there's a rim, a spoke or a car the way the camera
+    // has to come round: it comes in to your eyes as the car draws up,
+    // smoothly, and is there while you turn or walk through, rather than
+    // being knocked in
+    const drawingUp = r.target !== null && Math.abs(r.target - wheel.angle) < 0.02 && (r.phase === 'call' ? there : r.phase === 'down' || (r.phase === 'ride' && r.stage === 1));
+    if (drawingUp || r.phase === 'board' || r.phase === 'leave') {
+      if (wheelIn.t === 0) wheelIn.from = s.camDist;
+      wheelIn.t += dt;
+      s.camDist = Math.min(s.camDist, THREE.MathUtils.lerp(wheelIn.from, WHEEL_HEAD, THREE.MathUtils.smootherstep(wheelIn.t, 0, WHEEL_IN)));
+    } else wheelIn.t = 0;
     while (s.camDist > 0 && !ballClear(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist, CAM_CLEAR, solidAt)) s.camDist = Math.max(0, s.camDist - 0.1);
     s.camClose = s.camDist < 0.7;
     camera.position.set(eye.x - dx * s.camDist, ay - dy * s.camDist, eye.z - dz * s.camDist);
@@ -2534,13 +2586,13 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // where a snowball's just gone)
       const before = s.facing;
       // (up to speed over a few frames, and slowing as it gets there)
-      const turnTo = (to: number, rate: number) => {
+      const turnTo = (to: number, rate: number, gather = TURN_GATHER) => {
         const w = wrap(to - s.facing) * Math.min(rate, 1 / Math.max(dt, 1e-4));
-        s.facing += (Math.abs(w) < Math.abs(s.turnRate) && w * s.turnRate > 0 ? w : s.turnRate + THREE.MathUtils.clamp(w - s.turnRate, -TURN_GATHER * dt, TURN_GATHER * dt)) * dt;
+        s.facing += (Math.abs(w) < Math.abs(s.turnRate) && w * s.turnRate > 0 ? w : s.turnRate + THREE.MathUtils.clamp(w - s.turnRate, -gather * dt, gather * dt)) * dt;
       };
-      if (inArena && arena.face !== null) s.facing += wrap(arena.face - s.facing) * Math.min(1, dt * 14);
+      if (inArena && arena.face !== null) turnTo(arena.face, 14, TURN_GATHER_GAME);
       else if (inArena) {
-        if (s.speed > 0.35) s.facing += wrap(Math.atan2(-s.vx, -s.vz) - s.facing) * Math.min(1, dt * 13);
+        if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 13, TURN_GATHER_GAME);
       } else if (eyes && over.current.key === 'walk eyes' && !over.current.on) s.facing = s.yaw;
       else if (eyes || s.throwT < 0.3) turnTo(s.yaw, 18);
       else if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 11);
@@ -2665,7 +2717,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // left alone, the view swings round behind the ride, leading into turns
       // so a drift shows the ride's flank without losing the road ahead
       if (s.lookIdle > 0.7) {
-        const k = Math.min(1, dt * (Math.abs(r.speed) > 1 ? 5 : 0.8));
+        // (the faster you're going the sooner, and never off with a jerk)
+        const k = Math.min(1, dt * (0.8 + 4.2 * THREE.MathUtils.smoothstep(Math.abs(r.speed), 0.5, 7)) * THREE.MathUtils.smoothstep(s.lookIdle, 0.6, 1.3));
         // (round to one side of whoever's pushing a buggy, to see it past them)
         s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
         s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over) - s.pitch) * Math.min(1, dt * 1.6);

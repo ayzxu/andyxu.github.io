@@ -679,7 +679,7 @@ function holdBallAt(w: Person) {
   // in the left hand (the racket's in the right)
   b.x = w.x + fx * 0.3 + fz * 0.25;
   b.z = w.z + fz * 0.3 - fx * 0.25;
-  b.y = w.y + 1.0;
+  b.y = w.y + HELD;
   touch(w, 'hold', b.x, b.y, b.z, b.r, 1);
 }
 
@@ -721,11 +721,11 @@ function stepServe(dt: number, you: TennisYou) {
       b.held = 'script';
       b.x = you.x + fx * 0.35 + fz * 0.3;
       b.z = you.z + fz * 0.35 - fx * 0.3;
-      b.y = you.y + 1.0;
+      b.y = you.y + HELD;
       touchYou(b.x, b.y, b.z, 1, false, 1);
-      if (tennis.t > 0.2 && (you.f || tennis.t > 12)) {
+      if (tennis.t > 0.2 && (you.f || tennis.t > TOSS_WAIT)) {
         // (its top a little over where your racket meets it, overhead)
-        tennis.toss = { t: 0, h: 1.6, vh: YOUR_TOSS };
+        tennis.toss = { t: -TOSS_LIFT, h: HELD, vh: YOUR_TOSS };
         const [u, v] = toLocal(you.x, you.z);
         tennis.tossAt = [clamp(u, -court.L - 3, -court.L - 0.15), side > 0 ? clamp(v, 0.2, HALF_W) : clamp(v, -HALF_W, -0.2)];
         arena.run = arena.sprint = 0;
@@ -734,16 +734,16 @@ function stepServe(dt: number, you: TennisYou) {
       return;
     }
     const toss = tennis.toss;
-    toss.t += dt;
-    toss.vh -= 9.81 * dt;
-    toss.h += toss.vh * dt;
+    const up = stepToss(toss, dt);
     const fx = -Math.sin(arena.yaw);
     const fz = -Math.cos(arena.yaw);
-    b.x = you.x + fx * 0.35 + fz * 0.1;
-    b.z = you.z + fz * 0.35 - fx * 0.1;
+    const out = 0.3 - 0.2 * up;
+    b.x = you.x + fx * 0.35 + fz * out;
+    b.z = you.z + fz * 0.35 - fx * out;
     b.y = you.y + toss.h;
-    // (off your left hand as it goes up)
-    if (toss.t < 0.12) touchYou(b.x, b.y, b.z, 1 - toss.t / 0.12, false, 1);
+    // (in your left hand as it's lifted, and off it as it goes up)
+    if (toss.t < 0) touchYou(b.x, b.y, b.z, 1, false, 1);
+    else if (toss.t < 0.12) touchYou(b.x, b.y, b.z, 1 - toss.t / 0.12, false, 1);
     // hit at the top of the toss for the fastest, truest serve (the meter
     // fills as it rises: hit when it's full)
     const quality = tossQuality(toss);
@@ -771,11 +771,12 @@ function stepServe(dt: number, you: TennisYou) {
       }
       return;
     }
-    if (toss.h < 1.0) {
-      // let it drop: toss again
+    if (toss.t > 0 && toss.h < HELD) {
+      // let it drop: toss again (left to itself, after a moment)
       tennis.toss = null;
       tennis.tossAt = null;
       tennis.charge = 0;
+      tennis.t = Math.min(tennis.t, TOSS_WAIT - 1.2);
       setPose('none');
     }
   } else {
@@ -787,22 +788,22 @@ function stepServe(dt: number, you: TennisYou) {
       if (tennis.t > 1.6 && w.play!.pace < 0.4) {
         // (up to just over where the racket meets it, so it's hit as it
         // drops back onto the strings)
-        tennis.toss = { t: 0, h: 1.6, vh: 4.6 };
+        tennis.toss = { t: -TOSS_LIFT, h: HELD, vh: 4.6 };
         setMove(w, 'serve');
       }
       return;
     }
     const toss = tennis.toss;
-    toss.t += dt;
-    toss.vh -= 9.81 * dt;
-    toss.h += toss.vh * dt;
-    b.x = w.x + Math.sin(w.yaw) * 0.3;
-    b.z = w.z + Math.cos(w.yaw) * 0.3;
+    const up = stepToss(toss, dt);
+    const out = 0.25 * (1 - up);
+    b.x = w.x + Math.sin(w.yaw) * 0.3 + Math.cos(w.yaw) * out;
+    b.z = w.z + Math.cos(w.yaw) * 0.3 - Math.sin(w.yaw) * out;
     b.y = w.y + toss.h;
     // off the left hand, then the racket up to meet it
     const top = toss.h + Math.max(0, toss.vh) ** 2 / (2 * 9.81);
     const until = Math.max(0, toss.vh) / 9.81 + Math.sqrt((2 * Math.max(0, top - SERVE_CONTACT)) / 9.81);
-    if (toss.t < 0.12) touch(w, 'hold', b.x, b.y, b.z, b.r, 1, 1 - toss.t / 0.12);
+    if (toss.t < 0) touch(w, 'hold', b.x, b.y, b.z, b.r, 1, 1);
+    else if (toss.t < 0.12) touch(w, 'hold', b.x, b.y, b.z, b.r, 1, 1 - toss.t / 0.12);
     else touch(w, 'racket', b.x, b.y, b.z, b.r, -1, strikeWeight(-until));
     if (toss.vh < 0 && toss.h <= SERVE_CONTACT) {
       struck(b);
@@ -814,6 +815,34 @@ function stepServe(dt: number, you: TennisYou) {
 /** Your serve's swing: how long from the press to the strike (s), and the one under way */
 export const SERVE_WIND = 0.11;
 let serving: { t: number; quality: number; aimX: number; aimY: number } | null = null;
+
+/** The ball held ready to serve, and where it leaves the hand on the way up
+    (m over the feet); how long the arm takes to lift it there (s); and how
+    long you've got before it's tossed for you */
+const HELD = 1.0;
+const TOSSED_FROM = 1.6;
+export const TOSS_LIFT = 0.22;
+const TOSS_WAIT = 12;
+
+/** A frame of a toss: lifted in the hand, slowly and then quicker, till it's
+    going up at the speed it leaves it (`t` < 0), then on its own. How far
+    through the lift it is (1 from then on). */
+function stepToss(toss: { t: number; h: number; vh: number }, dt: number): number {
+  toss.t += dt;
+  if (toss.t < 0) {
+    const k = 1 + toss.t / TOSS_LIFT;
+    const k2 = k * k;
+    const k3 = k2 * k;
+    toss.h = HELD + (TOSSED_FROM - HELD) * (3 * k2 - 2 * k3) + (k3 - k2) * toss.vh * TOSS_LIFT;
+    return 3 * k2 - 2 * k3;
+  }
+  // (the part of the frame it's been let go for)
+  const free = Math.min(dt, toss.t);
+  if (toss.t < dt) toss.h = TOSSED_FROM;
+  toss.vh -= 9.81 * free;
+  toss.h += toss.vh * free;
+  return 1;
+}
 
 /** How good a serve hit now would be: 1 at the very top of the toss,
     nothing a good metre below it (how far below the top is how far it has
