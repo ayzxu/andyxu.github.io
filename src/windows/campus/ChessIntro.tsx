@@ -8,6 +8,7 @@
    or click skips it; reduced motion never sees it. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { skips } from './chessIntroSkip';
 
 /** Seconds, start to finish */
 const LENGTH = 3.6;
@@ -135,8 +136,7 @@ export default function ChessIntro({
     };
     const onKey = (e: KeyboardEvent) => {
       e.preventDefault();
-      // (a key still held from sitting down repeats: that's not a skip)
-      if (!e.repeat) leave.current();
+      if (skips(e, began)) leave.current();
     };
     window.addEventListener('keydown', onKey);
     return () => {
