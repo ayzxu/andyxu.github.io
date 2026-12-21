@@ -57,7 +57,29 @@ describe('the controls page', () => {
     expect(noFull?.what).toMatch(/doesn’t allow/);
   });
 
-  it('falls back to the first section for a mode with no touch section', () => {
-    expect(controlsPage('fly', true, true)[0].id).toBe('walk');
+  it('puts the flyover first on touch too, now it has a section there', () => {
+    expect(controlsPage('fly', true, true)[0].id).toBe('fly');
+  });
+});
+
+describe('the controls page on touch', () => {
+  it('has a section for everything the keyboard page has: nothing you can only learn with a keyboard', () => {
+    const ids = (touch: boolean) => new Set(controlsPage('walk', touch, true).map((s) => s.id));
+    const keyboard = ids(false);
+    const touch = ids(true);
+    for (const id of keyboard) expect(touch, id).toContain(id);
+  });
+
+  it('names buttons the window really draws: the race has its Again, the field goal its panel', () => {
+    const page = controlsPage('race', true, true);
+    expect(page[0].id).toBe('race');
+    expect(page[0].rows.flatMap((r) => r.keys)).toContain('Again');
+    // (drawn on the pad while a race is on, and it starts the race again)
+    expect(windowSource).toMatch(/race !== 'off' \?[\s\S]{0,400}onClick=\{startRace\}>\s*Again/);
+    const kick = controlsPage('kick', true, true)[0];
+    expect(kick.id).toBe('kick');
+    for (const k of ['−5', '+5', 'Kick', 'Done']) expect(kick.rows.flatMap((r) => r.keys), k).toContain(k);
+    // and the walking buttons, which do nothing lined up for a kick, are put away
+    expect(windowSource).toContain(") : kicking !== 'off' ? null : (");
   });
 });
