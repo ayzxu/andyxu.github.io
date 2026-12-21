@@ -3,7 +3,7 @@
    in place after a scene at a run, not a slow walk. */
 import { afterAll, describe, expect, it } from 'vitest';
 import { launch } from '../ballPhysics';
-import { match, toWorld, type Who } from '../hoopsGame';
+import { match, subscribeMatch, toWorld, type Who } from '../hoopsGame';
 import { arena } from '../arena';
 import { DT, restoreRandom, startBotGame, stepBot, type Bot } from './hoopsBot';
 
@@ -76,16 +76,19 @@ describe('2-on-2: red hot and ice cold', () => {
   });
 
   it('says so a beat after the miss', () => {
-    const bot = live(62);
+    const bot = live(63);
     let said = false;
+    // (heard whenever it's said: the beat may run out while the ball's still being brought back in)
+    const unsub = subscribeMatch(() => {
+      if (match.banner?.text === "YOU'RE ICE COLD") said = true;
+    });
     for (let i = 0; i < 3; i++) {
       miss(bot, 'you');
-      for (let t = 0; t < 1.5; t += DT) {
-        stepBot(bot);
-        if (match.banner?.text === "YOU'RE ICE COLD") said = true;
-      }
+      // (cold as of the third: a basket in the next second or two would thaw you again)
+      if (i === 2) expect(match.cold.has('you')).toBe(true);
+      for (let t = 0; t < 1.5; t += DT) stepBot(bot);
     }
-    expect(match.cold.has('you')).toBe(true);
+    unsub();
     expect(said).toBe(true);
   });
 

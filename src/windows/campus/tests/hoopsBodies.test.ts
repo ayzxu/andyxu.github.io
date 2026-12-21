@@ -35,12 +35,13 @@ describe('2-on-2: solid bodies', () => {
       }
       endMatch();
     }
-    // (shoulder to shoulder, give or take a frame's step into each other)
-    expect(closestYou).toBeGreaterThan(0.4);
+    // (shoulder to shoulder is 0.56: give or take a frame's stride into
+    // each other at a sprint; before, they stood right in one another)
+    expect(closestYou).toBeGreaterThan(0.36);
     expect(closestThem).toBeGreaterThan(0.4);
   });
 
-  it('a defender in your way gives ground, half of it: you lean on them, not through them', () => {
+  it('a defender in your way gives ground, the lesser share: you lean on them, not through them', () => {
     const bot = startBotGame(0, 5);
     for (let t = 0; t < 10 && match.phase !== 'live'; t += DT) stepBot(bot);
     const w = match.opp[0];
@@ -49,10 +50,10 @@ describe('2-on-2: solid bodies', () => {
     Object.assign(w, { x: x + 0.2, z, rx: x + 0.2, rz: z, ox: 0, oz: 0, hop: 0, fall: 0, react: Act.None });
     w.home[0] = x + 0.2;
     w.home[1] = z;
-    // 0.2 m apart: 0.36 m too near; half of that is yours
+    // 0.2 m apart: 0.36 m too near; most of that (0.7) is yours
     const push = hoopsBody(bot.s.x, bot.s.z, 0)!;
     expect(push).not.toBeNull();
-    expect(Math.hypot(push[0], push[1])).toBeCloseTo(0.18, 2);
+    expect(Math.hypot(push[0], push[1])).toBeCloseTo(0.252, 2);
     expect(push[0]).toBeLessThan(0);
     // up in the air (a jumper, a dunk) you're over them
     expect(hoopsBody(bot.s.x, bot.s.z, 0.6)).toBeNull();

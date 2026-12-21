@@ -11,6 +11,10 @@ import { DT, restoreRandom, startBotGame, stepBot } from './hoopsBot';
 
 afterAll(restoreRandom);
 
+/** (read through a call: the game changes these under the checker's feet) */
+const flight = () => match.flight;
+const toss = () => match.toss;
+
 function put(w: Person, x: number, z: number) {
   Object.assign(w, { x, z, rx: x, rz: z, ox: 0, oz: 0, vx: 0, vz: 0, hop: 0, vy: 0 });
   w.home[0] = x;
@@ -46,7 +50,7 @@ describe('2-on-2: passes wound up', () => {
     let last = [b.x, b.y, b.z];
     let worstStep = 0;
     let out = 0;
-    for (let k = 0; k < 120 && match.flight?.kind !== 'pass'; k++) {
+    for (let k = 0; k < 120 && flight()?.kind !== 'pass'; k++) {
       stepBot(bot);
       if (match.throwing) {
         wound++;
@@ -58,7 +62,7 @@ describe('2-on-2: passes wound up', () => {
       }
       last = [b.x, b.y, b.z];
     }
-    expect(match.flight?.kind).toBe('pass');
+    expect(flight()?.kind).toBe('pass');
     // wound up for NPC_PASS: several frames of it, the ball eased out (no jump into the hands)
     expect(wound).toBeGreaterThanOrEqual(Math.floor(NPC_PASS / DT) - 1);
     expect(worstStep).toBeLessThan(0.3);
@@ -86,7 +90,7 @@ describe('2-on-2: passes wound up', () => {
       stepBot(bot);
       // (the scene's own clock for your arms)
       arena.poseT += DT;
-      const tt = match.toss;
+      const tt = toss();
       if (tt && tt.lead > 0) {
         lead++;
         expect(arena.pose).toBe('pass');

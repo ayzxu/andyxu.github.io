@@ -461,14 +461,17 @@ export function hoopsKeep(x: number, z: number): [number, number] | null {
   if (!match.on || !match.court || match.phase === 'over') return null;
   return intoApron(x, z);
 }
-/** how near the middles of two bodies on their feet can come (m): shoulder to shoulder */
+/** how near the middles of two bodies on their feet can come (m): shoulder
+    to shoulder; and how much of the way out of one of them is yours (they
+    stand their ground: you lean on a defender, you don't run them over) */
 const BODY = 0.56;
+const YOUR_SHARE = 0.7;
 /** someone stood on the floor in the way (not up in the air, hung on the rim or going over) */
 const inTheWay = (w: Person) => !hanging(w) && w.hop < 0.35 && w.fall === 0 && w.react !== Act.Knocked && w.react !== Act.Down;
 /**
  * Bodies are solid: you can't stand in (or run through) another player.
- * Where you overlap one, half the way out of them is yours (the other half
- * is theirs, stepMatch): how far to move you, or null. Leaning on a defender
+ * Where you overlap one, most of the way out of them is yours (the rest is
+ * theirs, stepMatch): how far to move you, or null. Leaning on a defender
  * moves them back, slowly; getting by them takes going round.
  */
 export function hoopsBody(x: number, z: number, up: number): [number, number] | null {
@@ -483,8 +486,8 @@ export function hoopsBody(x: number, z: number, up: number): [number, number] | 
     if (d >= BODY) continue;
     // (right on top of each other: out toward the top of the key)
     const [ux, uz] = d > 1e-3 ? [ax / d, az / d] : [match.hoop!.nx, match.hoop!.nz];
-    dx += ux * (BODY - d) * 0.5;
-    dz += uz * (BODY - d) * 0.5;
+    dx += ux * (BODY - d) * YOUR_SHARE;
+    dz += uz * (BODY - d) * YOUR_SHARE;
   }
   return dx || dz ? [dx, dz] : null;
 }
@@ -1127,8 +1130,8 @@ export function stepMatch(dt: number, you: YouInput) {
         const d = Math.hypot(ax, az);
         if (d < BODY) {
           const [ux, uz] = d > 1e-3 ? [ax / d, az / d] : [-match.hoop!.nx, -match.hoop!.nz];
-          // (all of what's left: your half was taken before this frame's step, hoopsBody)
-          shift(w, ux * (BODY - d), uz * (BODY - d));
+          // (most of what's left: your share was taken before this frame's step, hoopsBody)
+          shift(w, ux * (BODY - d) * 0.6, uz * (BODY - d) * 0.6);
         }
       }
       for (let j = i + 1; j < ps.length; j++) {
