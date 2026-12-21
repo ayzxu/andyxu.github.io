@@ -147,6 +147,9 @@ const SWATCH: Record<Paint, string> = {
   carbon: 'repeating-conic-gradient(#2a2c30 0 25%, #141518 0 50%) 0 0 / 6px 6px',
 };
 
+/** A window too small for the desktop layout: the same line the phone shell is drawn at (App.css) */
+export const SMALL_WINDOW = '(max-width: 767px), (max-height: 519px)';
+
 function useMedia(query: string): boolean {
   const [match, setMatch] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
@@ -443,7 +446,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const { theme } = useSettings();
   const graphics = useCampusGraphics();
   const reducedMotion = useMedia('(prefers-reduced-motion: reduce)');
-  const touch = useMedia('(pointer: coarse)');
+  // the phone layout (stick, pad, the actions in a menu): for a finger, and
+  // for any window as small as a phone's, where the desktop's rows of
+  // buttons and its panels don't fit (the keys and the mouse work as ever)
+  const coarse = useMedia('(pointer: coarse)');
+  const small = useMedia(SMALL_WINDOW);
+  const touch = coarse || small;
   // the loading screen over the window (CampusLoader): the code is here and
   // the world built; it lifts once the first frames, and the people, are in
   const boot = useBoot();
