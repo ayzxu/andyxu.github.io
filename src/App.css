@@ -3840,39 +3840,71 @@ button.chess-move-san.current {
   }
 }
 
-.chess-intro-side {
+.chess-intro-side,
+.chess-intro-fighter {
   position: absolute;
-  inset: 0;
   animation: 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.1) 1.12s both;
 }
 
-.chess-intro-you {
+.chess-intro-side {
+  inset: 0;
+}
+
+.chess-intro-side.chess-intro-you {
   clip-path: polygon(0 0, 100% 0, 0 100%);
   background: linear-gradient(135deg, #1d3f8f, #0d1f4d 70%);
+}
+
+.chess-intro-side.chess-intro-them {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  background: linear-gradient(135deg, #7a0d1d 30%, #c41230);
+}
+
+/* (each half and whoever's on it come in together, from its own side) */
+.chess-intro-you {
   animation-name: chess-intro-from-left;
 }
 
 .chess-intro-them {
-  clip-path: polygon(100% 0, 100% 100%, 0 100%);
-  background: linear-gradient(135deg, #7a0d1d 30%, #c41230);
   animation-name: chess-intro-from-right;
 }
 
 @keyframes chess-intro-from-left {
   from {
-    transform: translateX(-105%);
+    transform: translateX(-105cqw);
   }
 }
 
 @keyframes chess-intro-from-right {
   from {
-    transform: translateX(105%);
+    transform: translateX(105cqw);
   }
 }
 
+/* a king and its name plate, side by side, in its own corner: yours top
+   left, theirs bottom right over the text box, clear of VS in the middle
+   whatever shape the window is */
+.chess-intro-fighter {
+  display: flex;
+  align-items: center;
+  gap: 2.5cqw;
+  max-width: 62cqw;
+}
+
+.chess-intro-fighter.chess-intro-you {
+  left: 6cqw;
+  top: 7cqh;
+}
+
+.chess-intro-fighter.chess-intro-them {
+  right: 6cqw;
+  bottom: 25cqh;
+  flex-direction: row-reverse;
+}
+
 .chess-intro-piece {
-  position: absolute;
-  font-size: 34cqh;
+  flex: none;
+  font-size: min(30cqh, 19cqw);
   line-height: 1;
   color: #ffffff;
   text-shadow:
@@ -3881,14 +3913,7 @@ button.chess-move-san.current {
   animation: chess-intro-bob 0.9s ease-in-out 1.5s infinite alternate;
 }
 
-.chess-intro-you .chess-intro-piece {
-  left: 9cqw;
-  top: 6cqh;
-}
-
 .chess-intro-them .chess-intro-piece {
-  right: 9cqw;
-  bottom: 24cqh;
   color: #111111;
   text-shadow: 0.6cqh 0.6cqh 0 #ffffff;
 }
@@ -3900,8 +3925,8 @@ button.chess-move-san.current {
 }
 
 .chess-intro-plate {
-  position: absolute;
   display: grid;
+  min-width: 0;
   gap: 6px;
   padding: 8px 12px;
   background: #ffffff;
@@ -3915,14 +3940,7 @@ button.chess-move-san.current {
   font-size: 0.6em;
 }
 
-.chess-intro-you .chess-intro-plate {
-  left: 34cqw;
-  top: 14cqh;
-}
-
 .chess-intro-them .chess-intro-plate {
-  right: 34cqw;
-  bottom: 36cqh;
   text-align: right;
 }
 
@@ -3958,9 +3976,9 @@ button.chess-move-san.current {
 .chess-intro-vs {
   position: absolute;
   left: 50%;
-  top: 42%;
+  top: 44%;
   translate: -50% -50%;
-  font-size: clamp(28px, 11cqh, 96px);
+  font-size: clamp(20px, min(11cqh, 9cqw), 96px);
   color: #f2b705;
   -webkit-text-stroke: 3px #000000;
   text-shadow: 6px 6px 0 #000000;
@@ -3986,12 +4004,13 @@ button.chess-move-san.current {
   right: 4%;
   bottom: 4%;
   margin: 0;
-  padding: 14px 18px;
+  padding: 14px clamp(8px, 2cqw, 18px);
   background: #ffffff;
   color: #000000;
   border: 5px double #000000;
   box-shadow: 0 0 0 3px #ffffff;
-  font-size: clamp(8px, 1.5cqw, 13px);
+  /* (small enough, in a narrow window, for the whole line to fit) */
+  font-size: clamp(5px, 1.75cqw, 13px);
   line-height: 1.6;
   opacity: 0;
   animation: chess-intro-lines-in 0.12s linear 2.05s forwards;
