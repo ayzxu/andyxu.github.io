@@ -169,6 +169,10 @@ function featureKind(t) {
   if (t.golf === 'green') return { k: 'green' };
   if (t.amenity === 'parking' && t.parking !== 'underground' && t.parking !== 'multi-storey' && !t.building) return { k: 'lot' };
   if (t.leisure === 'park' || t.leisure === 'garden' || t.leisure === 'dog_park') return { k: 'park' };
+  // (with their names: the engine builds some of these its own way, cityLandmarks.ts)
+  if (t.leisure === 'stadium' && !t.building && t.name) return { k: 'stadium', n: t.name };
+  if (['school', 'college', 'university'].includes(t.amenity) && t.name) return { k: 'school', n: t.name };
+  if (t.amenity === 'fountain') return { k: 'fountain' };
   return null;
 }
 function addFeature(t, ring) {
@@ -177,7 +181,7 @@ function addFeature(t, ring) {
   ring = cleanRing(ring);
   if (ring.length < 3) return;
   const area = Math.abs(signedArea(ring));
-  if (area < 12 || area > (f.k === 'park' ? 3e6 : 120000)) return;
+  if (area < 12 || area > (f.k === 'park' || f.k === 'school' ? 3e6 : f.k === 'stadium' ? 4e5 : 120000)) return;
   const [cx, cz] = centre(ring);
   if (!wanted(cx, cz)) return;
   features.push({ ...f, ring });
@@ -1038,6 +1042,7 @@ for (const f of features) {
       const key = `${i}_${j}`;
       const out = { k: f.k, p: local(f.ring, key) };
       if (f.s) out.s = f.s;
+      if (f.n) out.n = f.n;
       chunk(key).f.push(out);
     }
 }

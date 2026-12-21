@@ -120,7 +120,7 @@ function paintFeatures(c: Ctx, features: Feature[], px: (x: number) => number, p
   const line = (w: number) => Math.max(1.2 / k, w);
   const order = ['lot', 'sand', 'green', 'pitch', 'track', 'pool', 'play'];
   for (const f of [...features].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))) {
-    if ((f.kind === 'lot') !== first || f.ring.length < 3 || f.kind === 'park') continue;
+    if ((f.kind === 'lot') !== first || f.ring.length < 3 || !order.includes(f.kind)) continue;
     const r = rectRound(f.ring);
     // (too small to line: just its colour)
     if (f.kind === 'pitch' && (r.wid < 4 || r.len < 6)) {
