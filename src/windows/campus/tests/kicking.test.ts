@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CARRY,
   MAX_YARDS,
+  RUNUP,
   fieldAt,
   headingToPosts,
   isGood,
   judge,
   kick,
+  kickerAt,
   leaveKick,
   pressKick,
   setKick,
@@ -17,6 +20,7 @@ import {
 } from '../kicking';
 import { pitchLocal } from '../pitches';
 import { PITCHES } from '../world';
+import { animateRunner, buildRunner, kickBody } from '../runner';
 
 const gesling = PITCHES.find((p) => p.kind === 'football' && Math.hypot(p.x - 213.8, p.z - 1.4) < 2)!;
 const calm = { x: 0, z: 0 };
@@ -125,5 +129,105 @@ describe('a kick, played', () => {
     expect(kick.yards).toBe(MAX_YARDS);
     leaveKick();
     expect(kick.phase).toBe('off');
+  });
+});
+
+describe('the kicker', () => {
+  const DT = 1 / 60;
+  const lineUp = () => {
+    expect(startKick(gesling.x, gesling.z, Math.atan2(-gesling.ux, -gesling.uz))).toBe(true);
+    setKick({ yards: 25, hash: 'middle' });
+    kick.wind = { x: 0, z: 0 };
+  };
+
+  it('runs up to plant beside the ball on the frame it goes, skips on through, and walks back to the mark: never put anywhere', () => {
+    lineUp();
+    // on the mark: two steps back and off to the left
+    expect(kickerAt().back).toBeCloseTo(2.16, 9);
+    expect(kickerAt().side).toBeCloseTo(1.4, 9);
+    pressKick();
+    for (let i = 0; i < 53; i++) stepKick(DT);
+    pressKick();
+    let was = kickerAt();
+    let fastest = 0;
+    const moved = () => {
+      const at = kickerAt();
+      fastest = Math.max(fastest, Math.hypot(at.back - was.back, at.side - was.side) / DT);
+      was = at;
+    };
+    let struck: { back: number; side: number } | null = null;
+    while (kick.phase === 'runup') {
+      stepKick(DT);
+      moved();
+      if (kick.phase === 'flight') struck = kickerAt();
+    }
+    // the plant: where the kicking foot reaches the ball
+    expect(struck!.back).toBeCloseTo(0.26, 6);
+    expect(struck!.side).toBeCloseTo(0.3, 6);
+    // (a run-up's a sprint, not a jump: 2.2 m in RUNUP seconds)
+    expect(fastest).toBeLessThan((Math.hypot(1.9, 1.1) / RUNUP) * 1.05);
+    for (let i = 0; i < 30; i++) {
+      stepKick(DT);
+      moved();
+    }
+    // carried on past the plant
+    expect(kickerAt().back).toBeCloseTo(0.26 - CARRY, 3);
+    for (let t = 0; t < 8 && kick.phase !== 'result'; t += DT) {
+      stepKick(DT);
+      moved();
+    }
+    expect(kickerAt().back).toBeCloseTo(0.26 - CARRY, 6);
+    // the next kick: walked back
+    pressKick();
+    expect(kick.phase).toBe('aim');
+    fastest = 0;
+    let frames = 0;
+    while (kickerAt().back < 2.16 - 1e-9 && frames < 600) {
+      stepKick(DT);
+      moved();
+      frames++;
+    }
+    expect(kickerAt().back).toBeCloseTo(2.16, 9);
+    expect(kickerAt().side).toBeCloseTo(1.4, 9);
+    expect(frames * DT).toBeGreaterThan(0.6);
+    expect(frames * DT).toBeLessThan(1.2);
+    expect(fastest).toBeLessThan(3.2);
+    leaveKick();
+  });
+
+  it('kicks with all of them: arms out as the leg draws back, head down on the ball at the strike, round and up after it', () => {
+    const rig = buildRunner();
+    const anim = { phase: 0, time: 0, air: 0, bank: 0 };
+    const pose = (t: number) => {
+      rig.root.position.set(0, 0, 0);
+      rig.root.rotation.set(0, 0, 0);
+      animateRunner(rig, anim, 0, false, 0, 0, () => 0);
+      const rest = { neck: rig.neck.rotation.x, hips: rig.body.position.y, l: rig.shoulder[0].rotation.z };
+      kickBody(rig, t);
+      return rest;
+    };
+    // drawn back: the hips open to the right, the shoulders against them, the left arm out wide
+    let rest = pose(-0.06);
+    expect(rig.pelvis.rotation.y).toBeLessThan(-0.25);
+    expect(rig.spine.rotation.y).toBeGreaterThan(0.3);
+    expect(rig.shoulder[0].rotation.z).toBeGreaterThan(rest.l + 0.6);
+    expect(rig.shoulder[1].rotation.x).toBeGreaterThan(0.5);
+    // the strike: eyes down on the ball
+    rest = pose(0);
+    expect(rig.neck.rotation.x).toBeGreaterThan(rest.neck + 0.35);
+    // through it: the hips round past square, the shoulders the other way, up off the planted foot
+    rest = pose(0.19);
+    expect(rig.pelvis.rotation.y).toBeGreaterThan(0.3);
+    expect(rig.spine.rotation.y).toBeLessThan(-0.35);
+    expect(rig.body.position.y).toBeGreaterThan(rest.hips + 0.06);
+    expect(rig.shoulder[0].rotation.x).toBeLessThan(-0.8);
+    // then the head up after the ball
+    rest = pose(0.36);
+    expect(rig.neck.rotation.x).toBeLessThan(rest.neck - 0.2);
+    // and it's over: nothing of it left
+    rest = pose(0.7);
+    expect(rig.neck.rotation.x).toBe(rest.neck);
+    expect(rig.body.position.y).toBe(rest.hips);
+    rig.dispose();
   });
 });

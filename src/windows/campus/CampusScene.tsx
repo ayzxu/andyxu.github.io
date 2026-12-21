@@ -57,7 +57,7 @@ import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
 import { stepThrown, throwOff, thrownBody } from './thrown';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -90,7 +90,7 @@ import { FieldGoal } from './FieldGoal';
 import { Topple } from './ToppleScene';
 import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
 import { P as PIECE } from './topple';
-import { RUNUP, aimBy, aimHeading, fieldAt, kick as fieldGoal, leaveKick, stepKick } from './kicking';
+import { RUNUP, aimBy, aimHeading, fieldAt, kick as fieldGoal, kickerAt, leaveKick, stepKick } from './kicking';
 import { Sports } from './Sports';
 import { Outskirts } from './OutskirtsScene';
 import { palettes } from './palettes';
@@ -1989,10 +1989,9 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
   const ball = fieldGoal.spot;
   // soccer style: lined up a couple of steps back and off to the left, then
   // a diagonal run-up to plant beside the ball
-  const runup = fieldGoal.phase === 'runup' ? Math.min(1, fieldGoal.t / RUNUP) : fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter' ? 0 : 1;
-  // (planted close enough for the kicking foot to reach it: contact.ts footRig)
-  const back = 0.26 + 1.9 * (1 - runup);
-  const side = 0.3 + 1.1 * (1 - runup);
+  // (planted close enough for the kicking foot to reach it: contact.ts footRig;
+  // carried on a skip past the plant by the kick, and walked back after)
+  const { back, side } = kickerAt();
   const was = { x: s.x, z: s.z };
   s.x = ball.x - f.x * back + f.z * side;
   s.z = ball.z - f.z * back - f.x * side;
@@ -2010,7 +2009,9 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
 
   // the camera: behind the kicker, a little high
   const g = groundAt(ball.x, ball.z);
-  camera.position.set(ball.x - f.x * 5.6, Math.max(g + 1.75, groundAt(ball.x - f.x * 5.6, ball.z - f.z * 5.6) + 1.2), ball.z - f.z * 5.6);
+  // (far enough back that the kicker's feet are in it, over the panel)
+  const off = 7;
+  camera.position.set(ball.x - f.x * off, Math.max(g + 1.95, groundAt(ball.x - f.x * off, ball.z - f.z * off) + 1.2), ball.z - f.z * off);
   const b = fieldGoal.ball;
   let tx: number;
   let ty: number;
@@ -2024,7 +2025,7 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
     const p = fieldGoal.pitch;
     const reach = p ? fieldGoal.yards * (p.len / 120) : 30;
     tx = ball.x + f.x * reach;
-    ty = g + 2.6;
+    ty = g + 1.6;
     tz = ball.z + f.z * reach;
   }
   if (look.lengthSq() === 0 || fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter') look.set(tx, ty, tz);
@@ -2057,6 +2058,8 @@ function kickLeg(rig: Rig, t: number) {
   // the planted foot's knee giving a little under the weight
   const plant = THREE.MathUtils.smoothstep(t, -0.12, 0) * (1 - THREE.MathUtils.smoothstep(t, 0.15, 0.45));
   rig.knee[0].rotation.x += (0.35 - rig.knee[0].rotation.x) * plant;
+  // and the rest of them in it
+  kickBody(rig, t);
   // through the ball
   const w = strikeWeight(t, 0.08, 0.05);
   if (w > 0) {

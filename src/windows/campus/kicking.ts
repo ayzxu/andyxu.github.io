@@ -214,9 +214,36 @@ export const kick = {
   /** seconds left of watching the ball after the verdict */
   linger: 0,
   stats: loadStats(),
+  /** how far through the run-up the kicker stands, 0 (on their mark, two
+      steps back and off to the left) … 1 (planted beside the ball), and the
+      metres the kick's carried them on past the plant */
+  stand: 0,
+  carry: 0,
   /** bumped whenever something the HUD shows in text changes */
   version: 0,
 };
+
+/** Metres the kick carries the kicker on, a skip through on the planted
+    foot; seconds it takes; and seconds to walk back to the mark after */
+export const CARRY = 0.42;
+const CARRY_TIME = 0.36;
+const WALK_BACK = 0.9;
+
+/** Where the kicker stands: metres behind the ball along the aim, and to its left */
+export function kickerAt(): { back: number; side: number } {
+  return { back: 0.26 + 1.9 * (1 - kick.stand) - kick.carry, side: 0.3 + 1.1 * (1 - kick.stand) };
+}
+
+/** The kicker to where the kick has them: up to the ball as the run-up
+    goes, on through after it, and walked back to the mark (not put there)
+    for the next */
+function stance(dt: number) {
+  const up = kick.phase === 'runup' ? Math.min(1, kick.t / RUNUP) : kick.phase === 'flight' || kick.phase === 'result' ? 1 : 0;
+  kick.stand = up >= kick.stand ? up : Math.max(up, kick.stand - dt / WALK_BACK);
+  const k = Math.min(1, kick.t / CARRY_TIME);
+  const on = kick.phase === 'flight' ? CARRY * k * (2 - k) : kick.phase === 'result' ? CARRY : 0;
+  kick.carry = on >= kick.carry ? on : Math.max(on, kick.carry - (CARRY * dt) / WALK_BACK);
+}
 
 /** The heading the kick will go off at */
 export const aimHeading = () => kick.straight + (kick.aim * Math.PI) / 180;
@@ -255,6 +282,8 @@ export function startKick(x: number, z: number, facing: number): boolean {
   claimArea('kick', { x: p.x, z: p.z, ux: p.ux, uz: p.uz, hu: p.len / 2 + p.run[0], hv: p.wid / 2 + p.run[1] }, () => []);
   newWind();
   spot();
+  kick.stand = 0;
+  kick.carry = 0;
   return true;
 }
 
@@ -300,6 +329,11 @@ export function aimBy(deg: number) {
 
 /** The kick's frame: the meter, the run-up, the flight and the verdict */
 export function stepKick(dt: number) {
+  step(dt);
+  stance(dt);
+}
+
+function step(dt: number) {
   if (kick.phase === 'meter') {
     kick.meterT += dt;
     // up and back down, over and over: wait too long and it's weak again
