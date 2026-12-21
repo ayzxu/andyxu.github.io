@@ -11,6 +11,7 @@
    heading): the spin, the flip and the shove are only how it's drawn. */
 
 import { sfx } from './sfx';
+import { BAIL_THROW } from './thrown';
 import type { RideInput, RideState } from './drive';
 
 export type TrickKind = 'kickflip' | 'heelflip' | 'shuvit';
@@ -248,6 +249,13 @@ export function landSkate(r: RideState, ridden: boolean, impact = 5) {
       sk.call = { text: 'Bail', points: 0, bail: true, t: CALL_TIME };
       sk.stumble = STUMBLE;
       sk.landK = 1;
+      // at speed the board stops and you don't: off it, head first (thrown.ts)
+      if (Math.abs(r.speed) > BAIL_THROW) {
+        // (kept negative: a bail, not a wall)
+        r.thrown = -Math.abs(r.speed);
+        r.thrownX = -Math.sin(r.heading) * Math.sign(r.speed);
+        r.thrownZ = -Math.cos(r.heading) * Math.sign(r.speed);
+      }
       r.speed *= 0.3;
       r.bump = 1;
       r.drift = 0;

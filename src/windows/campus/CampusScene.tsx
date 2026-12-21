@@ -56,7 +56,8 @@ import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, JET_TIP, poseThrow, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { stepThrown, throwOff, thrownBody } from './thrown';
+import { animateRunner, buildRunner, fitRig, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -198,6 +199,8 @@ type SceneProps = {
   onNearCar?: (near: boolean) => void;
   /** by the Ferris wheel, free to ride it */
   onNearWheel?: (near: boolean) => void;
+  /** thrown off the ride in a crash: you're on foot now */
+  onThrown?: () => void;
   /** by a court free for a game: a basketball court or a tennis court */
   onNearCourt?: (near: NearCourt) => void;
   /** a phone or tablet: the guide's ghost floats no keys */
@@ -221,6 +224,7 @@ export default function CampusScene({
   onNearChess,
   onNearCar,
   onNearWheel,
+  onThrown,
   onNearCourt,
   touch = false,
 }: SceneProps) {
@@ -263,6 +267,7 @@ export default function CampusScene({
         onNearChess={onNearChess}
         onNearCar={onNearCar}
         onNearWheel={onNearWheel}
+        onThrown={onThrown}
       />
       <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} quality={quality} player={player} light={light} />
       <Ground modern={modern} fine={quality.ao > 0} />
@@ -1546,6 +1551,19 @@ function Runner({
       yourHand.at = performance.now();
     }
     if (fieldGoal.phase === 'runup' || fieldGoal.phase === 'flight') kickLeg(rig, fieldGoal.phase === 'runup' ? fieldGoal.t - RUNUP : fieldGoal.t);
+    // thrown off the ride: tumbling through the air, sprawled, getting up
+    // (tipped about the hips, which come down to the ground as you land)
+    if (s.thrown && s.mode === 'walk') {
+      const th = s.thrown;
+      poseThrown(rig, th, anim.current.time);
+      const b = thrownBody(th);
+      // (poseThrown has the body hung on the root at the hips: the root is where they are)
+      rig.root.rotation.set(b.tilt, th.facing + Math.PI, 0, 'YXZ');
+      rig.root.position.set(s.x, s.y + b.hips, s.z);
+      for (const w of rig.wings) w.visible = false;
+      rig.racket.visible = false;
+      return;
+    }
     const g = s.glide;
     // up on the jetpack: hung from it, tipped the way you're going (about
     // the hips), the legs trailing
@@ -1776,6 +1794,8 @@ type WalkerProps = {
   onNearChess: (near: boolean) => void;
   onNearCar?: (near: boolean) => void;
   onNearWheel?: (near: boolean) => void;
+  /** thrown off the ride in a crash: you're on foot now */
+  onThrown?: () => void;
 };
 
 /** The shortest way round to an angle */
@@ -2078,7 +2098,7 @@ function runTopple(s: PlayerState, camera: THREE.PerspectiveCamera, dt: number) 
   s.pitch = -0.08;
 }
 
-function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearTrack, onNearChess, onNearCar, onNearWheel }: WalkerProps) {
+function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearTrack, onNearChess, onNearCar, onNearWheel, onThrown }: WalkerProps) {
   const { camera } = useThree();
   const lastPlace = useRef<string | null | undefined>(undefined);
   const lastNear = useRef(false);
@@ -2137,6 +2157,17 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     // in a buggy, the race says when the pushers may push
     stepRide(s.ride, spec, input && spec.roll ? trialInput(input, s.ride) : input, dt, jack.car);
     // and a car you got out of rolls to a stop
+    // (a tumble's over if you're put somewhere else: onto a ride, into a game, a seat)
+    if (s.thrown && (s.mode !== 'walk' || arena.on || s.seat || topple.on)) s.thrown = null;
+    // a crash on two wheels (or a bail off the board at speed): off it, through the air
+    if (s.ride.thrown !== 0) {
+      const r = s.ride;
+      if (riding && !jack.car && trial.phase === 'off') {
+        throwOff(s, Math.abs(r.thrown), r.thrownX, r.thrownZ, r.thrown < 0 ? 'bail' : 'wall');
+        onThrown?.();
+      }
+      r.thrown = 0;
+    }
     stepLeft(dt);
     stepTrial(s, dt);
 
@@ -2232,13 +2263,19 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       if (held(s, 'KeyD', 'ArrowRight')) side += 1;
       fwd -= s.joy.y;
       side += s.joy.x;
+      // thrown off the ride: nothing you press counts till you're up
+      const thrown = s.thrown;
+      if (thrown) {
+        fwd = side = 0;
+        s.jump = s.glideAsk = s.throwAsk = false;
+      }
       const mag = Math.hypot(fwd, side);
       if (mag > 1) {
         fwd /= mag;
         side /= mag;
       }
       const jet = s.jet;
-      const sprint = held(s, 'ShiftLeft', 'ShiftRight') || Math.hypot(s.joy.x, s.joy.y) > 0.94;
+      const sprint = !thrown && (held(s, 'ShiftLeft', 'ShiftRight') || Math.hypot(s.joy.x, s.joy.y) > 0.94);
       // a tap of Shift in the air, the jetpack on and high enough: the wings
       // open (and another tap folds them)
       const tapped = s.glideAsk;
@@ -2263,7 +2300,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         if (s.y > groundAt(s.x, s.z) + JET_CEILING * 2 && s.vy > 0) s.vy = 0;
       }
       // on the jetpack you can steer in the air, and a bit faster
-      const flying = jet.equipped && s.airborne;
+      const flying = jet.equipped && s.airborne && !thrown;
       const top = inArena ? (sprint ? arena.sprint : arena.run) : (sprint ? SPRINT : RUN) * (flying ? 1.25 : 1);
       let tx = (-Math.sin(s.yaw) * fwd + Math.cos(s.yaw) * side) * top;
       let tz = (-Math.cos(s.yaw) * fwd - Math.sin(s.yaw) * side) * top;
@@ -2284,7 +2321,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       } else if (!s.airborne && hopping && hop.landed <= HOP_WINDOW) {
         // just landed: the ground hasn't got hold of you yet
       } else {
-        const grip = s.airborne ? (flying ? 3.6 : 2.2) : steered ? 10 : mag > 0 ? 7 : 11;
+        // (thrown: carried through the air as you were flung, then skidding to a stop)
+        const grip = thrown ? (s.airborne ? 0.12 : 3.4) : s.airborne ? (flying ? 3.6 : 2.2) : steered ? 10 : mag > 0 ? 7 : 11;
         s.vx += (tx - s.vx) * Math.min(1, dt * grip);
         s.vz += (tz - s.vz) * Math.min(1, dt * grip);
       }
@@ -2366,6 +2404,12 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         if (s.speed > 0.35) s.facing += wrap(Math.atan2(-s.vx, -s.vz) - s.facing) * Math.min(1, dt * 13);
       } else if (eyes || s.throwT < 0.3) s.facing += wrap(s.yaw - s.facing) * (eyes ? 1 : Math.min(1, dt * 18));
       else if (s.speed > 0.35) s.facing += wrap(Math.atan2(-s.vx, -s.vz) - s.facing) * Math.min(1, dt * 11);
+      // thrown: the body stays pointed the way it was flung, through the
+      // tumble, the slide and getting up
+      if (thrown) {
+        s.facing = thrown.facing;
+        if (stepThrown(s, dt) === 'landed') sfx('land', s.x, s.y, s.z, 1.3);
+      }
       s.turnRate = dt > 0 ? wrap(s.facing - before) / dt : 0;
 
       // feet on the floor (or a roof); jumping, flying and falling
@@ -2387,7 +2431,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // pressed in the air: held for the landing, if it comes soon enough
       else if (s.jump) hop.pressed = 0;
       s.jump = false;
-      const thrust = !gliding && jet.equipped && held(s, 'Space') && jet.fuel > 0 && s.y < groundAt(s.x, s.z) + JET_CEILING;
+      const thrust = !thrown && !gliding && jet.equipped && held(s, 'Space') && jet.fuel > 0 && s.y < groundAt(s.x, s.z) + JET_CEILING;
       if (thrust) {
         if (!s.airborne) {
           s.airborne = true;

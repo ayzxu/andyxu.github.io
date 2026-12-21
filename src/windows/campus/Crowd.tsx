@@ -50,7 +50,8 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return g;
 }
 
-import { CHEST, FORE, HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, finishPlayer, limb, poseOf, type Pose } from './crowdPose';
+import { floorAt } from './world';
+import { CHEST, FORE, HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, finishPlayer, floorLimbs, limb, poseOf, type Pose } from './crowdPose';
 
 function parts() {
   const hairCap = () => new THREE.SphereGeometry(0.113, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.53).translate(0, 0.148, -0.008);
@@ -323,9 +324,20 @@ export function Crowd({ player, walkers, near, still }: Props) {
       // knocked over: tipped about the feet onto the back (or front), lying
       // a body's depth off the ground
       const f = w.fall * w.fall * (3 - 2 * w.fall);
-      tmp.e.set(pose.lean - f * w.fallBack * (Math.PI / 2), w.yaw + w.spin, 0, 'YXZ');
+      // (no arm or shin through the ground they're lying on)
+      floorLimbs(pose, f, w.fallBack);
+      // laid along the ground as it is there: on a slope, with it (their
+      // head's end of the grass against their feet's), not through it
+      let slope = 0;
+      if (f > 0.02 && w.hop <= 0.02) {
+        const way = -w.fallBack;
+        const hx = w.x + gx + Math.sin(w.yaw + w.spin) * way * 1.5 * size;
+        const hz = w.z + gz + Math.cos(w.yaw + w.spin) * way * 1.5 * size;
+        slope = Math.atan2(floorAt(hx, hz, w.y + 1).y - w.y, 1.5 * size) * f;
+      }
+      tmp.e.set(pose.lean - f * w.fallBack * (Math.PI / 2 - slope), w.yaw + w.spin, 0, 'YXZ');
       tmp.q.setFromEuler(tmp.e);
-      tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + 0.12 * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
+      tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + 0.13 * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
       if (w.busk) {
         // for the instrument in their hands (Buskers.tsx)
         w.busk.frame.copy(tmp.base);
