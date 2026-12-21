@@ -918,7 +918,23 @@ const RIDER: Record<Body, RiderPose> = {
  * Pose the runner riding: rig.root has been put at the seat, turned and
  * banked with the ride. steer −1…1 (positive left), lean the ride's bank.
  */
-export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, lean: number, speed: number, dt: number) {
+/** What the ride's doing under you, for your weight to answer: its speed
+    (signed, m/s), how hard it's just been jolted (0 … 1), which way it's
+    drifting (−1 … 1, + left), whether it's boosting, and whether it's in the air */
+export type RideFeel = { speed: number; bump: number; drift: number; boost: boolean; airborne: boolean };
+
+/** How a rider's weight is thrown about, kept from frame to frame: pitched
+    forward under braking and back under power (`p`, with its speed), sunk
+    into the seat by a jolt (`sink`), up off it in the air (`up`), and the
+    speed last frame */
+type RiderWeight = { p: number; vp: number; sink: number; up: number; was: number; primed: boolean };
+const riderWeights = new WeakMap<Rig, RiderWeight>();
+/** The weight's own beat (rad/s), how soon it settles, and the pitch a m/s² throws it */
+const WEIGHT_W = 11;
+const WEIGHT_DAMP = 0.45;
+const WEIGHT_PULL = 0.016;
+
+export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, lean: number, speed: number, dt: number, feel?: RideFeel) {
   a.time += dt;
   a.air = 0;
   a.bank = 0;
@@ -937,6 +953,53 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   }
   rig.spine.rotation.set(P.spine + buzz * 2, steer * 0.08, -lean * 0.35);
   rig.neck.rotation.set(P.neck, steer * 0.28, lean * 0.45);
+  if (!feel) return;
+  // your weight on it: thrown forward onto your arms as it brakes, back as
+  // it pulls away (and on past, then settling), sunk into your knees and
+  // elbows by a jolt, up off the seat in the air, and hung off the inside
+  // of a drift
+  let w = riderWeights.get(rig);
+  if (!w) riderWeights.set(rig, (w = { p: 0, vp: 0, sink: 0, up: 0, was: feel.speed, primed: false }));
+  if (dt > 0) {
+    const accel = w.primed ? THREE.MathUtils.clamp((feel.speed - w.was) / dt, -30, 30) : 0;
+    const to = THREE.MathUtils.clamp(-accel * WEIGHT_PULL - (feel.boost ? 0.1 : 0), -0.24, 0.3);
+    const n = Math.max(1, Math.ceil(dt / 0.008));
+    const h = dt / n;
+    for (let k = 0; k < n; k++) {
+      w.vp += (-WEIGHT_W * WEIGHT_W * (w.p - to) - 2 * WEIGHT_DAMP * WEIGHT_W * w.vp) * h;
+      w.p += w.vp * h;
+    }
+    w.p = THREE.MathUtils.clamp(w.p, -0.34, 0.4);
+    w.sink += (Math.min(1, feel.bump) - w.sink) * Math.min(1, dt * (feel.bump > w.sink ? 30 : 7));
+    w.up += ((feel.airborne ? 1 : 0) - w.up) * Math.min(1, dt * (feel.airborne ? 9 : 14));
+  }
+  w.was = feel.speed;
+  w.primed = true;
+  const pitch = w.p + 0.12 * w.sink - 0.06 * w.up;
+  // (sat in a kart there's less of you to throw about, and nothing to stand on)
+  const seated = body === 'kart' ? 0.55 : 1;
+  rig.spine.rotation.x += pitch * seated;
+  // the head stays on the road
+  rig.neck.rotation.x -= pitch * seated * 0.8;
+  rig.body.position.y += (0.07 * w.up - 0.05 * w.sink) * (body === 'kart' ? 0.2 : 1);
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    // the hands stay on the grips: as the chest comes over them the arms
+    // fold, and straighten as it's thrown back
+    rig.shoulder[i].rotation.x += pitch * seated * 0.8;
+    rig.elbow[i].rotation.x -= Math.max(-0.25, pitch * seated * 1.1) + 0.2 * w.sink;
+    // up on the pegs in the air, the knees taking the landing
+    if (body !== 'kart') {
+      rig.hip[i].rotation.x += 0.16 * w.up - 0.1 * w.sink;
+      rig.knee[i].rotation.x += -0.22 * w.up + 0.16 * w.sink;
+    }
+    // the inside knee out into a drift, the outside one tucked in
+    const inside = feel.drift * side;
+    if (body !== 'kart') rig.hip[i].rotation.z += side * (inside > 0 ? 0.3 : -0.06) * Math.abs(feel.drift);
+  }
+  // and the chest and head into it
+  rig.spine.rotation.z += 0.12 * feel.drift;
+  rig.neck.rotation.y += 0.2 * feel.drift;
 }
 
 /** Where a skater's feet go on the deck, metres ahead of its middle (over
@@ -1202,7 +1265,45 @@ export function poseGlider(rig: Rig, open: number, boost: number, time: number) 
 /** How far the body tips into a flight at a full run's speed (rad, about the hips) */
 export const JET_TIP = 0.42;
 
-export function poseJet(rig: Rig, w: number, fwd: number, side: number, vy: number, time: number) {
+/** How what hangs from the jetpack is swinging: your legs and arms behind
+    the way you're speeding up (`x`, + back) and off to one side (`z`, + to
+    your left), and loaded or floating as you're pushed up or let drop (`y`,
+    + pulled down), each with its speed. Radians, near enough. */
+export type JetSwing = { x: number; vx: number; z: number; vz: number; y: number; vy: number };
+export const jetSwing = (): JetSwing => ({ x: 0, vx: 0, z: 0, vz: 0, y: 0, vy: 0 });
+
+/** The swing's own beat (rad/s: about 1.5 a second), how soon it dies
+    (a share of critical), and how far a m/s² of speeding up pulls it */
+const SWING_W = 9.4;
+const SWING_DAMP = 0.3;
+const SWING_PULL = 0.03;
+const SWING_MAX = 0.42;
+
+/**
+ * A frame of that swing: `ax`, `az`, `ay` your acceleration (m/s²) along
+ * your facing, to your right, and up. You're hung from the pack, so what
+ * hangs trails behind a push and carries on past a stop, then settles: a
+ * weight on a string, not a pose held.
+ */
+export function stepJetSwing(sw: JetSwing, ax: number, az: number, ay: number, dt: number) {
+  if (dt <= 0) return;
+  const clampTo = (v: number) => Math.max(-SWING_MAX, Math.min(SWING_MAX, v));
+  const go = (pos: 'x' | 'z' | 'y', vel: 'vx' | 'vz' | 'vy', to: number) => {
+    // (in small steps: stiff enough to blow up on a long frame otherwise)
+    const n = Math.max(1, Math.ceil(dt / 0.008));
+    const h = dt / n;
+    for (let k = 0; k < n; k++) {
+      sw[vel] += (-SWING_W * SWING_W * (sw[pos] - to) - 2 * SWING_DAMP * SWING_W * sw[vel]) * h;
+      sw[pos] += sw[vel] * h;
+    }
+    sw[pos] = Math.max(-SWING_MAX * 1.4, Math.min(SWING_MAX * 1.4, sw[pos]));
+  };
+  go('x', 'vx', clampTo(ax * SWING_PULL));
+  go('z', 'vz', clampTo(az * SWING_PULL));
+  go('y', 'vy', clampTo(ay * SWING_PULL * 0.8));
+}
+
+export function poseJet(rig: Rig, w: number, fwd: number, side: number, vy: number, time: number, swing?: JetSwing) {
   if (w <= 0.001) return;
   const lerp = (o: THREE.Euler, x: number, z: number) => {
     o.x = mix(o.x, x, w);
@@ -1226,6 +1327,31 @@ export function poseJet(rig: Rig, w: number, fwd: number, side: number, vy: numb
   rig.spine.rotation.x = mix(rig.spine.rotation.x, -0.06 - 0.1 * fwd, w);
   // (the head stays level, looking where you're going, as the body tips)
   rig.neck.rotation.x = mix(rig.neck.rotation.x, -0.38 * Math.max(0, fwd), w);
+  if (!swing) return;
+  // what hangs, swinging: the legs most (the right a beat behind the
+  // left, by how fast it's going), the arms less and the other way out,
+  // the chest against the legs, the head last
+  for (let i = 0; i < 2; i++) {
+    const s = i === 0 ? 1 : -1;
+    const lag = i === 0 ? 0 : 0.045;
+    const sx = swing.x - swing.vx * lag;
+    const sz = swing.z - swing.vz * lag;
+    // (the legs swing forward freely, as you pull up; back, hardly at all:
+    // they hang under you in a flight, they don't fold back behind you)
+    const leg = sx > 0 ? sx * 0.22 : sx;
+    rig.hip[i].rotation.x += w * leg;
+    rig.hip[i].rotation.z += w * 0.6 * sz;
+    // (a leg swung back or forward bends at the knee as it goes; let drop, both come up a little; pushed up, they're pulled straight)
+    rig.knee[i].rotation.x += w * Math.max(-0.08, 0.55 * Math.abs(leg) - 0.5 * swing.y);
+    rig.ankle[i].rotation.x += w * 0.5 * swing.y;
+    rig.shoulder[i].rotation.x += w * 0.55 * sx;
+    // (floating up and out as you're let drop, pulled down to your sides as you're pushed up)
+    rig.shoulder[i].rotation.z += w * s * (-0.7 * swing.y + 0.25 * s * sz);
+    rig.elbow[i].rotation.x += w * 0.5 * swing.y;
+  }
+  rig.spine.rotation.x -= w * 0.3 * swing.x;
+  rig.spine.rotation.z += w * 0.25 * swing.z;
+  rig.neck.rotation.x += w * 0.2 * swing.x;
 }
 
 /**

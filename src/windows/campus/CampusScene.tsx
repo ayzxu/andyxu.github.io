@@ -57,7 +57,7 @@ import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
 import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
-import { animateRunner, buildRunner, fitRig, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { chessLive, lastMover } from '../../lib/chessLive';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
@@ -1408,6 +1408,8 @@ function Runner({
   useEffect(() => () => rig.dispose(), [rig]);
   /** how much of the jetpack's hang is in the body (eased) */
   const jetW = useRef(0);
+  const swing = useRef(jetSwing());
+  const jetWas = useRef({ on: false, along: 0, across: 0, vy: 0 });
   const anim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
   // in a game: easing from one pose into the next, landings in the knees
   const flow = useMemo(() => makeFlow(), []);
@@ -1530,7 +1532,7 @@ function Runner({
       // sat on the ride, turned and banked with it
       seat.current.getWorldPosition(rig.root.position);
       seat.current.getWorldQuaternion(rig.root.quaternion);
-      poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt);
+      poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, body === 'skate' || body === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: s.ride.drift, boost: s.ride.boost > 0, airborne: s.ride.airborne });
       if (body === 'skate') poseSkater(rig, s.ride.skate, s.ride.steer, seat.current.position.y);
       return;
     }
@@ -1590,10 +1592,20 @@ function Runner({
         const fz = -Math.cos(s.facing);
         const fwd = THREE.MathUtils.clamp((s.vx * fx + s.vz * fz) / 9, -0.5, 1);
         const side = THREE.MathUtils.clamp((s.vx * -fz + s.vz * fx) / 9, -1, 1);
-        poseJet(rig, w, fwd, side, s.vy, anim.current.time);
+        // (and what hangs from it swings: behind a push, on past a stop)
+        const along = s.vx * fx + s.vz * fz;
+        const across = s.vx * -fz + s.vz * fx;
+        const was = jetWas.current;
+        if (was.on && dt > 0) stepJetSwing(swing.current, (along - was.along) / dt, (across - was.across) / dt, (s.vy - was.vy) / dt, dt);
+        Object.assign(was, { on: true, along, across, vy: s.vy });
+        poseJet(rig, w, fwd, side, s.vy, anim.current.time, swing.current);
         rig.root.rotation.set(w * JET_TIP * fwd, s.facing + Math.PI, -w * 0.28 * side, 'YZX');
         hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
         rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
+      } else if (jetWas.current.on) {
+        // (down, or the wings out: still again for the next flight)
+        jetWas.current.on = false;
+        Object.assign(swing.current, jetSwing());
       }
     }
     // gliding: laid out flat along the flight, banked into turns, turned
