@@ -7,6 +7,7 @@ import { along, initialRide, stepRide, type RideState } from '../drive';
 import { specFor, type Garage } from '../vehicle';
 import { buildRunner, initialPlayer, poseThrown } from '../runner';
 import { GET_UP, LIE, LYING, THROW_SPEED, stepThrown, throwOff, thrownBody } from '../thrown';
+import { propHands } from '../contact';
 import { HIP, LYING as LAID, SHIN, THIGH, fallenTilt, floorLimbs, limb, rise, type Pose } from '../crowdPose';
 
 const DT = 1 / 60;
@@ -174,6 +175,7 @@ describe('thrown: nothing of you in the ground', () => {
       let lowest = 9;
       let lowestAt = '';
       let stood = 0;
+      let handsUp = 0;
       for (let k = 0; k < 200 && s.thrown; k++) {
         stepThrown(s, DT);
         if (!s.thrown) break;
@@ -184,7 +186,12 @@ describe('thrown: nothing of you in the ground', () => {
         const b = thrownBody(th);
         rig.root.rotation.set(b.tilt, Math.PI, 0, 'YXZ');
         rig.root.position.set(0, b.hips, 0);
+        // (and as the scene does, getting up: the hands put on the ground)
+        if (th.phase === 'up') propHands(rig, b.tilt, 0, b.up, 0, 0, 0);
         rig.root.updateMatrixWorld(true);
+        if (th.phase === 'up' && b.up > 0.1 && b.up < 0.2) {
+          for (const h of rig.hands) handsUp = Math.max(handsUp, h.getWorldPosition(v).y);
+        }
         const parts: [string, THREE.Object3D][] = [['ankle', rig.ankle[0]], ['ankle', rig.ankle[1]], ['hand', rig.hands[0]], ['hand', rig.hands[1]], ['knee', rig.knee[0]], ['knee', rig.knee[1]], ['elbow', rig.elbow[0]], ['elbow', rig.elbow[1]], ['neck', rig.neck]];
         for (const [name, part] of parts) {
           const y = part.getWorldPosition(v).y;
@@ -199,6 +206,8 @@ describe('thrown: nothing of you in the ground', () => {
       expect(lowest, `${how}: ${lowestAt}`).toBeGreaterThan(-0.02);
       // and by the end you're stood at your full height
       expect(stood, how).toBeGreaterThan(1.35);
+      // pushing off the ground, their palms are on it: not held in the air over it
+      expect(handsUp, how).toBeLessThan(0.13);
     }
   });
 });
