@@ -65,15 +65,25 @@ describe('the campus on a touch screen', () => {
     for (const r of rules.slice(1)) if (/\btop:/.test(r)) expect(r).toMatch(/bottom:\s*auto/);
   });
 
-  it('gives the field goal panel\'s buttons a thumb-sized target, and keeps the panel down off the ball', () => {
+  it('gives the field goal panel\'s buttons a thumb-sized target, drawn small', () => {
     const css = readFileSync(fileURLToPath(new URL('../../../App.css', import.meta.url)), 'utf8');
     const ring = /\.is-touch \.campus-kick-panel \.mac-button::after \{[^}]*inset:\s*-(\d+)px/.exec(css);
     expect(ring).toBeTruthy();
     // (drawn 28px tall)
     expect(28 + 2 * Number(ring![1])).toBeGreaterThanOrEqual(44);
-    const up = /\.is-touch \.campus-kick-panel \{[^}]*bottom:\s*calc\(var\(--touch-bottom\) \+ (\d+)px\)/.exec(css);
-    expect(Number(up![1])).toBeLessThan(140);
-    expect(Number(up![1])).toBeGreaterThan(100);
+  });
+
+  it('keeps a call on one line where it fits, and the field goal panel in the corner, out of the middle of the view', () => {
+    const css = readFileSync(fileURLToPath(new URL('../../../App.css', import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const banner = /\.campus-hoops-banner \{([^}]*)\}/.exec(css)![1];
+    expect(banner).toMatch(/width:\s*max-content/);
+    expect(banner).toMatch(/max-width:\s*calc\(100% - 32px\)/);
+    const side = [...css.matchAll(/\.is-touch \.campus-kick-panel \{([^}]*)\}/g)].map((m) => m[1]).find((r) => /left:/.test(r));
+    expect(side).toBeTruthy();
+    expect(side).toMatch(/left:\s*auto/);
+    expect(side).toMatch(/transform:\s*none/);
+    // (beside the stick, not over it: 124px is the stick and its margins)
+    expect(side).toMatch(/max-width:\s*min\(300px, calc\(100% - 124px\)\)/);
   });
 
   it('leaves the computer layout alone: every rule in the touch section is for touch only', () => {

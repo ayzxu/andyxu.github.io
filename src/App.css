@@ -5118,6 +5118,10 @@ button.chess-move-san.current {
   left: 50%;
   margin: 0;
   max-width: calc(100% - 32px);
+  /* (as wide as its words, up to the view: at left 50% it would otherwise
+     shrink to half the view and break a short call across two lines) */
+  width: max-content;
+  text-wrap: balance;
   font-family: "Press Start 2P", monospace;
   font-size: 18px;
   color: #ffffff;
@@ -6081,10 +6085,13 @@ button.chess-move-san.current {
 
 /* the field goal's buttons: above the thumbs (on its side, between them) */
 .is-touch .campus-kick-panel {
-  /* (just over the stick: the pad's put away while you kick, and any
-     higher the panel sits on the ball and the kicker) */
-  bottom: calc(var(--touch-bottom) + 112px);
-  max-width: calc(100% - 20px);
+  /* (in the right corner, where the pad would be: it's put away while you
+     kick, and anywhere in the middle the panel sits on the ball and the kicker) */
+  bottom: var(--touch-bottom);
+  left: auto;
+  right: 10px;
+  transform: none;
+  max-width: min(300px, calc(100% - 124px));
 }
 
 /* its buttons are drawn small; a thumb gets 44px of them */
@@ -6141,8 +6148,7 @@ button.chess-move-san.current {
   }
 
   .is-touch .campus-kick-panel {
-    bottom: var(--touch-bottom);
-    max-width: calc(100% - 300px);
+    right: 12px;
   }
 }
 
