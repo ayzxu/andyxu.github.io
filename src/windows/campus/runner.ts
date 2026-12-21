@@ -768,6 +768,53 @@ function settleSoles(rig: Rig, airborne: boolean, floor: (x: number, z: number) 
   rig.body.position.y += THREE.MathUtils.clamp(settle, -0.35, 0.8);
 }
 
+/* --- Kicking a field goal ------------------------------------------------------- */
+
+const step01 = (t: number, a: number, b: number) => {
+  const k = Math.max(0, Math.min(1, (t - a) / (b - a)));
+  return k * k * (3 - 2 * k);
+};
+
+/**
+ * The body in a place kick (the legs are the scene's: the kicking foot is
+ * put through the ball there), `t` seconds from the strike: as the leg's
+ * drawn back the hips open with it and the shoulders turn the other way,
+ * the left arm out and up for balance, the right one back, the head down
+ * on the ball; through it the hips come round square and past, the chest
+ * comes over, the left arm sweeps across, and they skip up off the planted
+ * foot; then the head comes up after the ball.
+ */
+export function kickBody(rig: Rig, t: number) {
+  const wind = step01(t, -0.22, -0.08) * (1 - step01(t, -0.03, 0.08));
+  const thru = step01(t, -0.03, 0.1) * (1 - step01(t, 0.36, 0.6));
+  if (wind <= 0 && thru <= 0) return;
+  // (turning left is positive: the right hip back is negative)
+  rig.pelvis.rotation.y += -0.34 * wind + 0.4 * thru;
+  rig.spine.rotation.y += 0.42 * wind - 0.5 * thru;
+  // back a little at the strike, then over it
+  rig.spine.rotation.x += -0.1 * wind + 0.16 * thru * step01(t, 0.04, 0.22);
+  rig.spine.rotation.z += -0.1 * wind - 0.06 * thru;
+  // the left arm out and up, then across; the right one back and out
+  const arm = (i: number, x: number, z: number, bend: number, w: number) => {
+    if (w <= 0) return;
+    const sh = rig.shoulder[i].rotation;
+    sh.x += (x - sh.x) * w;
+    sh.z += (z - sh.z) * w;
+    rig.elbow[i].rotation.x += (bend - rig.elbow[i].rotation.x) * w;
+  };
+  arm(0, -0.55, 1.05, -0.25, wind);
+  arm(1, 0.7, -0.3, -0.5, wind);
+  arm(0, -1.0, 0.35, -0.55, thru);
+  arm(1, 0.85, -0.6, -0.3, thru);
+  // eyes on the ball until it's gone, then up after it
+  const down = step01(t, -0.22, -0.1) * (1 - step01(t, 0.05, 0.22));
+  const up = step01(t, 0.12, 0.3) * (1 - step01(t, 0.45, 0.6));
+  rig.neck.rotation.x += 0.42 * down - 0.3 * up;
+  // and the skip through, up off the planted foot
+  const k = Math.max(0, Math.min(1, (t - 0.04) / 0.3));
+  rig.body.position.y += 0.07 * Math.sin(Math.PI * k);
+}
+
 /* --- Pushing a buggy ------------------------------------------------------------ */
 
 export type PusherPose = {
