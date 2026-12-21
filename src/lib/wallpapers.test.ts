@@ -31,8 +31,8 @@ describe('the desktop pictures', () => {
     }
   });
 
-  it('no longer include the pond', () => {
-    expect(WALLPAPERS.some((w) => /pond/i.test(w.label))).toBe(false);
-    expect(fs.existsSync(path.join(DIR, 'pond.webp'))).toBe(false);
+  it('no longer include the pond, nor the pier', () => {
+    expect(WALLPAPERS.some((w) => /pond|pier/i.test(w.label))).toBe(false);
+    for (const f of ['pond', 'bay-bridge-pier']) for (const ext of ['.webp', '.thumb.webp']) expect(fs.existsSync(path.join(DIR, f + ext))).toBe(false);
   });
 });

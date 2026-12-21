@@ -86,7 +86,7 @@ export type Box = { at: V3; along: V2; half: V3; colour: string };
 
 export type Sign = {
   id: string;
-  kind: "wall" | "pylon" | "plaque" | "door";
+  kind: "wall" | "pylon" | "plaque" | "door" | "stairs";
   /** where it stands, and the way its front looks */
   x: number;
   z: number;
@@ -95,6 +95,8 @@ export type Sign = {
   half: V2;
   boxes: Box[];
   faces: Face[];
+  /** what of it can be climbed (blocks.ts): a flight of steps, a terrace */
+  blocks?: Parameters<typeof addBlock>[0][];
 };
 
 /* --- Finding room ----------------------------------------------------------------- */
@@ -633,7 +635,8 @@ function door(name: string): Sign | null {
   const { x, z, out: n, style } = at;
   const r = rightOf(n);
   const d = dress(style);
-  const g = groundAt(x + n[0] * 0.9, z + n[1] * 0.9);
+  // (a door at the head of a flight of steps is that much above the ground)
+  const g = groundAt(x + n[0] * 0.9, z + n[1] * 0.9) + (STEPS[name]?.rise ?? 0);
   const sill = g + DOOR.step;
   const head = sill + DOOR.high;
   const top = head + DOOR.band;
@@ -725,6 +728,79 @@ function door(name: string): Sign | null {
         span * 2,
         96,
       ),
+    ],
+  };
+}
+
+/* --- Steps up to a door ----------------------------------------------------------- */
+
+/** The buildings whose front door is at the head of a flight of steps: how
+    high the steps climb, how wide they are, and how deep the terrace at
+    their head is. Hamerschlag Hall's are the broad stone steps up from the
+    Mall to the doors under its rotunda. */
+const STEPS: Record<string, { rise: number; wide: number; terrace: number }> = {
+  "Hamerschlag Hall": { rise: 3.2, wide: 13, terrace: 4.5 },
+};
+const TREAD = { rise: 0.16, run: 0.36 };
+
+/** A flight of steps up to a building's door, a terrace at its head and a
+    low wall down each side: boxes to draw, and blocks to climb */
+function steps(name: string): Sign | null {
+  const spec = STEPS[name];
+  const at = doorwayFor(name);
+  if (!spec || !at) return null;
+  const { x, z, out: n } = at;
+  const r = rightOf(n);
+  const g = groundAt(x + n[0] * 0.9, z + n[1] * 0.9);
+  const top = g + spec.rise;
+  const rows = Math.round(spec.rise / TREAD.rise);
+  const rise = spec.rise / rows;
+  const reach = spec.terrace + rows * TREAD.run;
+  const stone = "#d6ccb4";
+  const dark = "#c4baa2";
+  const foot = Math.min(g, groundAt(x + n[0] * reach, z + n[1] * reach)) - 1.5;
+  const box = (u: number, v0: number, v1: number, y0: number, y1: number, halfU: number, colour: string): Box => ({
+    at: [x + r[0] * u + n[0] * ((v0 + v1) / 2), (y0 + y1) / 2, z + r[1] * u + n[1] * ((v0 + v1) / 2)],
+    along: r,
+    half: [halfU, (y1 - y0) / 2, (v1 - v0) / 2],
+    colour,
+  });
+  const boxes: Box[] = [box(0, -0.05, spec.terrace, foot, top, spec.wide / 2 + 1.4, stone)];
+  for (let i = 0; i < rows; i++)
+    boxes.push(box(0, spec.terrace + i * TREAD.run, spec.terrace + (i + 1) * TREAD.run, foot, top - (i + 1) * rise, spec.wide / 2, i % 2 ? stone : dark));
+  // the walls down each side, stepping down with the flight in three
+  for (const side of [-1, 1])
+    for (let k = 0; k < 3; k++) {
+      const v0 = spec.terrace + ((rows * TREAD.run) / 3) * k;
+      const v1 = spec.terrace + ((rows * TREAD.run) / 3) * (k + 1);
+      boxes.push(box(side * (spec.wide / 2 + 0.7), v0, v1, foot, top - (spec.rise / 3) * k + 0.55, 0.7, stone));
+    }
+  const block = (v: number, depth: number, n2: number, rise2: number, base: number) => ({
+    // (its front edge is the far one: you climb toward the building)
+    x: x + n[0] * v,
+    z: z + n[1] * v,
+    ux: r[0],
+    uz: r[1],
+    bx: -n[0],
+    bz: -n[1],
+    half: spec.wide / 2,
+    depth,
+    rows: n2,
+    rise: rise2,
+    base,
+  });
+  return {
+    id: `steps:${name}`,
+    kind: "stairs",
+    x: x + n[0] * (reach / 2),
+    z: z + n[1] * (reach / 2),
+    facing: n,
+    half: [spec.wide / 2 + 1.4, reach / 2],
+    boxes,
+    faces: [],
+    blocks: [
+      block(reach, TREAD.run, rows, rise, top - rows * rise),
+      { ...block(spec.terrace, spec.terrace, 1, spec.rise, g), half: spec.wide / 2 + 1.4 },
     ],
   };
 }
@@ -878,6 +954,7 @@ function build(): Sign[] {
   for (const [id, x, z] of corners) out.push(pylon(`pylon:${id}`, x, z));
 
   for (const name of ENTERED) out.push(door(name));
+  for (const name of Object.keys(STEPS)) out.push(steps(name));
   return out.filter((s): s is Sign => !!s);
 }
 
@@ -887,6 +964,7 @@ export const SIGNS: Sign[] = build();
    plaque's stone a post. (Scotty's plaque is on his own plinth, and a
    doorway is part of its wall.) */
 for (const s of SIGNS) {
+  for (const b of s.blocks ?? []) addBlock(b);
   if (s.kind === "wall") {
     const [rx, rz] = rightOf(s.facing);
     const deep = s.half[1] * 2;
