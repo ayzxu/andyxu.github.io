@@ -138,6 +138,13 @@ describe('tennis serves', () => {
   });
 
   it('a ground stroke: the racket is back before the ball is there, and the ball is met where it comes nearest', () => {
+    // (the same rallies every run: the dice seeded for this one)
+    const dice = Math.random;
+    let seed = 20261221;
+    Math.random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
     const g = game();
     let hits = 0;
     let early = 0;
@@ -164,6 +171,7 @@ describe('tennis serves', () => {
       // (taken back and waiting: never past its contact before the ball's struck)
       if (before && now && now.by === 'them' && (arena.pose === 'forehand' || arena.pose === 'backhand')) expect(arena.poseT).toBeLessThan(SWING_CONTACT + DT);
     }
+    Math.random = dice;
     expect(hits).toBeGreaterThanOrEqual(4);
     expect(early).toBeGreaterThanOrEqual(hits - 1);
     endTennis();
@@ -472,7 +480,9 @@ describe('the aim marker', () => {
       expect(Math.sign(b.v)).toBe(serveBox());
       g.me.f = true;
       g.frame();
-      until(g.frame, () => !!tennis.landing, SERVE_WIND + 0.1);
+      // (struck SERVE_WIND after the press: wait for this serve itself, not a
+      // landing left over from the point before)
+      expect(until(g.frame, () => !!tennis.flight && tennis.flight.by === 'you' && tennis.flight.serve, SERVE_WIND + 0.1)).toBe(true);
       const land = tennis.landing!;
       expect(Math.abs(land.u - b.u)).toBeLessThanOrEqual(b.r + 0.05);
       expect(Math.abs(land.v - b.v)).toBeLessThanOrEqual(b.r + 0.05);
