@@ -927,7 +927,7 @@ export type RideFeel = { speed: number; bump: number; drift: number; boost: bool
     forward under braking and back under power (`p`, with its speed), sunk
     into the seat by a jolt (`sink`), up off it in the air (`up`), and the
     speed last frame */
-type RiderWeight = { p: number; vp: number; sink: number; up: number; was: number; primed: boolean };
+type RiderWeight = { p: number; vp: number; sink: number; up: number; was: number; primed: boolean; land: number; wasAir: boolean };
 const riderWeights = new WeakMap<Rig, RiderWeight>();
 /** The weight's own beat (rad/s), how soon it settles, and the pitch a m/s² throws it */
 const WEIGHT_W = 11;
@@ -959,7 +959,7 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   // elbows by a jolt, up off the seat in the air, and hung off the inside
   // of a drift
   let w = riderWeights.get(rig);
-  if (!w) riderWeights.set(rig, (w = { p: 0, vp: 0, sink: 0, up: 0, was: feel.speed, primed: false }));
+  if (!w) riderWeights.set(rig, (w = { p: 0, vp: 0, sink: 0, up: 0, was: feel.speed, primed: false, land: 0, wasAir: false }));
   if (dt > 0) {
     const accel = w.primed ? THREE.MathUtils.clamp((feel.speed - w.was) / dt, -30, 30) : 0;
     // (back only as far as your arms let you: your hands are on the grips)
@@ -972,11 +972,16 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
       w.p += w.vp * h;
     }
     w.p = THREE.MathUtils.clamp(w.p, -back, 0.4);
-    w.sink += (Math.min(1, feel.bump) - w.sink) * Math.min(1, dt * (feel.bump > w.sink ? 30 : 7));
+    // (coming down is a jolt of its own, the harder the longer you were up: taken in the knees and elbows)
+    if (w.wasAir && !feel.airborne) w.land = Math.min(1, 0.35 + 0.65 * w.up);
+    w.land = Math.max(0, w.land - dt * 3.2);
+    const jolt = Math.min(1, Math.max(feel.bump, w.land));
+    w.sink += (jolt - w.sink) * Math.min(1, dt * (jolt > w.sink ? 30 : 7));
     w.up += ((feel.airborne ? 1 : 0) - w.up) * Math.min(1, dt * (feel.airborne ? 9 : 14));
   }
   w.was = feel.speed;
   w.primed = true;
+  w.wasAir = feel.airborne;
   const pitch = w.p + 0.12 * w.sink - 0.06 * w.up;
   // (the shoulders turn with the bars, and you come over them a little: the outside hand has further to go)
   rig.spine.rotation.y += steer * 0.34;
@@ -986,7 +991,7 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   rig.spine.rotation.x += pitch * seated;
   // the head stays on the road
   rig.neck.rotation.x -= pitch * seated * 0.8;
-  rig.body.position.y += (0.07 * w.up - 0.05 * w.sink) * (body === 'kart' ? 0.2 : 1);
+  rig.body.position.y += (0.07 * w.up - 0.07 * w.sink) * (body === 'kart' ? 0.2 : 1);
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
     // the hands stay on the grips: as the chest comes over them the arms
