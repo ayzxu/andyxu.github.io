@@ -34,7 +34,7 @@ import { ENCLOSURES } from './venues';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { balls, makeBall, type Ball } from './ballPhysics';
 import { benched, cheerBench, free, player, setMove, steer, unbench, yawTo } from './fieldPlay';
-import { arena, leaveArena, setPose, touchYou } from './arena';
+import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { rackets, strikeWeight, touch, untouch } from './contact';
 import { sfx } from './sfx';
@@ -387,6 +387,8 @@ export function rematchTennis() {
 function enter(phase: Tennis['phase']) {
   tennis.phase = phase;
   tennis.t = 0;
+  serving = null;
+  swingFor = null;
   if (phase === 'serve' || phase === 'intro') {
     // you to your spot: on your mark to serve, or across from the server to receive
     const side = serveSide();
@@ -456,6 +458,10 @@ export function stepTennis(dt: number, you: TennisYou) {
     return;
   }
   placeCamera(yu, yv, dt);
+
+  // a stroke played out is over: the arms come back down (it used to be
+  // held at the end of its follow-through till the next one)
+  if ((arena.pose === 'forehand' || arena.pose === 'backhand' || arena.pose === 'serve') && arena.poseT > STROKE_OVER && !swingFor && !serving) setPose('none');
 
   // your speed: charging a shot slows you to a shuffle (over a moment, so a
   // press just as the ball arrives costs nothing), and there's no sprinting
@@ -742,14 +748,27 @@ function stepServe(dt: number, you: TennisYou) {
     // fills as it rises: hit when it's full)
     const quality = tossQuality(toss);
     tennis.charge = quality;
-    if (you.f && toss.t > 0.15) {
+    if (you.f && toss.t > 0.15 && !serving) {
+      // the swing: the racket dropped behind and thrown up at it; the ball's
+      // struck at the top of that (SERVE_WIND on), with the timing you had
+      serving = { t: SERVE_WIND, quality, aimX: you.aimX, aimY: you.aimY };
       setPose('serve');
-      yourHit.x = b.x;
-      yourHit.y = b.y;
-      yourHit.z = b.z;
-      yourHit.t = 0;
-      serve('you', quality, you.aimX, you.aimY);
-      tennis.charge = 0;
+      arena.poseT = -SERVE_WIND;
+    }
+    if (serving) {
+      touchYou(b.x, b.y, b.z, strikeWeight(-serving.t), true);
+      serving.t -= dt;
+      if (serving.t <= 0) {
+        const s = serving;
+        serving = null;
+        arena.poseT = Math.max(arena.poseT, 0);
+        yourHit.x = b.x;
+        yourHit.y = b.y;
+        yourHit.z = b.z;
+        yourHit.t = 0;
+        serve('you', s.quality, s.aimX, s.aimY);
+        tennis.charge = 0;
+      }
       return;
     }
     if (toss.h < 1.0) {
@@ -791,6 +810,10 @@ function stepServe(dt: number, you: TennisYou) {
     }
   }
 }
+
+/** Your serve's swing: how long from the press to the strike (s), and the one under way */
+export const SERVE_WIND = 0.11;
+let serving: { t: number; quality: number; aimX: number; aimY: number } | null = null;
 
 /** How good a serve hit now would be: 1 at the very top of the toss,
     nothing a good metre below it (how far below the top is how far it has
@@ -1108,12 +1131,24 @@ function stepYou(dt: number, you: TennisYou, yu: number, yv: number) {
   // following it out (the swing's at its middle, in front of you, as the
   // ball's in reach), and the racket's face brought to it
   const coming = f.by === 'them' && f.u <= 0.4 && !(f.serve && f.bounces === 0) && f.h < 3.2;
-  const until = coming ? Math.max(0, Math.hypot(f.u - yu, f.v - yv) - REACH) / Math.max(3, Math.hypot(f.vu, f.vv)) : Infinity;
+  // (how long till it's where the racket meets it: out at arm's and racket's
+  // length, at its nearest to you, not the moment it's first in reach)
+  const until = coming ? untilMet(f, yu, yv) : Infinity;
   const likely = coming && (!!tennis.pending || stretchFor(f, yu, yv) < 0.36);
   const swinging = arena.pose === 'forehand' || arena.pose === 'backhand' || arena.pose === 'serve';
-  if (likely && until <= SWING_CONTACT && !swinging) {
-    setPose(f.h > 2.3 ? 'serve' : f.v - yv >= 0 ? 'forehand' : 'backhand');
-    arena.poseT = SWING_CONTACT - until;
+  if (likely && until <= SWING_LEAD && !swinging) {
+    // the racket taken back as it comes (the stroke's time runs up to its
+    // contact, and waits just short of it till the ball's there)
+    // (the stroke for where it'll be then: how high, and which side of you)
+    const high = f.h + f.vh * until - 0.5 * 9.81 * until * until;
+    const stroke: ArenaPose = high > 2.3 ? 'serve' : f.v + f.vv * until - yv >= 0 ? 'forehand' : 'backhand';
+    setPose(stroke);
+    arena.poseT = contactOf(stroke) - until;
+    swingFor = stroke;
+  }
+  if (swingFor) {
+    if (arena.pose !== swingFor || !likely) swingFor = null;
+    else arena.poseT = Math.min(arena.poseT, contactOf(swingFor) - 0.025);
   }
   const b = tennis.ball!;
   if (likely && until < 0.3) touchYou(b.x, b.y, b.z, strikeWeight(-until), true);
@@ -1124,7 +1159,7 @@ function stepYou(dt: number, you: TennisYou, yu: number, yv: number) {
   if (tennis.pending) {
     tennis.pending.t += dt;
     tennis.charge = clamp((tennis.pending.t - 0.15) / (CHARGE_FULL - 0.15), 0, 1);
-    if (!(likely && until <= SWING_CONTACT)) setPose('charge');
+    if (!(likely && until <= SWING_LEAD)) setPose('charge');
     arena.face = arena.yaw;
   } else {
     tennis.charge = 0;
@@ -1140,6 +1175,9 @@ function stepYou(dt: number, you: TennisYou, yu: number, yv: number) {
   const d = Math.hypot(du, dv);
   const hh = f.h;
   if (d > REACH || hh > 3.2 || (hh < 0.12 && f.bounces > 0)) return;
+  // met out at the end of the racket, where it comes nearest you, not as
+  // soon as it's in reach (unless it'd be out of reach again by then)
+  if (d > SWEET && du * f.vu + dv * f.vv < 0 && Math.hypot(du + f.vu * dt, dv + f.vv * dt) <= REACH) return;
   // on the way past: swing with the shot asked for
   const p = tennis.pending;
   if (p) {
@@ -1158,8 +1196,28 @@ function stepYou(dt: number, you: TennisYou, yu: number, yv: number) {
 const YOUR_TOSS = 4.3;
 
 /** How far into a forehand or backhand (seconds, runner.ts poseArena) the
-    racket's out in front, where the ball's met */
-const SWING_CONTACT = 0.13;
+    racket's out in front, where the ball's met; how long before that the
+    racket's taken back; and how near you a ball's met (m) */
+export const SWING_CONTACT = 0.13;
+const SWING_LEAD = 0.34;
+const SWEET = 1.05;
+/** a stroke's whole length, from the start of its swing through the follow-through (s) */
+const STROKE_OVER = 0.62;
+/** when in a stroke the ball's met: a smash (the serve's swing) at its start, the racket at full reach overhead */
+const contactOf = (pose: ArenaPose) => (pose === 'serve' ? 0 : SWING_CONTACT);
+/** the stroke your racket's been taken back for, waiting on the ball (or null) */
+let swingFor: ArenaPose | null = null;
+
+/** Seconds till a ball coming at you is where you'd meet it: its nearest to you, or SWEET off you if it's coming closer than that */
+function untilMet(f: Flight, yu: number, yv: number): number {
+  const du = f.u - yu;
+  const dv = f.v - yv;
+  const d = Math.hypot(du, dv);
+  const sp2 = f.vu * f.vu + f.vv * f.vv;
+  const closing = -(du * f.vu + dv * f.vv);
+  if (closing <= 0 || sp2 < 1) return 0;
+  return Math.min(closing / sp2, Math.max(0, d - SWEET) / Math.sqrt(sp2));
+}
 /** Your racket through a ball you've just hit (seconds since, and where) */
 const yourHit = { x: 0, y: 0, z: 0, t: Infinity };
 
@@ -1176,7 +1234,15 @@ function hitYours(p: Pending, yu: number, yv: number, you: TennisYou, auto: bool
   // ball coming straight at you would count as a stretch)
   const stretch = stretchFor(f, yu, yv);
   const forehand = f.v - yv >= 0;
-  setPose(shot === 'smash' ? 'serve' : forehand ? 'forehand' : 'backhand');
+  // (the stroke taken on through its contact from wherever it had got to:
+  // begun just short of it, if the racket wasn't back already)
+  const stroke: ArenaPose = shot === 'smash' ? 'serve' : forehand ? 'forehand' : 'backhand';
+  if (arena.pose !== stroke) {
+    setPose(stroke);
+    arena.poseT = contactOf(stroke) - 0.035;
+  }
+  arena.poseT = Math.max(arena.poseT, contactOf(stroke) - 0.035);
+  swingFor = null;
   const b = tennis.ball!;
   yourHit.x = b.x;
   yourHit.y = b.y;

@@ -1175,6 +1175,9 @@ export type ArenaPoseOpts = {
  * forehand, backhand, serve or the toss before it, or the racket drawn back
  * while a shot charges. `t` is seconds in.
  */
+/** How far the hitting arm rolls over in a forehand's finish (rad, about its own length) */
+const FOREHAND_ROLL = 1.3;
+
 /** The ball held in both hands at the chest (shoulder forward, in across the body, the elbow's bend) */
 const HOLD = { rx: -0.3, rz: 0.24, bend: -1.42 };
 
@@ -1479,30 +1482,84 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(L, -1.0, 0.5, -0.6);
       rig.spine.rotation.y += 0.65;
       break;
-    case 'forehand': {
-      const k = smooth(0, 0.32, t);
-      set(R, mix(0.35, -1.55, k), mix(-1.25, -0.35, k), mix(-0.5, -0.25, k));
-      set(L, mix(-1.0, -0.4, k), mix(0.5, 0.9, k), -0.6);
-      rig.spine.rotation.y += mix(0.65, -0.55, k);
-      break;
-    }
+    case 'forehand':
     case 'backhand': {
+      // a ground stroke, the whole body in it. Its time runs to the contact
+      // (0.13 s: tennisGame's SWING_CONTACT): before 0 the racket's back,
+      // the shoulders turned and the weight sat into the back leg; then
+      // the legs drive, the hips and shoulders come round and the racket
+      // through the ball, on round across the body; the head stays on it
+      const fh = pose === 'forehand';
       const k = smooth(0, 0.32, t);
-      set(R, mix(-1.3, -0.9, k), mix(0.6, -1.4, k), mix(-0.9, -0.15, k));
-      set(L, mix(-1.2, -0.5, k), mix(0.2, 0.6, k), -0.9);
-      rig.spine.rotation.y += mix(-0.75, 0.5, k);
+      const drive = smooth(0.02, 0.3, t);
+      const done = smooth(0.45, 0.7, t);
+      let twist: number;
+      if (fh) {
+        // (through the ball out in front, and on round: the racket ends up over the other shoulder)
+        set(R, mix(0.35, -1.55, k), mix(-1.25, 0.95, k), mix(-0.5, -0.25 - 1.65 * smooth(0.5, 1, k), k));
+        // (the forearm rolled over as it comes round: the racket laid back over the shoulder, not stood up)
+        sh[R].rotation.y = FOREHAND_ROLL * smooth(0.5, 1, k);
+        set(L, mix(-1.0, -0.4, k), mix(0.5, 0.9, k), -0.6);
+        twist = mix(0.65, -0.6, k);
+      } else {
+        set(R, mix(-1.3, -1.25, k), mix(0.6, -1.4, k), mix(-0.9, -0.12, k));
+        set(L, mix(-1.2, -0.45, k), mix(0.2, 0.75, k), mix(-0.9, -0.5, k));
+        twist = mix(-0.8, 0.55, k);
+      }
+      rig.spine.rotation.y += twist;
+      rig.spine.rotation.x += 0.1 + 0.1 * (1 - drive);
+      rig.neck.rotation.y -= 0.6 * twist;
+      // (stood for it, or all but: on the run the legs are the run's)
+      const stood = (1 - smooth(2.5, 5.5, o.speed ?? 0)) * (1 - done) * (1 - air);
+      if (stood > 0) {
+        const backLeg = fh ? R : L;
+        const frontLeg = fh ? L : R;
+        leg(backLeg, mix(-0.55, 0.18, drive), mix(1.0, 0.3, drive), mix(-0.4, 0.5, drive), stood);
+        leg(frontLeg, mix(-0.35, -0.52, drive), mix(0.55, 0.62, drive), mix(-0.2, -0.1, drive), stood);
+        rig.hip[L].rotation.z += 0.12 * stood;
+        rig.hip[R].rotation.z -= 0.12 * stood;
+        ground = Math.max(ground, stood);
+      }
       break;
     }
-    case 'toss':
+    case 'toss': {
+      // the ball put up off the left hand, the racket cocked behind the
+      // head, the knees bending under it and the shoulders turned: the
+      // trophy, looking up at it
+      const c = smooth(0.08, 0.42, t);
       set(L, mix(-0.8, -2.9, smooth(0, 0.3, t)), 0.15, -0.1);
-      set(R, -2.3, -0.5, -1.7);
+      set(R, mix(-1.2, -2.3, c), -0.5, mix(-0.8, -1.7, c));
       rig.neck.rotation.x = -0.45;
+      rig.spine.rotation.x -= 0.12 * c;
+      rig.spine.rotation.y += 0.45 * c;
+      leg(L, -0.5, 0.9, -0.3, c * (1 - air));
+      leg(R, -0.42, 0.85, -0.32, c * (1 - air));
+      ground = Math.max(ground, c * (1 - air));
       break;
+    }
     case 'serve': {
-      const k = smooth(0, 0.3, t);
-      set(R, mix(-3.1, -0.7, k), mix(-0.2, -0.1, k), mix(-0.2, -0.1, k));
-      set(L, mix(-2.4, -0.6, k), 0.3, -0.4);
-      rig.spine.rotation.x += 0.25 * k;
+      // the serve's swing (and a smash's). Its time runs to the contact at
+      // 0: before it (tennisGame's SERVE_WIND) the racket's dropped behind
+      // the back and thrown up as the legs drive; at 0 it's at full reach
+      // overhead, up on the toes; then on through, down across the body,
+      // landing on the front foot
+      const up = smooth(-0.11, 0, t);
+      const down = smooth(0.02, 0.32, t);
+      const land = down * (1 - smooth(0.42, 0.62, t));
+      set(R, mix(mix(-2.0, -3.05, up), -0.5, down), mix(mix(-0.6, -0.12, up), 0.45, down), mix(mix(-2.3, -0.08, up), -0.35, down));
+      const tuck = smooth(-0.08, 0.1, t);
+      set(L, mix(-2.6, -0.5, tuck), 0.25, mix(-0.2, -1.3, tuck));
+      rig.spine.rotation.x += mix(-0.15, 0.1, up) + 0.3 * down;
+      rig.spine.rotation.y += mix(0.45, -0.1, up) - 0.35 * down;
+      rig.neck.rotation.x = -0.45 * (1 - down);
+      const c = (1 - up) * (1 - air);
+      leg(L, -0.5, 0.9, -0.3, c);
+      leg(R, -0.42, 0.85, -0.32, c);
+      // (up onto the toes through it; then down on the front foot, the back leg kicked up behind)
+      leg(L, -0.45, 0.6, -0.1, land * (1 - air));
+      leg(R, 0.4, 0.55, 0.45, land * (1 - air));
+      rig.body.position.y += 0.1 * up * (1 - down) * (1 - air);
+      ground = Math.max(ground, Math.max(c, land * (1 - air)));
       break;
     }
     case 'ready':
