@@ -2523,12 +2523,14 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       s.yaw -= s.lookDX * LOOK;
       s.pitch = THREE.MathUtils.clamp(s.pitch - s.lookDY * LOOK, eyes ? -1.1 : -1.1, eyes ? 0.9 : 0.45);
       s.lookDX = s.lookDY = 0;
+      // (up, back and looking further down in a buggy with someone on the bar, to see it over them)
+      const over = spec.roll && trial.phase !== 'off' ? pushView() : 0;
       // left alone, the view swings round behind the ride, leading into turns
       // so a drift shows the ride's flank without losing the road ahead
       if (s.lookIdle > 0.7) {
         const k = Math.min(1, dt * (Math.abs(r.speed) > 1 ? 5 : 0.8));
         s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 - s.yaw) * k;
-        s.pitch += ((eyes ? -0.06 : -0.2) - s.pitch) * Math.min(1, dt * 1.6);
+        s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over) - s.pitch) * Math.min(1, dt * 1.6);
       }
       const shake = reducedMotion ? 0 : r.bump * 0.12 + (bobbing ? Math.min(1, Math.abs(r.speed) / 25) * 0.006 : 0);
       if (eyes) {
@@ -2546,8 +2548,6 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       } else {
         // (further back and higher for a car, the more so the bigger it is)
         const view = jack.car ? carView(jack.car.type) : null;
-        // (and up and back in a buggy with someone on the bar, to see it over them)
-        const over = spec.roll && trial.phase !== 'off' ? pushView() : 0;
         chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, s.zoom * 0.88 + (view ? view.back : 0) + Math.abs(r.speed) * 0.045 + 1.7 * over, dt, r.airborne ? 5 : 12);
         camera.position.y += Math.sin(r.rolled * 2.3) * shake;
       }

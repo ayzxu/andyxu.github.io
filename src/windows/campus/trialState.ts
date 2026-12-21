@@ -196,6 +196,8 @@ export const trial = {
   result: null as { time: number; previous: number | null; record: boolean } | null,
   /** how hard you're asking for a push, 0 … 1 (the pushers lean in to it) */
   throttle: 0,
+  /** and for the brake (held on a hill, a pusher lets it back up) */
+  brake: 0,
   /** bumped whenever the phase changes, for the HUD */
   version: 0,
 };
@@ -226,6 +228,8 @@ export function startTrial(s: PlayerState) {
 
 export function leaveTrial() {
   trial.phase = 'off';
+  // (nobody left holding the bar)
+  resetPushers();
   trial.version++;
 }
 
@@ -235,6 +239,7 @@ export function leaveTrial() {
     pusher on the bar */
 export function trialInput(inp: RideInput, r: RideState): RideInput {
   trial.throttle = trial.phase === 'racing' ? inp.throttle : 0;
+  trial.brake = trial.phase === 'racing' ? inp.brake : 0;
   if (trial.phase === 'ready') return { throttle: 0, brake: 0, steer: 0, drift: false };
   // (over the line, it's braked to a stop: no rolling back down Hill 5)
   if (trial.phase === 'done') return { throttle: 0, brake: r.speed > 0.3 ? 1 : 0, steer: inp.steer, drift: false };

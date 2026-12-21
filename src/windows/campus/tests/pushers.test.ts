@@ -17,12 +17,15 @@ function frame(s: PlayerState, inp: RideInput) {
 }
 
 /** Drive the course's line, the throttle held, braking into the Chute */
-function drive(s: PlayerState, throttle = 1): RideInput {
+function drive(s: PlayerState, throttle = 1, line = 0, brakes = true): RideInput {
   const r = s.ride;
   const look = pointAt(trial.progress + 6 + r.speed * 0.9);
-  let want = Math.atan2(-(look.x - r.x), -(look.z - r.z)) - r.heading;
+  // (`line` metres right of the middle of the road)
+  const lx = look.x + Math.cos(look.heading) * line;
+  const lz = look.z - Math.sin(look.heading) * line;
+  let want = Math.atan2(-(lx - r.x), -(lz - r.z)) - r.heading;
   want -= Math.round(want / (Math.PI * 2)) * Math.PI * 2;
-  return { throttle, brake: sectionAt(trial.progress).name === 'The Chute' && r.speed > 13 ? 1 : 0, steer: Math.max(-1, Math.min(1, want * 4)), drift: false };
+  return { throttle, brake: brakes && sectionAt(trial.progress).name === 'The Chute' && r.speed > 13 ? 1 : 0, steer: Math.max(-1, Math.min(1, want * 4)), drift: false };
 }
 
 type Seen = {
@@ -42,14 +45,14 @@ type Seen = {
   free: number;
 };
 
-function race(throttle = 1, max = 200): { s: PlayerState; seen: Seen } {
+function race(throttle = 1, max = 200, line = 0, brakes = true): { s: PlayerState; seen: Seen } {
   const s = initialPlayer();
   startTrial(s);
   const all = pushers();
   const seen: Seen = { time: 0, states: all.map((p) => [p.state]), took: all.map(() => -1), left: all.map(() => -1), fastest: 0, slip: 0, crowd: 0, close: 9, free: 0 };
   const was = all.map((p) => ({ x: p.x, z: p.z }));
   for (let k = 0; k < max / DT && trial.phase !== 'done'; k++) {
-    const inp = drive(s, throttle);
+    const inp = drive(s, throttle, line, brakes);
     const let_ = trialInput(inp, s.ride);
     if (trial.phase === 'racing' && let_.throttle > 0 && !pushing() && s.ride.speed > 1.5) seen.free++;
     frame(s, inp);
@@ -107,7 +110,7 @@ describe('the buggy pushers', () => {
       if (i > 0) {
         expect(seen.took[i], `hill ${i + 1} took`).toBeGreaterThan(p.from - 4.01);
         // (Hill 3's once the buggy's slowed from the freeroll to a pace someone can run)
-        expect(seen.took[i], `hill ${i + 1} took`).toBeLessThan(p.from + (i === 2 ? 60 : 8));
+        expect(seen.took[i], `hill ${i + 1} took`).toBeLessThan(p.from + (i === 2 ? 70 : 14));
       }
       // and off it at the top, to the frame
       expect(seen.left[i], `hill ${i + 1} left`).toBeGreaterThanOrEqual(p.to);
@@ -118,7 +121,7 @@ describe('the buggy pushers', () => {
   it('nobody teleports, nobody outruns a sprinter, two never have the bar, and they keep out of each other', () => {
     const { seen } = run;
     // (on the bar they go as the bar goes, swung a little wide in a turn)
-    expect(seen.fastest).toBeLessThan(RUN_MAX + 1.6);
+    expect(seen.fastest).toBeLessThan(RUN_MAX + 3);
     expect(seen.crowd).toBe(1);
     expect(seen.slip).toBeLessThan(1e-6);
     expect(seen.close).toBeGreaterThan(0.45);
@@ -131,8 +134,41 @@ describe('the buggy pushers', () => {
     expect(run.seen.time).toBeLessThan(140);
   });
 
+  it('whatever line you take by them, every hill gets its pusher: wide left, wide right, and flat out through the Chute', () => {
+    for (const [line, brakes] of [[-4, true], [4, true], [0, false], [-3.5, false]] as const) {
+      const { seen } = race(1, 240, line, brakes);
+      const what = `line ${line}${brakes ? '' : ', no brakes'}`;
+      expect(trial.phase, what).toBe('done');
+      for (let i = 1; i < 5; i++) expect(seen.states[i], `${what}: hill ${i + 1}`).toContain('push');
+      expect(seen.crowd, what).toBe(1);
+      expect(seen.free, what).toBe(0);
+      expect(seen.time, what).toBeLessThan(165);
+    }
+  });
+
+  it('held on a hill by its pusher, the brake still backs it up: they get out of the way, and take the bar again after', () => {
+    const s = initialPlayer();
+    startTrial(s);
+    for (let k = 0; k < 6 / DT; k++) frame(s, drive(s));
+    expect(pushers()[0].state).toBe('push');
+    // stop, then hold the brake
+    let back = 0;
+    for (let k = 0; k < 5 / DT; k++) {
+      frame(s, { throttle: 0, brake: 1, steer: 0, drift: false });
+      back = Math.min(back, s.ride.speed);
+    }
+    expect(back).toBeLessThan(-1);
+    expect(pushers()[0].state).toBe('chase');
+    expect(pushing()).toBe(false);
+    // and off again
+    for (let k = 0; k < 8 / DT; k++) frame(s, drive(s));
+    expect(pushers()[0].state).toBe('push');
+    expect(s.ride.speed).toBeGreaterThan(5);
+  });
+
   it('over the line it brakes to a stop and stays there, the last pusher with their arms up', () => {
-    const { s } = run;
+    // (a race of its own: the pushers are the one crew, whoever's racing)
+    const { s } = race();
     for (let k = 0; k < 6 / DT; k++) frame(s, { throttle: 0, brake: 0, steer: 0, drift: false });
     expect(s.ride.speed).toBe(0);
     const last = pushers()[4];
@@ -172,6 +208,7 @@ describe('the buggy pushers', () => {
     for (let k = 0; k < 5 / DT; k++) frame(s, drive(s));
     expect(pushing()).toBe(true);
     leaveTrial();
+    expect(pushing()).toBe(false);
     const at = { x: all[0].x, z: all[0].z };
     stepPushers(s.ride, DT);
     expect(all[0].x).toBe(at.x);

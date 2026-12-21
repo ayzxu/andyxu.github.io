@@ -190,17 +190,21 @@ export function stepPushers(r: RideState, dt: number) {
     const pace = Math.min(RUN_MAX * 0.96, Math.max(3, r.speed - 0.8));
     const lead = (Math.max(0, r.speed) * pace) / RUN_UP - (pace * pace) / (2 * RUN_UP) + 0.5 + Math.max(0, r.speed - RUN_MAX * 0.96) ** 2 / 0.9;
     const off = dx * Math.cos(r.heading) - dz * Math.sin(r.heading);
-    if (p.state === 'wait' && racing && !over && ahead < 0 && Math.abs(off) < 6 && p.d - trial.progress < 40 && -ahead < lead) enter(p, 'chase');
+    if (p.state === 'wait' && racing && !over && ahead < 0 && Math.abs(off) < 9 && p.d - trial.progress < 40 && -ahead < lead) enter(p, 'chase');
+    // (and whatever line it took by them, once it's on their hill they're after it)
+    if (p.state === 'wait' && racing && !over && trial.progress >= p.from - 2) enter(p, 'chase');
     if (p.state === 'push') {
       if (over) enter(p, 'spent');
       // (it's got away from them, or it's in the air)
       else if (r.speed > RUN_MAX + 0.6 || r.airborne) enter(p, 'chase');
+      // (or you're backing it up: out of its way)
+      else if (trial.brake > 0 && r.speed < -0.3) enter(p, 'chase');
       // and it doesn't roll back down the hill with someone holding it
-      else if (r.speed < 0) r.speed = 0;
+      else if (r.speed < 0 && trial.brake === 0) r.speed = 0;
     }
     if (p.state === 'chase') {
       if (over) enter(p, 'spent');
-      else if (dist < CATCH && p.t > 0.25 && r.speed <= RUN_MAX && !r.airborne && trial.progress >= p.from - 4 && !all.some((o) => o !== p && (o.state === 'push' || o.state === 'set'))) enter(p, 'push');
+      else if (dist < CATCH && p.t > 0.25 && r.speed <= RUN_MAX && r.speed > -0.05 && !r.airborne && trial.progress >= p.from - 4 && !all.some((o) => o !== p && (o.state === 'push' || o.state === 'set'))) enter(p, 'push');
     }
 
     if (p.state === 'set' || p.state === 'push') {
