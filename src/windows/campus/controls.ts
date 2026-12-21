@@ -52,6 +52,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['Scroll'], what: 'Bring the camera in or out' },
       { keys: ['F'], what: 'Throw a snowball (a click does too)' },
       { keys: ['E'], what: 'Ride, or take a car you’re standing by. By the Ferris wheel on the CFA lawn: ride it' },
+      { keys: ['E'], what: 'With the skateboard, at a run (or in the air): drop it under you and roll away at the speed you were going' },
       { keys: ['J'], what: 'Jetpack on or off' },
       { keys: ['V'], what: 'View from behind or first person' },
       { keys: ['G'], what: 'Garage' },

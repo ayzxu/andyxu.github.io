@@ -163,10 +163,51 @@ export function boardingAt(b: Boarding, x: number, y: number, z: number): [numbe
   return [b.from[0] + (x - b.from[0]) * u, b.from[1] + HIPS + (y - b.from[1] - HIPS) * u + BOARD_PEAK * 4 * u * (1 - u), b.from[2] + (z - b.from[2]) * u, k];
 }
 
+/** Any faster than this on foot (m/s), and a skateboard is thrown down
+    under you and ridden away, as in Skate: no stopping to get on */
+export const RUN_DROP = 2.2;
+/** Seconds from your stride to the deck, dropping the board at a run */
+export const DROP_TIME = 0.26;
+
+/** The board thrown down mid-stride: it's under you where you are, pointed
+    the way you're going, at the speed you were going (as fast as it rolls,
+    at most). Off the ground it's under you there too, falling as you were:
+    you come down on it, and roll away. */
+function dropBoard(s: PlayerState, spec: Spec, run: number) {
+  const r = s.ride;
+  const heading = Math.atan2(-s.vx, -s.vz);
+  const f = standAt(s.x, s.z, s.y + 0.5);
+  const inAir = s.airborne && s.y > f.y + 0.15;
+  s.boarding = { ...startBoarding(s, true), T: DROP_TIME, facing: heading };
+  Object.assign(r, {
+    x: s.x,
+    z: s.z,
+    y: inAir ? s.y : f.y,
+    onDeck: f.deck,
+    heading,
+    speed: Math.min(run, spec.maxSpeed),
+    vy: inAir ? s.vy : 0,
+    airborne: inAir,
+    pitch: 0,
+    lean: 0,
+  });
+}
+
 /** Get on: a hop up onto the seat. Unless the ride is right beside you,
-    it appears where you stand, under you. */
+    it appears where you stand, under you. (A skateboard, at a run, is
+    dropped under you and keeps your speed: dropBoard.) */
 export function mount(s: PlayerState, spec: Spec) {
   const r = s.ride;
+  const run = Math.hypot(s.vx, s.vz);
+  if (spec.skate && run > RUN_DROP) {
+    dropBoard(s, spec, run);
+    Object.assign(r, { drift: 0, tier: 0, driftTime: 0, slide: 0, steer: 0, held: true, bump: 0, skate: initialSkate() });
+    Object.assign(s, { mode: 'ride', vx: 0, vz: 0, vy: 0, airborne: false, jump: false });
+    s.jet.thrust = 0;
+    sfx('jump', s.x, s.y, s.z);
+    syncRider(s);
+    return;
+  }
   const far = Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH || Math.abs(r.y - s.y) > 2.5;
   s.boarding = startBoarding(s, far);
   if (far) {
