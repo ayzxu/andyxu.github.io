@@ -72,12 +72,19 @@ describe("the campus signs", () => {
         (p.px - s.x) * s.facing[0] + (p.pz - s.z) * s.facing[1],
       ).toBeGreaterThan(0);
     }
-    const wall = SIGNS.find((s) => s.id === "entrance")!;
-    const forbes = nearestPath(wall.x, wall.z, 40)!;
-    expect(
-      (forbes.px - wall.x) * wall.facing[0] +
-        (forbes.pz - wall.z) * wall.facing[1],
-    ).toBeGreaterThan(0);
+// the three walls look across Forbes Avenue: the university's from the
+    // campus side (north), the Tepper Quad's two from theirs (south)
+    const facing = (id: string) => SIGNS.find((s) => s.id === id)!.facing[1];
+    expect(facing("entrance")).toBeLessThan(-0.9);
+    expect(facing("tepper-quad")).toBeGreaterThan(0.9);
+    expect(facing("tepper-school")).toBeGreaterThan(0.9);
+    // and stand where Street View has them: the name before Warner Hall,
+    // the Tepper signs side by side on the far kerb
+    const at = (id: string) => SIGNS.find((s) => s.id === id)!;
+    expect(Math.hypot(at("entrance").x + 40, at("entrance").z + 131.5)).toBeLessThan(6);
+    expect(Math.hypot(at("tepper-quad").x - at("tepper-school").x, at("tepper-quad").z - at("tepper-school").z)).toBeLessThan(30);
+    const door = at("door:Tepper School of Business");
+    expect(door.facing[1]).toBeGreaterThan(0.7);
   });
 
   it("points a pylon's arrows the right way", () => {

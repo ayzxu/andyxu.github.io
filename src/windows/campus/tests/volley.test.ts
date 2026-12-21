@@ -1121,6 +1121,32 @@ describe('grass doubles: dives and hammered spikes', () => {
     expect(arena.pose).not.toBe('spike');
   });
 
+  it('names whoever blocked it, not the pair of them', () => {
+    let named = '';
+    for (let seed = 200; seed < 260 && !named; seed++) {
+      const you = alone(seed, -1.2, 0);
+      const base = you();
+      const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+      // one of them up at the net in front of you, hands up
+      const w = volleyInside.players()[2]!;
+      const [x, z] = volleyInside.world(0.3, 0.1);
+      Object.assign(w, { x, z, rx: x, rz: z, ox: 0, oz: 0, react: 0, hop: 0.5 });
+      w.home[0] = x;
+      w.home[1] = z;
+      volleyInside.raise(2, 0.8);
+      volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
+      stepVolley(DT, { ...me, hit: true });
+      for (let k = 0; k < 20 && !named; k++) {
+        w.hop = 0.5;
+        stepVolley(DT, me);
+        if (volley.banner?.text.startsWith('Blocked by')) named = volley.banner.text;
+      }
+    }
+    expect(named).not.toBe('');
+    expect(named).not.toContain('&');
+    expect(volley.them).toContain(named.replace('Blocked by ', ''));
+  });
+
   it('a block of yours stuffed down into their court is shown again too', () => {
     let stuffed = 0;
     let softened = 0;

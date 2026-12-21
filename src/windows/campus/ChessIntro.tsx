@@ -161,14 +161,19 @@ export default function ChessIntro({
       </div>
       <div className="chess-intro-flash" aria-hidden />
       <div className="chess-intro-duel" aria-hidden>
-        <div className="chess-intro-side chess-intro-you">
+        {/* the two halves, cut on the diagonal; then whoever's on each, over
+            them and not cut with them (a name plate across the diagonal
+            lost its corner, or half the name in a narrow window) */}
+        <div className="chess-intro-side chess-intro-you" />
+        <div className="chess-intro-side chess-intro-them" />
+        <div className="chess-intro-fighter chess-intro-you">
           <span className="chess-intro-piece">{userWhite ? '♔' : '♚'}</span>
           <span className="chess-intro-plate">
             <b>{you}</b>
             <small>{userWhite ? 'White' : 'Black'}</small>
           </span>
         </div>
-        <div className="chess-intro-side chess-intro-them">
+        <div className="chess-intro-fighter chess-intro-them">
           <span className="chess-intro-piece">{userWhite ? '♚' : '♔'}</span>
           <span className="chess-intro-plate">
             <b>{them}</b>

@@ -101,11 +101,11 @@ export type RawChunk = {
   t?: number[];
   /** things on the ground with a shape: k what (pitch, track, pool, play,
       sand, green, lot), s a pitch's sport, p its outline */
-  f?: { k: string; s?: string; p: number[] }[];
+  f?: { k: string; s?: string; n?: string; p: number[] }[];
 };
 
 /** Something on the ground with a shape of its own (cityGround.ts paints it) */
-export type Feature = { kind: string; sport?: string; ring: [number, number][] };
+export type Feature = { kind: string; sport?: string; name?: string; ring: [number, number][] };
 
 export type Chunk = {
   /** "<world>/<i>_<j>" */
@@ -318,7 +318,7 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
     const flat = place(f.p);
     const ring: [number, number][] = [];
     for (let k = 0; k + 1 < flat.length; k += 2) ring.push([flat[k] / 10, flat[k + 1] / 10]);
-    return { kind: f.k, sport: f.s, ring };
+    return { kind: f.k, sport: f.s, name: f.n, ring };
   });
   chunk.ground = raw.g ? `${DATA}${w.def.id}/ground/${i}_${j}.png` : null;
   w.loaded.set(slot(i, j), chunk);

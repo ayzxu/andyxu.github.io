@@ -173,7 +173,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
 
   // a park: trees in loose stands across its grass (clear of its pitches,
   // its paths and its playground), and a bench here and there beside a path
-  const taken = chunk.features.filter((f) => f.kind !== 'park');
+  const taken = chunk.features.filter((f) => f.kind !== 'park' && f.kind !== 'school');
   const walks = chunk.strips.filter((s) => !s.road && !s.bridge);
   for (const f of chunk.features) {
     if (f.kind !== 'park' || f.ring.length < 3) continue;
@@ -204,7 +204,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
   }
 
   for (const f of chunk.features) {
-    if (f.ring.length < 3 || f.kind === 'park') continue;
+    if (f.ring.length < 3 || f.kind === 'park' || f.kind === 'school' || f.kind === 'stadium' || f.kind === 'fountain') continue;
     const r = rectRound(f.ring);
     const at = (u: number, v: number): V2 => [r.x + r.ux * u - r.uz * v, r.z + r.uz * u + r.ux * v];
     const along = Math.atan2(-r.uz, r.ux);
