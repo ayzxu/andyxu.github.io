@@ -269,7 +269,7 @@ export default function CampusScene({
       <Sports />
       <Stadium modern={modern} light={light} />
       <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
-      <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} />
+      <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} grass={quality.grass} still={reducedMotion} />
       <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
       <Lamps modern={modern} light={light} player={player} />
