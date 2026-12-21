@@ -11,7 +11,7 @@ import { Act, blank, people, type Person } from './crowdSim';
 import { floorAt, PITCHES, TRACK } from './world';
 import { pitchLocal, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
-import { ballClock, balls, launch, makeBall, returnHome, shotAt, turnHeld, type Ball } from './ballPhysics';
+import { ballClock, balls, flyBall, gripFlat, launch, makeBall, quirk, returnHome, shotAt, spinAlong, stillBall, turnBall, turnHeld, type Ball } from './ballPhysics';
 import { sfx } from './sfx';
 import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
 import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
@@ -602,6 +602,8 @@ function stepRallyBench(g: Rally, dt: number) {
   g.ball.held = 'script';
   // (in the hand that isn't holding the racket)
   holdAt(g.ball, hands(g.players[0], 0.3, 0.95, -0.2));
+  stillBall(g.ball, dt);
+  turnBall(g.ball, dt);
   touch(g.players[0], 'hold', g.ball.x, g.ball.y, g.ball.z, g.ball.r, 1);
 }
 
@@ -701,6 +703,14 @@ function rallyPath(g: Rally, from: 0 | 1, x0: number, y0: number, z0: number, se
   return { x0, y0, z0, bx, bz, x1, z1, t1, t2, vy1, vy2, net };
 }
 
+/** Off the racket along its path, turning: a serve and a drive over the top
+    (as in tennisGame.ts), and now and then a slice, back under itself. (Which
+    is only how it looks: from where it was hit, not off the games' dice.) */
+function spinRally(b: Ball, p: Path, serve: boolean) {
+  const n = quirk(p.x0 * 7.3 + p.z0);
+  spinAlong(b, p.bx - p.x0, p.bz - p.z0, serve ? 10 : n < 0.2 ? -14 : 17 + 9 * n, 5 * (n - 0.5));
+}
+
 function stepRally(g: Rally, dt: number) {
   const c = g.court;
   const L = c.len / 2;
@@ -758,6 +768,8 @@ function stepRally(g: Rally, dt: number) {
     const k = Math.min(1, g.t / 0.8);
     const at = hands(w, 0.35, 1.5, -0.15);
     holdAt(b, [at[0], at[1] + 1.4 * Math.sin(Math.PI * Math.min(1, k * 0.9)), at[2]]);
+    stillBall(b, dt);
+    turnBall(b, dt);
     // let go of from the left hand as it goes up; the racket's face meets
     // it on its way down
     if (g.t < 0.14) touch(w, 'hold', b.x, b.y, b.z, b.r, 1, 1 - g.t / 0.14);
@@ -765,6 +777,7 @@ function stepRally(g: Rally, dt: number) {
     if (g.t >= 0.8) {
       sfx('racket', b.x, b.y, b.z, 1.2);
       g.path = rallyPath(g, i, b.x, b.y + 0.3, b.z, true, g.limit <= 1);
+      spinRally(b, g.path, true);
       g.state = 'fly';
       g.t = 0;
       g.bounced = false;
@@ -796,12 +809,15 @@ function stepRally(g: Rally, dt: number) {
   } else {
     if (!g.bounced) {
       g.bounced = true;
+      gripFlat(b, (path.x1 - path.bx) / path.t2, (path.z1 - path.bz) / path.t2, 0.5);
       sfx('bounce', path.bx, b.y, path.bz, 0.5);
     }
     const t2 = t - path.t1;
     const k = Math.min(1, t2 / path.t2);
     holdAt(b, [path.bx + (path.x1 - path.bx) * k, b.r + floorAt(path.bx, path.bz).y + path.vy2 * t2 - (GRAVITY * t2 * t2) / 2, path.bz + (path.z1 - path.bz) * k]);
   }
+  flyBall(b, dt);
+  turnBall(b, dt);
   // the receiver runs to meet it and swings; the hitter drifts back to the middle
   const rp = recv.play!;
   const right = 0.55;
@@ -841,6 +857,7 @@ function stepRally(g: Rally, dt: number) {
     sfx('racket', b.x, b.y, b.z, 1);
     g.hitter = g.hitter === 0 ? 1 : 0;
     g.path = rallyPath(g, g.hitter, b.x, b.y, b.z, false, g.shots >= g.limit);
+    spinRally(b, g.path, false);
     g.t = 0;
     g.bounced = false;
   }

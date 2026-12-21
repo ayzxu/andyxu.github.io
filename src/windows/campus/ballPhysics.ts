@@ -115,6 +115,14 @@ export function spinAlong(b: Ball, vx: number, vz: number, w: number, side = 0) 
   b.wz = (-vx / v) * w;
 }
 
+/** Any number from 0 to 1 for a touch, the same for the same touch (not
+    Math.random's: those are the games' dice, and how a ball's drawn turning
+    is only how it looks) */
+export const quirk = (n: number) => {
+  const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453;
+  return x - Math.floor(x);
+};
+
 /** Send a ball off at (vx, vy, vz), touched by `by`, turning at `spin`
     (spinAlong's; left out, as it usually would) */
 export function launch(b: Ball, vx: number, vy: number, vz: number, by: Ball['by'], spin?: number) {
@@ -195,15 +203,42 @@ export function turnBall(b: Ball, dt: number) {
   b.q.premultiply(tmpQ.setFromAxisAngle(tmpV, w * dt)).normalize();
 }
 
+/** Never faster than SPIN_MOST */
+function capSpin(b: Ball) {
+  const w = Math.hypot(b.wx, b.wy, b.wz);
+  if (w <= SPIN_MOST) return;
+  b.wx *= SPIN_MOST / w;
+  b.wy *= SPIN_MOST / w;
+  b.wz *= SPIN_MOST / w;
+}
+
+/** Its spin on by dt toward (wx, 0, wz), at `rate` a second: toward none in
+    someone's grip (quick) or the air (slow) */
+export function easeSpin(b: Ball, dt: number, rate: number, wx = 0, wz = 0) {
+  const k = 1 - Math.exp(-rate * dt);
+  b.wx += (wx - b.wx) * k;
+  b.wy -= b.wy * k;
+  b.wz += (wz - b.wz) * k;
+  capSpin(b);
+}
+
+/** How soon a hand's grip stills it, the ground has it rolling, and the air slows it (a second) */
+const HELD_RATE = 22;
+const ROLL_RATE = 18;
+const AIR_RATE = 0.12;
+/** Held, gripped: still in a moment */
+export const stillBall = (b: Ball, dt: number) => easeSpin(b, dt, HELD_RATE);
+/** Rolling along level ground at (vx, vz): turning as fast as it's going, once it's gripped */
+export const rollBall = (b: Ball, vx: number, vz: number, dt: number) => easeSpin(b, dt, ROLL_RATE, vz / b.r, -vx / b.r);
+/** In the air: as it was sent off, near enough */
+export const flyBall = (b: Ball, dt: number) => easeSpin(b, dt, AIR_RATE);
+
 /** A ball in someone's hands, on by dt: bounced along, it rolls forward off
     the fingers, the way they face (fx, fz), more on the run; held, it's
     gripped, and still */
 export function turnHeld(b: Ball, dt: number, bounced: boolean, fx: number, fz: number, speed = 0) {
-  const k = 1 - Math.exp(-(bounced ? 10 : 24) * dt);
   const w = bounced ? 5 + 0.9 * speed : 0;
-  b.wx += (fz * w - b.wx) * k;
-  b.wy -= b.wy * k;
-  b.wz += (-fx * w - b.wz) * k;
+  easeSpin(b, dt, bounced ? 10 : 24, fz * w, -fx * w);
   turnBall(b, dt);
 }
 
@@ -213,12 +248,17 @@ export function gripBall(b: Ball, nx: number, ny: number, nz: number, vx: number
   b.wx += ((ny * vz - nz * vy) / b.r - b.wx) * k;
   b.wy += ((nz * vx - nx * vz) / b.r - b.wy) * k;
   b.wz += ((nx * vy - ny * vx) / b.r - b.wz) * k;
-  const w = Math.hypot(b.wx, b.wy, b.wz);
-  if (w > SPIN_MOST) {
-    b.wx *= SPIN_MOST / w;
-    b.wy *= SPIN_MOST / w;
-    b.wz *= SPIN_MOST / w;
-  }
+  capSpin(b);
+}
+
+/** Off level ground (a court, a net pulled tight), going on at (vx, vz):
+    `k` of the way to rolling, or to as fast as a ball's ever drawn turning.
+    (A small ball going quickly would roll far faster than that, and any
+    bounce at all would have it spinning flat out: a slice's backspin should
+    only be most of the way gone.) */
+export function gripFlat(b: Ball, vx: number, vz: number, k: number) {
+  const s = Math.min(1, (SPIN_MOST * b.r) / Math.max(1e-6, Math.hypot(vx, vz)));
+  gripBall(b, 0, 1, 0, vx * s, 0, vz * s, k);
 }
 
 /** Push a ball out along a unit normal (nx, ny, nz) to `gap`, bouncing it

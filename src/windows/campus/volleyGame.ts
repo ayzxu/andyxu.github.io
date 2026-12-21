@@ -47,7 +47,7 @@ import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { pitchLocal, pitchWorld } from './pitches';
 import { inPatch, lawnCourts, VOLLEY, volleyNetAt, type LawnCourt } from './lawn';
-import { balls, gripBall, makeBall, SPIN_MOST, spinAlong, turnBall, type Ball } from './ballPhysics';
+import { balls, flyBall, gripBall, makeBall, quirk, rollBall, spinAlong, stillBall, turnBall, type Ball } from './ballPhysics';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END, LAWN_LEAD } from './lawnMoves';
 import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
@@ -1928,12 +1928,6 @@ const SPIN: Record<Touch, [number, number]> = { serve: [24, 0.08], spike: [26, 0
 const SPIN_FLOAT = 2.4;
 const SPIN_TOSS = -3;
 
-/** Any number from 0 to 1 for a touch (not Math.random's: that's the game's dice, and this is only how it looks) */
-const quirk = (n: number) => {
-  const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453;
-  return x - Math.floor(x);
-};
-
 /** What the touch it's just had sends it off turning at */
 function spinOff() {
   const f = S.f!;
@@ -1955,15 +1949,9 @@ function stepSpin(dt: number) {
   const f = S.f;
   const b = volley.ball;
   if (!f || !b) return;
-  const still = (rate: number) => {
-    const k = Math.exp(-rate * dt);
-    b.wx *= k;
-    b.wy *= k;
-    b.wz *= k;
-  };
   if (S.lob.on || (volley.phase === 'serve' && S.toss)) {
     // (given it as it was let go: lobTo, the tosses)
-  } else if (S.hold >= 0 || volley.phase === 'serve') still(22);
+  } else if (S.hold >= 0 || volley.phase === 'serve') stillBall(b, dt);
   else {
     if (!S.spun) {
       S.spun = true;
@@ -1972,17 +1960,8 @@ function stepSpin(dt: number) {
     if (!f.live && f.vh === 0 && f.h <= groundUV(f.u, f.v) + R + 0.02) {
       // rolling: as fast as it's going over the grass
       const [vx, vz] = velXZ(f.vu, f.vv);
-      const k = 1 - Math.exp(-18 * dt);
-      b.wx += (vz / R - b.wx) * k;
-      b.wy += -b.wy * k;
-      b.wz += (-vx / R - b.wz) * k;
-    } else still(0.12);
-  }
-  const w = Math.hypot(b.wx, b.wy, b.wz);
-  if (w > SPIN_MOST) {
-    b.wx *= SPIN_MOST / w;
-    b.wy *= SPIN_MOST / w;
-    b.wz *= SPIN_MOST / w;
+      rollBall(b, vx, vz, dt);
+    } else flyBall(b, dt);
   }
   turnBall(b, dt);
 }

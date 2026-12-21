@@ -161,6 +161,12 @@ function ballTexture(kind: BallKind): THREE.CanvasTexture {
       g.arc(Math.random() * W, Math.random() * H, 1.6, 0, Math.PI * 2);
       g.fill();
     }
+    // two black stripes round it, and a spot at either end: all yellow, you
+    // couldn't tell it was turning
+    g.fillStyle = '#1d1c18';
+    for (const y of [H * 0.36, H * 0.64]) g.fillRect(0, y - 2.5, W, 5);
+    g.fillRect(0, 0, W, 11);
+    g.fillRect(0, H - 11, W, 11);
   } else {
     g.fillStyle = '#d4e33c';
     g.fillRect(0, 0, W, H);
