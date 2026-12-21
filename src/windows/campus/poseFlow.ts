@@ -99,7 +99,9 @@ export function blendTime(to: string): number {
     case 'release':
     case 'pass':
       return 0.08;
+    // (from the chest to over the head: a little longer, so it doesn't whip up there)
     case 'lob':
+      return 0.11;
     case 'catch':
     case 'hang':
     case 'forehand':
