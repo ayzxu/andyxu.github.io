@@ -33,7 +33,7 @@ import { floorAt, PITCHES } from './world';
 import { ENCLOSURES } from './venues';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { balls, makeBall, type Ball } from './ballPhysics';
-import { benched, cheerBench, free, player, setMove, steer, unbench, yawTo } from './fieldPlay';
+import { SWING_LEAD as NPC_SWING, SWING_OVER, benched, cheerBench, free, player, setMove, startSwing, steer, unbench, yawTo } from './fieldPlay';
 import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { rackets, strikeWeight, touch, untouch } from './contact';
@@ -523,7 +523,7 @@ export function stepTennis(dt: number, you: TennisYou) {
     oppHit.t += dt;
     touch(w, 'racket', oppHit.x, oppHit.y, oppHit.z, R, -1, strikeWeight(oppHit.t));
   }
-  if (w.play!.move === 'swing' && w.play!.t > 0.6) setMove(w, 'none');
+  if (w.play!.move === 'swing' && w.play!.t > SWING_OVER) setMove(w, 'none');
   if (w.play!.move === 'serve' && w.play!.t > 1.2) setMove(w, 'none');
   if (w.play!.move === 'cheer' && w.play!.t > 1.3) setMove(w, 'ready');
   if (w.play!.move === 'none' && w.play!.pace < 0.3) setMove(w, 'ready');
@@ -1405,7 +1405,11 @@ function stepOpp(dt: number, yu: number, yv: number) {
   const plan = tennis.plan;
   plan.at -= dt;
   oppTo(plan.u, plan.v, 7.2, dt);
-  if (plan.at < 0.45 && w.play!.move !== 'swing') setMove(w, 'swing');
+  if (plan.at < NPC_SWING && w.play!.move !== 'swing') {
+    // (where it's coming to: they've planned to stand a step behind and beside it)
+    const [bx, bz] = toWorld(plan.u - 0.35, plan.v - 0.45);
+    startSwing(w, bx, bz, plan.at, plan.shot === 'smash');
+  }
   // in reach: hit, when it's as near as it'll get (or right there), so the
   // racket's on it rather than swung at it from a step away
   const d = Math.hypot(f.u - wu, f.v - wv);
@@ -1417,7 +1421,9 @@ function stepOpp(dt: number, yu: number, yv: number) {
     // aimed away from you
     const aimX = clamp(-yv / 3 + rand(-0.6, 0.6), -1, 1) * -1;
     const aimY = rand(-0.6, 0.9);
-    setMove(w, 'swing');
+    // (the strike is the swing's nought: one met sooner than planned is swung at now)
+    if (w.play!.move !== 'swing') startSwing(w, tennis.ball!.x, tennis.ball!.z, 0, f.h > 2.2);
+    else if (w.play!.t < -0.03) w.play!.t = -0.03;
     struck(tennis.ball!);
     hit('them', plan.shot, plan.charge, stretch, aimX, aimY, f.u, f.v, f.h);
   } else if (f.by === 'you' && f.u > 0) {
