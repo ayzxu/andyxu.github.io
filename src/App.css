@@ -3634,114 +3634,6 @@ button.chess-move-san.current {
   white-space: nowrap;
 }
 
-/* Playing chess at the campus's table: the game in a panel over the right
-   of the view, the table and both players to its left */
-.campus-chess {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  bottom: 40px;
-  width: min(900px, 70%);
-  overflow: auto;
-  align-content: start;
-  pointer-events: auto;
-  container-type: size;
-  --board: max(240px, min(calc(100cqh - 76px), calc(100cqw - 206px)));
-  /* (eased in after the challenge, not dropped on the view at once) */
-  animation: campus-chess-in 0.28s ease-out;
-}
-
-@keyframes campus-chess-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .campus-chess {
-    animation: none;
-  }
-}
-
-/* the panel's own header says where you are; the app's title isn't needed */
-.campus-chess .chess-app-head {
-  display: none;
-}
-
-/* in the panel the board gets the height: Andy, the buttons and the moves
-   go in a column beside it */
-.campus-chess .chess-app-body {
-  display: grid;
-  grid-template-columns: var(--board) minmax(170px, 1fr);
-  grid-template-rows: auto 1fr auto auto;
-  grid-template-areas:
-    "board andy"
-    "board side"
-    "nav side"
-    "status side";
-  gap: 6px 16px;
-  align-items: start;
-}
-
-.campus-chess .chess-board-area {
-  display: contents;
-}
-
-.campus-chess .chess-game-board {
-  grid-area: board;
-  width: var(--board);
-}
-
-.campus-chess .chess-status {
-  grid-area: status;
-  width: var(--board);
-}
-
-.campus-chess .chess-nav {
-  grid-area: nav;
-  width: var(--board);
-  margin-top: 0;
-}
-
-.campus-chess .chess-andy {
-  grid-area: andy;
-  width: auto;
-  margin-bottom: 0;
-}
-
-.campus-chess .chess-side {
-  grid-area: side;
-  min-width: 0;
-}
-
-/* a phone's campus: the panel the whole width */
-@media (max-width: 560px) {
-  .campus-chess {
-    left: 8px;
-    width: auto;
-  }
-}
-
-/* narrow (a phone): one column again, the board the full width */
-@container (max-width: 560px) {
-  .campus-chess .chess-app-body {
-    grid-template-columns: 1fr;
-    grid-template-areas: "andy" "board" "nav" "status" "side";
-  }
-
-  .campus-chess :is(.chess-game-board, .chess-nav, .chess-status) {
-    width: 100%;
-  }
-}
-
-.campus-chess-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
 /* Sitting down to play: the challenge (ChessIntro.tsx). A dark blink, a board
    spiralling in, the face-off on a diagonal, VS, the text box; then it
    opens out onto the table. Timed against --intro (3.6 s). */
@@ -4281,6 +4173,69 @@ button.chess-move-san.current {
   border: 2px solid #000000;
   box-shadow: 3px 3px 0 #000000;
   pointer-events: none;
+}
+
+/* the game at the chess table: who you're playing, what they said, whose
+   move it is. The board is the table's own (its buttons take clicks; the
+   rest lets them through to it) */
+.campus-tablechess > * {
+  grid-column: 1 / -1;
+}
+
+.campus-tablechess-status {
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 1.2;
+}
+
+.campus-tablechess-line {
+  margin-top: 2px;
+  font-style: italic;
+}
+
+.campus-tablechess-moves {
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+
+.campus-tablechess-buttons,
+.campus-tablechess-promote {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  pointer-events: auto;
+}
+
+/* on a phone: small, in the corner, out of the board's way (the board says the rest) */
+.is-touch .campus-tablechess {
+  max-width: min(210px, calc(100% - 120px));
+  padding: 4px 10px 6px;
+}
+
+.is-touch .campus-tablechess :is(.campus-race-where, .campus-race-hint) {
+  display: none;
+}
+
+.is-touch .campus-tablechess-status {
+  font-size: 15px;
+}
+
+.is-touch .campus-tablechess-line {
+  font-size: 12px;
+}
+
+.is-touch .campus-tablechess-buttons .mac-button {
+  min-height: 0;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+/* (low in the view, off the board: it's over, and the king's lying there to be looked at) */
+.campus-tablechess-done {
+  top: auto;
+  bottom: 28px;
+  transform: translateX(-50%);
 }
 
 .campus-race-where {

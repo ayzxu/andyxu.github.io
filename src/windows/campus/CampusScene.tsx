@@ -58,7 +58,9 @@ import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
 import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
 import { animateRunner, buildRunner, fitRig, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseSeated, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
-import { chessLive, lastMover } from '../../lib/chessLive';
+import { playChessSound, type ChessSound } from '../../lib/sounds';
+import { stepTable, tablePlay } from './chessPlay';
+import { poseAtTable, seated } from './chessSeat';
 import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
 import { airSteer, HOP_WINDOW, strafeGain } from './hop';
@@ -281,10 +283,10 @@ export default function CampusScene({
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
       <Lamps modern={modern} light={light} player={player} />
       <Landmarks fencePaint={fencePaint} />
-      <ChessTable />
+      <ChessTable still={reducedMotion} />
       <Carnival light={light} />
       <Ride player={player} garage={garage} seat={seat} modern={modern} />
-      <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} />
+      <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} still={reducedMotion} />
       <Visitors player={player} hud={hud} />
       <Guide player={player} garage={garage} touch={touch} modern={modern} />
       <Ballgames player={player} onNearCourt={onNearCourt} />
@@ -1389,6 +1391,9 @@ function Scotty({ x, z }: { x: number; z: number }) {
 
 /** The closet's open and the camera can circle you: on foot, with nothing
     else (a game, a seat, the wheel, a photo) holding the view */
+/** The clip for a move at the chess table, as the piece lands */
+const landedSound = (name: string) => playChessSound(name as ChessSound);
+
 const dressingNow = (s: PlayerState) => s.dressing && s.mode === 'walk' && !arena.on && !s.seat && !aboard() && fieldGoal.phase === 'off' && !topple.on && !photo.on;
 
 function Runner({
@@ -1397,12 +1402,14 @@ function Runner({
   seat,
   body,
   closet,
+  still,
 }: {
   player: React.RefObject<PlayerState>;
   view: CampusGraphics['view'];
   seat: React.RefObject<THREE.Object3D | null>;
   body: Garage['body'];
   closet: Closet;
+  still: boolean;
 }) {
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
@@ -1423,8 +1430,7 @@ function Runner({
   useEffect(() => () => trails.forEach((t) => t.dispose()), [trails]);
   const { camera } = useThree();
   // a move of yours at the chess table: the reach out to the board
-  const chessSeen = useRef(chessLive.version);
-  const chessReach = useRef(1);
+  const seatMood = useRef(seated());
   // the same MakeHuman bodies as the people, once they're here: yours is
   // the outfit the closet picked, under the hair it picked
   const [people, setPeople] = useState<HumanSet | null>(null);
@@ -1459,7 +1465,7 @@ function Runner({
     figure?.human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
   }, [figure, closet.skin, closet.hairColour, closet.top, closet.bottom]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const s = player.current;
     if (!s) return;
     // (in a game's slow motion, your arms and legs slow with you)
@@ -1498,14 +1504,12 @@ function Runner({
 
     if (s.mode === 'walk' && s.seat) {
       // at the chess table: sat facing it, reaching out to move
-      if (chessSeen.current !== chessLive.version) {
-        chessSeen.current = chessLive.version;
-        if (lastMover() === 'user') chessReach.current = 0;
-      }
-      chessReach.current += dt / 0.8;
+      // (in over the board for a piece at the far side, your hand on it
+      // from the square it leaves to the square it lands on: chessSeat.ts)
+      stepTable(state.clock.elapsedTime, dt, still, landedSound);
       rig.root.position.set(s.seat.x, groundAt(s.seat.x, s.seat.z) + SEAT_HIPS, s.seat.z);
       rig.root.rotation.set(0, s.seat.facing + Math.PI, 0);
-      poseSeated(rig, anim.current, dt, chessReach.current, 0);
+      poseAtTable(rig, anim.current, dt, 'user', 0, seatMood.current);
       return;
     }
     if (s.mode === 'ride' && s.boarding && (jack.car || seat.current)) {
@@ -2242,18 +2246,22 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         const az = t.z - cz;
         const al = Math.hypot(ax, az) || 1;
         const [ux, uz] = [ax / al, az / al];
-        // and slowly round the table, a lap every minute and a half (still,
-        // under reduced motion)
-        t.orbit = (t.orbit ?? 0) + (reducedMotion ? 0 : dt * ((Math.PI * 2) / 90));
-        const a = Math.atan2(uz, ux) + 0.45 + t.orbit;
-        seatCam.set(cx + Math.cos(a) * 2.55, gy + 2.05, cz + Math.sin(a) * 2.55);
+        // from beside the table, above, round toward your side of it: the
+        // board in the middle of the view, the two of you either side of
+        // it, and nobody (you least of all) between it and the board;
+        // drifting a little (still, under reduced motion), and in on the
+        // board when something's taken or it's over
+        t.orbit = (t.orbit ?? 0) + (reducedMotion ? 0 : dt * 0.2);
+        const punch = tablePlay.punch;
+        const a = Math.atan2(uz, ux) - 1.22 + Math.sin(t.orbit) * 0.06;
+        // (a little further off in a tall, narrow view, at the same angle: the board's whole width still in it, as big as it can be)
+        const fit = THREE.MathUtils.clamp(0.66 / (camera as THREE.PerspectiveCamera).aspect, 1, 1.35);
+        const away = (1.12 - 0.3 * punch) * fit;
+        seatCam.set(cx + Math.cos(a) * away, gy + 0.8 + (0.92 - 0.3 * punch) * fit, cz + Math.sin(a) * away);
         camera.position.lerp(seatCam, Math.min(1, dt * 3));
-        // aim well right of the table, so it and both players sit in the
-        // open left of the view, clear of the game's panel
-        const fx = cx - camera.position.x;
-        const fz = cz - camera.position.z;
-        const fl = Math.hypot(fx, fz) || 1;
-        camera.lookAt(cx - (fz / fl) * 1.55, gy + 0.62, cz + (fx / fl) * 1.55);
+        // (looking a little past the table in a tall view, so the board sits below the card in the corner)
+        const past = (fit - 1) * 0.85;
+        camera.lookAt(cx - Math.cos(a) * past, gy + 0.8, cz - Math.sin(a) * past);
       }
       kick = 0;
     } else if (s.mode === 'walk' && arena.on && arena.puppet) {
