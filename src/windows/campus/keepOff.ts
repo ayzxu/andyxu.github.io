@@ -110,3 +110,14 @@ export function offTaken(x: number, z: number, pad: number, out: [number, number
   }
   return moved;
 }
+
+/**
+ * Whether your ride's drawn where it stands at (x, z). Not while a sprint's
+ * on (it would stand between the runner and the camera), nor parked on
+ * ground a game has taken: left on the court, it isn't stood in the middle
+ * of the 2-on-2. Ridden, it's always drawn.
+ */
+export function rideShown(sprinting: boolean, parked: boolean, x: number, z: number): boolean {
+  if (sprinting) return false;
+  return !parked || !onTaken(x, z, 0.8);
+}
