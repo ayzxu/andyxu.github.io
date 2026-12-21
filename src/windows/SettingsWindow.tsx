@@ -113,7 +113,7 @@ export default function SettingsWindow({ onReplayTour }: SettingsWindowProps) {
             <label
               key={w.src}
               className={`settings-wallpaper${settings.wallpaper === i ? ' is-selected' : ''}`}
-              title={w.label}
+              title={w.credit ? `${w.label} · photo by ${w.credit.by} (${w.credit.licence})` : w.label}
             >
               <input
                 type="radio"
@@ -133,6 +133,20 @@ export default function SettingsWindow({ onReplayTour }: SettingsWindowProps) {
             </label>
           ))}
         </div>
+        {/* the photos that aren't Andy's own, credited as their licences ask */}
+        <p className="settings-credits">
+          Scenic photos, resized, from Wikimedia Commons:{' '}
+          {WALLPAPERS.filter((w) => w.credit).map((w, i) => (
+            <span key={w.src}>
+              {i > 0 && '; '}
+              <a href={w.credit!.url} target="_blank" rel="noreferrer noopener">
+                {w.label}
+              </a>{' '}
+              by {w.credit!.by} ({w.credit!.licence})
+            </span>
+          ))}
+          .
+        </p>
       </fieldset>
 
       {/* --- Sound ------------------------------------------------------------ */}
