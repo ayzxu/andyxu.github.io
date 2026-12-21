@@ -4970,7 +4970,11 @@ button.chess-move-san.current {
 
 .campus-hoops-clear {
   position: absolute;
-  bottom: 122px;
+  /* (76px: said once, here. A second rule further down the file used to
+     set it, and coming after the phone layout's `bottom: auto` it won,
+     so on a phone the prompt was pinned top and bottom and stretched into
+     a black slab down the middle of the game) */
+  bottom: 76px;
   left: 50%;
   transform: translateX(-50%);
   margin: 0;
@@ -5426,6 +5430,7 @@ button.chess-move-san.current {
   /* (the bar's taller with its names on two lines: the prompt goes below it) */
   .campus-lawn-clear {
     top: 158px;
+    bottom: auto;
     max-width: calc(100% - 24px);
     white-space: normal;
     text-align: center;
@@ -5466,10 +5471,6 @@ button.chess-move-san.current {
 .campus-tennis-power[data-full="true"] i {
   background: linear-gradient(90deg, #ff6a1f, #ffcf3a, #ff6a1f);
   animation: campus-hoops-pulse 0.4s ease-in-out infinite alternate;
-}
-
-.campus-hoops-clear {
-  bottom: 76px;
 }
 
 .campus-hoops-streaks {
@@ -6080,8 +6081,21 @@ button.chess-move-san.current {
 
 /* the field goal's buttons: above the thumbs (on its side, between them) */
 .is-touch .campus-kick-panel {
-  bottom: calc(var(--touch-bottom) + 210px);
+  /* (just over the stick: the pad's put away while you kick, and any
+     higher the panel sits on the ball and the kicker) */
+  bottom: calc(var(--touch-bottom) + 112px);
   max-width: calc(100% - 20px);
+}
+
+/* its buttons are drawn small; a thumb gets 44px of them */
+.is-touch .campus-kick-panel .mac-button {
+  position: relative;
+}
+
+.is-touch .campus-kick-panel .mac-button::after {
+  content: "";
+  position: absolute;
+  inset: -8px -2px;
 }
 
 /* photo mode: the buttons along the top, the rest folded away */

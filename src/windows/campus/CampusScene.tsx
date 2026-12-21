@@ -90,7 +90,7 @@ import { FieldGoal } from './FieldGoal';
 import { Topple } from './ToppleScene';
 import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
 import { P as PIECE } from './topple';
-import { RUNUP, aimBy, aimHeading, fieldAt, kick as fieldGoal, kickerAt, leaveKick, stepKick } from './kicking';
+import { RUNUP, aimBy, aimHeading, fieldAt, kick as fieldGoal, kickAside, kickerAt, leaveKick, stepKick } from './kicking';
 import { Sports } from './Sports';
 import { Outskirts } from './OutskirtsScene';
 import { palettes } from './palettes';
@@ -2042,7 +2042,12 @@ function lineUpKick(s: PlayerState, camera: THREE.Camera, look: THREE.Vector3, d
   const g = groundAt(ball.x, ball.z);
   // (far enough back that the kicker's feet are in it, over the panel)
   const off = 7;
-  camera.position.set(ball.x - f.x * off, Math.max(g + 1.95, groundAt(ball.x - f.x * off, ball.z - f.z * off) + 1.2), ball.z - f.z * off);
+  // (in a tall, narrow view, round to the kicker's side: they stand a stride
+  // and a half left of the ball, which is off the edge of a phone held upright)
+  const aside = kickAside((camera as THREE.PerspectiveCamera).aspect);
+  const cx = ball.x - f.x * off + f.z * aside;
+  const cz = ball.z - f.z * off - f.x * aside;
+  camera.position.set(cx, Math.max(g + 1.95, groundAt(cx, cz) + 1.2), cz);
   const b = fieldGoal.ball;
   let tx: number;
   let ty: number;
