@@ -1300,6 +1300,104 @@ describe('grass doubles: dives and hammered spikes', () => {
     arena.puppet = null;
   });
 
+  /** Up at the net, their ball held at their hitter's hand a while, then struck at you; the press
+      `lead` seconds before it's at your hands (none: −1). Each frame till it's met, or 0.4 s on */
+  function spiked(seed: number, lead: number, each?: (left: number) => void) {
+    const you = alone(seed, -0.55, 0);
+    const base = you();
+    const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    const b0 = volleyStats.blocks;
+    // (from its hand to yours: about a metre, at a spike's speed)
+    const fly = 1.02 / 16;
+    let pressed = false;
+    for (let k = 0; k < 60 + 24 && volleyStats.blocks === b0; k++) {
+      const left = (60 - k) * DT + fly;
+      if (k <= 60) {
+        volleyInside.place(1.15, 0.15, 3.0, k < 60 ? 0 : -16, 0, k < 60 ? 0 : -3, 2);
+        volleyInside.flight()!.kind = 'spike';
+      }
+      const alt: boolean = lead >= 0 && !pressed && left <= lead;
+      pressed ||= alt;
+      // (you're on the grass till half a second before it's struck)
+      frame(k < 30 ? base : { ...me, alt });
+      each?.(left);
+    }
+    return { me, base, blocked: volleyStats.blocks > b0 };
+  }
+
+  it('blocking, your hands are over the net when the ball gets to them, however late you press', () => {
+    for (const lead of [0.3, 0.12, 0.06, 0.03]) {
+      const { blocked } = spiked(140, lead, (left) => {
+        // up by your forehead as soon as you're up at the net, and no further till you press
+        if (left > 0.32 && left < 0.4) {
+          expect(arena.pose, `${lead}`).toBe('block');
+          expect(arena.poseT).toBeLessThanOrEqual(0 + DT + 1e-9);
+        }
+      });
+      expect(blocked, `${lead}`).toBe(true);
+      expect(arena.pose, `${lead}`).toBe('block');
+      // (all the way up: lawnMoves.ts, the block's third key)
+      expect(arena.poseT, `${lead}`).toBeGreaterThanOrEqual(0.16);
+      // met at your hands, not half a metre in front of them, and on their side of the net
+      const [u] = volleyInside.local(arena.touch.x, arena.touch.z);
+      expect(u, `${lead}`).toBeGreaterThan(-0.11);
+      expect(u, `${lead}`).toBeLessThan(0.05);
+      expect(arena.touch.hand).toBe(0);
+      expect(arena.touch.w).toBeGreaterThan(0.9);
+    }
+  });
+
+  it('up at the net but never pressing: no block, and your hands come down without going up over it', () => {
+    let most = -1;
+    const { base, blocked } = spiked(141, -1, () => {
+      if (arena.pose === 'block') most = Math.max(most, arena.poseT);
+    });
+    expect(blocked).toBe(false);
+    for (let k = 0; k < 40; k++) {
+      frame(base);
+      if (arena.pose === 'block') most = Math.max(most, arena.poseT);
+    }
+    expect(most).toBeGreaterThanOrEqual(0);
+    expect(most).toBeLessThan(0.05);
+    expect(arena.pose).not.toBe('block');
+  });
+
+  it('a block shown again has your hands up before the ball is there, and has them on it', () => {
+    let shown = 0;
+    for (let seed = 142; seed < 190 && !shown; seed++) {
+      // (the latest of presses: live, they get there with the ball)
+      const { me, blocked } = spiked(seed, 0.03);
+      expect(blocked).toBe(true);
+      const hit = volleyInside.replay().clock;
+      const far = makeYouFar(me.x, me.z);
+      run(far, 1.6);
+      if (volleyInside.replay().due < 0 && !volleyInside.replay().on) continue;
+      let last = -9;
+      let on = 0;
+      for (let k = 0; k < 900; k++) {
+        stepVolley(DT * sim.rate, far);
+        const r = volleyInside.replay();
+        if (!r.on) {
+          if (shown) break;
+          continue;
+        }
+        shown++;
+        const t = r.t - hit;
+        if (t > -0.24 && t < 0.1) {
+          expect(arena.pose, `at ${t.toFixed(3)}`).toBe('block');
+          // (up they go, never back down and up again)
+          expect(arena.poseT, `at ${t.toFixed(3)}`).toBeGreaterThanOrEqual(last - 1e-9);
+          last = arena.poseT;
+        }
+        if (t > -0.06 && t < 0.1) expect(arena.poseT, `at ${t.toFixed(3)}`).toBeGreaterThanOrEqual(0.155);
+        if (Math.abs(t) < 0.02 && arena.touch.w > 0.9 && arena.touch.hand === 0) on++;
+      }
+      expect(on).toBeGreaterThan(0);
+      arena.puppet = null;
+    }
+    expect(shown).toBeGreaterThan(30);
+  });
+
   it('leaving mid-slam puts the clock back', () => {
     const you = alone(61, -1.2, 0);
     const base = you();
@@ -1310,6 +1408,96 @@ describe('grass doubles: dives and hammered spikes', () => {
     endVolley();
     expect(sim.rate).toBe(1);
     expect(volley.fx.hot).toBe(0);
+  });
+});
+
+describe("the volleyball's spin", () => {
+  /** What it turned by this frame (rad/s, about each axis), from how it's drawn */
+  function turner() {
+    const b = volley.ball!;
+    const was = b.q.clone();
+    return (): [number, number, number] => {
+      const d = b.q.clone().multiply(was.invert());
+      was.copy(b.q);
+      if (d.w < 0) d.set(-d.x, -d.y, -d.z, -d.w);
+      const s = Math.hypot(d.x, d.y, d.z);
+      const a = s > 1e-9 ? (2 * Math.atan2(s, d.w)) / s / DT : 0;
+      return [d.x * a, d.y * a, d.z * a];
+    };
+  }
+
+  /** the four at it, nobody near */
+  const play = () => {
+    const c = court();
+    Object.assign(s, { x: c.x + 30, z: c.z });
+    stepVolley(DT, makeYouFar(c.x + 30, c.z));
+    world();
+  };
+
+  it('each touch sends it off turning its own way, and it is still in the hand', () => {
+    fresh(7);
+    const seen: Record<string, number[]> = {};
+    const turned = turner();
+    let kind = '';
+    let since = 0;
+    let rolled = 0;
+    let rolling = 0;
+    let slip = 0;
+    for (let t = 0; t < 240; t += DT) {
+      play();
+      const f = volleyInside.flight()!;
+      const w = turned();
+      const spin = Math.hypot(...w);
+      expect(spin).toBeLessThan(30.5);
+      const at = volleyInside.between();
+      const k = volley.phase === 'rally' && f.live ? `${f.kind} ${f.gen}` : at.hold >= 0 && !at.lob && volley.phase === 'point' ? 'held' : 'other';
+      since = k === kind ? since + 1 : 0;
+      kind = k;
+      const [x0, z0] = volleyInside.world(0, 0);
+      const [x1, z1] = volleyInside.world(f.vu, f.vv);
+      const [vx, vz] = [x1 - x0, z1 - z0];
+      const v = Math.hypot(vx, vz);
+      // how fast its top goes the way it's going (+: topspin), over its size
+      const over = v > 0.03 ? (w[2] * -vx + w[0] * vz) / v : 0;
+      if (k === 'held' && since > 20) (seen.held ??= []).push(spin);
+      else if (k !== 'other' && k !== 'held' && since > 2 && !f.netted) (seen[f.kind] ??= []).push(over);
+      // on the grass: it rolls, not slid along
+      if (volley.phase === 'point' && at.hold < 0 && !at.lob && f.vh === 0 && v > 0.03) {
+        // (it takes a moment to grip, coming down spinning)
+        if (++rolled > 12) {
+          rolling++;
+          slip = Math.max(slip, Math.abs(over * volley.ball!.r - v));
+        }
+      } else rolled = 0;
+    }
+    const mid = (a: number[]) => [...a].sort((p, q) => p - q)[a.length >> 1];
+    expect(mid(seen.spike)).toBeGreaterThan(15);
+    expect(Math.min(...seen.spike)).toBeGreaterThan(8);
+    expect(mid(seen.pass)).toBeGreaterThan(3);
+    expect(mid(seen.set)).toBeLessThan(-3);
+    expect(Math.max(...seen.set)).toBeLessThan(-1);
+    expect(Math.abs(mid(seen.serve))).toBeLessThan(5);
+    expect(Math.abs(mid(seen.serve))).toBeGreaterThan(1);
+    expect(Math.max(...seen.held)).toBeLessThan(0.1);
+    expect(rolling).toBeGreaterThan(100);
+    // (m/s, between the grass and the bottom of the ball)
+    expect(slip).toBeLessThan(0.35);
+  });
+
+  it('is only how it looks: the same rally, seeded the same, is played the same', () => {
+    // (it takes no numbers from the game's dice)
+    fresh(11);
+    const real = Math.random;
+    let asked = 0;
+    Math.random = () => (asked++, real());
+    for (let t = 0; t < 20; t += DT) play();
+    const n = asked;
+    const at = [volley.ball!.x, volley.ball!.y, volley.ball!.z];
+    fresh(11);
+    volley.ball!.wx = volley.ball!.wy = volley.ball!.wz = 25;
+    for (let t = 0; t < 20; t += DT) play();
+    expect(n).toBeGreaterThan(0);
+    expect([volley.ball!.x, volley.ball!.y, volley.ball!.z]).toEqual(at);
   });
 });
 

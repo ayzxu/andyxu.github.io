@@ -166,6 +166,8 @@ const JET_CEILING = 180;
 const BODY = 0.25;
 /* Radians of turn per pixel of mouse (the window scales it by sensitivity) */
 const LOOK = 0.0042;
+/** both hands on one thing: each palm this far out from its middle (m) */
+const PALMS_APART = 0.09;
 
 /* --- The scene ------------------------------------------------------------------ */
 
@@ -1439,7 +1441,7 @@ function Runner({
   const doing = useMemo(() => makeBodyFlow(rig), [rig]);
   const throws = useRef({ n: 0, t: 9 });
   // the hand a game has on something, how much, and where you were
-  const grip = useRef({ w: 0, hand: -1 as 1 | -1, racket: false, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0 });
+  const grip = useRef({ w: 0, hand: -1 as 1 | -1 | 0, racket: false, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0 });
   const drift = useRef(0);
   const flowIn = useMemo<FlowIn>(() => ({ pose: 'none', poseT: 0, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: 0 }), []);
   // footprints in the snow, and the clock they fade by
@@ -1751,9 +1753,14 @@ function Runner({
       g.sz = s.z;
       if (g.w > 0) {
         rig.root.updateMatrixWorld(true);
-        const i = g.hand === 1 ? 0 : 1;
-        const tip = g.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
-        reachRig(rig.shoulder[i], rig.elbow[i], g.hand, tip, hipsAt.set(g.x, g.y, g.z), g.w * g.w * (3 - 2 * g.w));
+        for (let i = 0; i < 2; i++) {
+          const side = i === 0 ? 1 : -1;
+          if (g.hand === -side) continue;
+          const tip = g.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
+          // (both: a hand's width apart, either side of it)
+          const apart = g.hand === 0 ? -side * PALMS_APART : 0;
+          reachRig(rig.shoulder[i], rig.elbow[i], side, tip, hipsAt.set(g.x + Math.cos(s.facing) * apart, g.y, g.z - Math.sin(s.facing) * apart), g.w * g.w * (3 - 2 * g.w));
+        }
       }
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);

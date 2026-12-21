@@ -175,6 +175,15 @@ export function shotAt(px: number, py: number, pz: number, h: Hoop, error: numbe
 const tmpQ = new THREE.Quaternion();
 const tmpV = new THREE.Vector3();
 
+/** Turn a ball on by dt, as it's spinning (the balls below do it for
+    themselves; a game that moves its own ball asks for it) */
+export function turnBall(b: Ball, dt: number) {
+  const w = Math.hypot(b.wx, b.wy, b.wz);
+  if (w <= 1e-4) return;
+  tmpV.set(b.wx / w, b.wy / w, b.wz / w);
+  b.q.premultiply(tmpQ.setFromAxisAngle(tmpV, w * dt)).normalize();
+}
+
 /** Push a ball out along a unit normal (nx, ny, nz) to `gap`, bouncing it
     with restitution e if it's going in; how hard it hit */
 function bounceOff(b: Ball, nx: number, ny: number, nz: number, e: number): number {
@@ -366,11 +375,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
       b.wy = 0;
       b.wz = -b.vx / b.r;
     }
-    const w = Math.hypot(b.wx, b.wy, b.wz);
-    if (w > 1e-4) {
-      tmpV.set(b.wx / w, b.wy / w, b.wz / w);
-      b.q.premultiply(tmpQ.setFromAxisAngle(tmpV, w * dt));
-    }
+    turnBall(b, dt);
     const moving = Math.hypot(b.vx, b.vy, b.vz);
     if (grounded && moving < 0.04) {
       b.vx = b.vz = 0;
