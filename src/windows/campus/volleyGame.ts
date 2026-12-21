@@ -565,7 +565,8 @@ function say(text: string, tone: 'good' | 'bad' | 'info' = 'info') {
 
 const skillOf = (i: number): Skill => (!volley.on ? PICKUP : S.slots[i].team === 0 ? MATE : THEM);
 const partner = (i: number) => (i < 2 ? 1 - i : 5 - i);
-const nameOf = (i: number) => (i === S.you ? 'you' : S.slots[i].team === 0 ? volley.mate : volley.them);
+/** (one of the two across the net by their own name, not the pair's) */
+const nameOf = (i: number) => (i === S.you ? 'you' : S.slots[i].team === 0 ? volley.mate : volley.them.split(' & ')[i - 2] ?? volley.them);
 
 /** Where a slot's player is, in the frame */
 function posOf(i: number): [number, number] {
@@ -3134,6 +3135,10 @@ export const volleyInside = {
   dive: () => S.dive,
   /** between points: who has the ball, who's after it, and whether it's being tossed */
   between: () => ({ hold: S.hold, fetch: S.fetch, lob: S.lob.on }),
+  /** a slot's hands put up at the net, for this long (s) */
+  raise: (i: number, secs: number) => {
+    S.slots[i].block = secs;
+  },
   /** the score, put as it's wanted (a point off the match, say) */
   score: (us: number, them: number) => {
     S.score = [us, them];
