@@ -64,6 +64,20 @@ describe('a rider\'s weight', () => {
     expect(kart.rig.knee[0].rotation.x).toBeCloseTo(kart.rest.knee, 6);
   });
 
+  it('takes a landing in the knees and elbows: down into the seat as the wheels touch, then back up', () => {
+    // up for half a second, then down
+    const land = ride('sport', 39, (k) => feel({ airborne: k < 30 }));
+    expect(land.rig.body.position.y).toBeLessThan(land.rest.y - 0.025);
+    expect(land.rig.knee[0].rotation.x).toBeGreaterThan(land.rest.knee + 0.08);
+    expect(land.rig.elbow[0].rotation.x).toBeLessThan(land.rest.elbow - 0.1);
+    // and settled again a second later
+    const after = ride('sport', 100, (k) => feel({ airborne: k < 30 }));
+    expect(Math.abs(after.rig.body.position.y - after.rest.y)).toBeLessThan(0.005);
+    // a hop's less of a jolt than a drop
+    const hop = ride('sport', 13, (k) => feel({ airborne: k < 4 }));
+    expect(hop.rig.body.position.y).toBeGreaterThan(land.rig.body.position.y + 0.005);
+  });
+
   it('hangs off the inside of a drift: that knee out, the head into the turn', () => {
     const left = ride('sport', 10, () => feel({ drift: 1 }));
     // (the left knee, on a drift to the left)
