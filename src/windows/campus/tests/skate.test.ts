@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OLLIE, PUSH_OFF, TRICKS, initialSkate, landCrouch, popPitch, pushPower, skateLine, skateYaw, stumbling, type SkateState } from '../skate';
 import { buildRunner, poseRider, poseSkater } from '../runner';
 import { SKATE_HIPS, loadGarage, specFor, type Garage } from '../vehicle';
-import { PITCHES } from '../world';
+import { PARAPET, PITCHES, floorAt, lipStops, overLip } from '../world';
 
 const SKATE: Garage = { body: 'skate', wheels: 'standard', paint: 'cmu' };
 const SPORT: Garage = { body: 'sport', wheels: 'standard', paint: 'cmu' };
@@ -126,6 +126,53 @@ describe('the skateboard', () => {
     fly(off, () => ({ ...idle, steer: 0.18 }));
     expect(off.skate.call).toBeNull();
     expect(off.skate.stumble).toBe(0);
+  });
+
+  it('on a bridge, grinds along the parapet from the deck side of it: never in it, never over the lip', () => {
+    // the long deck west of the Cut, ridden across toward its edge
+    const at = { x: -335, z: -150 };
+    const f = floorAt(at.x, at.z);
+    expect(f.deck).toBe(true);
+    for (const h of [2.6, 3.6, -0.5]) {
+      const r = initialRide(at.x, at.z, h);
+      Object.assign(r, { y: f.y, onDeck: true, speed: 7 });
+      let nearest = 9;
+      for (let i = 0; i < 120 * 12 && !r.skate.grind; i++) stepRide(r, spec, { ...idle, throttle: 1 }, DT);
+      expect(r.skate.grind, `heading ${h}`).not.toBeNull();
+      for (let i = 0; i < 120; i++) {
+        stepRide(r, spec, idle, DT);
+        // how near the lip the board's middle gets: a ring of that reach finds the drop
+        for (let m = 0.1; m < nearest; m += 0.02) {
+          if (overLip(r.x, r.z, r.y, m)) {
+            nearest = m;
+            break;
+          }
+        }
+      }
+      expect(r.onDeck, `heading ${h}`).toBe(true);
+      expect(r.skate.grind!.d, `heading ${h}`).toBeGreaterThan(2);
+      // the parapet stands on the lip's last 24 cm: the board's clear of its inner face
+      expect(nearest, `heading ${h}`).toBeGreaterThan(PARAPET + 0.1);
+      // and near enough to be grinding it
+      expect(nearest, `heading ${h}`).toBeLessThan(PARAPET + 0.75);
+    }
+  });
+
+  it('a parapet stops what comes at it, and lets go of what was put down against it', () => {
+    const f = floorAt(-335, -150);
+    // find the lip, walking out from the middle of the deck
+    let z = -150;
+    while (!overLip(-335, z, f.y, 0) && z < -120) z += 0.01;
+    const lip = z;
+    expect(lip).toBeLessThan(-130);
+    const room = 0.2;
+    // from the deck: stopped at the parapet's inner face, less your own room
+    expect(lipStops(-335, lip - 2, -335, lip - PARAPET - room - 0.06, f.y, room)).toBe(false);
+    expect(lipStops(-335, lip - 2, -335, lip - PARAPET - room + 0.06, f.y, room)).toBe(true);
+    // put down against it: free to move along it or away, not over
+    expect(lipStops(-335, lip - 0.1, -334.5, lip - 0.1, f.y, room)).toBe(false);
+    expect(lipStops(-335, lip - 0.1, -335, lip - 1, f.y, room)).toBe(false);
+    expect(lipStops(-335, lip - 0.1, -335, lip + 0.05, f.y, room)).toBe(true);
   });
 
   it('turns along a wall it runs into and grinds it, keeping its speed, then is scored off the end', () => {

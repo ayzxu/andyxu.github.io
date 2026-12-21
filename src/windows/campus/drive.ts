@@ -13,7 +13,7 @@
 import { sfx } from './sfx';
 import { THROW_SPEED } from './thrown';
 import type { PlayerState } from './runner';
-import { SMASH_SPEED, clearOfBuildings, floorAt, groundAt, isFree, outOfPosts, postAt, smash, standAt, type Post } from './world';
+import { PARAPET, SMASH_SPEED, clearOfBuildings, floorAt, groundAt, isFree, lipStops, outOfPosts, overLip, postAt, smash, standAt, type Post } from './world';
 import { bumpCar, carAt, outOfCars, type Car } from './trafficSim';
 import { bumpPeople } from './crowdSim';
 import type { Spec } from './vehicle';
@@ -470,8 +470,10 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     const car = carAt(r.x + body.x * a, r.z + body.z * a, rad, r.y, own);
     if (car) stuckIn.add(car);
   }
+  // (on a deck, the parapet's a wall too: whatever's ridden stops short of it, not in it)
+  const LIP_ROOM = Math.min(spec.radius, 0.4);
   const hit = (x: number, z: number): Post | 'wall' | null => {
-    if (!clearOfBuildings(x, z, spec.radius, r.y) || (r.onDeck && r.y - floorAt(x, z, r.y).y > 1.2)) return 'wall';
+    if (!clearOfBuildings(x, z, spec.radius, r.y) || (r.onDeck && lipStops(r.x, r.z, x, z, r.y, LIP_ROOM))) return 'wall';
     if (!wedged && !bodyClear(x, z, r.heading + r.slide)) return 'wall';
     for (const [a, rad] of spec.footprint) {
       const p = postAt(x + body.x * a, z + body.z * a, rad, r.y);
@@ -488,7 +490,7 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   const free = (x: number, z: number) => !hit(x, z);
   /** clear of walls, nose to tail pointing along `h`, and of the lip of a
       deck: the edges a skateboard grinds */
-  const open = (x: number, z: number, h: number) => clearOfBuildings(x, z, spec.radius, r.y) && bodyClear(x, z, h) && !(r.onDeck && r.y - floorAt(x, z, r.y).y > 1.2);
+  const open = (x: number, z: number, h: number) => clearOfBuildings(x, z, spec.radius, r.y) && bodyClear(x, z, h) && !(r.onDeck && overLip(x, z, r.y, PARAPET + LIP_ROOM));
   for (let i = 0; i < steps; i++) {
     const dx = (dir.x * dist) / steps;
     const dz = (dir.z * dist) / steps;
