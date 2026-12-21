@@ -18,6 +18,7 @@ import type { PlayerState } from './runner';
 import { sim } from './sim';
 import { jack } from './carjack';
 import { SKATE_TUCK, popPitch, skateYaw, stumbling } from './skate';
+import { topple } from './toppleGame';
 
 /** How wide each body's back tyres lay rubber (metres) */
 const TYRE = { sport: 0.15, scooter: 0.11, kart: 0.2, skate: 0.05, buggy: 0.07, car: 0.22 } as const;
@@ -60,6 +61,8 @@ export function Ride({
     const r = jack.bike ?? s.ride;
     const dt = Math.min(delta, 0.05);
     seat.current = rig.seat;
+    // (parked by the track, it would stand between the sprint and its camera)
+    rig.root.visible = !topple.on;
     if (sim.paused) return;
 
     rig.root.position.set(r.x, r.y, r.z);
