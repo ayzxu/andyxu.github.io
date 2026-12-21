@@ -21,7 +21,7 @@ import { HOOPS } from '../venues';
 import { PITCHES, floorAt, groundAt } from '../world';
 import { lawnCourts } from '../lawn';
 import { pitchLocal, pitchWorld } from '../pitches';
-import { claimArea, inArea, offArea, offTaken, playAreas, playersOnAreas, releaseArea, type PlayArea } from '../keepOff';
+import { claimArea, inArea, offArea, offTaken, playAreas, playersOnAreas, releaseArea, rideShown, type PlayArea } from '../keepOff';
 import { restoreRandom, seedRandom } from './seeded';
 
 const DT = 1 / 60;
@@ -226,4 +226,25 @@ describe('nobody but the players on the ground a game has taken', () => {
       planted.forEach((w, i) => expect(Math.hypot(w.x - homes[i][0], w.z - homes[i][1]), `${game.name}: back home`).toBeLessThan(1));
     }, 60000);
   }
+});
+
+describe('your ride, left where a game is played', () => {
+  it('is not stood in the middle of it: put away while the game has the ground, back when it ends', () => {
+    const area: PlayArea = { x: 100, z: 50, ux: 1, uz: 0, hu: 14, hv: 8 };
+    // nothing playing: drawn wherever it is
+    expect(rideShown(false, true, 100, 50)).toBe(true);
+    claimArea('test', area, () => []);
+    // parked on the court (or within a wheel of its edge): put away
+    expect(rideShown(false, true, 100, 50)).toBe(false);
+    expect(rideShown(false, true, 114.5, 50)).toBe(false);
+    // parked clear of it: left alone
+    expect(rideShown(false, true, 116, 50)).toBe(true);
+    expect(rideShown(false, true, 100, 60)).toBe(true);
+    // ridden, it's always drawn
+    expect(rideShown(false, false, 100, 50)).toBe(true);
+    releaseArea('test');
+    expect(rideShown(false, true, 100, 50)).toBe(true);
+    // and never in the way of a sprint
+    expect(rideShown(true, false, 0, 0)).toBe(false);
+  });
 });
