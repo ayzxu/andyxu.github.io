@@ -847,6 +847,49 @@ describe('grass doubles: dives and hammered spikes', () => {
     }
   };
 
+  it('a press as the ball comes into range is played when it gets to you: hands on it, not swung at from a stride away', () => {
+    for (const [seed, speed] of [
+      [61, 3.5],
+      [62, 5],
+    ] as const) {
+      const you = alone(seed, -4, 0);
+      // theirs, coming straight at you chest high from the edge of your reach
+      volleyInside.place(-4, 1.5, 1.25, 0, -speed, 0.6, 2);
+      const t0 = volleyStats.yourTouches;
+      let far = -1;
+      let frames = 0;
+      // pressed at once, as it comes into range
+      stepVolley(DT, you({ hit: true }));
+      while (volleyStats.yourTouches === t0 && frames < 60) {
+        const f = volleyInside.flight()!;
+        // (where it is as this frame's played)
+        far = Math.hypot(f.u + 4, f.v);
+        stepVolley(DT, you());
+        frames++;
+      }
+      // it was played, and with the ball within arm's reach (it started 1.5 m off)
+      expect(volleyStats.yourTouches, `speed ${speed}`).toBe(t0 + 1);
+      expect(far, `speed ${speed}`).toBeLessThan(0.85);
+      expect(far, `speed ${speed}`).toBeGreaterThan(0.2);
+    }
+  });
+
+  it('but a press is never lost waiting: a ball that will not come nearer in time is played where it is', () => {
+    const you = alone(63, -4, 0);
+    // drifting across at the edge of your reach, hardly nearer by the frame
+    volleyInside.place(-4, 1.45, 1.25, 0, -0.3, 0.2, 2);
+    const t0 = volleyStats.yourTouches;
+    stepVolley(DT, you({ hit: true }));
+    let frames = 1;
+    while (volleyStats.yourTouches === t0 && frames < 60) {
+      stepVolley(DT, you());
+      frames++;
+    }
+    expect(volleyStats.yourTouches).toBe(t0 + 1);
+    // (within the time a press counts for)
+    expect(frames * DT).toBeLessThan(0.36);
+  });
+
   it('a press at a ball coming down out of reach is a dive: it goes up, and you are down a moment', () => {
     const you = alone(31, -4, 0);
     const d0 = volleyStats.dives;
