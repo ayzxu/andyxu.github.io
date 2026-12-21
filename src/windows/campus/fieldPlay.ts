@@ -88,6 +88,9 @@ export type Play = {
   bounce?: number;
   cross?: number;
   style?: DunkId;
+  /** tennis: the stroke they're playing (the swing's clock is seconds from
+      the strike: it starts before nought) */
+  stroke?: Stroke;
   /** the fade from one move into the next (sportPose): how far in and how
       long it takes (seconds, 0: not yet known), when it last looked, the
       pose it fades from and the last one drawn; kept by sportPose, made the
@@ -97,6 +100,26 @@ export type Play = {
   fadeAt?: number;
   poses?: Float32Array;
 };
+
+/** A tennis stroke: on the racket's side, across the body, or overhead */
+export type Stroke = 'fore' | 'back' | 'over';
+/** How long before the strike a swing starts, and after it that it's done, seconds */
+export const SWING_LEAD = 0.45;
+export const SWING_OVER = 0.42;
+
+/**
+ * Start `w`'s swing at a ball that'll be met at (bx, bz) in `lead` seconds:
+ * a forehand if it's on their racket's side (the right) or dead ahead, a
+ * backhand across them, overhead for one up high. The move's clock runs
+ * from −lead, so the strike is at nought.
+ */
+export function startSwing(w: Person, bx: number, bz: number, lead: number, high = false) {
+  const p = w.play!;
+  // (their right: crowd.ts faces along (sin, cos), the right arm on −x)
+  const right = (bx - w.x) * -Math.cos(w.yaw) + (bz - w.z) * Math.sin(w.yaw);
+  p.stroke = high ? 'over' : right > -0.12 ? 'fore' : 'back';
+  setMove(w, 'swing', Math.max(0, Math.min(SWING_LEAD, lead)));
+}
 
 /** Room in the crowd for the players */
 export const PLAY_ROOM = 40;
@@ -790,8 +813,10 @@ function stepRally(g: Rally, dt: number) {
   rp.tz = path.z1 - fx * right - fz * front;
   rp.speed = 5;
   rp.face = faceNet(ri as 0 | 1);
-  if (t > path.t1 + path.t2 - 0.3) setMove(recv, 'swing');
-  else setMove(recv, rp.pace > 0.6 ? 'none' : 'ready');
+  const toStrike = path.t1 + path.t2 - t;
+  if (toStrike < SWING_LEAD) {
+    if (rp.move !== 'swing') startSwing(recv, path.x1, path.z1, toStrike);
+  } else setMove(recv, rp.pace > 0.6 ? 'none' : 'ready');
   steer(recv, dt);
   const hp = hit.play!;
   const [hx, hz] = base(g.hitter);
@@ -799,7 +824,7 @@ function stepRally(g: Rally, dt: number) {
   hp.tz = hz;
   hp.speed = 2.5;
   hp.face = faceNet(g.hitter);
-  if (hp.move === 'swing' && hp.t > 0.55) setMove(hit, 'none');
+  if (hp.move === 'swing' && hp.t > SWING_OVER) setMove(hit, 'none');
   if (hp.move === 'serve' && hp.t > 1.2) setMove(hit, 'none');
   if (hp.move === 'none' && hp.pace < 0.4) setMove(hit, 'ready');
   steer(hit, dt);
@@ -1374,12 +1399,49 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       break;
     }
     case 'swing': {
-      // a forehand: the racket arm back, then across in front
-      const k = ease(t / 0.45);
-      knees(0.45, 0.18, 0.18);
-      set(out.armR, 0.7 - 2.3 * k, -0.9 + 0.7 * k, -0.35, 0);
-      set(out.armL, -0.6 - 0.3 * k, 0.4, -0.8, 0);
-      out.turn = 0.5 - k;
+      // a ground stroke (or one overhead), `t` seconds from the strike: the
+      // racket taken back as they load into their knees, swung to the ball
+      // as they step in and come up, and on through across the body (the
+      // racket itself is put on the ball as it's met: npcMotion's touch)
+      const st = p.stroke ?? 'fore';
+      const back = ease((t + SWING_LEAD) / 0.24);
+      const fwd = ease((t + 0.17) / 0.17);
+      const thru = ease(t / 0.27);
+      const done = ease((t - 0.27) / (SWING_OVER - 0.27));
+      const load = back * (1 - fwd);
+      knees(0.38 + 0.3 * load - 0.14 * fwd * (1 - done), 0.12 + 0.08 * fwd - 0.08 * thru, 0.2);
+      if (!moving) {
+        // into it off the back foot, and up through the strike
+        lunge(0.55 * fwd * (1 - 0.6 * done));
+        out.lift += (st === 'over' ? 0.12 : 0.04) * fwd * (1 - done);
+      }
+      // each arm: as it's held ready, taken back, at the strike, at the finish
+      type Key = [number, number, number];
+      const arm = (l: Limb, r: Key, a: Key, b: Key, c: Key) => {
+        const at = (i: number) => r[i] + (a[i] - r[i]) * back + (b[i] - a[i]) * fwd + (c[i] - b[i]) * thru + (r[i] - c[i]) * done * 0.5;
+        set(l, at(0), at(1), at(2), 0);
+      };
+      const readyR: Key = [-0.5, -0.2, -1.0];
+      const readyL: Key = [-0.5, 0.2, -1.0];
+      if (st === 'over') {
+        // cocked behind the head, the other hand up at the ball; up to it; down across
+        arm(out.armR, readyR, [-2.5, -0.45, -1.9], [-2.95, -0.15, -0.15], [-0.5, 0.45, -0.4]);
+        arm(out.armL, readyL, [-2.5, 0.25, -0.15], [-1.0, 0.3, -0.6], [0.1, 0.3, -0.4]);
+        out.nod = -0.5 * back * (1 - thru) + 0.12 * thru * (1 - done);
+        out.turn = 0;
+      } else if (st === 'back') {
+        // across the body, the other hand to the racket's throat; out to the ball; on up and away to the right
+        arm(out.armR, readyR, [-0.55, 0.95, -1.25], [-0.9, -0.2, -0.2], [-1.7, -1.1, -0.12]);
+        arm(out.armL, readyL, [-0.7, 0.05, -1.35], [-0.1, 0.4, -0.6], [0.6, 0.7, -0.3]);
+        out.nod = 0.14 * fwd * (1 - thru);
+        out.turn = -0.55 * back * (1 - thru);
+      } else {
+        // back and out behind them, the other hand out at the ball; round to it; on up over the far shoulder
+        arm(out.armR, readyR, [0.75, -0.95, -0.5], [-0.85, -0.55, -0.2], [-2.1, 0.55, -1.45]);
+        arm(out.armL, readyL, [-1.15, 0.3, -0.25], [-0.5, 0.5, -0.7], [0.25, 0.35, -0.5]);
+        out.nod = 0.14 * fwd * (1 - thru);
+        out.turn = 0.55 * back * (1 - thru);
+      }
       break;
     }
     case 'serve': {
