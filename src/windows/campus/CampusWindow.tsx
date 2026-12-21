@@ -2599,6 +2599,16 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                       Down
                     </button>
                   </>
+                ) : mode === 'ride' && race !== 'off' ? (
+                  // (getting off the buggy is leaving the race: that's in the menu)
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('Drift')}>
+                      Drift
+                    </button>
+                    <button type="button" className="mac-button" aria-label="Start the race again" onClick={startRace}>
+                      Again
+                    </button>
+                  </>
                 ) : mode === 'ride' ? (
                   <>
                     <button type="button" className="mac-button campus-pad-main" {...holdKey('Drift')}>
@@ -2715,7 +2725,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                       Turbo
                     </button>
                   </>
-                ) : (
+                ) : kicking !== 'off' ? null : (
                   <>
                     <button
                       type="button"

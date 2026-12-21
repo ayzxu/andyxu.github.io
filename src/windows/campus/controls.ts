@@ -304,6 +304,46 @@ const TOUCH: ControlSection[] = [
     ],
   },
   {
+    id: 'jet',
+    title: 'Jetpack',
+    rows: [
+      { keys: ['Jet'], what: 'Jetpack on or off' },
+      { keys: ['Jump'], what: 'Hold to fly' },
+      { keys: ['Glide'], what: 'In the air: open the wings to glide' },
+      { keys: ['Drag'], what: 'Gliding: drag the view down to dive, up to climb' },
+      { keys: ['Jump'], what: 'Gliding: boost' },
+    ],
+  },
+  {
+    id: 'kick',
+    title: 'Field goal',
+    rows: [
+      { keys: ['Stick'], what: 'Sideways: aim (or drag the view)' },
+      { keys: ['−5', '+5'], what: 'Move the ball in or back' },
+      { keys: ['Left', 'Middle', 'Right'], what: 'Which hash the ball is spotted on' },
+      { keys: ['Kick'], what: 'Start the meter, then Set power (a tap on the view does too)' },
+      { keys: ['Done'], what: 'Done kicking' },
+    ],
+  },
+  {
+    id: 'race',
+    title: 'Buggy race',
+    rows: [
+      { keys: ['Stick'], what: 'Push up for your pushers on the hills; sideways to steer; down to brake' },
+      { keys: ['Drift'], what: 'Hold while steering to drift, let go to boost' },
+      { keys: ['Again'], what: 'Start the race again' },
+      { keys: ['Menu'], what: 'Leave race is in the ☰ menu' },
+    ],
+  },
+  {
+    id: 'fly',
+    title: 'Flyover',
+    rows: [
+      { keys: ['Drag'], what: 'Turn and climb' },
+      { keys: ['Menu'], what: 'Flyover again, in the ☰ menu, comes back down' },
+    ],
+  },
+  {
     id: 'photo',
     title: 'Photo mode',
     rows: [
