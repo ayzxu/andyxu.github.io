@@ -71,12 +71,12 @@ export function SpikeHud({ touch, onRematch, onLeave, onOver }: Props) {
         </div>
       </div>
       {banner && !over && (
-        <p key={banner.id} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
+        <p key={`banner-${banner.id}`} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
           {banner.text}
         </p>
       )}
       {timing && phase === 'rally' && (
-        <p key={timing.id} className="campus-spike-timing" data-tone={timing.tone} aria-live="polite">
+        <p key={`timing-${timing.id}`} className="campus-spike-timing" data-tone={timing.tone} aria-live="polite">
           {timing.text}
         </p>
       )}
