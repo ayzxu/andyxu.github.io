@@ -324,7 +324,9 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
       };
       return { ...p, p: pts, y: [end(0), end(1)] as [number, number] };
     });
-    const strips = addPaths(paths);
+    // (a road that ends on the chunk's edge was cut there: the next chunk has the rest of it)
+    const cut = (x: number, z: number) => x <= x0 + 0.15 || x >= x0 + w.chunk - 0.15 || z <= z0 + 0.15 || z >= z0 + w.chunk - 0.15;
+    const strips = addPaths(paths, cut);
     chunk.strips = strips.flat();
     chunk.trusses = strips.filter((_, k) => paths[k].t === 1);
   });

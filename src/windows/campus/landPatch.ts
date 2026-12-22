@@ -47,7 +47,7 @@ export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: numb
         #include <map_fragment>
         // (lifted as the near ground's picture is: cityGround.ts)
         float fLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-        diffuseColor.rgb = mix(vec3(fLum), diffuseColor.rgb, 1.18) * 1.12;
+        diffuseColor.rgb = mix(vec3(fLum), diffuseColor.rgb, 1.18) * mix(1.12, 0.66, smoothstep(0.22, 0.75, fLum));
         // (the photographs are summer's: under snow the land is mostly white, the dark of roads and woods showing through)
         diffuseColor.rgb = mix(diffuseColor.rgb, uLandSnowColour * (0.72 + 0.4 * fLum), uLandSnow * 0.86);`,
       )

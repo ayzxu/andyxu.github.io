@@ -161,8 +161,18 @@ const CROWN_EVERY = 3;
 export function chunkTrees(chunk: Chunk): TreeSpot[] {
   const out: TreeSpot[] = [];
   onChunk(chunk, () => {
+    // (the map's trees are crowns seen from the air: one that overhangs a street isn't rooted in it)
+    const roads = chunk.strips.filter((s) => s.road);
+    const inRoad = (x: number, z: number) =>
+      roads.some((s) => {
+        const dx = s.bx - s.ax;
+        const dz = s.bz - s.az;
+        const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+        // (nor does one stand up through a bridge's deck from the ground under it)
+        return Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) < s.half + (s.bridge ? 3.5 : 0.5);
+      });
     const add = (x: number, z: number, id: number, big = 1) => {
-      if (inCore(x, z)) return;
+      if (inCore(x, z) || inRoad(x, z)) return;
       out.push({ x: x - chunk.x0, z: z - chunk.z0, y: groundAt(x, z), scale: (0.8 + ((id >>> 8) % 70) / 100) * big, id });
     };
     for (let i = 0; i + 1 < chunk.trees.length; i += 2) add(chunk.trees[i], chunk.trees[i + 1], hash(Math.round(chunk.trees[i]), Math.round(chunk.trees[i + 1])));

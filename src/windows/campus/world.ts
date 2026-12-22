@@ -14,7 +14,7 @@ import { sfx } from './sfx';
 import { addBlock, blockTop } from './blocks';
 import { BOOTHS, WHEEL, WHEEL_DECK, boothCorners, wheelPoint } from './carnival';
 import { smoothTerrain } from './terrain';
-import { clearRoadways, settleBridges } from './pathsTidy';
+import { clearRoadways, dressRoads, settleBridges } from './pathsTidy';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
 import { PARK, PARK_NAME, SLAB, inPark, layPark, parkDug, parkU, parkV, parkWalk, parkX, parkZ } from './skatepark';
@@ -1203,9 +1203,37 @@ export function solidAt(x: number, y: number, z: number): boolean {
     half-width, and the height of its surface at each end */
 /** rail: which sides of a bridge's deck have a parapet (pathsTidy.ts): 1 the
     +side, 2 the −side, 3 both */
-export type Strip = { ax: number; az: number; bx: number; bz: number; half: number; ya: number; yb: number; bridge: boolean; road: boolean; at: number; rail?: number };
+export type Strip = {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  half: number;
+  ya: number;
+  yb: number;
+  bridge: boolean;
+  road: boolean;
+  at: number;
+  rail?: number;
+  /** How it's drawn, not where it's stood on. `ma`, `mb`: the way across
+      it at each end, a half-width long, so one strip's corners are the
+      next's (a mitre: no wedge missing outside a bend, none doubled inside).
+      `ends`: 1 its path starts here, 2 it ends here (a deck is closed off
+      there). `cap`: 1 rounded off at a, 2 at b. `ja`, `jb`: how far each end
+      is from where another road joins (m, less than 0 inside the crossing).
+      `one`: one carriageway of two. */
+  ma?: [number, number];
+  mb?: [number, number];
+  ends?: number;
+  cap?: number;
+  ja?: number;
+  jb?: number;
+  one?: boolean;
+  /** the nearest crossing is the one its road ends at: a stop line before it */
+  stop?: boolean;
+};
 
-type RawPath = RawWorld['paths'][number] & { rail?: number; flush?: boolean; fill?: [number | null, number | null] };
+type RawPath = RawWorld['paths'][number] & { rail?: number; flush?: boolean; fill?: [number | null, number | null]; cap?: [boolean, boolean]; joins?: number[]; one?: boolean };
 
 /** A road or path as the strips it's drawn and walked on */
 function stripsOf(p: RawPath): Strip[] {
@@ -1249,12 +1277,56 @@ function stripsOf(p: RawPath): Strip[] {
     out.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b || raised, road: p.k === 'road', at, rail: raised ? 0 : (p.rail ?? 3) });
     prev = next;
   }
+  // how each is drawn: mitred to its neighbours, closed and capped at the path's ends, and how near a crossing
+  const across = (k: number): [number, number] => {
+    const len = Math.hypot(out[k].bx - out[k].ax, out[k].bz - out[k].az) || 1;
+    return [-(out[k].bz - out[k].az) / len, (out[k].bx - out[k].ax) / len];
+  };
+  /** how far a point this far along is from the nearest crossing's edge */
+  const clear = (d: number): [number, boolean] => {
+    let best = 99;
+    let last = false;
+    if (p.joins)
+      for (let k = 0; k + 1 < p.joins.length; k += 2) {
+        const c = Math.abs(d - p.joins[k]) - p.joins[k + 1];
+        if (c >= best) continue;
+        best = c;
+        // (the crossing this road itself ends at: it's the one that stops there)
+        last = p.joins[k] < 0.5 || p.joins[k] > total - 0.5;
+      }
+    return [best, last];
+  };
+  for (let k = 0; k < out.length; k++) {
+    const s = out[k];
+    const n = across(k);
+    const mitre = (o: number): [number, number] => {
+      if (o < 0 || o >= out.length || out[o].bridge !== s.bridge) return n;
+      const m = across(o);
+      const [x, z] = [n[0] + m[0], n[1] + m[1]];
+      const l = Math.hypot(x, z);
+      // (a hairpin's mitre would run off to nowhere: held to half as long again)
+      const cos = Math.max(0.67, (x * n[0] + z * n[1]) / (l || 1));
+      return l < 1e-6 ? n : [x / l / cos, z / l / cos];
+    };
+    s.ma = mitre(k - 1);
+    s.mb = mitre(k + 1);
+    s.ends = (k === 0 || out[k - 1].bridge !== s.bridge ? 1 : 0) | (k === out.length - 1 || out[k + 1].bridge !== s.bridge ? 2 : 0);
+    if (p.k === 'road') {
+      s.cap = (k === 0 && p.cap?.[0] ? 1 : 0) | (k === out.length - 1 && p.cap?.[1] ? 2 : 0);
+      const [ja, sa] = clear(s.at);
+      const [jb, sb] = clear(s.at + Math.hypot(s.bx - s.ax, s.bz - s.az));
+      s.ja = ja;
+      s.jb = jb;
+      s.stop = sa || sb;
+      if (p.one) s.one = true;
+    }
+  }
   return out;
 }
 
 /** The map's ways made buildable (pathsTidy.ts): each crossing's decks one
     bridge, and no pavement inside a roadway */
-const tidy = (paths: RawPath[]): RawPath[] => settleBridges(clearRoadways(paths), groundAt);
+const tidy = (paths: RawPath[]): RawPath[] => dressRoads(settleBridges(clearRoadways(paths), groundAt));
 
 const STRIPS: Strip[] = tidy(data.paths).flatMap(stripsOf);
 
@@ -1265,10 +1337,11 @@ for (const s of STRIPS) fileStrip(s);
 
 /** Roads and paths from beyond the campus (outskirts.ts), walkable from now
     on: each one's strips, in the order given */
-export function addPaths(raw: RawPath[]): Strip[][] {
+export function addPaths(raw: RawPath[], edge?: (x: number, z: number) => boolean): Strip[][] {
   // (a chunk's bridges come already made one by the world's builder: only
-  // its pavements are moved out of its roadways)
-  return clearRoadways(raw).map((p) => {
+  // its pavements are moved out of its roadways, and its roads dressed.
+  // `edge`: where the chunk cut a road that carries on in the next)
+  return dressRoads(clearRoadways(raw), edge).map((p) => {
     const strips = stripsOf(p);
     for (const s of strips) fileStrip(s);
     return strips;
@@ -1312,6 +1385,9 @@ const PIERS = piersFor(STRIPS);
 
 export type PathPalette = { road: THREE.Color; walk: THREE.Color; deck: THREE.Color };
 
+/** How many pieces a road's rounded end is made of */
+const CAP = 8;
+
 /** Kinds of surface in a ribbon's `aPath` attribute */
 export const PATH_KIND = { walk: 0, road: 1, deck: 2 } as const;
 
@@ -1325,6 +1401,8 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
   const col: number[] = [];
   const nor: number[] = [];
   const att: number[] = [];
+  /** how far from a crossing (m), and whether it's one carriageway of two */
+  const road: number[] = [];
   // shared corners: the same triangles in the same order as before, but each
   // corner sent once (a third fewer vertices in the biggest mesh there is)
   const idx: number[] = [];
@@ -1333,19 +1411,23 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
   const ordered = [...strips].sort((a, b) => Number(b.road) - Number(a.road));
   const kerbs: { s: Strip; side: number; c: THREE.Color; kind: number; nx: number; nz: number; len: number }[] = [];
   for (const s of ordered) {
-    const c = s.bridge ? palette.deck : s.road ? palette.road : palette.walk;
-    const kind = s.bridge ? PATH_KIND.deck : s.road ? PATH_KIND.road : PATH_KIND.walk;
+    // (a road's bridge is a road: asphalt and paint, as the street either side of it)
+    const c = s.road ? palette.road : s.bridge ? palette.deck : palette.walk;
+    const kind = s.road ? PATH_KIND.road : s.bridge ? PATH_KIND.deck : PATH_KIND.walk;
     const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
     const nx = -(s.bz - s.az) / len;
     const nz = (s.bx - s.ax) / len;
-    const ox = nx * s.half;
-    const oz = nz * s.half;
     const a = s.at;
     const b = s.at + len;
     const h = s.half;
+    // (its corners are its neighbours' corners: mitred, where it has neighbours)
+    const [max, maz] = s.ma ?? [nx, nz];
+    const [mbx, mbz] = s.mb ?? [nx, nz];
     // corners 0 (a, +side), 1 (b, −side), 2 (a, −side), 3 (b, +side)
-    pos.push(s.ax + ox, s.ya, s.az + oz, s.bx - ox, s.yb, s.bz - oz, s.ax - ox, s.ya, s.az - oz, s.bx + ox, s.yb, s.bz + oz);
+    pos.push(s.ax + max * h, s.ya, s.az + maz * h, s.bx - mbx * h, s.yb, s.bz - mbz * h, s.ax - max * h, s.ya, s.az - maz * h, s.bx + mbx * h, s.yb, s.bz + mbz * h);
     att.push(h, a, h, kind, -h, b, h, kind, -h, a, h, kind, h, b, h, kind);
+    const [ja, jb, one] = [s.ja ?? 99, s.jb ?? 99, (s.one ? 1 : 0) + (s.stop ? 2 : 0)];
+    road.push(ja, one, jb, one, ja, one, jb, one);
     idx.push(n, n + 1, n + 2, n, n + 3, n + 1);
     n += 4;
     // the face's normal (the hill tilts it along the strip)
@@ -1355,14 +1437,41 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
       col.push(c.r, c.g, c.b);
       nor.push(fn.x, fn.y, fn.z);
     }
+    // an end rounded off: half a disc of plain asphalt, which fills the corner where roads meet at an angle
+    if (!s.bridge && s.cap)
+      for (const e of [1, 2]) {
+        if (!(s.cap & e)) continue;
+        const [x, y, z, along] = e === 1 ? [s.ax, s.ya, s.az, a] : [s.bx, s.yb, s.bz, b];
+        // (from the +side round the outside of the end to the −side)
+        const [ux, uz] = e === 1 ? [-(s.bx - s.ax) / len, -(s.bz - s.az) / len] : [(s.bx - s.ax) / len, (s.bz - s.az) / len];
+        const turn = e === 1 ? 1 : -1;
+        const centre = n++;
+        pos.push(x, y, z);
+        att.push(0, along, h, kind);
+        road.push(-1, one);
+        col.push(c.r, c.g, c.b);
+        nor.push(0, 1, 0);
+        for (let k = 0; k <= CAP; k++) {
+          const t = (k / CAP) * Math.PI;
+          // (cos along the +side's way across, sin out past the end)
+          const [dx, dz] = [nx * Math.cos(t) + ux * Math.sin(t), nz * Math.cos(t) + uz * Math.sin(t)];
+          pos.push(x + dx * h, y, z + dz * h);
+          att.push(0, along, h, kind);
+          road.push(-1, one);
+          col.push(c.r, c.g, c.b);
+          nor.push(0, 1, 0);
+          if (k) idx.push(...(turn > 0 ? [centre, n - 1, n] : [centre, n, n - 1]));
+          n++;
+        }
+      }
     if (!s.bridge) for (const side of [1, -1]) kerbs.push({ s, side, c, kind, nx: nx * side, nz: nz * side, len });
   }
   // the kerbs: a face from each edge down into the ground, facing out
   for (const { s, side, c, kind, nx, nz, len } of kerbs) {
-    const ex = nx * s.half;
-    const ez = nz * s.half;
-    const A = [s.ax + ex, s.ya, s.az + ez];
-    const B = [s.bx + ex, s.yb, s.bz + ez];
+    const [max, maz] = s.ma ?? [nx * side, nz * side];
+    const [mbx, mbz] = s.mb ?? [nx * side, nz * side];
+    const A = [s.ax + max * side * s.half, s.ya, s.az + maz * side * s.half];
+    const B = [s.bx + mbx * side * s.half, s.yb, s.bz + mbz * side * s.half];
     const drop = s.road ? 0.3 : 0.38;
     const A0 = [A[0], s.ya - drop, A[2]];
     const B0 = [B[0], s.yb - drop, B[2]];
@@ -1376,6 +1485,7 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
       pos.push(...p);
       const along = p === B || p === B0 ? s.at + len : s.at;
       att.push(side * s.half, along, -s.half, kind + (p === A0 || p === B0 ? 0.9 : 0));
+      road.push(p === B || p === B0 ? (s.jb ?? 99) : (s.ja ?? 99), (s.one ? 1 : 0) + (s.stop ? 2 : 0));
       col.push(c.r, c.g, c.b);
       nor.push(nx, 0, nz);
     }
@@ -1389,50 +1499,67 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('aPath', new THREE.Float32BufferAttribute(att, 4));
+  g.setAttribute('aRoad', new THREE.Float32BufferAttribute(road, 2));
   g.setIndex(idx);
   return g;
 }
 
-/** What holds the bridges up: a deck slab under each, a parapet along both
-    edges, and the piers */
+/** What holds the bridges up: under each deck a slab with a deeper girder
+    down its middle, a parapet along its open edges, and piers with a
+    crossbeam where it's well off the ground. The slab and the parapets are
+    one piece from end to end (each strip's corners are the next's, as the
+    ribbon's are), closed only at the bridge's ends: no slab ends showing
+    through each other at every bend. */
 export function bridgeGeometry(strips: Strip[] = STRIPS, origin: [number, number] = [0, 0]): THREE.BufferGeometry {
   const pos: number[] = [];
-  const quad = (a: number[], b: number[], c: number[], d: number[]) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
-  /** a box from a to b, w wide, between heights a0–a1 at a and b0–b1 at b */
-  const box = (ax: number, az: number, bx: number, bz: number, w: number, a0: number, a1: number, b0: number, b1: number) => {
-    const len = Math.hypot(bx - ax, bz - az) || 1;
-    const ox = (-(bz - az) / len) * (w / 2);
-    const oz = ((bx - ax) / len) * (w / 2);
-    const [L, R, Lb, Rb] = [
-      [ax + ox, az + oz],
-      [ax - ox, az - oz],
-      [bx + ox, bz + oz],
-      [bx - ox, bz - oz],
-    ];
-    quad([L[0], a1, L[1]], [L[0], a0, L[1]], [Lb[0], b0, Lb[1]], [Lb[0], b1, Lb[1]]);
-    quad([Rb[0], b1, Rb[1]], [Rb[0], b0, Rb[1]], [R[0], a0, R[1]], [R[0], a1, R[1]]);
-    quad([L[0], a1, L[1]], [Lb[0], b1, Lb[1]], [Rb[0], b1, Rb[1]], [R[0], a1, R[1]]);
-    quad([L[0], a0, L[1]], [R[0], a0, R[1]], [Rb[0], b0, Rb[1]], [Lb[0], b0, Lb[1]]);
-    quad([R[0], a1, R[1]], [R[0], a0, R[1]], [L[0], a0, L[1]], [L[0], a1, L[1]]);
-    quad([Lb[0], b1, Lb[1]], [Lb[0], b0, Lb[1]], [Rb[0], b0, Rb[1]], [Rb[0], b1, Rb[1]]);
+  type P = [number, number, number];
+  const quad = (a: P, b: P, c: P, d: P) => pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+  /** a beam from one cross-section to the next: each section runs from
+      `l` to `r` across (m from the middle, along that end's mitre), between
+      heights `lo` and `hi` below or above the deck there; `ends`: closed at a (1), at b (2) */
+  const beam = (s: Strip, l: number, r: number, lo: number, hi: number, ends: number) => {
+    const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+    const n: [number, number] = [-(s.bz - s.az) / len, (s.bx - s.ax) / len];
+    const [ma, mb] = [s.ma ?? n, s.mb ?? n];
+    const at = (b: boolean, across: number, up: number): P => (b ? [s.bx + mb[0] * across, s.yb + up, s.bz + mb[1] * across] : [s.ax + ma[0] * across, s.ya + up, s.az + ma[1] * across]);
+    // the +side face, the −side face, the top, the underside
+    quad(at(false, l, hi), at(false, l, lo), at(true, l, lo), at(true, l, hi));
+    quad(at(true, r, hi), at(true, r, lo), at(false, r, lo), at(false, r, hi));
+    quad(at(false, l, hi), at(true, l, hi), at(true, r, hi), at(false, r, hi));
+    quad(at(false, l, lo), at(false, r, lo), at(true, r, lo), at(true, l, lo));
+    if (ends & 1) quad(at(false, r, hi), at(false, r, lo), at(false, l, lo), at(false, l, hi));
+    if (ends & 2) quad(at(true, l, hi), at(true, l, lo), at(true, r, lo), at(true, r, hi));
   };
+  /** an upright box, w across and t along the way (ux, uz), from y0 up to y1 */
+  const post = (x: number, z: number, ux: number, uz: number, w: number, t: number, y0: number, y1: number) =>
+    beam({ ax: x - (ux * t) / 2, az: z - (uz * t) / 2, bx: x + (ux * t) / 2, bz: z + (uz * t) / 2, half: w / 2, ya: y1, yb: y1, bridge: true, road: false, at: 0 }, w / 2, -w / 2, y0 - y1, 0, 3);
   for (const s of strips) {
     if (!s.bridge) continue;
-    const thick = s.road ? 1.2 : 0.7;
-    box(s.ax, s.az, s.bx, s.bz, s.half * 2, s.ya - thick, s.ya, s.yb - thick, s.yb);
-    const len = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+    const h = s.half;
+    const ends = s.ends ?? 3;
+    // the slab the road lies on, its edge a fascia; under it, set in from the edges, the girder
+    const slab = s.road ? 0.45 : 0.3;
+    beam(s, h, -h, -slab, 0, ends);
+    if (h > 1.6) beam(s, h * 0.62, -h * 0.62, s.road ? -1.35 : -0.75, -slab + 0.01, ends);
     for (const side of [1, -1]) {
       // (no parapet between a deck and its own footway, or across a crossing)
       if (!((s.rail ?? 3) & (side > 0 ? 1 : 2))) continue;
-      const ox = (-(s.bz - s.az) / len) * (s.half - 0.12) * side;
-      const oz = ((s.bx - s.ax) / len) * (s.half - 0.12) * side;
-      box(s.ax + ox, s.az + oz, s.bx + ox, s.bz + oz, 0.24, s.ya, s.ya + 1.05, s.yb, s.yb + 1.05);
+      // a road's is a concrete barrier, a footbridge's a slimmer wall
+      const [w, up] = s.road ? [0.36, 0.95] : [0.2, 1.05];
+      beam(s, side > 0 ? h : -(h - w), side > 0 ? h - w : -h, 0, up, ends);
     }
   }
   for (const p of strips === STRIPS ? PIERS : piersFor(strips)) {
     const g = groundAt(p.x, p.z) - 0.5;
-    const top = p.y - 1;
-    box(p.x - p.ux * 0.4, p.z - p.uz * 0.4, p.x + p.ux * 0.4, p.z + p.uz * 0.4, p.w, g, top, g, top);
+    if (p.w < 1.2) {
+      post(p.x, p.z, p.ux, p.uz, p.w, 0.8, g, p.y - 0.7);
+      continue;
+    }
+    // a crossbeam under the girder, on a column (two under a wide deck)
+    const cap = p.y - 1.3;
+    post(p.x, p.z, p.ux, p.uz, p.w, 1.5, cap - 1.1, cap);
+    const columns = p.w > 9 ? [-p.w * 0.27, p.w * 0.27] : [0];
+    for (const o of columns) post(p.x - p.uz * o, p.z + p.ux * o, p.ux, p.uz, Math.min(2.2, p.w * 0.36), 1.1, g, cap - 1.1);
   }
   for (let k = 0; k < pos.length; k += 3) {
     pos[k] -= origin[0];

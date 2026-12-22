@@ -23,7 +23,7 @@ import { makeCityLook } from './cityLook';
 import { landmarks } from './cityLandmarks';
 import { FarLand } from './FarLand';
 import { LAND, landPatch } from './landPatch';
-import { groundTexture, mottlePatch, paintGround, photoPatch, roadPhotoPatch, roofPhotoPatch, waterPatch } from './cityGround';
+import { concretePatch, groundTexture, mottlePatch, paintGround, photoPatch, roadPhotoPatch, roofPhotoPatch, waterPatch } from './cityGround';
 import { PROPS, placeProps, propShapes } from './cityProps';
 import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours, type TreeSpot } from './outskirtsGeometry';
@@ -269,6 +269,8 @@ export function Outskirts({
       parking: pal.lots.parking,
       bed: new THREE.Color(modern ? '#33413f' : '#3c3c3c'),
     };
+    const concrete = new THREE.MeshStandardMaterial({ color: pal.concrete, roughness: 0.85 });
+    if (modern) concretePatch(concrete, 'city-concrete');
     return {
       colours,
       pathPalette: pal.paths,
@@ -278,7 +280,7 @@ export function Outskirts({
         if (modern) waterPatch(m, waterTime);
         return m;
       })(),
-      concrete: new THREE.MeshStandardMaterial({ color: pal.concrete, roughness: 0.85 }),
+      concrete,
       steel: new THREE.MeshStandardMaterial({ color: modern ? '#3d4651' : '#3a3a3a', roughness: 0.6, metalness: 0.5 }),
       trunk: new THREE.MeshStandardMaterial({ roughness: 1 }),
       // cars, lamps, goals and the rest (cityProps.ts): each in its own colours

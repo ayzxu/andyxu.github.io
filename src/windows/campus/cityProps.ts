@@ -83,6 +83,15 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
     if (!walled(x, z, 0.9)) props.car.push({ x, z, yaw, scale: 0.94 + 0.14 * share(x, z, 3), colour: CARS[hashOf(x, z, 4) % CARS.length] });
   };
   const roads = chunk.strips.filter((s) => s.road && !s.bridge);
+  const decks = chunk.strips.filter((s) => s.bridge);
+  /** Under a bridge, or close enough beside one for a crown to come up through its deck */
+  const underDeck = (x: number, z: number) =>
+    decks.some((s) => {
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(s.ax + dx * t - x, s.az + dz * t - z) < s.half + 3.5;
+    });
   /** Not in the roadway of any street (a side street's mouth, say) */
   const offRoad = (x: number, z: number, room: number) =>
     !roads.some((s) => {
@@ -142,6 +151,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
           const [x, z] = at(s.half + 3.3);
           if (mine(x, z) && clear(x, z, 1.6) && offRoad(x, z, 1.5)) {
             const id = hashOf(x, z, 6);
+            if (underDeck(x, z)) continue;
             if (west && id % 9 === 0) props.palm.push({ x, z, yaw: (id % 628) / 100, scale: 0.85 + 0.5 * share(x, z, 7), colour: '#ffffff' });
             else trees.push({ x, z, scale: 0.75 + 0.75 * share(x, z, 7), id });
           }

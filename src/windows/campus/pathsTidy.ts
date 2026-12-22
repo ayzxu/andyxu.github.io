@@ -36,6 +36,13 @@ export type TidyPath = {
       at its start and its end (the deck's there), so it ramps up to the deck
       where the ground falls away before it; null where it meets none */
   fill?: [number | null, number | null];
+  /** a road's ends that are rounded off (dressRoads): not the ones cut at a chunk's edge */
+  cap?: [boolean, boolean];
+  /** where other roads join this one (dressRoads): pairs of how far along
+      it (m) and how far each way the crossing reaches (m). No paint there. */
+  joins?: number[];
+  /** one carriageway of two (dressRoads): no yellow line down its middle */
+  one?: boolean;
 };
 
 type V2 = [number, number];
@@ -290,4 +297,112 @@ export function clearRoadways<T extends TidyPath>(paths: T[]): T[] {
     });
     return moved ? { ...p, p: next.flatMap(([x, z]) => [Math.round(x * 10), Math.round(z * 10)]) } : p;
   });
+}
+
+/** Dress the roads for drawing. The map gives a road as a line and a width;
+    drawn as that alone it ends square, its centre line runs on through every
+    crossing, and a motorway's two carriageways (each a line of its own, each
+    as wide as the widest guess) lie half over each other as one slab of
+    asphalt with two yellow lines. Here:
+
+    - an end is marked to be rounded off, unless it's where a chunk cut the
+      road (`edge` says: its other half carries on from there);
+    - every place another road joins is noted, with how far the crossing
+      reaches, so the paint can stop short of it;
+    - a road with another running close beside it the same way is one
+      carriageway of two: narrowed until the two clear each other, and
+      marked one-way.
+
+    Returns new paths, in the same order; walks and bridges' own heights are
+    untouched. */
+export function dressRoads<T extends TidyPath>(paths: T[], edge?: (x: number, z: number) => boolean): T[] {
+  const roads = paths.map((p, i) => (p.k === 'road' && p.p.length >= 4 ? i : -1)).filter((i) => i >= 0);
+  if (!roads.length) return paths;
+  const out = [...paths];
+  const pts = new Map<number, V2[]>();
+  for (const i of roads) pts.set(i, pointsOf(paths[i].p));
+
+  // 1. twin carriageways
+  const boxes = new Map<number, [number, number, number, number]>();
+  for (const i of roads) {
+    const q = pts.get(i)!;
+    const xs = q.map((v) => v[0]);
+    const zs = q.map((v) => v[1]);
+    boxes.set(i, [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]);
+  }
+  const width = new Map<number, number>();
+  // (the wide ones only: a side street beside another is two streets)
+  const wide = roads.filter((i) => paths[i].w >= 10);
+  for (const i of wide) {
+    const q = pts.get(i)!;
+    const [x0, z0, x1, z1] = boxes.get(i)!;
+    let long = 0;
+    let beside = 0;
+    let gap = Infinity;
+    for (let k = 1; k < q.length; k++) {
+      const len = Math.hypot(q[k][0] - q[k - 1][0], q[k][1] - q[k - 1][1]);
+      if (len < 1e-6) continue;
+      const [ux, uz] = [(q[k][0] - q[k - 1][0]) / len, (q[k][1] - q[k - 1][1]) / len];
+      const steps = Math.max(1, Math.round(len / 12));
+      for (let t = 0; t < steps; t++) {
+        const [x, z] = [q[k - 1][0] + ux * len * ((t + 0.5) / steps), q[k - 1][1] + uz * len * ((t + 0.5) / steps)];
+        long += len / steps;
+        let d = Infinity;
+        for (const j of wide) {
+          if (j === i || !!paths[j].b !== !!paths[i].b) continue;
+          const reach = (paths[i].w + paths[j].w) / 2;
+          const [a0, b0, a1, b1] = boxes.get(j)!;
+          if (a0 > x1 + reach || a1 < x0 - reach || b0 > z1 + reach || b1 < z0 - reach) continue;
+          const n = nearest(pts.get(j)!, x, z);
+          // (beside it across a median too: a wide road with one as wide a few metres off is half of one road)
+          const median = 16;
+          if (n.past || n.d < 2 || n.d >= reach + median || Math.abs(ux * n.tx + uz * n.tz) < 0.94) continue;
+          d = Math.min(d, n.d);
+        }
+        if (d < Infinity) {
+          beside += len / steps;
+          gap = Math.min(gap, d);
+        }
+      }
+    }
+    if (beside > 25 && beside > long * 0.5) width.set(i, Math.max(4.5, Math.min(paths[i].w, gap - 0.8)));
+  }
+  for (const [i, w] of width) out[i] = { ...out[i], w, one: true };
+
+  // 2. where roads meet: the points two of them share
+  const at = new Map<string, number[]>();
+  /** how many ways lead off from a point: one for a road that ends there, two for one that runs through */
+  const legs = new Map<string, number>();
+  for (const i of roads) {
+    const f = paths[i].p;
+    const seen = new Set<string>();
+    for (let k = 0; k + 1 < f.length; k += 2) {
+      const key = `${f[k]},${f[k + 1]}`;
+      legs.set(key, (legs.get(key) ?? 0) + (k === 0 || k === f.length - 2 ? 1 : 2));
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const list = at.get(key);
+      if (list) list.push(i);
+      else at.set(key, [i]);
+    }
+  }
+  for (const i of roads) {
+    const f = paths[i].p;
+    const q = pts.get(i)!;
+    const joins: number[] = [];
+    let run = 0;
+    for (let k = 0; k < q.length; k++) {
+      if (k) run += Math.hypot(q[k][0] - q[k - 1][0], q[k][1] - q[k - 1][1]);
+      const key = `${f[k * 2]},${f[k * 2 + 1]}`;
+      const others = at.get(key)!.filter((j) => j !== i);
+      // (two roads end to end are one road carrying on, not a crossing)
+      if (others.length && legs.get(key)! >= 3) joins.push(run, Math.max(...others.map((j) => out[j].w / 2)) + 0.8);
+    }
+    const end = (k: 0 | 1) => {
+      const [x, z] = k ? q[q.length - 1] : q[0];
+      return !edge?.(x, z);
+    };
+    out[i] = { ...out[i], cap: [end(0), end(1)], ...(joins.length ? { joins } : {}) };
+  }
+  return out;
 }
