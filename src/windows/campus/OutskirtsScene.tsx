@@ -23,13 +23,13 @@ import { makeCityLook } from './cityLook';
 import { landmarks } from './cityLandmarks';
 import { FarLand } from './FarLand';
 import { LAND, landPatch } from './landPatch';
-import { groundTexture, mottlePatch, paintGround, photoPatch, roofPhotoPatch, waterPatch } from './cityGround';
+import { groundTexture, mottlePatch, paintGround, photoPatch, roadPhotoPatch, roofPhotoPatch, waterPatch } from './cityGround';
 import { PROPS, placeProps, propShapes } from './cityProps';
 import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours, type TreeSpot } from './outskirtsGeometry';
 import { CROWN_SHAPES, TREE_DETAIL, barkPatch, coniferCrown, foliagePatch, leafyCrown, trunkGeometry } from './trees';
 import { palettes } from './palettes';
-import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, snowPatch, type GrassField } from './materials';
+import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, SNOW, snowPatch, type GrassField } from './materials';
 import { CORE } from './world';
 import { COVER, chunkKeyAt } from './outskirts';
 import type { Planned } from './city';
@@ -64,7 +64,7 @@ type Picture = THREE.Texture | 'loading' | null;
 /** An aerial tile (the ground from the air, shared by the chunks that lie
     in it): its picture, the material roofs wear it in, and how many chunks
     are drawn with it */
-type Tile = { state: 'loading' | 'in' | 'failed'; texture: THREE.Texture | null; roofs: THREE.MeshStandardMaterial | null; refs: number; idle: number };
+type Tile = { state: 'loading' | 'in' | 'failed'; texture: THREE.Texture | null; roofs: THREE.MeshStandardMaterial | null; roads: THREE.MeshStandardMaterial | null; refs: number; idle: number };
 /** Past the chunks, the ground alone is drawn from the air this far out
     (m): the same aerial tiles, laid over the coarse ground, with nothing
     standing on them. Beyond that it's the one picture of the whole world. */
@@ -329,7 +329,7 @@ export function Outskirts({
   const tileFor = (url: string): Tile => {
     let t = tiles.current.get(url);
     if (t) return t;
-    t = { state: 'loading', texture: null, roofs: null, refs: 0, idle: 0 };
+    t = { state: 'loading', texture: null, roofs: null, roads: null, refs: 0, idle: 0 };
     tiles.current.set(url, t);
     const tile = t;
     const wear = (texture: THREE.Texture) => {
@@ -361,6 +361,7 @@ export function Outskirts({
     (t.texture?.image as ImageBitmap | undefined)?.close?.();
     t.texture?.dispose();
     t.roofs?.dispose();
+    t.roads?.dispose();
     tiles.current.delete(url);
   };
 
@@ -551,7 +552,17 @@ export function Outskirts({
       },
       () => {
         if (!chunk.strips.length) return;
-        add(pathGeometry(materials.pathPalette, chunk.strips, origin), materials.paths, false);
+        let streets = materials.paths;
+        if (air && tile) {
+          // its streets give way to the photograph with distance, as its ground does
+          if (!tile.roads) {
+            tile.roads = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+            patchPathMaterial(tile.roads);
+            roadPhotoPatch(tile.roads, 'city-roads-photo', { texture: tile.texture!, x0: air.x0, z0: air.z0, size: air.size }, SNOW.amount);
+          }
+          streets = tile.roads;
+        }
+        add(pathGeometry(materials.pathPalette, chunk.strips, origin), streets, false);
         if (chunk.strips.some((s) => s.bridge)) add(bridgeGeometry(chunk.strips, origin), materials.concrete, true);
         add(trussGeometry(chunk.trusses, origin), materials.steel, true);
       },

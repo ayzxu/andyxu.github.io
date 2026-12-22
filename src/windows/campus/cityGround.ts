@@ -505,6 +505,43 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
   material.customProgramCacheKey = () => key;
 }
 
+/** Streets that give way to the aerial photograph with distance, exactly as
+    the ground they lie on does (photoPatch): drawn underfoot, with their
+    lines and kerbs; from the air the street the aeroplane saw, its cars,
+    its crossings, the trees that hang over it. Laid over a material that
+    patchPathMaterial has already taught (it has `vGround`, where on the
+    ground a fragment is). Not under snow: a ploughed street is as it's drawn. */
+export function roadPhotoPatch(material: THREE.MeshStandardMaterial, key: string, air: { texture: THREE.Texture; x0: number; z0: number; size: number }, snow: { value: number }) {
+  const before = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    shader.uniforms.uAir = { value: air.texture };
+    shader.uniforms.uAirAt = { value: new THREE.Vector3(air.x0, air.z0, air.size) };
+    shader.uniforms.uAirSnow = snow;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vRoadUp;')
+      .replace('#include <project_vertex>', 'vRoadUp = (modelMatrix * vec4(transformed, 1.0)).y;\n#include <project_vertex>');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vRoadUp;\nuniform sampler2D uAir;\nuniform vec3 uAirAt;\nuniform float uAirSnow;')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `{
+          float rdDist = length(vViewPosition);
+          float rdReach = mix(3.0, 1.0, smoothstep(12.0, 110.0, cameraPosition.y - vRoadUp));
+          float rdFar = smoothstep(70.0 * rdReach, 220.0 * rdReach, rdDist) * (1.0 - uAirSnow);
+          if (rdFar > 0.0) {
+            vec3 rdSeen = texture2D(uAir, (vGround - uAirAt.xy) / uAirAt.z).rgb;
+            float rdLum = dot(rdSeen, vec3(0.2126, 0.7152, 0.0722));
+            rdSeen = mix(vec3(rdLum), rdSeen, 1.18) * 1.12;
+            diffuseColor.rgb = mix(diffuseColor.rgb, rdSeen, rdFar);
+          }
+        }
+        #include <roughnessmap_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => key;
+}
+
 /** A roof that wears the aerial photograph where it lies in it. From the
     air that's the roof itself: its vents, its panels, its real colour. Up
     close a metre a pixel is a smear, so there it's the photograph's own
