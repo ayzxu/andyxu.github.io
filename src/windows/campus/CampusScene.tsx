@@ -157,6 +157,7 @@ import { LawnProps } from './LawnProps';
 import { SKY_NOW } from './skyNow';
 import { WalkingToTheSky } from './WalkingToTheSky';
 import { CampusSigns } from './CampusSigns';
+import { aerialFarPatch } from './aerialFar';
 
 const FLY_CENTRE = { x: -150, z: 40 };
 /** What the flyover circles: the campus, or, from one of the worlds set down
@@ -628,6 +629,8 @@ export function Ground({ modern, fine = true }: { modern: boolean; fine?: boolea
   const groundMat = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ roughness: 1 });
     patchGroundMaterial(m, pal.ground, modern, fine);
+    // (from a distance, the campus as it is from the air: aerialFar.ts)
+    if (modern) aerialFarPatch(m, 'aerial-far', 'diffuseColor.rgb = ground;');
     return m;
   }, [pal, modern, fine]);
   // the paths and lots score, wear and (in winter) clear themselves in the
@@ -691,7 +694,16 @@ export function Buildings({ modern, light, detail = false }: { modern: boolean; 
     },
     [geometry],
   );
-  const materials = useMemo(() => makeBuildingMaterials(Math.min(8, gl.capabilities.getMaxAnisotropy()), modern, detail), [modern, gl, detail]);
+  const materials = useMemo(() => {
+    const made = makeBuildingMaterials(Math.min(8, gl.capabilities.getMaxAnisotropy()), modern, detail);
+    // (the roofs too, from a distance, are their own photographs: aerialFar.ts)
+    if (modern)
+      for (const m of Object.values(made)) {
+        aerialFarPatch(m.roofs, 'aerial-far');
+        aerialFarPatch(m.tiles, 'aerial-far');
+      }
+    return made;
+  }, [modern, gl, detail]);
   useEffect(() => () => disposeBuildingMaterials(materials), [materials]);
 
   useFrame(() => {

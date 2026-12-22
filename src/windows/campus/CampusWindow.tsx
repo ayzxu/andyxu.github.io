@@ -108,6 +108,11 @@ import { ToppleHud } from './ToppleHud';
 import { SkateHud } from './SkateHud';
 import { endRun, skateRun, startRun } from './skateRun';
 import { ControlsPanel } from './ControlsPanel';
+import { Rail } from './Rail';
+import { Sheet } from './Sheet';
+import { isSheetTab } from './sheetTabs';
+import { TechPanel } from './TechPanel';
+import { promptsOf } from './prompts';
 import { CursorFree } from './CursorFree';
 import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_LABEL, SKIN_TONES, TOP_COLOURS, fitsFor, loadCloset, saveCloset, type Build, type Closet, type Fit, type Hair, type Swatch } from './closet';
 import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
@@ -277,7 +282,7 @@ const ESC_HOLD_MS = 450;
 const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-type Panel = 'settings' | 'garage' | 'closet' | 'paint' | 'controls' | 'menu' | null;
+type Panel = 'settings' | 'garage' | 'closet' | 'paint' | 'controls' | 'tech' | 'menu' | null;
 /** Where to stand at a place beyond the campus: where its builder says, or
     the nearest clear ground to that if a building has it (its chunk may
     have arrived since), looking the way it says */
@@ -807,6 +812,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   /* --- Modes: on foot, riding, the flyover; the jetpack -------------------- */
   const focusView = () => root.current?.focus();
+  /** Shut the sheet: in full screen that's the pause over, and the mouse taken again */
+  const closeSheet = () => {
+    if (full) resume();
+    else {
+      setPanel(null);
+      focusView();
+    }
+  };
 
   /** Off the ride, or out of a car you took: with `jump`, in a leap (E,
       or the button); otherwise stood beside it at once */
@@ -1326,7 +1339,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     }
     if (e.key === 'Escape' && panel) {
       e.preventDefault();
-      if (full && panel === 'settings') resume();
+      if (full && isSheetTab(panel)) resume();
       else {
         setPanel(null);
         focusView();
@@ -1740,7 +1753,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             helpKey,
             esc,
           ];
-  const hint = hintParts.filter(Boolean).join(' · ');
+  const hint = promptsOf(hintParts).map((p, i) => (
+    <span key={i}>
+      {p.key && <kbd>{p.key}</kbd>}
+      {p.text}
+    </span>
+  ));
   // the controls page opens on what you're doing now
   const now: SectionId =
     mode === 'fly'
@@ -2191,21 +2209,6 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               </div>
             )}
 
-            {panel === 'controls' && (
-              <ControlsPanel
-                now={now}
-                touch={touch}
-                canFull={canFull}
-                full={full}
-                onFull={toggleFull}
-                onGuide={busy ? undefined : showGuide}
-                onDone={() => {
-                  setPanel(null);
-                  focusView();
-                }}
-              />
-            )}
-
             {panel === 'paint' && (
               <div className="campus-panel campus-paint" id="campus-paint" role="dialog" aria-label="Paint the Fence">
                 <p className="campus-panel-title">Paint the Fence</p>
@@ -2371,125 +2374,194 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               </div>
             )}
 
+          </div>
+        )}
+        {!shooting && !seated && isSheetTab(panel) && (
+          <Sheet
+            tab={panel}
+            onTab={setPanel}
+            onDone={closeSheet}
+            top={
+              full && (
+                <div className="campus-pause">
+                  <p className="campus-panel-title">Paused</p>
+                  <button type="button" className="mac-button default" onClick={resume}>
+                    Resume
+                  </button>
+                  <button type="button" className="mac-button" onClick={toggleFull}>
+                    Exit full screen
+                  </button>
+                </div>
+              )
+            }
+          >
+            {panel === 'controls' && (
+              <ControlsPanel now={now} touch={touch} canFull={canFull} full={full} onFull={toggleFull} onGuide={busy ? undefined : showGuide} onDone={closeSheet} />
+            )}
+            {panel === 'tech' && (
+              <TechPanel
+                touch={touch}
+                onGo={
+                  busy
+                    ? undefined
+                    : (id) => {
+                        setPanel(null);
+                        goTo(id);
+                        focusView();
+                      }
+                }
+                onDone={closeSheet}
+              />
+            )}
             {panel === 'settings' && (
-              <div className="campus-panel campus-settings" id="campus-settings" role="dialog" aria-label="Settings">
-                {full && (
-                  <div className="campus-pause">
-                    <p className="campus-panel-title">Paused</p>
-                    <button type="button" className="mac-button default" onClick={resume}>
-                      Resume
-                    </button>
-                    <button type="button" className="mac-button" onClick={toggleFull}>
-                      Exit full screen
-                    </button>
-                  </div>
-                )}
-                <p className="campus-panel-title">Graphics</p>
-                <Segmented<Quality>
-                  label="Quality"
-                  value={graphics.quality}
-                  options={QUALITY_LABEL}
-                  onChange={(quality) => setCampusGraphics({ quality })}
-                />
-                <Segmented<TimeOfDay> label="Time of day" value={graphics.time} options={TIME_LABEL} onChange={(time) => setCampusGraphics({ time })} />
-                <Segmented<SeasonSetting> label="Season" value={graphics.season} options={SEASON_LABEL} onChange={(season) => setCampusGraphics({ season })} />
-                <Segmented<View> label="Camera" value={graphics.view} options={VIEW_LABEL} onChange={(view) => setCampusGraphics({ view })} />
-                <Slider
-                  label="Render distance"
-                  value={graphics.distance}
-                  min={DISTANCE_RANGE[0]}
-                  max={DISTANCE_RANGE[1]}
-                  step={50}
-                  format={(v) => (v >= DISTANCE_RANGE[1] ? 'Far' : `${(v / 1000).toFixed(2)} km`)}
-                  onChange={(distance) => setCampusGraphics({ distance })}
-                />
-                <Segmented<`${Anisotropy}`>
-                  label="Anisotropic filtering"
-                  value={String(graphics.aniso) as `${Anisotropy}`}
-                  options={ANISO_LABEL}
-                  onChange={(a) => setCampusGraphics({ aniso: Number(a) as Anisotropy })}
-                />
-                <Toggle label="Clouds" checked={graphics.clouds} onChange={(clouds) => setCampusGraphics({ clouds })} />
+              <div className="campus-sheet-body campus-settings" id="campus-settings" role="tabpanel" aria-label="Settings">
+                <Rail
+                  label="Settings"
+                  groups={[
+                    {
+                      id: 'graphics',
+                      title: 'Graphics',
+                      body: (
+                        <>
+                          <p className="campus-panel-title">Graphics</p>
+                          <Segmented<Quality>
+                            label="Quality"
+                            value={graphics.quality}
+                            options={QUALITY_LABEL}
+                            onChange={(quality) => setCampusGraphics({ quality })}
+                          />
+                          <Segmented<TimeOfDay> label="Time of day" value={graphics.time} options={TIME_LABEL} onChange={(time) => setCampusGraphics({ time })} />
+                          <Segmented<SeasonSetting> label="Season" value={graphics.season} options={SEASON_LABEL} onChange={(season) => setCampusGraphics({ season })} />
+                          <Segmented<View> label="Camera" value={graphics.view} options={VIEW_LABEL} onChange={(view) => setCampusGraphics({ view })} />
+                          <Slider
+                            label="Render distance"
+                            value={graphics.distance}
+                            min={DISTANCE_RANGE[0]}
+                            max={DISTANCE_RANGE[1]}
+                            step={50}
+                            format={(v) => (v >= DISTANCE_RANGE[1] ? 'Far' : `${(v / 1000).toFixed(2)} km`)}
+                            onChange={(distance) => setCampusGraphics({ distance })}
+                          />
+                          <Segmented<`${Anisotropy}`>
+                            label="Anisotropic filtering"
+                            value={String(graphics.aniso) as `${Anisotropy}`}
+                            options={ANISO_LABEL}
+                            onChange={(a) => setCampusGraphics({ aniso: Number(a) as Anisotropy })}
+                          />
+                          <Toggle label="Clouds" checked={graphics.clouds} onChange={(clouds) => setCampusGraphics({ clouds })} />
 
-                <p className="campus-panel-title">View</p>
-                <Slider
-                  label="Field of view"
-                  value={graphics.fov}
-                  min={FOV_RANGE[0]}
-                  max={FOV_RANGE[1]}
-                  format={(v) => (v >= 110 ? 'Quake Pro' : `${v}°`)}
-                  onChange={(fov) => setCampusGraphics({ fov })}
-                />
-                <Slider
-                  label="FOV effects"
-                  value={Math.round(graphics.fovEffects * 100)}
-                  min={0}
-                  max={100}
-                  format={(v) => (v ? `${v}%` : 'Off')}
-                  onChange={(v) => setCampusGraphics({ fovEffects: v / 100 })}
-                />
-                <Toggle label="View bobbing" checked={graphics.bobbing} onChange={(bobbing) => setCampusGraphics({ bobbing })} />
-                <Slider
-                  label="Brightness"
-                  value={Math.round(graphics.brightness * 100)}
-                  min={0}
-                  max={100}
-                  format={(v) => (v === 0 ? 'Moody' : v === 100 ? 'Bright' : `${v}%`)}
-                  onChange={(v) => setCampusGraphics({ brightness: v / 100 })}
-                />
-                <Slider
-                  label="Vignette"
-                  value={Math.round(graphics.vignette * 100)}
-                  min={0}
-                  max={100}
-                  format={(v) => (v ? `${v}%` : 'Off')}
-                  onChange={(v) => setCampusGraphics({ vignette: v / 100 })}
-                />
-                <Slider
-                  label="Sharpness"
-                  value={Math.round(graphics.sharpness * 100)}
-                  min={0}
-                  max={100}
-                  format={(v) => (v ? `${v}%` : 'Off')}
-                  onChange={(v) => setCampusGraphics({ sharpness: v / 100 })}
-                />
+                          <Toggle label="Show FPS" checked={graphics.showFps} onChange={(showFps) => setCampusGraphics({ showFps })} />
+                        </>
+                      ),
+                    },
+                    {
+                      id: 'view',
+                      title: 'View',
+                      body: (
+                        <>
+                          <p className="campus-panel-title">View</p>
+                          <Slider
+                            label="Field of view"
+                            value={graphics.fov}
+                            min={FOV_RANGE[0]}
+                            max={FOV_RANGE[1]}
+                            format={(v) => (v >= 110 ? 'Quake Pro' : `${v}°`)}
+                            onChange={(fov) => setCampusGraphics({ fov })}
+                          />
+                          <Slider
+                            label="FOV effects"
+                            value={Math.round(graphics.fovEffects * 100)}
+                            min={0}
+                            max={100}
+                            format={(v) => (v ? `${v}%` : 'Off')}
+                            onChange={(v) => setCampusGraphics({ fovEffects: v / 100 })}
+                          />
+                          <Toggle label="View bobbing" checked={graphics.bobbing} onChange={(bobbing) => setCampusGraphics({ bobbing })} />
+                          <Slider
+                            label="Brightness"
+                            value={Math.round(graphics.brightness * 100)}
+                            min={0}
+                            max={100}
+                            format={(v) => (v === 0 ? 'Moody' : v === 100 ? 'Bright' : `${v}%`)}
+                            onChange={(v) => setCampusGraphics({ brightness: v / 100 })}
+                          />
+                          <Slider
+                            label="Vignette"
+                            value={Math.round(graphics.vignette * 100)}
+                            min={0}
+                            max={100}
+                            format={(v) => (v ? `${v}%` : 'Off')}
+                            onChange={(v) => setCampusGraphics({ vignette: v / 100 })}
+                          />
+                          <Slider
+                            label="Sharpness"
+                            value={Math.round(graphics.sharpness * 100)}
+                            min={0}
+                            max={100}
+                            format={(v) => (v ? `${v}%` : 'Off')}
+                            onChange={(v) => setCampusGraphics({ sharpness: v / 100 })}
+                          />
 
-                <p className="campus-panel-title">Sound</p>
-                <Slider
-                  label="Volume"
-                  value={Math.round(graphics.volume * 100)}
-                  min={0}
-                  max={100}
-                  format={(v) => (v ? `${v}%` : 'Off')}
-                  onChange={(v) => setCampusGraphics({ volume: v / 100 })}
+                          {!modern && <p className="campus-panel-note">Classic draws in one bit, always by day, so sharpness has nothing to do.</p>}
+                        </>
+                      ),
+                    },
+                    {
+                      id: 'sound',
+                      title: 'Sound',
+                      body: (
+                        <>
+                          <p className="campus-panel-title">Sound</p>
+                          <Slider
+                            label="Volume"
+                            value={Math.round(graphics.volume * 100)}
+                            min={0}
+                            max={100}
+                            format={(v) => (v ? `${v}%` : 'Off')}
+                            onChange={(v) => setCampusGraphics({ volume: v / 100 })}
+                          />
+                          <Slider
+                            label="Buskers' music"
+                            value={Math.round(graphics.music * 100)}
+                            min={0}
+                            max={100}
+                            format={(v) => (v ? `${v}%` : 'Off')}
+                            onChange={(v) => setCampusGraphics({ music: v / 100 })}
+                          />
+                        </>
+                      ),
+                    },
+                    {
+                      id: 'mouse',
+                      title: 'Mouse',
+                      body: (
+                        <>
+                          <p className="campus-panel-title">Mouse</p>
+                          <Slider
+                            label="Mouse sensitivity"
+                            value={Math.round(graphics.sensitivity * 100)}
+                            min={0}
+                            max={100}
+                            format={(v) => pct(sensitivityScale(v / 100))}
+                            onChange={(v) => setCampusGraphics({ sensitivity: v / 100 })}
+                          />
+                          <Toggle label="Invert mouse" checked={graphics.invertY} onChange={(invertY) => setCampusGraphics({ invertY })} />
+                        </>
+                      ),
+                    },
+                  ]}
                 />
-                <Slider
-                  label="Buskers' music"
-                  value={Math.round(graphics.music * 100)}
-                  min={0}
-                  max={100}
-                  format={(v) => (v ? `${v}%` : 'Off')}
-                  onChange={(v) => setCampusGraphics({ music: v / 100 })}
-                />
-
-                <p className="campus-panel-title">Controls</p>
-                <Slider
-                  label="Mouse sensitivity"
-                  value={Math.round(graphics.sensitivity * 100)}
-                  min={0}
-                  max={100}
-                  format={(v) => pct(sensitivityScale(v / 100))}
-                  onChange={(v) => setCampusGraphics({ sensitivity: v / 100 })}
-                />
-                <Toggle label="Invert mouse" checked={graphics.invertY} onChange={(invertY) => setCampusGraphics({ invertY })} />
-                <Toggle label="Show FPS" checked={graphics.showFps} onChange={(showFps) => setCampusGraphics({ showFps })} />
-                <button type="button" className="mac-button" onClick={resetViewSettings}>
-                  Reset view settings
-                </button>
-                {!modern && <p className="campus-panel-note">Classic draws in one bit, always by day, so sharpness has nothing to do.</p>}
+                <div className="campus-sheet-foot">
+                  <button type="button" className="mac-button" onClick={resetViewSettings}>
+                    Reset view settings
+                  </button>
+                  <button type="button" className="mac-button default" onClick={closeSheet}>
+                    {full ? 'Resume' : 'Done'}
+                  </button>
+                </div>
               </div>
             )}
-          </div>
+          </Sheet>
         )}
 
         {locked && mode === 'walk' && !shooting && <span className="campus-crosshair" aria-hidden />}
@@ -3007,7 +3079,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               {' '}
               ·{' '}
               <a href="https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer" target="_blank" rel="noreferrer">
-                Colours: USDA NAIP
+                Imagery: USDA NAIP
               </a>
             </>
           )}
