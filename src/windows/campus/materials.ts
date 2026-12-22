@@ -511,13 +511,14 @@ export function patchPathMaterial(material: THREE.MeshStandardMaterial) {
     shader.uniforms.uSnowColour = SNOW.colour;
     for (const [k, v] of Object.entries(SURFACE)) shader.uniforms[`u_${k}`] = { value: v };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aPath;\nvarying vec4 vPath;\nvarying vec2 vGround;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aPath;\nattribute vec2 aRoad;\nvarying vec4 vPath;\nvarying vec2 vRoad;\nvarying vec2 vGround;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPath = aPath;\nvRoad = aRoad;\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec4 vPath;
+        varying vec2 vRoad;
         varying vec2 vGround;
         uniform float uSnow;
         uniform vec3 uSnowColour;
@@ -598,15 +599,33 @@ export function patchPathMaterial(material: THREE.MeshStandardMaterial) {
           float drip = gLine(inLane * laneW, 0.45, sideW);
           c *= 1.0 + 0.09 * tracks - 0.1 * drip * (0.5 + 0.5 * blot);
           float worn = 0.55 + 0.45 * smoothstep(0.3, 0.7, gNoise(vGround * 0.8 + 1.0));
-          if (halfW >= 4.0) {
-            float yellow = gLine(side - 0.11, 0.1, sideW);
+          // (no paint or gutter across a crossing: where another road joins, plain asphalt, with a
+          // stop line a little short of it)
+          float open = smoothstep(0.0, 0.6, vRoad.x);
+          float oneWay = step(0.5, mod(vRoad.y, 2.0));
+          float stops = step(1.5, vRoad.y);
+          // (which way the crossing lies: the lane running toward it is the one that stops)
+          float toward = -sign(dFdx(vRoad.x) * dFdx(along) + dFdy(vRoad.x) * dFdy(along));
+          if (halfW >= 4.0 || oneWay > 0.5) {
             float white = gLine(side - (halfW - 0.4), 0.12, sideW);
-            float dash = lanes > 1.5 ? gLine(side - laneW, 0.1, sideW) * step(fract(along / 9.0), 0.33) : 0.0;
-            c = mix(c, u_lineYellow, yellow * 0.8 * worn);
-            c = mix(c, u_lineWhite, max(white, dash) * 0.75 * worn);
+            float yellow = 0.0;
+            float dash = 0.0;
+            if (oneWay > 0.5) {
+              // one carriageway: lanes right across it, white dashes between them, a yellow edge on the left
+              float n = max(1.0, floor((halfW * 2.0 - 0.8) / 3.5 + 0.5));
+              float w = (halfW * 2.0 - 0.8) / n;
+              float inW = (across + halfW - 0.4) / w;
+              dash = n > 1.5 ? gLine((fract(inW + 0.5) - 0.5) * w, 0.1, sideW) * step(0.5, inW) * step(inW, n - 0.5) * step(fract(along / 9.0), 0.33) : 0.0;
+            } else {
+              yellow = gLine(side - 0.11, 0.1, sideW);
+              dash = lanes > 1.5 ? gLine(side - laneW, 0.1, sideW) * step(fract(along / 9.0), 0.33) : 0.0;
+            }
+            float stop = stops * (1.0 - oneWay) * gLine(vRoad.x - 1.2, 0.4, lW) * step(0.0, across * toward) * step(side, halfW - 0.4);
+            c = mix(c, u_lineYellow, yellow * 0.8 * worn * open);
+            c = mix(c, u_lineWhite, max(max(white, dash) * open, stop) * 0.75 * worn);
           }
           // the gutter and the kerb
-          c = mix(c, u_kerb * 0.9, smoothstep(halfW - 0.32, halfW - 0.26, side) * (1.0 - kerbFace));
+          c = mix(c, u_kerb * 0.9, smoothstep(halfW - 0.32, halfW - 0.26, side) * (1.0 - kerbFace) * open);
           c = mix(c, u_kerb * (0.85 - 0.35 * down), kerbFace);
           // winter: wet, salted, slush heaped in the gutters
           float clear = side / halfW;
