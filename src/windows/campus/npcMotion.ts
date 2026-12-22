@@ -30,7 +30,24 @@ import { armsAt, byRim, GRAB, NPC_DUNK, slamAt } from './dunks';
 import { HOOPS } from './venues';
 
 export type Limb = { rx: number; rz: number; bend: number; end: number };
-export type PoseLike = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number };
+export type PoseLike = {
+  legL: Limb;
+  legR: Limb;
+  armL: Limb;
+  armR: Limb;
+  nod: number;
+  turn: number;
+  lean: number;
+  lift: number;
+  /** the trunk on the hips: bent forward (+) at the waist, turned (+ the
+      right shoulder forward) and tipped to one side; and the whole body
+      tipped over sideways (+ to its right). Only a body that has a waist
+      (lawnBody.ts) uses them: nothing, for everyone else */
+  bend?: number;
+  twist?: number;
+  side?: number;
+  roll?: number;
+};
 /** where a figure's shoulders are and how long its arms (metres, for a
     1.75 m body; +x its left) */
 export type Arms = { sx: number; sy: number; sz: number; upper: number; fore: number };

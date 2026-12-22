@@ -13,6 +13,7 @@ import raw from '../../data/campus.json';
 import { addBlock } from './blocks';
 import { addPost, clearOfBuildings, floorAt, groundAt, PITCHES, TRACK } from './world';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
+import { GUARDS, GUARD_HIGH, PARK, PARK_BENCHES, PARK_LIGHTS, PARK_SIGN, RAILS, parkX, parkZ } from './skatepark';
 
 type Frame = { x: number; z: number; ux: number; uz: number };
 
@@ -364,6 +365,33 @@ for (const p of PITCHES) {
       TOWERS.push({ x: at[0], z: at[1], ground: groundAt(at[0], at[1]), high: soccer ? 16 : 9, tx: p.x + (at[0] - p.x) * 0.2, tz: p.z + (at[1] - p.z) * 0.2, lamps: soccer ? 4 : 2, big: false });
     }
   POOLS.push({ x: p.x, z: p.z, ux: p.ux, uz: p.uz, hu: hu + 1, hv: hv + 1 });
+}
+
+/* --- The skate park's lights, benches, rails and sign (skatepark.ts) ------------------------ */
+
+for (const [u, v] of PARK_LIGHTS) {
+  const x = parkX(u, v);
+  const z = parkZ(u, v);
+  TOWERS.push({ x, z, ground: groundAt(x, z), high: 9, tx: parkX(u * 0.3, v * 0.2), tz: parkZ(u * 0.3, v * 0.2), lamps: 3, big: false });
+}
+for (const [u, v, face] of PARK_BENCHES) {
+  const x = parkX(u, v);
+  const z = parkZ(u, v);
+  BENCHES.push({ x, z, fx: -PARK.uz * face, fz: PARK.ux * face, ground: groundAt(x, z) });
+}
+{
+  // solid, to anyone on foot (a skateboard has its own rules for them: parkBoard.ts)
+  const along = (a: [number, number], b: [number, number], high: (k: number) => number) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.32));
+    for (let i = 0; i <= n; i++) {
+      const u = a[0] + ((b[0] - a[0]) * i) / n;
+      const v = a[1] + ((b[1] - a[1]) * i) / n;
+      addPost(parkX(u, v), parkZ(u, v), 0.05, high(i / n), 'pier');
+    }
+  };
+  for (const r of RAILS) along([r.a[0], r.a[2]], [r.b[0], r.b[2]], (k) => r.a[1] + (r.b[1] - r.a[1]) * k);
+  for (const g of GUARDS) along(g.a, g.b, () => g.h + GUARD_HIGH);
+  for (const s of [-1, 1]) addPost(parkX(PARK_SIGN.u + s * (PARK_SIGN.half - 0.25), PARK_SIGN.v), parkZ(PARK_SIGN.u + s * (PARK_SIGN.half - 0.25), PARK_SIGN.v), 0.09, 2.6, 'pier');
 }
 
 /* --- Basketball hoops, for the balls ------------------------------------------------------- */

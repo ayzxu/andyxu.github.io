@@ -384,10 +384,19 @@ export function hitPerson(w: Person, vx: number, vz: number) {
   w.pause = 0;
 }
 
+/** The hardest anyone's hit, m/s: what a motorcycle in a boost does */
+const HARDEST = 32;
+
 /** Hit by something going (vx, vz) m/s: hard, they're thrown and land
     sprawled; otherwise they're shoved aside and stumble */
 export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, sound = true) {
-  const speed = Math.hypot(vx, vz) || 1;
+  let speed = Math.hypot(vx, vz) || 1;
+  // (however fast a car's going, nobody's thrown further than across the street)
+  if (speed > HARDEST) {
+    vx *= HARDEST / speed;
+    vz *= HARDEST / speed;
+    speed = HARDEST;
+  }
   if (sound) sfx(hard ? 'knock' : 'bump', w.x, w.y + 1.2, w.z, speed / 10);
   if (hard) {
     // carried off at most of the speed, up into the air, turning
@@ -544,6 +553,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
   const pz = s.mode === 'ride' ? r.z : s.z;
   const rideV = { x: -Math.sin(r.heading) * r.speed, z: -Math.cos(r.heading) * r.speed };
   const rideFast = Math.abs(r.speed) > 4;
+  // how far off they see it coming: further, the faster a sports car's going
+  const seen = Math.min(70, 14 + 1.15 * Math.max(0, Math.abs(r.speed) - 25));
   let respawns = 3;
   // and a few tries that find nowhere: out past the campus nothing is in
   // range, and every walker asking again every frame was the slowest thing
@@ -575,9 +586,9 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       const qx = w.x - r.x;
       const qz = w.z - r.z;
       const qd = Math.hypot(qx, qz);
-      if (qd > 20) w.notice = -1;
+      if (qd > seen + 6) w.notice = -1;
       else if (rideFast && w.notice < 0) w.notice = Math.random() < 0.7 ? 1 : 0;
-      if (rideFast && qd < 14 && w.notice === 1 && w.react !== Act.Stagger && w.react !== Act.Dodge) {
+      if (rideFast && qd < seen && w.notice === 1 && w.react !== Act.Stagger && w.react !== Act.Dodge) {
         const v2 = rideV.x * rideV.x + rideV.z * rideV.z;
         const tt = Math.max(0, Math.min(1.4, (qx * rideV.x + qz * rideV.z) / v2));
         const mx = qx - rideV.x * tt;

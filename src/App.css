@@ -4462,6 +4462,212 @@ button.chess-move-san.current {
   color: #c41230;
 }
 
+/* In a sports car: a dial instead, the revs round the outside, the turbo's
+   meter inside them, the speed in the middle and the gear under it */
+.campus-dash {
+  --revs: 0;
+  --turbo: 1;
+  position: absolute;
+  bottom: 40px;
+  right: 10px;
+  width: 172px;
+  height: 172px;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  background: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 50%;
+  box-shadow: 3px 3px 0 #000000;
+  pointer-events: none;
+}
+
+.campus-dash svg {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  overflow: visible;
+}
+
+.campus-dash path {
+  fill: none;
+  stroke: #000000;
+}
+
+.campus-dash .campus-dash-track {
+  stroke-width: 12;
+  stroke: #d9d9d9;
+}
+
+.campus-dash .campus-dash-red {
+  stroke-width: 12;
+  stroke: #c41230;
+  opacity: 0.35;
+}
+
+.campus-dash .campus-dash-revs {
+  stroke-width: 12;
+  stroke-dasharray: var(--revs) 2;
+}
+
+.campus-dash .campus-dash-tick {
+  stroke-width: 9;
+}
+
+.campus-dash .campus-dash-track.is-turbo {
+  stroke-width: 9;
+}
+
+.campus-dash .campus-dash-turbo {
+  stroke-width: 9;
+  stroke: #1f7fe0;
+  stroke-dasharray: var(--turbo) 2;
+}
+
+.campus-dash .campus-dash-ready {
+  stroke-width: 9;
+  stroke: #ffffff;
+  opacity: 0;
+}
+
+.campus-dash[data-turbo="full"] .campus-dash-turbo {
+  stroke: #1f7fe0;
+}
+
+.campus-dash[data-turbo="on"] .campus-dash-turbo {
+  stroke: #e36a00;
+}
+
+/* run dry: grey till there's enough to go again */
+.campus-dash[data-turbo="dry"] .campus-dash-turbo {
+  stroke: #8a8a8a;
+}
+
+.campus-dash[data-turbo="dry"] .campus-dash-ready {
+  opacity: 1;
+  stroke: #000000;
+}
+
+.campus-dash .campus-speed {
+  justify-self: center;
+  margin-top: 62px;
+  font-size: 24px;
+}
+
+.campus-dash small {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.campus-dash-gear {
+  position: absolute;
+  bottom: 24px;
+  font-family: "Press Start 2P", monospace;
+  font-size: 14px;
+}
+
+/* (what a drift's charged, or a boost: over the top of the dial) */
+.campus-dash .campus-drift {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  padding: 2px 6px;
+  background: #ffffff;
+  white-space: nowrap;
+}
+
+.campus-dash .campus-drift:empty {
+  display: none;
+}
+
+.campus-dash .campus-drift[data-state="boost"] {
+  background: #000000;
+}
+
+.campus-garage-note {
+  margin: -4px 0 0;
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+/* On a skateboard: the line of tricks across the view, and what it comes to
+   (SkateHud.tsx). Bigger as it lands; and the score run's card is the race's */
+.campus-combo {
+  position: absolute;
+  bottom: 74px;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: min(760px, calc(100% - 40px));
+  transform: translateX(-50%);
+  color: #ffffff;
+  font-size: 17px;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow: 0 0 3px #000000, 0 1px 3px #000000, 0 2px 8px rgba(0, 0, 0, 0.6);
+  text-wrap: balance;
+  opacity: 0;
+  transition: opacity 0.35s;
+  pointer-events: none;
+}
+
+.campus-combo b {
+  font-family: "Press Start 2P", monospace;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.campus-combo:not([data-state=""]) {
+  opacity: 1;
+  transition-duration: 0.08s;
+}
+
+.campus-combo[data-state="landed"] b {
+  color: #ffc845;
+}
+
+.campus-combo[data-state="bail"] {
+  color: #ff6b7d;
+}
+
+.campus-combo.is-landed[data-state="landed"] {
+  animation: campus-combo-land 0.42s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+@keyframes campus-combo-land {
+  0% {
+    transform: translateX(-50%) scale(1.32);
+  }
+  100% {
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-combo.is-landed[data-state="landed"] {
+    animation: none;
+  }
+}
+
+.campus-skate-run[hidden] {
+  display: none;
+}
+
+.campus-skate-run .campus-race-where {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+}
+
+.campus-race-time[data-low="yes"] {
+  color: #c41230;
+}
+
+.campus-skate-run .campus-race-hint:empty {
+  display: none;
+}
+
 /* On foot, a bunny-hop chain's speed (only while there is one) */
 .campus-hop[hidden] {
   display: none !important;
@@ -4841,6 +5047,20 @@ button.chess-move-san.current {
 
   .campus-speedo {
     min-width: 0;
+  }
+
+  .campus-dash {
+    bottom: auto;
+    top: 10px;
+    transform: scale(0.62);
+    transform-origin: 100% 0;
+  }
+
+  /* (under it, up there, rather than off the top of the view) */
+  .campus-dash .campus-drift {
+    bottom: auto;
+    top: calc(100% + 8px);
+    font-size: 13px;
   }
 
   .campus-race {
@@ -5300,6 +5520,49 @@ button.chess-move-san.current {
 .campus-hoops-final-score {
   font-family: "Press Start 2P", monospace;
   font-size: 22px;
+}
+
+/* volleyball: how long the rally's got to (it bumps up as it goes over
+   again), a match point, and what you did over the match */
+.campus-volley-rally {
+  color: #ffcf3a;
+  animation: campus-volley-bump 0.3s ease-out;
+}
+
+.campus-volley-point {
+  color: #ff8f7a;
+}
+
+.campus-volley-grade {
+  top: 38%;
+  font-size: 16px;
+}
+
+.campus-volley-stats {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px 16px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  text-align: left;
+}
+
+.campus-volley-stats li:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+@keyframes campus-volley-bump {
+  from {
+    transform: scale(1.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-volley-rally {
+    animation: none;
+  }
 }
 
 /* A penalty shootout (PenaltyHud.tsx): each side's kicks as marks by its
@@ -6546,6 +6809,33 @@ button.chess-move-san.current {
   right: var(--touch-right);
 }
 
+.is-touch .campus-dash {
+  top: calc(var(--touch-top) + 44px);
+  bottom: auto;
+  right: var(--touch-right);
+  transform: scale(0.6);
+  transform-origin: 100% 0;
+}
+
+.is-touch .campus-dash .campus-drift {
+  bottom: auto;
+  top: calc(100% + 8px);
+  font-size: 13px;
+}
+
+/* the turbo, over the drift button: a thumb rocks between them */
+.is-touch .campus-pad > .mac-button.campus-pad-turbo {
+  width: 62px;
+  height: 62px;
+  right: 6px;
+  bottom: 86px;
+}
+
+.is-touch .campus-pad > .campus-pad-turbo:active {
+  background: #000000;
+  color: #ffffff;
+}
+
 .is-touch .campus-hop-jet {
   top: calc(var(--touch-top) + 80px);
 }
@@ -6566,6 +6856,17 @@ button.chess-move-san.current {
   left: var(--touch-left);
   max-width: min(260px, calc(100% - 150px));
   transform: none;
+}
+
+/* (above the thumbs) */
+.is-touch .campus-combo {
+  bottom: calc(var(--touch-bottom) + 174px);
+  width: min(420px, calc(100% - 32px));
+  font-size: 15px;
+}
+
+.is-touch .campus-combo b {
+  font-size: 17px;
 }
 
 /* the field goal's buttons: above the thumbs (on its side, between them) */

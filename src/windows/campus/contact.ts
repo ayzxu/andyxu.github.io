@@ -31,6 +31,8 @@ export type TouchKind =
   | 'racket'
   | 'forearms'
   | 'fingers'
+  /** both palms up flat against it, over the net (a block) */
+  | 'wall'
   /** the instep of a foot through it (`hand` 1 left foot, −1 right) */
   | 'foot';
 
@@ -163,11 +165,71 @@ export function toBody(w: Person, o: PoseLike, size: number, x: number, y: numbe
   const sl = Math.sin(o.lean);
   const up = dy * cl + lz * sl;
   // (tipped over to one side: a keeper in a dive)
-  const roll = w.play?.roll ?? 0;
+  const roll = (w.play?.roll ?? 0) + (o.roll ?? 0);
   out[0] = roll ? lx * Math.cos(roll) + up * Math.sin(roll) : lx;
   out[1] = roll ? -lx * Math.sin(roll) + up * Math.cos(roll) : up;
   out[2] = -dy * sl + lz * cl;
   return out;
+}
+
+/** The waist, over the hips (m) */
+export const WAIST = 0.05;
+
+/** A point on the body (toBody's), on the trunk: undoing its bend at the
+    waist, its twist and its tip to one side, in place */
+export function toTorso(o: PoseLike, legs: Legs, p: number[]): number[] {
+  const bend = o.bend ?? 0;
+  const twist = o.twist ?? 0;
+  const side = o.side ?? 0;
+  if (!bend && !twist && !side) return p;
+  const h = legs.hy + WAIST;
+  let c = Math.cos(twist);
+  let s = Math.sin(twist);
+  let x = p[0] * c - p[2] * s;
+  let z = p[0] * s + p[2] * c;
+  let y = p[1] - h;
+  c = Math.cos(bend);
+  s = Math.sin(bend);
+  const y1 = y * c + z * s;
+  z = -y * s + z * c;
+  y = y1;
+  c = Math.cos(side);
+  s = Math.sin(side);
+  const x1 = x * c + y * s;
+  y = -x * s + y * c;
+  x = x1;
+  p[0] = x;
+  p[1] = y + h;
+  p[2] = z;
+  return p;
+}
+
+/** A point on the trunk, on the body (toTorso undone), in place */
+function offTorso(o: PoseLike, legs: Legs, p: number[], dir = false): number[] {
+  const bend = o.bend ?? 0;
+  const twist = o.twist ?? 0;
+  const side = o.side ?? 0;
+  if (!bend && !twist && !side) return p;
+  const h = dir ? 0 : legs.hy + WAIST;
+  let c = Math.cos(side);
+  let s = Math.sin(side);
+  let y = p[1] - h;
+  let x = p[0] * c - y * s;
+  y = p[0] * s + y * c;
+  c = Math.cos(bend);
+  s = Math.sin(bend);
+  const y1 = y * c - p[2] * s;
+  let z = y * s + p[2] * c;
+  y = y1;
+  c = Math.cos(twist);
+  s = Math.sin(twist);
+  const x1 = x * c + z * s;
+  z = -x * s + z * c;
+  x = x1;
+  p[0] = x;
+  p[1] = y + h;
+  p[2] = z;
+  return p;
 }
 
 const tool: Arms = { sx: 0, sy: 0, sz: 0, upper: 0, fore: 0 };
@@ -179,9 +241,11 @@ export const SIMPLE_LEGS: Legs = { hx: 0.09, hy: 0.935, hz: 0, thigh: 0.44, shin
 /**
  * The touch asked for, put on the pose: the arm (or both, or a leg) bent to
  * the thing. `arms` and `legs` are the figure's; `ox`, `oz` where it's
- * drawn from its spot. True if it did anything.
+ * drawn from its spot (and, unless it doesn't lean, moved to reach a thing
+ * further off than the arm goes, down for a low one, up for a high one).
+ * True if it did anything.
  */
-export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, legs: Legs = SIMPLE_LEGS, drawAt?: { gx: number; gz: number }): boolean {
+export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, legs: Legs = SIMPLE_LEGS, drawAt?: { gx: number; gz: number }, leans = true): boolean {
   const t = touchOf(w);
   if (!t || w.react !== Act.None || w.fall > 0) return false;
   let ox = drawAt?.gx ?? 0;
@@ -195,7 +259,7 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
   // leaning (a step, a lunge) into one a little further off than the arm
   // goes from where they stand: drawn that much toward it, as the touch
   // eases in, and back as it eases off
-  const lean = clamp(dh - ROOM[t.kind] * size, 0, 0.5 * size) * k;
+  const lean = leans ? clamp(dh - ROOM[t.kind] * size, 0, 0.5 * size) * k : 0;
   if (lean > 0 && drawAt) {
     ox += (dx / dh) * lean;
     oz += (dz / dh) * lean;
@@ -204,7 +268,8 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
   }
   toBody(w, o, size, t.x, t.y, t.z, at, ox, oz);
   // down into the knees for a ball struck (or picked up) low, and over it a little
-  if (t.kind !== 'foot' && t.kind !== 'catch' && w.hop <= 0.02) {
+  // (not one whose body sees to all that itself: lawnBody.ts)
+  if (leans && t.kind !== 'foot' && t.kind !== 'catch' && w.hop <= 0.02) {
     const low = (t.kind === 'racket' ? LOW_RACKET : LOW_HAND) - at[1];
     if (low > 0) {
       crouch(o, Math.min(0.42, low) * k, legs);
@@ -213,13 +278,14 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
   }
   // up on the toes (or off the ground) for one over the reach of the arms:
   // a set taken a little high, a ball spiked at the top of a jump
-  if ((t.kind === 'fingers' || t.kind === 'palm' || t.kind === 'racket') && k > 0) {
+  if (t.kind !== 'foot') toTorso(o, legs, at);
+  if (leans && (t.kind === 'fingers' || t.kind === 'palm' || t.kind === 'racket') && k > 0) {
     const top = arms.sy + (arms.upper + arms.fore + 0.07 + (t.kind === 'racket' ? RACKET_REACH : 0)) * 0.97;
     const over = at[1] - top;
     if (over > 0) {
       const jumping = w.hop > 0.02 || w.play?.move === 'spike' || w.play?.move === 'block';
       o.lift += Math.min(over, t.kind === 'palm' && jumping ? 0.4 : t.kind === 'fingers' ? 0.4 : 0.14) * k;
-      toBody(w, o, size, t.x, t.y, t.z, at, ox, oz);
+      toTorso(o, legs, toBody(w, o, size, t.x, t.y, t.z, at, ox, oz));
     }
   }
   const [bx, by, bz] = at;
@@ -261,12 +327,14 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
     }
     case 'forearms': {
       // a bump: the arms out straight together, the ball on the flat of the forearms
-      const half = 0.06;
-      const fx = bx;
+      const half = 0.045;
+      const fx = clamp(bx, -0.45, 0.45);
       const fy = by - r - 0.02;
+      // (never pulled in to the chest: the platform's out in front of them)
+      const fz = Math.max(bz, 0.3);
       // (the hands a forearm's length on past it, toward the body's middle)
-      reach(o.armL, 1, arms, fx + half, fy - 0.04, bz + 0.12, k);
-      reach(o.armR, -1, arms, fx - half, fy - 0.04, bz + 0.12, k);
+      reach(o.armL, 1, arms, fx + half, fy - 0.04, fz + 0.12, k);
+      reach(o.armR, -1, arms, fx - half, fy - 0.04, fz + 0.12, k);
       return true;
     }
     case 'fingers': {
@@ -274,6 +342,14 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
       const s = r * 0.85;
       reach(o.armL, 1, arms, bx + s, by + r * 0.45, bz - r * 0.35, k);
       reach(o.armR, -1, arms, bx - s, by + r * 0.45, bz - r * 0.35, k);
+      return true;
+    }
+    case 'wall': {
+      // a hand's width apart, behind it
+      const s = 0.1;
+      const z = Math.max(0.22, bz - r * 0.8);
+      reach(o.armL, 1, arms, clamp(bx, -0.4, 0.4) + s, by, z, k);
+      reach(o.armR, -1, arms, clamp(bx, -0.4, 0.4) - s, by, z, k);
       return true;
     }
     case 'foot': {
@@ -315,7 +391,7 @@ function faceNormal(l: Limb, out: number[]) {
 
 /** How far off them (m, on the level, from the middle of their feet) each
     kind of touch is made without leaning into it */
-const ROOM: Record<TouchKind, number> = { hold: 0.45, catch: 0.55, palm: 0.3, racket: 1.05, forearms: 0.4, fingers: 0.2, foot: 0.5 };
+export const ROOM: Record<TouchKind, number> = { hold: 0.45, catch: 0.55, palm: 0.3, racket: 1.05, forearms: 0.62, fingers: 0.2, wall: 0.45, foot: 0.5 };
 
 /** Below these (m, on a body stood up) a racket's face or a hand can't get
     to a ball in front without bending the knees */
@@ -345,6 +421,12 @@ function bothOn(o: PoseLike, arms: Arms, bx: number, by: number, bz: number, r: 
   reach(o.armR, -1, arms, bx - s, by, bz - r * 0.25, k);
 }
 
+/** A ball held in front of them, in both hands (on a body that bends at the waist: lawnBody.ts) */
+export function holdIn(w: Person, o: PoseLike, size: number, arms: Arms, legs: Legs, b: { x: number; y: number; z: number; r: number }, drawAt: { gx: number; gz: number }, k = 1) {
+  toTorso(o, legs, toBody(w, o, size, b.x, b.y, b.z, at, drawAt.gx, drawAt.gz));
+  bothOn(o, arms, at[0], at[1], at[2], b.r / size, k);
+}
+
 /** One hand on a thing: the palm on the side of it nearer that shoulder */
 function oneOn(o: PoseLike, arms: Arms, side: 1 | -1, bx: number, by: number, bz: number, r: number, k: number) {
   const dx = side * arms.sx - bx;
@@ -362,9 +444,22 @@ function oneOn(o: PoseLike, arms: Arms, side: 1 | -1, bx: number, by: number, bz
 type Palms = { frame: number; at: Float64Array; from: Float64Array; reach: number };
 const drawnPalms = new Map<Person, Palms>();
 const pb = [0, 0, 0];
+const tb = [0, 0, 0];
 
 /** A point on the body (see toBody) back out into the world */
-function fromBody(w: Person, o: PoseLike, size: number, x: number, y: number, z: number, out: Float64Array, i: number, ox: number, oz: number, dir: boolean) {
+export function fromBody(w: Person, o: PoseLike, size: number, legs: Legs, x: number, y: number, z: number, out: Float64Array, i: number, ox: number, oz: number, dir: boolean) {
+  if (o.bend || o.twist || o.side) {
+    tb[0] = x;
+    tb[1] = y;
+    tb[2] = z;
+    [x, y, z] = offTorso(o, legs, tb, dir);
+  }
+  const roll = o.roll ?? 0;
+  if (roll) {
+    const x1 = x * Math.cos(roll) - y * Math.sin(roll);
+    y = x * Math.sin(roll) + y * Math.cos(roll);
+    x = x1;
+  }
   const yaw = w.yaw + w.spin;
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
@@ -386,7 +481,7 @@ function fromBody(w: Person, o: PoseLike, size: number, x: number, y: number, z:
 }
 
 /** Keep where `w`'s palms are as they're drawn this frame (Crowd.tsx, once the pose is final) */
-export function notePalms(w: Person, o: PoseLike, size: number, arms: Arms, ox = 0, oz = 0) {
+export function notePalms(w: Person, o: PoseLike, size: number, arms: Arms, ox = 0, oz = 0, legs: Legs = SIMPLE_LEGS) {
   let p = drawnPalms.get(w);
   if (!p) {
     p = { frame: 0, at: new Float64Array(12), from: new Float64Array(6), reach: 0 };
@@ -397,16 +492,16 @@ export function notePalms(w: Person, o: PoseLike, size: number, arms: Arms, ox =
   for (let k = 0; k < 2; k++) {
     const side: 1 | -1 = k === 0 ? 1 : -1;
     // (the shoulder, from where they are: they'll have moved on by the time it's asked for)
-    fromBody(w, o, size, side * arms.sx, arms.sy, arms.sz, p.from, k * 3, ox, oz, false);
+    fromBody(w, o, size, legs, side * arms.sx, arms.sy, arms.sz, p.from, k * 3, ox, oz, false);
     p.from[k * 3] -= w.x;
     p.from[k * 3 + 1] -= w.y + w.hop;
     p.from[k * 3 + 2] -= w.z;
     const l = k === 0 ? o.armL : o.armR;
     palmOf(l, side, arms, pb);
-    fromBody(w, o, size, pb[0], pb[1], pb[2], p.at, k * 6, ox, oz, false);
+    fromBody(w, o, size, legs, pb[0], pb[1], pb[2], p.at, k * 6, ox, oz, false);
     // (the palm looks across the body: the hand's own sideways axis, inward)
     faceNormal(l, pb);
-    fromBody(w, o, size, -side * pb[0], -side * pb[1], -side * pb[2], p.at, k * 6 + 3, ox, oz, true);
+    fromBody(w, o, size, legs, -side * pb[0], -side * pb[1], -side * pb[2], p.at, k * 6 + 3, ox, oz, true);
   }
 }
 

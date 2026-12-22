@@ -14,7 +14,10 @@
    it, the others queue behind it and honk), only the traffic doesn't drive
    it: you do, with the ride's physics, and it's copied over each frame. */
 
-import { BUS, CAR_TYPES, carAt, cars, type Car } from './trafficSim';
+import { BUS, CAR_TYPES, carAt, cars, sportsBody, type Car } from './trafficSim';
+import { sportsSpec } from './sportsCars';
+import { swaying } from './carDrive';
+import { ENTER_TIME } from './carPark';
 import { initialRide, startBoarding, stepRide, syncRider, type RideState } from './drive';
 import type { Spec } from './vehicle';
 import type { PlayerState } from './runner';
@@ -53,6 +56,8 @@ const TURN = [1.3, 1.4, 1.2, 0.98, 0.62];
 
 /** How a car of a type drives, as the ride's physics needs it */
 export function carSpec(type: number): Spec {
+  const sports = sportsBody(type);
+  if (sports) return sportsSpec(sports);
   const t = CAR_TYPES[type];
   const half = t.wid / 2;
   // circles as wide as the car, nose to tail
@@ -86,6 +91,8 @@ export function carSpec(type: number): Spec {
     sits than behind the ride, for a car of a type */
 export function carView(type: number): { aim: number; back: number } {
   const t = CAR_TYPES[type];
+  const sports = sportsBody(type);
+  if (sports) return sportsSpec(sports).view!;
   return { aim: t.clear + t.bodyH + t.cabinH + 0.45, back: t.len * 0.75 };
 }
 
@@ -162,6 +169,7 @@ export function takeCar(s: PlayerState, c: Car) {
   s.ride = ride;
   // (in from where you stood: a hop at the door)
   s.boarding = startBoarding(s, false);
+  if (jack.spec.car) s.boarding.T = ENTER_TIME;
   Object.assign(s, { mode: 'ride', vx: 0, vz: 0, vy: 0, airborne: false, jump: false, seat: null });
   s.jet.thrust = 0;
   syncRider(s);
@@ -253,7 +261,7 @@ export function leaveCar(s: PlayerState, jump = false) {
     once it has) */
 export function stepLeft(dt: number) {
   const l = jack.left;
-  if (!l || (Math.abs(l.ride.speed) < 0.01 && !l.ride.airborne)) return;
+  if (!l || (Math.abs(l.ride.speed) < 0.01 && !l.ride.airborne && !(l.ride.car && swaying(l.ride.car)))) return;
   stepRide(l.ride, l.spec, null, dt, l.car);
 }
 
@@ -273,7 +281,11 @@ export function carFromRide(c: Car, r: RideState, spec: Spec, dt: number) {
   c.rolled = r.rolled;
   c.braking = r.braking;
   c.signal = 0;
-  if (dt > 0) {
+  if (r.car) {
+    // (a sports car has springs of its own: carDrive.ts)
+    c.dive = -r.car.squat;
+    c.lean = r.car.roll;
+  } else if (dt > 0) {
     const accel = (c.speed - before) / dt;
     c.dive += (Math.max(-0.035, Math.min(0.045, -accel * 0.0065)) - c.dive) * Math.min(1, dt * 5);
   }

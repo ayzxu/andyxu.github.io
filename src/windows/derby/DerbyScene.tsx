@@ -15,6 +15,7 @@ import type { Theme } from '../../lib/settings';
 import { Atmosphere, Buildings, Ground, Lamps, Landmarks, Trees } from '../campus/CampusScene';
 import { Stadium } from '../campus/Stadium';
 import { Sports } from '../campus/Sports';
+import { Skatepark } from '../campus/SkateparkScene';
 import { Carnival } from '../campus/CarnivalScene';
 import { Shatter } from '../campus/Shatter';
 import { ModernEffects, OneBitEffects } from '../campus/Effects';
@@ -101,6 +102,7 @@ export default function DerbyScene({ race, theme, graphics, still, volume, hud, 
       <Landmarks fencePaint={fence} />
       <Stadium modern={modern} light={light} />
       <Sports />
+      <Skatepark modern={modern} light={light} />
       <Carnival light={light} />
       <EmptyTable />
       <Shatter player={focus} modern={modern} fenceColour={fence.base} />

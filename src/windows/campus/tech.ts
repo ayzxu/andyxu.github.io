@@ -79,10 +79,18 @@ export const TECH: TechGroup[] = [
       {
         id: 'skate',
         title: 'A skateboard that does tricks',
-        what: 'Ollies, kickflips, heelflips, pop shove-its and grinds, called and scored as you land them.',
-        how: 'Land with the board the right way up and pointing the way you travel (backwards counts: you ride switch) and the tricks pay a boost. Land sideways and you bail. The flips and spins are only how the board is drawn: the ride underneath still travels along its heading.',
-        try: 'Pick the skateboard in the Garage (G), then Shift to ollie.',
-        from: 'skate.ts',
+        what: 'Ollies, flips, grinds and manuals, called and scored as you land them, and a skate park to do them in: ramps, a bowl, stairs, rails.',
+        how: 'The park is one height function: how high its concrete is at any point, and which way it leans. The board rides on that and flies off the lips, and the same function makes the mesh you see. Land the right way up and pointing the way you travel (backwards counts: you ride switch), or you bail.',
+        try: 'Go to… Skatepark, then E for a board and Space to ollie.',
+        from: 'skate.ts, skatepark.ts, parkBoard.ts',
+      },
+      {
+        id: 'turbo',
+        title: 'Sports cars with a turbo that spools',
+        what: 'Four of them, in the Garage and now and then in the traffic. The quickest goes past 300 km/h.',
+        how: 'Each has an engine, gears and springs of its own: the revs climb and drop at every change, the body squats and rolls, and a big turbo takes a moment to come on. At speed a slow frame would be a five-metre jump, so the drive is cut into short steps and never skips over a wall.',
+        try: 'Pick one in the Garage (G), E to get in, then hold N.',
+        from: 'sportsCars.ts, carDrive.ts, turbo.ts',
       },
       {
         id: 'carjack',

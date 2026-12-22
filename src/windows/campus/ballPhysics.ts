@@ -52,6 +52,8 @@ export type Ball = {
   home: [number, number, number];
   /** yours to play with, or a pickup game's */
   free: boolean;
+  /** drawn flattened along (x, y, z) by this much of its width (−: drawn out), as it's struck */
+  squash?: { k: number; x: number; y: number; z: number };
 };
 
 export const SIZE: Record<BallKind, number> = { basket: 0.12, soccer: 0.11, tennis: 0.034, volley: 0.105, spike: 0.05 };

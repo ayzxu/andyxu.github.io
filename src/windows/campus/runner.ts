@@ -20,10 +20,11 @@
 import * as THREE from 'three';
 import { groundAt, isFree } from './world';
 import { initialRide, type Boarding, type RideState } from './drive';
-import { SKATE_HIPS, type Body } from './vehicle';
+import { type Body, type Spec } from './vehicle';
+import { isCarBody } from './sportsCars';
+import { carSpot } from './carPark';
 import { LOB_RELEASE, PASS_RELEASE } from './arena';
 import { thrownBody, type Thrown } from './thrown';
-import { PUSH_OFF, PUSH_ON, PUSH_STEP, SKATE_TUCK, STUMBLE, landCrouch, popPitch, skateYaw, stumbling, type SkateState } from './skate';
 import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
@@ -162,7 +163,10 @@ export function initialPlayer(): PlayerState {
 }
 
 /** The ride waits a couple of steps to your right, pointing the way you look */
-export function parkBeside(x: number, z: number, facing: number): RideState {
+export function parkBeside(x: number, z: number, facing: number, spec?: Spec): RideState {
+  // (a car needs more room, and is parked with its door beside you)
+  const spot = spec?.car ? carSpot(x, z, undefined, facing, spec) : null;
+  if (spot) return initialRide(spot.x, spot.z, spot.heading);
   const right = { x: Math.cos(facing), z: -Math.sin(facing) };
   for (const d of [2.4, -2.4, 3.6, -3.6]) {
     const px = x + right.x * d;
@@ -1041,6 +1045,12 @@ const RIDER: Record<Body, RiderPose> = {
   skate: { spine: 0.14, hip: -0.5, splay: 0.24, knee: 0.95, ankle: -0.45, shoulder: 0.1, armSplay: 0.32, elbow: -0.5, neck: -0.05 },
   // lying inside the buggy, out of sight
   buggy: { spine: 0, hip: 0, splay: 0.05, knee: 0, ankle: 0, shoulder: -3, armSplay: 0.1, elbow: 0, neck: 0 },
+  // laid back in a sports car's bucket seat, legs out to the pedals (its
+  // seats are laid back by as much: sportsCarModel.ts), the head brought up
+  bessemer: { spine: -0.34, hip: -1.5, splay: 0.1, knee: 0.52, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.3 },
+  tanuki: { spine: -0.36, hip: -1.52, splay: 0.1, knee: 0.5, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.31 },
+  razorbill: { spine: -0.4, hip: -1.5, splay: 0.1, knee: 0.4, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.35 },
+  peregrine: { spine: -0.42, hip: -1.5, splay: 0.1, knee: 0.4, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.37 },
 };
 
 /**
@@ -1092,7 +1102,8 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   if (dt > 0) {
     const accel = w.primed ? THREE.MathUtils.clamp((feel.speed - w.was) / dt, -30, 30) : 0;
     // (back only as far as your arms let you: your hands are on the grips)
-    const back = body === 'kart' ? 0.19 : body === 'scooter' ? 0.03 : 0.1;
+    // (strapped into a sports car's seat, there's nowhere to go but forward against the belts)
+    const back = isCarBody(body) ? 0.015 : body === 'kart' ? 0.19 : body === 'scooter' ? 0.03 : 0.1;
     const to = THREE.MathUtils.clamp(-accel * WEIGHT_PULL, -back * 0.65, 0.3) - (feel.boost ? back * 0.3 : 0);
     const n = Math.max(1, Math.ceil(dt / 0.008));
     const h = dt / n;
@@ -1113,14 +1124,17 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   w.wasAir = feel.airborne;
   const pitch = w.p + 0.12 * w.sink - 0.06 * w.up;
   // (the shoulders turn with the bars, and you come over them a little: the outside hand has further to go)
-  rig.spine.rotation.y += steer * 0.34;
-  rig.spine.rotation.x += Math.abs(steer) * 0.16;
+  if (!isCarBody(body)) {
+    rig.spine.rotation.y += steer * 0.34;
+    rig.spine.rotation.x += Math.abs(steer) * 0.16;
+  }
   // (sat in a kart there's less of you to throw about, and nothing to stand on)
-  const seated = body === 'kart' ? 0.55 : 1;
+  const sat = body === 'kart' || isCarBody(body);
+  const seated = isCarBody(body) ? 0.22 : sat ? 0.55 : 1;
   rig.spine.rotation.x += pitch * seated;
   // the head stays on the road
   rig.neck.rotation.x -= pitch * seated * 0.8;
-  rig.body.position.y += (0.07 * w.up - 0.07 * w.sink) * (body === 'kart' ? 0.2 : 1);
+  rig.body.position.y += (0.07 * w.up - 0.07 * w.sink) * (sat ? 0.2 : 1);
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
     // the hands stay on the grips: as the chest comes over them the arms
@@ -1128,166 +1142,17 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
     rig.shoulder[i].rotation.x += pitch * seated * 0.8;
     rig.elbow[i].rotation.x -= Math.max(-0.25, pitch * seated * 1.1) + 0.2 * w.sink;
     // up on the pegs in the air, the knees taking the landing
-    if (body !== 'kart') {
+    if (!sat) {
       rig.hip[i].rotation.x += 0.16 * w.up - 0.1 * w.sink;
       rig.knee[i].rotation.x += -0.22 * w.up + 0.16 * w.sink;
     }
     // the inside knee out into a drift, the outside one tucked in
     const inside = feel.drift * side;
-    if (body !== 'kart') rig.hip[i].rotation.z += side * (inside > 0 ? 0.3 : -0.06) * Math.abs(feel.drift);
+    if (!sat) rig.hip[i].rotation.z += side * (inside > 0 ? 0.3 : -0.06) * Math.abs(feel.drift);
   }
   // and the chest and head into it
-  rig.spine.rotation.z += 0.12 * feel.drift;
+  rig.spine.rotation.z += (isCarBody(body) ? 0.05 : 0.12) * feel.drift;
   rig.neck.rotation.y += 0.2 * feel.drift;
-}
-
-/** Where a skater's feet go on the deck, metres ahead of its middle (over
-    the trucks), and where the pushing foot is planted, leaves the ground
-    and passes the board, in the board's own space */
-const DECK_FRONT = 0.2;
-const DECK_BACK = -0.21;
-const PUSH_PLANT = 0.3;
-const PUSH_END = -0.44;
-const PUSH_WIDE = 0.2;
-
-/** Put a leg's ankle at (x, y, z) from its hip joint, in the pelvis's own
-    space, the knee bending forward and the sole kept level but for `toe`
-    radians of going up onto the toes. Out of reach, it's straight at it. */
-function reachLeg(rig: Rig, i: number, x: number, y: number, z: number, toe = 0) {
-  const far = THIGH + SHIN - 0.004;
-  let L = Math.hypot(x, y, z);
-  if (L > far) {
-    x *= far / L;
-    y *= far / L;
-    z *= far / L;
-    L = far;
-  }
-  const knee = Math.acos(THREE.MathUtils.clamp((L * L - THIGH * THIGH - SHIN * SHIN) / (2 * THIGH * SHIN), -1, 1));
-  // the leg, bent that much and hung straight down, is M down and N back
-  const M = THIGH + SHIN * Math.cos(knee);
-  const N = SHIN * Math.sin(knee);
-  const out = Math.asin(THREE.MathUtils.clamp(x / M, -1, 1));
-  const swing = Math.atan2(z, y) - Math.atan2(-N, -M * Math.cos(out));
-  rig.hip[i].rotation.set(swing, 0, out);
-  rig.knee[i].rotation.x = knee;
-  rig.ankle[i].rotation.x = -(swing + knee) + toe;
-}
-
-/**
- * A skater, over poseRider's stance. Rolling, they're square across the
- * board, a foot over each truck, knees giving into a carve; in the air the
- * feet come up (the board with them) and the arms go out. Pushing, they
- * turn to face along it, the front foot on the deck and the weight over
- * it, and the back foot is planted on the ground ahead, swept back past
- * the board, and off the toe, then carried forward for the next: the body
- * dips into each plant, leans over the stroke, and the arms swing against
- * the leg (and the same backwards, turned to face the tail). An ollie
- * snaps the tail down; a landing is taken in the knees, arms thrown out;
- * a bail is a stumble, arms going round. rig.root is at the seat, `seatY` over the ground, turned by
- * skateYaw (Ride.tsx turns the seat by the same).
- */
-export function poseSkater(rig: Rig, sk: SkateState, steer: number, seatY: number) {
-  const yaw = skateYaw(sk);
-  const cos = Math.cos(yaw);
-  const sin = Math.sin(yaw);
-  const k = sk.kick * sk.kick * (3 - 2 * sk.kick);
-  const back = sk.stance > 0 ? 0 : 1;
-  const front = 1 - back;
-  // pushing backwards is the same the other way round: facing the tail,
-  // stood on the back foot, the front one on the ground
-  const m = sk.rev ? -1 : 1;
-  const pusher = sk.rev ? front : back;
-  /** the ground, and the top of the deck (up with the feet, in the air), below the seat */
-  const ground = -seatY;
-  const deck = -SKATE_HIPS + SKATE_TUCK * sk.tuck;
-  /** where each foot rests on the deck, along it */
-  const rest = (i: number) => (i === front ? DECK_FRONT : DECK_BACK);
-  // (as an ollie pops, the tail's down under the back foot and the nose up under the front)
-  const pop = Math.sin(popPitch(sk));
-  // taking a landing in the knees; and, after a bail, fighting to stay on
-  const crouch = landCrouch(sk);
-  const wob = stumbling(sk);
-  const flail = (1 - wob) * STUMBLE;
-
-  // the stroke, for the pushing foot: planted and swept back along the
-  // ground till PUSH_OFF; carried up onto the deck by PUSH_ON; there,
-  // rolling, till PUSH_STEP; then down and forward to be planted again
-  const p = sk.push;
-  const sweep = p < PUSH_OFF;
-  const lift = !sweep && p < PUSH_ON;
-  const step = p >= PUSH_STEP;
-  const u = sweep ? p / PUSH_OFF : lift ? (p - PUSH_OFF) / (PUSH_ON - PUSH_OFF) : step ? (p - PUSH_STEP) / (1 - PUSH_STEP) : 0;
-  const e = u * u * (3 - 2 * u);
-  const deckY = deck + FOOT + rest(pusher) * pop;
-  const wide = sk.stance * PUSH_WIDE;
-  // (up onto the toe as it leaves the ground)
-  const heel = sweep ? smooth(0.6, 1, u) : lift ? 1 - smooth(0, 0.5, u) : 0;
-  const floorY = ground + FOOT;
-  const stroke: [number, number, number] = sweep
-    ? [wide, floorY + 0.07 * heel, m * mix(PUSH_PLANT, PUSH_END, u)]
-    : lift
-      ? [mix(wide, 0, e), mix(floorY + 0.07, deckY, e) + 0.1 * Math.sin(Math.PI * u), mix(m * PUSH_END, rest(pusher), e)]
-      : step
-        ? [mix(0, wide, e), mix(deckY, floorY, e) + 0.05 * Math.sin(Math.PI * u), mix(rest(pusher), m * PUSH_PLANT, e)]
-        : [0, deckY, rest(pusher)];
-  const drive = sweep ? Math.sin(Math.PI * u) : 0;
-  // the body drops into the plant and the toe-off, and stands up to roll
-  const dip = sweep ? 0.07 + 0.05 * Math.cos(2 * Math.PI * u) : lift ? mix(0.12, 0.02, e) : step ? mix(0.02, 0.12, e) : 0.02;
-  // and the arms go against the leg: the pushing side's back as its foot reaches forward
-  const reach = sweep ? mix(1, -1, u) : lift ? mix(-1, 0, e) : step ? e : 0;
-
-  // the hips, in the board's space (x to its left, z along it), from the seat
-  const carve = Math.abs(steer);
-  const hx = mix(0, sk.stance * 0.035, k) + 0.06 * wob * Math.sin(flail * 12);
-  // (rolling, the knees are bent: more, into a carve)
-  const hy = mix(-0.07 - 0.04 * carve, -dip, k) - 0.02 * sk.tuck - 0.27 * crouch - 0.05 * wob - 0.1 * sk.grindK;
-  const hz = mix(0, m * 0.1, k) + 0.05 * wob * Math.sin(flail * 9);
-  // and the feet: on the deck; the pushing one on its way round (lifted
-  // over the deck's edge between the two)
-  const feet: [number, number, number, number][] = [];
-  for (let i = 0; i < 2; i++) {
-    if (i === pusher) feet[i] = [mix(0, stroke[0], k), mix(deckY, stroke[1], k), mix(rest(i), stroke[2], k), 0.75 * heel * k];
-    else {
-      const z = mix(rest(i), m * (DECK_FRONT - 0.03), k);
-      feet[i] = [0, deck + FOOT + z * pop, z, 0];
-    }
-  }
-  // (a foot off the board, catching the balance)
-  feet[front][1] += 0.09 * wob * Math.max(0, Math.sin(flail * 10));
-
-  // into the rider's own space: turned by the stance
-  const turn = (x: number, z: number): [number, number] => [x * cos - z * sin, x * sin + z * cos];
-  const [bx, bz] = turn(hx, hz);
-  rig.body.position.set(bx, hy, bz);
-  rig.pelvis.rotation.set(0, 0, 0);
-  for (let i = 0; i < 2; i++) {
-    const [fx, fy, fz, toe] = feet[i];
-    const [x, z] = turn(fx, fz);
-    const joint = rig.hip[i].position;
-    reachLeg(rig, i, x - bx - joint.x, fy - hy - joint.y, z - bz - joint.z, toe);
-  }
-
-  // the head's turned to look where the board's going (back over the
-  // shoulder, rolling backwards); the body leans into a carve, over the
-  // stroke, down into a landing, and all ways in a stumble
-  const look = -yaw + sk.back * sk.stance * Math.PI;
-  rig.spine.rotation.set(
-    mix(0.14, 0.24 + 0.24 * drive, k) + 0.14 * sk.tuck + 0.34 * crouch + wob * (0.3 * Math.sin(flail * 9) - 0.18),
-    0.26 * look,
-    -steer * 0.12 * sk.stance * (1 - k) + 0.26 * wob * Math.sin(flail * 11),
-  );
-  rig.neck.rotation.set(mix(-0.05, -0.22, k) - 0.2 * crouch, 0.7 * look, 0);
-  // arms: out for balance rolling (more, in the air, and thrown out and
-  // down on landing); pushing, they swing against the leg (the pushing
-  // side's back as its foot comes forward); stumbling, they windmill
-  for (let i = 0; i < 2; i++) {
-    const side = i === 0 ? 1 : -1;
-    const arm = rig.shoulder[i].rotation;
-    const swing = (i === pusher ? 1 : -1) * 0.75 * reach;
-    arm.x = mix(arm.x, 0.05 + swing, k) - 0.35 * crouch + 1.5 * wob * Math.sin(flail * 14 + i * 2.2);
-    arm.z = side * Math.min(1.5, mix(mix(Math.abs(arm.z), 0.2, k), 1.15, sk.tuck) + 0.55 * crouch + 0.9 * wob + 0.6 * sk.grindK);
-    rig.elbow[i].rotation.x = mix(mix(rig.elbow[i].rotation.x, -0.55 - 0.25 * Math.max(0, -swing), k), -0.25, Math.max(sk.tuck, wob));
-  }
 }
 
 /** Mid-hop, getting on: knees up, arms out for balance */
@@ -1744,6 +1609,8 @@ export type ArenaPoseOpts = {
   up?: number;
   /** in goal: the dive (none: set on the line) */
   save?: Dive | null;
+  /** how much you're running (0 … 1) rather than shuffling, ready (lawnBody.ts) */
+  run?: number;
 };
 
 /**
@@ -1826,7 +1693,8 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     set(R, mix(r.x, f[Ch.RRx], arms), mix(r.z, -f[Ch.RRz], arms), mix(el[R].rotation.x, f[Ch.RBend], arms));
     set(L, mix(l.x, f[Ch.LRx], arms), mix(l.z, f[Ch.LRz], arms), mix(el[L].rotation.x, f[Ch.LBend], arms));
     rig.spine.rotation.x += f[Ch.Lean];
-    rig.spine.rotation.y += f[Ch.Twist];
+    // (+ the right shoulder back: a turn to the left's the other way)
+    rig.spine.rotation.y -= f[Ch.Twist];
     rig.neck.rotation.x = mix(rig.neck.rotation.x, f[Ch.Nod], arms);
     const c = f[Ch.Crouch] * (1 - a);
     const k = f[Ch.Tuck] * a;
@@ -2181,7 +2049,7 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     }
     case 'ready':
       readyFrame(t, st.lawn);
-      lawn(st.lawn, 1 - 0.7 * st.move);
+      lawn(st.lawn, 1 - (o.run ?? 0.7 * st.move));
       break;
     case 'bump':
     case 'set':
@@ -2189,6 +2057,9 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     case 'spike':
     case 'slap':
     case 'dive':
+    case 'pump':
+    case 'clap':
+    case 'slump':
       lawnFrame(pose as LawnMove, t, st.lawn);
       lawn(st.lawn);
       break;

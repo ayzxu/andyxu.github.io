@@ -89,7 +89,7 @@ export class SkidMarks {
     const d = Math.hypot(x - prev.x, z - prev.z);
     if (d < STEP) return;
     // a jump (a teleport, a respawn) starts a new strip
-    if (d > 3 || Math.abs(y - prev.y) > 0.6) {
+    if (d > 5 || Math.abs(y - prev.y) > 0.6) {
       this.last[k] = { x, y, z, sx, sz };
       return;
     }

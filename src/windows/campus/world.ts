@@ -17,6 +17,7 @@ import { smoothTerrain } from './terrain';
 import { clearRoadways, settleBridges } from './pathsTidy';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
+import { PARK, PARK_NAME, inPark, layPark, parkDug, parkU, parkV, parkX, parkZ } from './skatepark';
 
 export type BuildingStyle = 'cmu' | 'stone' | 'house' | 'plain' | 'limestone' | 'aluminium' | 'zinc' | 'glass' | 'concrete' | 'stucco';
 export const STYLES: BuildingStyle[] = ['cmu', 'stone', 'house', 'plain', 'limestone', 'aluminium', 'zinc', 'glass', 'concrete', 'stucco'];
@@ -257,6 +258,8 @@ type Zone = Pick<Pitch, 'x' | 'z' | 'ux' | 'uz'> & { hu: number; hv: number };
 const ZONES: Zone[] = [
   ...PITCHES.filter((p) => p.kind !== 'baseball').map((p) => ({ ...p, hu: p.len / 2 + p.run[0] + 1, hv: p.wid / 2 + p.run[1] + 1 })),
   ...(TRACK ? [{ ...TRACK, hu: TRACK.straight / 2 + TRACK.radius + TRACK.lanes * TRACK.lane + 2, hv: TRACK.radius + TRACK.lanes * TRACK.lane + 2 }] : []),
+  // and the skate park's slab (skatepark.ts)
+  { ...PARK, hu: PARK.hu + 1, hv: PARK.hv + 1 },
 ];
 
 /** How far a point is outside a zone (0 inside it) */
@@ -410,10 +413,12 @@ export function groundAt(x: number, z: number): number {
   const a = heights[i];
   const b = heights[i + 1];
   const d = heights[i + T.cols];
-  if (fx + fz <= 1) return a + (b - a) * fx + (d - a) * fz;
+  // (less the skate park's bowl, dug out of it)
+  if (fx + fz <= 1) return a + (b - a) * fx + (d - a) * fz - parkDug(x, z);
   const e = heights[i + T.cols + 1];
-  return e + (d - e) * (1 - fx) + (b - e) * (1 - fz);
+  return e + (d - e) * (1 - fx) + (b - e) * (1 - fz) - parkDug(x, z);
 }
+layPark(groundAt(PARK.x, PARK.z));
 
 /** The ground's triangles that touch a box, as flat [x, y, z] × 3 each
     (split as groundAt splits them) */
@@ -427,6 +432,62 @@ export function terrainTriangles(x0: number, z0: number, x1: number, z1: number)
   for (let r = r0; r <= r1; r++)
     for (let c = c0; c <= c1; c++) out.push(...at(c, r), ...at(c, r + 1), ...at(c + 1, r), ...at(c + 1, r), ...at(c, r + 1), ...at(c + 1, r + 1));
   return out;
+}
+
+/** Cut the ground out from under the skate park's slab (its bowl goes well
+    down into it): every triangle that reaches in under it is replaced by
+    whatever of it is outside */
+function cutPark(g: THREE.BufferGeometry) {
+  const at = g.getAttribute('position');
+  const nor = g.getAttribute('normal');
+  // (a hand's breadth in from the slab's edge, so no gap shows)
+  const hu = PARK.hu - 0.25;
+  const hv = PARK.hv - 0.25;
+  /** how far outside each of its four sides a point is */
+  const sides = [(u: number) => u - hu, (u: number) => -hu - u, (_: number, v: number) => v - hv, (_: number, v: number) => -hv - v];
+  type V = number[]; // x, y, z and the normal
+  const vertex = (i: number): V => [at.getX(i), at.getY(i), at.getZ(i), nor.getX(i), nor.getY(i), nor.getZ(i)];
+  const off = (p: V, k: number) => sides[k](parkU(p[0], p[2]), parkV(p[0], p[2]));
+  /** the part of a face beyond (or, `within`, not beyond) a side */
+  const clip = (face: V[], k: number, within: boolean): V[] => {
+    const out: V[] = [];
+    face.forEach((a, i) => {
+      const b = face[(i + 1) % face.length];
+      const da = off(a, k) * (within ? -1 : 1);
+      const db = off(b, k) * (within ? -1 : 1);
+      if (da >= 0) out.push(a);
+      if (da * db < 0) out.push(a.map((v, j) => v + ((b[j] - v) * da) / (da - db)));
+    });
+    return out;
+  };
+  const old = g.index!.array;
+  const index: number[] = [];
+  const more: V[] = [];
+  for (let i = 0; i < old.length; i += 3) {
+    let face = [old[i], old[i + 1], old[i + 2]].map(vertex);
+    if (sides.some((_, k) => face.every((p) => off(p, k) >= 0))) {
+      index.push(old[i], old[i + 1], old[i + 2]);
+      continue;
+    }
+    for (let k = 0; k < 4 && face.length > 2; k++) {
+      const outside = clip(face, k, false);
+      const first = at.count + more.length;
+      if (outside.length > 2) {
+        more.push(...outside);
+        for (let j = 1; j + 1 < outside.length; j++) index.push(first, first + j, first + j + 1);
+      }
+      face = clip(face, k, true);
+    }
+  }
+  const joined = (a: ArrayLike<number>, from: number) => {
+    const out = new Float32Array(a.length + more.length * 3);
+    out.set(a);
+    more.forEach((v, i) => out.set(v.slice(from, from + 3), a.length + i * 3));
+    return new THREE.BufferAttribute(out, 3);
+  };
+  g.setAttribute('position', joined(at.array, 0));
+  g.setAttribute('normal', joined(nor.array, 3));
+  g.setIndex(index);
 }
 
 export function terrainGeometry(): THREE.BufferGeometry {
@@ -450,6 +511,7 @@ export function terrainGeometry(): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setIndex(new THREE.BufferAttribute(index, 1));
   g.computeVertexNormals();
+  cutPark(g);
   return g;
 }
 
@@ -1394,7 +1456,7 @@ for (const a of data.areas) {
 /** Whether the map has grass here (the green of the ground mask, below):
     level open ground that isn't is paving, bare as it looks on the map */
 export function onGrass(x: number, z: number): boolean {
-  return lawnGrid.at(x, z).some((ring) => inRing(x, z, ring));
+  return !inPark(x, z, 0.5) && lawnGrid.at(x, z).some((ring) => inRing(x, z, ring));
 }
 
 export function lotGeometry(palette: { parking: THREE.Color; plaza: THREE.Color }): THREE.BufferGeometry {
@@ -1967,6 +2029,8 @@ export function groundMask() {
       ].map(([u, v]) => pitchWorld(p, u, v)),
     );
   }
+  // nor through the skate park
+  fillRing([[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([u, v]) => [parkX(u * (PARK.hu + 0.35), v * (PARK.hv + 0.35)), parkZ(u * (PARK.hu + 0.35), v * (PARK.hv + 0.35))]));
   if (TRACK) {
     g.lineWidth = TRACK.lanes * TRACK.lane + 1.2;
     g.beginPath();
@@ -2054,6 +2118,7 @@ export function groundMask() {
 
 /** The named building or landmark nearest a point, within reach */
 export function placeNear(x: number, z: number): string | null {
+  if (inPark(x, z, 3)) return PARK_NAME;
   let best: string | null = null;
   let bestD = 28;
   for (const l of LANDMARKS) {

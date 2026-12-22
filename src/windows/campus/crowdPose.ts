@@ -12,6 +12,7 @@ import { buskPose } from './busking';
 import { aloftPose } from './wheelRiders';
 import { finishPose, holdHeld, type Arms } from './npcMotion';
 import { applyTouch, notePalms, type Legs } from './contact';
+import { finishLawn } from './lawnBody';
 
 /* the skeleton, for a person 1.75 m tall; +x is their left, +z ahead */
 export const HIP: [number, number] = [0.09, 0.935];
@@ -41,6 +42,11 @@ export type Pose = {
   /** the whole body: tipped forward (+), and raised or lowered */
   lean: number;
   lift: number;
+  /** the trunk on the hips, and the whole body tipped sideways (npcMotion.ts PoseLike): the volleyball's */
+  bend?: number;
+  twist?: number;
+  side?: number;
+  roll?: number;
 };
 
 export const limb = (): Limb => ({ rx: 0, rz: 0, bend: 0, end: 0 });
@@ -98,6 +104,7 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
   out.turn = w.gaze;
   out.lean = 0;
   out.lift = 0;
+  out.bend = out.twist = out.side = out.roll = 0;
   set(legL, 0, 0.03, 0.06, 0);
   set(legR, 0, -0.03, 0.06, 0);
   set(armL, 0.04, 0.08, -0.15, 0);
@@ -410,6 +417,10 @@ export function floorLimbs(pose: Pose, f: number, back: number) {
  */
 export function finishPlayer(w: Person, pose: Pose, dt: number, size: number, arms: Arms, legs: Legs, at: { gx: number; gz: number }) {
   at.gx = at.gz = 0;
+  if (w.play?.flow) {
+    finishLawn(w, pose, dt, size, arms, legs, at);
+    return;
+  }
   const mo = finishPose(w, pose, dt, size, arms);
   if (mo) {
     at.gx = mo.ox;

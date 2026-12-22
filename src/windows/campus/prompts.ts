@@ -7,8 +7,12 @@ export type Prompt = { key?: string; text: string };
 
 /** What a part can start with that's a key (or the mouse's button) */
 const KEY = /^(?:[A-Z]|Shift|Esc|Space|Enter|Click)$/;
+/** Two that go together, as steering's do */
+const PAIR = /^([A-Z] [A-Z]) (.+)$/;
 
 export function promptOf(part: string): Prompt {
+  const pair = PAIR.exec(part);
+  if (pair) return { key: pair[1], text: pair[2] };
   const gap = part.indexOf(' ');
   if (gap > 0 && KEY.test(part.slice(0, gap))) return { key: part.slice(0, gap), text: part.slice(gap + 1) };
   return { text: part };

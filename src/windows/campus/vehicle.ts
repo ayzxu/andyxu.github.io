@@ -10,15 +10,18 @@
    sideways, and it does tricks (skate.ts). */
 
 import * as THREE from 'three';
+import { flatOut, isCarBody, sportsSpec, type CarBody } from './sportsCars';
+import { buildSportsCar, type CarRig } from './sportsCarRig';
+import { carTurn, type CarKit } from './carDrive';
 
-export type Body = 'sport' | 'scooter' | 'kart' | 'skate' | 'buggy';
+export type Body = 'sport' | 'scooter' | 'kart' | 'skate' | 'buggy' | CarBody;
 /** The bodies the garage offers */
 export type GarageBody = Exclude<Body, 'buggy'>;
 export type Wheels = 'standard' | 'slick' | 'monster' | 'neon';
 export type Paint = 'cmu' | 'tartan' | 'midnight' | 'green' | 'gold' | 'bubblegum' | 'pearl' | 'carbon';
 export type Garage = { body: Body; wheels: Wheels; paint: Paint };
 
-export const BODY_LABEL: Record<GarageBody, string> = { sport: 'Motorcycle', scooter: 'Scooter', kart: 'Kart', skate: 'Skateboard' };
+export const BODY_LABEL: Record<GarageBody, string> = { sport: 'Motorcycle', scooter: 'Scooter', kart: 'Kart', skate: 'Skateboard', bessemer: 'Bessemer', tanuki: 'Tanuki', razorbill: 'Razorbill', peregrine: 'Peregrine' };
 export const WHEEL_LABEL: Record<Wheels, string> = { standard: 'Standard', slick: 'Slicks', monster: 'Monster', neon: 'Neon' };
 
 type PaintSpec = { label: string; colour: string; metalness: number; roughness: number; pattern?: 'tartan' | 'carbon' };
@@ -38,7 +41,7 @@ export const PAINTS: Record<Paint, PaintSpec> = {
 export type Stats = { speed: number; accel: number; handling: number; drift: number };
 export const STAT_LABEL: Record<keyof Stats, string> = { speed: 'Speed', accel: 'Acceleration', handling: 'Handling', drift: 'Drift' };
 
-const BODY_STATS: Record<Body, Stats> = {
+const BODY_STATS: Record<Exclude<Body, CarBody>, Stats> = {
   sport: { speed: 4.75, accel: 3, handling: 3, drift: 3 },
   scooter: { speed: 2.5, accel: 4.75, handling: 4.5, drift: 3.25 },
   kart: { speed: 3.5, accel: 3.5, handling: 3.5, drift: 4.5 },
@@ -59,11 +62,30 @@ const PAINT_STATS: Partial<Record<Paint, Partial<Stats>>> = {
 };
 
 export function statsFor(g: Garage): Stats {
+  // (a sports car's aren't what it's made from: sportsCars.ts)
+  if (isCarBody(g.body)) return barsFor(g);
   const b = BODY_STATS[g.body];
   const w = WHEEL_STATS[g.wheels];
   const p = PAINT_STATS[g.paint] ?? {};
   const f = (k: keyof Stats) => Math.min(6, Math.max(0.5, b[k] + w[k] + (p[k] ?? 0)));
   return { speed: f('speed'), accel: f('accel'), handling: f('handling'), drift: f('drift') };
+}
+
+/** The bars the garage shows, out of six, on one scale for everything in it
+    and worked out from how each really goes: how fast flat out (a sports
+    car with its turbo on: three times a scooter, and it has to look it),
+    how hard off the line, how fast it turns at 25 m/s, and how fast a
+    drift charges. */
+export function barsFor(g: Garage): Stats {
+  const spec = specFor(g);
+  const turn = spec.car ? carTurn(spec, 25) : spec.turn * 0.75;
+  const bar = (v: number) => Math.min(6, Math.max(0.5, v));
+  return {
+    speed: bar(6 * Math.pow((spec.maxSpeed + (spec.car?.turbo.top ?? 0)) / flatOut('peregrine'), 0.75)),
+    accel: bar((6 * spec.accel) / 17),
+    handling: bar((6 * turn) / 2.3),
+    drift: bar((spec.driftCharge - 0.7) / 0.14),
+  };
 }
 
 /* --- What the physics and the camera need to know ----------------------------- */
@@ -102,6 +124,11 @@ export type Spec = {
   /** a skateboard: pushed along with a foot, it rolls with the hill, pops
       an ollie on the drift button and does tricks in the air (skate.ts) */
   skate?: true;
+  /** a sports car: its engine, gearbox, turbo and springs (carDrive.ts) */
+  car?: CarKit;
+  /** where the chase camera aims (height) and how much further back it sits,
+      for something bigger than a bike */
+  view?: { aim: number; back: number };
 };
 
 /** Height of a skater's hips over the deck, knees bent (as runner.ts
@@ -109,7 +136,7 @@ export type Spec = {
 export const SKATE_HIPS = 0.83;
 
 const WHEEL_SCALE: Record<Wheels, number> = { standard: 1, slick: 0.96, monster: 1.4, neon: 1 };
-const BASE_R: Record<Body, number> = { sport: 0.31, scooter: 0.21, kart: 0.17, skate: 0.036, buggy: 0.12 };
+const BASE_R: Record<Exclude<Body, CarBody>, number> = { sport: 0.31, scooter: 0.21, kart: 0.17, skate: 0.036, buggy: 0.12 };
 /** How far a skateboard's trucks are from its middle, and its deck's thickness */
 const TRUCK = 0.21;
 const PLY = 0.014;
@@ -117,6 +144,7 @@ const PLY = 0.014;
 const deckTop = (R: number) => 2 * R + 0.034 + PLY;
 
 export function specFor(g: Garage): Spec {
+  if (isCarBody(g.body)) return sportsSpec(g.body, g.wheels);
   const st = statsFor(g);
   const R = BASE_R[g.body] * WHEEL_SCALE[g.wheels];
   const shared = {
@@ -219,7 +247,7 @@ export const BUGGY: Garage = { body: 'buggy', wheels: 'slick', paint: 'cmu' };
 /** A buggy's push bar, in the buggy's own space: how high over the road,
     how far behind its middle (z is forward), and half its width */
 export function pushBarOf(g: Garage) {
-  return { y: BASE_R[g.body] * WHEEL_SCALE[g.wheels] + 0.95, z: -1.18, half: 0.16 };
+  return { y: specFor(g).wheelR + 0.95, z: -1.18, half: 0.16 };
 }
 
 export function loadGarage(): Garage {
@@ -308,10 +336,16 @@ export type VehicleRig = {
   /** the ends of the exhausts, for boost flames */
   exhaust: THREE.Object3D[];
   tail: THREE.MeshStandardMaterial;
+  /** a sports car's springs, doors and lamps (sportsCarRig.ts) */
+  car?: CarRig;
   dispose(): void;
 };
 
 export function buildVehicle(g: Garage): VehicleRig {
+  if (isCarBody(g.body)) {
+    const { pattern, ...coat } = PAINTS[g.paint];
+    return buildSportsCar(g.body, g.wheels, { ...coat, map: pattern ? patternTexture(pattern) : null });
+  }
   const spec = specFor(g);
   const R = spec.wheelR;
   const geometries: THREE.BufferGeometry[] = [];

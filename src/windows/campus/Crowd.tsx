@@ -29,7 +29,7 @@ import { joinSpike } from './spikeballGame';
 import { joinVolley } from './volleyGame';
 import { stepHoopers } from './hoopers';
 import { type Arms } from './npcMotion';
-import { notePalms, rackets, RACKET_REACH, type Legs } from './contact';
+import { WAIST, notePalms, rackets, RACKET_REACH, type Legs } from './contact';
 
 /** room for the lawn games' players: four on the volleyball court, four round the spikeball net */
 const LAWN_ROOM = 8;
@@ -201,6 +201,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
   const tmp = useMemo(
     () => ({
       base: new THREE.Matrix4(),
+      torso: new THREE.Matrix4(),
       local: new THREE.Matrix4(),
       a: new THREE.Matrix4(),
       b: new THREE.Matrix4(),
@@ -263,6 +264,14 @@ export function Crowd({ player, walkers, near, still }: Props) {
       tmp.e.set(rx, ry, rz, order);
       tmp.j.makeRotationFromEuler(tmp.e).setPosition(x, y, z);
       return out.multiplyMatrices(parent, tmp.j);
+    };
+
+    /** the trunk, bent and turned on the hips (just the body, if it isn't) */
+    const trunkOf = (hy: number) => {
+      const { bend, twist, side } = pose;
+      if (!bend && !twist && !side) return tmp.base;
+      joint(tmp.torso, tmp.base, 0, hy + WAIST, 0, bend ?? 0, twist ?? 0, side ?? 0, 'YXZ');
+      return tmp.torso.multiply(tmp.local.makeTranslation(0, -hy - WAIST, 0));
     };
 
     if (human) human.begin();
@@ -361,7 +370,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         const az = Math.cos(w.yaw + w.spin) * up.along * size;
         tmp.base.compose(tmp.v.set(w.x + gx + ax, w.y + w.hop + (up.lift + pose.lift * stood) * size, w.z + gz + az), tmp.q, tmp.sc.setScalar(size));
       } else {
-        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, w.aloft?.roll ?? w.play?.roll ?? 0, 'YXZ');
+        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, (w.aloft?.roll ?? w.play?.roll ?? 0) + (pose.roll ?? 0), 'YXZ');
         tmp.q.setFromEuler(tmp.e);
         tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + LYING * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
       }
@@ -377,8 +386,9 @@ export function Crowd({ player, walkers, near, still }: Props) {
       if (human && sk) {
         // each joint turns about its place on the figure at rest
         const row = n;
-        human.joint(row, Joint.Body, tmp.base, 0, 0, 0);
         const [hx, hy, hz] = sk.hip;
+        const trunk = trunkOf(hy);
+        human.joint(row, Joint.Body, trunk, 0, 0, 0);
         for (let side = 0; side < 2; side++) {
           const l = side ? pose.legR : pose.legL;
           const x = side ? -hx : hx;
@@ -393,7 +403,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         for (let side = 0; side < 2; side++) {
           const l = side ? pose.armR : pose.armL;
           const x = side ? -ax : ax;
-          joint(tmp.a, tmp.base, x, ay, az, l.rx, 0, l.rz);
+          joint(tmp.a, trunk, x, ay, az, l.rx, 0, l.rz);
           human.joint(row, Joint.UpperL + side, tmp.a, x, ay, az);
           joint(tmp.b, tmp.a, 0, -sk.upper, 0, l.bend, 0, l.end);
           human.joint(row, Joint.ForeL + side, tmp.b, x, ay - sk.upper, az);
@@ -402,13 +412,13 @@ export function Crowd({ player, walkers, near, still }: Props) {
           if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
         }
         const [nx, ny, nz] = sk.neck;
-        joint(tmp.a, tmp.base, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
+        joint(tmp.a, trunk, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
         human.joint(row, Joint.Head, tmp.a, nx, ny, nz);
         human.colours(row, skin, palette.hairs[L.hair], shirt, pants, Math.max(0, (L.girth - 0.92) / 0.22) ** 1.5 * 0.75);
         human.draw(model, far < near ? 0 : far < LOD_MID ? 1 : 2, row);
         if (L.pack >= 0) {
           tmp.local.makeTranslation(0, ay - 0.24, sk.back - 0.075);
-          put(kit.pack, packs++, tmp.m.multiplyMatrices(tmp.base, tmp.local), palette.packs[L.pack]);
+          put(kit.pack, packs++, tmp.m.multiplyMatrices(trunk, tmp.local), palette.packs[L.pack]);
         }
         n++;
         continue;
@@ -426,14 +436,15 @@ export function Crowd({ player, walkers, near, still }: Props) {
         joint(tmp.c, tmp.b, 0, -SHIN, 0, l.end, 0, 0);
         put(kit.shoes, i, tmp.c, shoe);
       }
+      const trunk = trunkOf(HIP[1]);
       tmp.local.makeScale(L.girth, 1, L.girth).setPosition(0, CHEST, 0);
-      put(kit.body, n, tmp.m.multiplyMatrices(tmp.base, tmp.local), shirt);
+      put(kit.body, n, tmp.m.multiplyMatrices(trunk, tmp.local), shirt);
       // arms: upper arm, forearm (turned in by `end`), hand
       const sx = SHOULDER[0] * (0.85 + 0.15 * L.girth);
       for (let side = 0; side < 2; side++) {
         const l = side ? pose.armR : pose.armL;
         const i = n * 2 + side;
-        joint(tmp.a, tmp.base, side ? -sx : sx, SHOULDER[1], 0, l.rx, 0, l.rz);
+        joint(tmp.a, trunk, side ? -sx : sx, SHOULDER[1], 0, l.rx, 0, l.rz);
         put(kit.uppers, i, tmp.a, shirt);
         joint(tmp.b, tmp.a, 0, -UPPER, 0, l.bend, 0, l.end);
         put(kit.fores, i, tmp.b, L.sleeves ? shirt : skin);
@@ -441,13 +452,13 @@ export function Crowd({ player, walkers, near, still }: Props) {
         put(kit.hands, i, tmp.c, skin);
         if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
       }
-      joint(tmp.a, tmp.base, 0, NECK, 0, pose.nod, pose.turn, 0, 'YXZ');
+      joint(tmp.a, trunk, 0, NECK, 0, pose.nod, pose.turn, 0, 'YXZ');
       put(kit.head, n, tmp.a, skin);
       const style = L.style;
       put(kit.hair[style], hairN[style]++, tmp.a, style === 3 ? palette.shirts[L.hat] : palette.hairs[L.hair]);
       if (L.pack >= 0) {
         tmp.local.makeTranslation(0, CHEST - 0.02, -0.1 - 0.07 * L.girth);
-        put(kit.pack, packs++, tmp.m.multiplyMatrices(tmp.base, tmp.local), palette.packs[L.pack]);
+        put(kit.pack, packs++, tmp.m.multiplyMatrices(trunk, tmp.local), palette.packs[L.pack]);
       }
       n++;
     }
