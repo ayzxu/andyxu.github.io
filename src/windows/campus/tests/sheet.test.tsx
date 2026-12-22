@@ -13,13 +13,19 @@ describe('the line of what matters now, as key caps', () => {
     expect(promptOf('Shift in the air to glide')).toEqual({ key: 'Shift', text: 'in the air to glide' });
     expect(promptOf('Esc pauses, held leaves full screen')).toEqual({ key: 'Esc', text: 'pauses, held leaves full screen' });
     expect(promptOf('Click to look around')).toEqual({ key: 'Click', text: 'to look around' });
-    expect(promptOf('M unmute · H controls')).toEqual({ key: 'M', text: 'unmute · H controls' });
   });
 
   it('leaves a sentence that only starts like one alone', () => {
     expect(promptOf('Move the mouse to turn and climb')).toEqual({ text: 'Move the mouse to turn and climb' });
     expect(promptOf('Click, then move the mouse to turn and climb')).toEqual({ text: 'Click, then move the mouse to turn and climb' });
     expect(promptOf('A')).toEqual({ text: 'A' });
+  });
+
+  it('takes a part that is two as two: muted, the way to unmute and the way to the controls', () => {
+    expect(promptsOf(['M unmute · H controls'])).toEqual([
+      { key: 'M', text: 'unmute' },
+      { key: 'H', text: 'controls' },
+    ]);
   });
 
   it('drops the parts that are empty', () => {

@@ -514,7 +514,7 @@
   box-shadow: var(--m-focus-ring);
 }
 
-:root[data-theme="modern"] .campus-sheet-body > .campus-pause {
+:root[data-theme="modern"] .campus-sheet > .campus-pause {
   border-bottom: 0.5px solid var(--m-separator);
 }
 

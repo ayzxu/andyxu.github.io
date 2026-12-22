@@ -798,9 +798,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   /* --- Modes: on foot, riding, the flyover; the jetpack -------------------- */
   const focusView = () => root.current?.focus();
+  /** Shut the sheet: in full screen that's the pause over, and the mouse taken again */
   const closeSheet = () => {
-    setPanel(null);
-    focusView();
+    if (full) resume();
+    else {
+      setPanel(null);
+      focusView();
+    }
   };
 
   /** Off the ride, or out of a car you took: with `jump`, in a leap (E,
@@ -1273,7 +1277,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     }
     if (e.key === 'Escape' && panel) {
       e.preventDefault();
-      if (full && panel === 'settings') resume();
+      if (full && isSheetTab(panel)) resume();
       else {
         setPanel(null);
         focusView();
@@ -2275,7 +2279,24 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           </div>
         )}
         {!shooting && !seated && isSheetTab(panel) && (
-          <Sheet tab={panel} onTab={setPanel} onDone={closeSheet}>
+          <Sheet
+            tab={panel}
+            onTab={setPanel}
+            onDone={closeSheet}
+            top={
+              full && (
+                <div className="campus-pause">
+                  <p className="campus-panel-title">Paused</p>
+                  <button type="button" className="mac-button default" onClick={resume}>
+                    Resume
+                  </button>
+                  <button type="button" className="mac-button" onClick={toggleFull}>
+                    Exit full screen
+                  </button>
+                </div>
+              )
+            }
+          >
             {panel === 'controls' && (
               <ControlsPanel now={now} touch={touch} canFull={canFull} full={full} onFull={toggleFull} onGuide={busy ? undefined : showGuide} onDone={closeSheet} />
             )}
@@ -2296,17 +2317,6 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             )}
             {panel === 'settings' && (
               <div className="campus-sheet-body campus-settings" id="campus-settings" role="tabpanel" aria-label="Settings">
-                {full && (
-                  <div className="campus-pause">
-                    <p className="campus-panel-title">Paused</p>
-                    <button type="button" className="mac-button default" onClick={resume}>
-                      Resume
-                    </button>
-                    <button type="button" className="mac-button" onClick={toggleFull}>
-                      Exit full screen
-                    </button>
-                  </div>
-                )}
                 <Rail
                   label="Settings"
                   groups={[
@@ -2447,11 +2457,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   <button type="button" className="mac-button" onClick={resetViewSettings}>
                     Reset view settings
                   </button>
-                  {!full && (
-                    <button type="button" className="mac-button default" onClick={closeSheet}>
-                      Done
-                    </button>
-                  )}
+                  <button type="button" className="mac-button default" onClick={closeSheet}>
+                    {full ? 'Resume' : 'Done'}
+                  </button>
                 </div>
               </div>
             )}

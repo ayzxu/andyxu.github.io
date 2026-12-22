@@ -190,12 +190,12 @@ export const TECH: TechGroup[] = [
         from: 'city.ts, outskirts.ts',
       },
       {
-        id: 'online',
-        title: 'Other visitors, live',
-        what: 'When someone else is on campus, you see them walk about.',
-        how: 'One WebSocket to a room on Cloudflare. Positions go out a few times a second and each visitor is played back a little behind real time, so they move smoothly between updates. Only numbers are sent: no names, nothing typed.',
-        try: 'Open the campus in a second window and find yourself.',
-        from: 'online.ts',
+        id: 'aerial',
+        title: 'The real place, from the air',
+        what: 'Look across campus, or fly over it, and the ground and the roofs are the aerial photograph.',
+        how: 'Close to, the hand-drawn ground wins: mown stripes, each roof in its own tiles. As things recede they take on the photograph, and are wholly it by 500 m. Past the streamed chunks, a whole city’s ground is one coarse mesh (a height every 128 m) wearing one picture of the place, out to the haze.',
+        try: 'Flyover, or the jetpack straight up.',
+        from: 'aerialFar.ts, FarLand.tsx',
       },
       {
         id: 'busk',

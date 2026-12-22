@@ -5925,8 +5925,8 @@ button.chess-move-san.current {
   left: 50%;
   width: min(720px, calc(100% - 20px));
   height: min(500px, calc(100% - 20px));
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   background: #ffffff;
   border: 2px solid #000000;
   box-shadow: 4px 4px 0 #000000;
@@ -5945,6 +5945,11 @@ button.chess-move-san.current {
   .campus-sheet {
     animation: none;
   }
+}
+
+/* (the buttons wait behind it: no slivers of them round its edge) */
+.campus-hud:has(> .campus-sheet) > .campus-side {
+  visibility: hidden;
 }
 
 /* (a title bar's stripes, the tabs set into it) */
@@ -6007,12 +6012,13 @@ button.chess-move-san.current {
 }
 
 .campus-sheet-body {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
-.campus-sheet-body > .campus-pause {
+.campus-sheet > .campus-pause {
   padding: 10px 12px;
   border-bottom: 2px solid #000000;
 }

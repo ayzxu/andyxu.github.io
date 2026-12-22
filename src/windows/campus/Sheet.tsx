@@ -10,10 +10,12 @@ type Props = {
   tab: SheetTab;
   onTab: (tab: SheetTab) => void;
   onDone: () => void;
+  /** above the page whichever tab is up (paused in full screen: Resume, and the way out) */
+  top?: ReactNode;
   children: ReactNode;
 };
 
-export function Sheet({ tab, onTab, onDone, children }: Props) {
+export function Sheet({ tab, onTab, onDone, top, children }: Props) {
   return (
     <div
       className={`campus-sheet is-${tab}`}
@@ -40,6 +42,7 @@ export function Sheet({ tab, onTab, onDone, children }: Props) {
           ×
         </button>
       </div>
+      {top}
       {children}
     </div>
   );

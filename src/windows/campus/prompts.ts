@@ -14,6 +14,11 @@ export function promptOf(part: string): Prompt {
   return { text: part };
 }
 
-/** The line's parts, the empty ones dropped */
+/** The line's parts, the empty ones dropped (and a part that's two, "M
+    unmute · H controls", as two) */
 export const promptsOf = (parts: (string | false | null | undefined)[]): Prompt[] =>
-  parts.filter((p): p is string => !!p).map(promptOf);
+  parts
+    .filter((p): p is string => !!p)
+    .flatMap((p) => p.split(' · '))
+    .filter(Boolean)
+    .map(promptOf);
