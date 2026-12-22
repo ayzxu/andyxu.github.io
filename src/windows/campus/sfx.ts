@@ -31,6 +31,12 @@ export type SfxKind =
   | 'turbo'
   | 'boost'
   | 'rideLand'
+  /** a sports car: its turbo spooling up (power: the seconds it takes) and
+      blowing off, a gear going in, the exhaust popping as you lift */
+  | 'spool'
+  | 'blowoff'
+  | 'gear'
+  | 'backfire'
   /** on foot: a footstep (power: speed, m/s), a jump and a landing */
   | 'step'
   | 'jump'

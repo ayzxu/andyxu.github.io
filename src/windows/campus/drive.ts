@@ -17,6 +17,9 @@ import { PARAPET, SMASH_SPEED, clearOfBuildings, floorAt, groundAt, isFree, lipS
 import { bumpCar, carAt, outOfCars, type Car } from './trafficSim';
 import { bumpPeople } from './crowdSim';
 import type { Spec } from './vehicle';
+import { CAR_BOUNCE, carSlide, carTop, carYaw, initialCar, stepEngine, stepSprings, type CarState } from './carDrive';
+import { driftPays } from './turbo';
+import { ENTER_TIME, carSpot } from './carPark';
 import { GRIND_DRAG, OLLIE, endGrind, grindOver, idleSkate, initialSkate, landSkate, pushPower, startGrind, stepSkate, type SkateState } from './skate';
 
 export type RideState = {
@@ -63,9 +66,11 @@ export type RideState = {
   thrownZ: number;
   /** a skateboard's tricks (skate.ts); idle on anything else */
   skate: SkateState;
+  /** a sports car's engine, turbo and springs (carDrive.ts); none on anything else */
+  car?: CarState;
 };
 
-export type RideInput = { throttle: number; brake: number; steer: number; drift: boolean };
+export type RideInput = { throttle: number; brake: number; steer: number; drift: boolean; turbo?: boolean };
 
 /** Seconds of drifting for each mini-turbo, and seconds of boost each gives */
 export const DRIFT_TIERS = [0.65, 1.4, 2.3];
@@ -88,6 +93,13 @@ const CREST_CHECKS = [0.15, 0.3, 0.45];
    to break at a sharp fold; this lets the real brows still throw you, about
    as many as the folds used to at 20 m/s (and no longer any odd bump). */
 const CREST_SLACK = 0.3;
+/** A sports car is pressed onto the road: heavier in the air, less of a
+    rebound off its springs, and never thrown up faster than this (m/s) */
+const CAR_AIR = { gravity: 15, rebound: 0.008, most: 5 };
+/** The furthest a sports car goes in one step (metres), and the longest one
+    takes (seconds): any more is split up */
+const CAR_STRIDE = 0.9;
+const CAR_TICK = 1 / 59;
 
 export function initialRide(x: number, z: number, heading: number): RideState {
   return {
@@ -208,8 +220,9 @@ export function mount(s: PlayerState, spec: Spec) {
     syncRider(s);
     return;
   }
-  const far = Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH || Math.abs(r.y - s.y) > 2.5;
+  const far = Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH + (spec.car ? 1 : 0) || Math.abs(r.y - s.y) > 2.5;
   s.boarding = startBoarding(s, far);
+  if (spec.car) s.boarding.T = ENTER_TIME;
   if (far) {
     let x = s.x;
     let z = s.z;
@@ -229,8 +242,11 @@ export function mount(s: PlayerState, spec: Spec) {
         break;
       }
     }
+    // (a car beside you, by its door, where there's room to park one)
+    const spot = spec.car ? carSpot(s.x, s.z, s.y, s.facing, spec) : null;
+    if (spot) ({ x, z } = spot);
     const f = standAt(x, z, s.y + 0.5);
-    Object.assign(r, { x, z, y: f.y, onDeck: f.deck, heading: s.facing, speed: 0, vy: 0, airborne: false, pitch: 0, lean: 0 });
+    Object.assign(r, { x, z, y: f.y, onDeck: f.deck, heading: spot?.heading ?? s.facing, speed: 0, vy: 0, airborne: false, pitch: 0, lean: 0 });
   }
   Object.assign(r, { drift: 0, tier: 0, driftTime: 0, slide: 0, steer: 0, held: true, bump: 0, skate: initialSkate() });
   Object.assign(s, { mode: 'ride', vx: 0, vz: 0, vy: 0, airborne: false, jump: false });
@@ -242,13 +258,15 @@ export function mount(s: PlayerState, spec: Spec) {
 /** Get off, to the left (or the right, or wherever there's room). With
     `jump`, you leap off it that way (straight up, with no room either
     side) and land on your feet; without, you're stood beside it at once. */
-export function dismount(s: PlayerState, jump = false) {
+export function dismount(s: PlayerState, jump = false, spec?: Spec) {
   const r = s.ride;
+  // (out of a car: from beside the door, not up through the roof)
+  const wide = spec?.car ? spec.radius + 0.5 : 0;
   const left = { x: -Math.cos(r.heading), z: Math.sin(r.heading) };
   let x = r.x;
   let z = r.z;
   let out = 0;
-  for (const side of [0.95, -0.95, 1.6, -1.6]) {
+  for (const side of wide ? [wide, -wide, wide + 0.5, -wide - 0.5] : [0.95, -0.95, 1.6, -1.6]) {
     if (isFree(r.x + left.x * side, r.z + left.z * side, 0.38, r.y, 0.26)) {
       x = r.x + left.x * side;
       z = r.z + left.z * side;
@@ -263,13 +281,13 @@ export function dismount(s: PlayerState, jump = false) {
     // itself, if it is): the ground's found on the way down
     Object.assign(s, {
       mode: 'walk',
-      x: r.x,
-      z: r.z,
+      x: wide ? x : r.x,
+      z: wide ? z : r.z,
       y: r.y + 0.2,
       onDeck: r.onDeck,
       vx: left.x * out * LEAP_OUT + v.x * r.speed * LEAP_KEEP,
       vz: left.z * out * LEAP_OUT + v.z * r.speed * LEAP_KEEP,
-      vy: LEAP_UP + Math.max(0, r.vy),
+      vy: (wide ? LEAP_UP * 0.7 : LEAP_UP) + Math.max(0, r.vy),
       airborne: true,
       jump: false,
       facing: r.heading,
@@ -315,19 +333,20 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
     real jump (a gentle brow, or one still rising, keeps the wheels down).
     Read off the lie of the land, not the kerbs and paving on it (those just
     jolt). Returns the speed it leaves the ground at, up, or null. */
-function crestLaunch(r: RideState, dir: { x: number; z: number }): number | null {
+function crestLaunch(r: RideState, dir: { x: number; z: number }, car: boolean): number | null {
   const v = Math.abs(r.speed);
   const sx = r.speed < 0 ? -dir.x : dir.x;
   const sz = r.speed < 0 ? -dir.z : dir.z;
   const here = groundAt(r.x, r.z);
   // the climb over the last 6 m, so a bump in the turf isn't a ramp
   const climb = ((here - groundAt(r.x - sx * 6, r.z - sz * 6)) / 6) * v;
-  const vy = climb + v * REBOUND;
+  const vy = climb + v * (car ? CAR_AIR.rebound : REBOUND);
+  const g = car ? CAR_AIR.gravity : AIR_GRAVITY;
   for (const t of CREST_CHECKS) {
     const ahead = groundAt(r.x + sx * v * t, r.z + sz * v * t) - here;
-    if (ahead > vy * t - 0.5 * AIR_GRAVITY * t * t + CREST_SLACK) return null;
+    if (ahead > vy * t - 0.5 * g * t * t + CREST_SLACK) return null;
   }
-  return clamp(vy, 0, 10);
+  return clamp(vy, 0, car ? CAR_AIR.most : 10);
 }
 
 /** Turn a skateboard that's run into an edge along it: the least turn,
@@ -364,7 +383,20 @@ export const driftLine = (into: number) => (into >= 0 ? 0.68 + 0.5 * into : 0.68
  */
 export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: number, own: Car | null = null) {
   if (dt <= 0) return;
+  // a sports car can cover five metres in a slow frame: that's several
+  // short ones, so the road under it, what's in its way and how it handles
+  // are the same however fast the screen's drawn
+  const going = spec.car ? Math.abs(r.speed) * dt : 0;
+  if (going > CAR_STRIDE || (spec.car && dt > CAR_TICK)) {
+    const n = Math.ceil(Math.max(going / CAR_STRIDE, dt / CAR_TICK) - 1e-9);
+    for (let i = 0; i < n; i++) stepRide(r, spec, input, dt / n, own);
+    return;
+  }
   const inp = input ?? { throttle: 0, brake: 0, steer: 0, drift: false };
+  // (and off a sports car onto anything else, nothing of it stays behind)
+  if (!spec.car) r.car = undefined;
+  const car = spec.car ? (r.car ??= initialCar()) : null;
+  const began = r.speed;
 
   /* steering, eased (quicker back to centre than out, and quick in a drift,
      where it trims the line) */
@@ -376,7 +408,7 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   r.held = inp.drift;
   const inAir = r.airborne;
   // (a skateboard pops an ollie, higher, and from a standstill)
-  if (pressed && !r.airborne && (spec.skate ? !!input && r.speed > -0.5 : r.speed > 2)) {
+  if (pressed && !car && !r.airborne && (spec.skate ? !!input && r.speed > -0.5 : r.speed > 2)) {
     r.vy = spec.skate ? OLLIE : HOP;
     r.airborne = true;
     r.launched = false;
@@ -396,6 +428,7 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       if (r.tier > 0) {
         r.boost = Math.max(r.boost, BOOST_TIME[r.tier]);
         r.boostTier = r.tier;
+        if (car) driftPays(car.turbo, r.tier);
         sfx('boost', r.x, r.y, r.z, r.tier);
       }
       r.drift = 0;
@@ -415,14 +448,29 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   const boosting = r.boost > 0;
   // a skateboard rolls with the hill, faster down one than a foot can push it
   const hill = spec.skate && grounded ? clamp(-Math.sin(r.pitch) * 30, 0, 7) : 0;
-  const top = spec.maxSpeed + (boosting ? BOOST_SPEED : 0) + hill;
+  const top = (car ? carTop(car, spec) : spec.maxSpeed) + (boosting ? BOOST_SPEED : 0) + hill;
   r.braking = false;
   if (boosting) {
     r.boost = Math.max(0, r.boost - dt);
     if (grounded) r.speed = Math.min(top, r.speed + 30 * dt);
   }
-  if (!input) {
-    r.speed -= Math.sign(r.speed) * Math.min(Math.abs(r.speed), 7 * dt);
+  // a sports car: its engine and gearbox (carDrive.ts), then the brakes
+  if (car && input) {
+    stepEngine(r, car, spec, inp.throttle, inp.brake > 0, !!inp.turbo, grounded, dt);
+    if (grounded) {
+      if (inp.throttle > 0 && r.speed < -0.3) r.speed = Math.min(0, r.speed + 20 * dt);
+      if (inp.brake > 0) {
+        if (r.speed > 0.3) {
+          r.speed = Math.max(0, r.speed - spec.car!.brakes * inp.brake * dt);
+          r.braking = true;
+        } else r.speed = Math.max(-REVERSE * 1.3, r.speed - 9 * inp.brake * dt);
+      }
+      if (r.drift) r.speed -= r.speed * 0.1 * dt;
+    }
+  } else if (!input) {
+    // (left going fast, a car still pulls itself up in a street's length)
+    if (car) stepEngine(r, car, spec, 0, true, false, grounded, dt);
+    r.speed -= Math.sign(r.speed) * Math.min(Math.abs(r.speed), (7 + (car ? 0.4 * Math.abs(r.speed) : 0)) * dt);
     r.braking = Math.abs(r.speed) > 0.1;
   } else if (grounded) {
     // a buggy's throttle is a pusher, who can only run so fast
@@ -465,10 +513,11 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     const bite = Math.min(1, v / 4.5) * (1 - 0.32 * clamp((v - 14) / 14, 0, 1));
     yaw = r.steer * spec.turn * bite * (r.speed < 0 ? -1 : 1);
   }
+  if (car) yaw = carYaw(r, car, spec, driftLine(r.steer * r.drift));
   // (grinding, the edge steers; in the air on a skateboard, steering spins
   // you instead: skate.ts)
   if (spec.skate && r.skate.grind) yaw = 0;
-  if (r.airborne) yaw *= spec.skate ? 0.12 : 0.55;
+  if (r.airborne) yaw *= spec.skate ? 0.12 : car ? 0.3 : 0.55;
   r.yawRate += (yaw - r.yawRate) * Math.min(1, dt * 10);
   const wasHeading = r.heading;
   const wasSlide = r.slide;
@@ -476,7 +525,8 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
 
   // in a drift the body swings round, nose into the corner
   const into = r.steer * r.drift;
-  const slide = r.drift * (0.36 + (into > 0 ? 0.19 : 0.2) * into);
+  let slide = r.drift * (0.36 + (into > 0 ? 0.19 : 0.2) * into);
+  if (car) slide = carSlide(r, car, spec, slide);
   r.slide += (slide - r.slide) * Math.min(1, dt * (r.drift ? 6 : 7));
 
   /* the whole body (nose to tail, not just the middle) keeps off walls; a
@@ -538,7 +588,9 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     let what = hit(r.x + dx, r.z + dz);
     // ploughing through: each thing knocked down takes some speed with it
     while (what && what !== 'wall' && Math.abs(r.speed) >= SMASH_SPEED && smash(what, dir.x * r.speed, dir.z * r.speed)) {
-      r.speed *= what.kind === 'tree' ? 0.74 : what.kind === 'lamp' ? 0.9 : 0.86;
+      // (a car, heavier, shrugs off more of it)
+      const kept = what.kind === 'tree' ? 0.74 : what.kind === 'lamp' ? 0.9 : 0.86;
+      r.speed *= car ? 1 - (1 - kept) * 0.7 : kept;
       r.bump = Math.max(r.bump, what.kind === 'tree' ? 0.75 : 0.45);
       what = hit(r.x + dx, r.z + dz);
     }
@@ -568,7 +620,8 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       if (alongX) r.x += dx;
       else r.z += dz;
       const square = alongX ? Math.abs(dir.z) : Math.abs(dir.x);
-      r.speed *= 1 - Math.min(0.6, square * 4 * dt);
+      // (a car takes many of these steps a frame: its share of the time each)
+      r.speed *= 1 - Math.min(0.6, square * (car ? (9 * dt) / steps : 4 * dt));
       r.bump = Math.max(r.bump, square * 0.35);
     } else {
       // head on: bounce back, and the drift is lost
@@ -580,7 +633,7 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
         r.thrownX = dir.x;
         r.thrownZ = dir.z;
       }
-      r.speed = -r.speed * 0.3;
+      r.speed = car ? -Math.sign(r.speed) * Math.min(CAR_BOUNCE, Math.abs(r.speed) * 0.3) : -r.speed * 0.3;
       r.drift = 0;
       r.tier = 0;
       r.driftTime = 0;
@@ -644,7 +697,7 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   }
   let launch: number | null;
   if (r.airborne) {
-    r.vy -= (r.launched ? AIR_GRAVITY : GRAVITY) * dt;
+    r.vy -= (r.launched ? (car ? CAR_AIR.gravity : AIR_GRAVITY) : GRAVITY) * dt;
     r.y += r.vy * dt;
     if (r.y <= rest) {
       if (r.vy < -2.5) sfx('rideLand', r.x, rest, r.z, -r.vy / 10);
@@ -662,8 +715,8 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
     // heavy for its size, just drops)
     r.airborne = true;
     r.launched = !spec.roll && Math.abs(r.speed) > LAUNCH_SPEED;
-    r.vy = clamp(r.groundVy, 0, 7);
-  } else if (!spec.roll && Math.abs(r.speed) > LAUNCH_SPEED && !r.onDeck && (launch = crestLaunch(r, dir)) !== null) {
+    r.vy = clamp(r.groundVy, 0, car ? CAR_AIR.most : 7);
+  } else if (!spec.roll && Math.abs(r.speed) > LAUNCH_SPEED && !r.onDeck && (launch = crestLaunch(r, dir, !!car)) !== null) {
     // speeding over the brow of a hill: the ground falls away faster than
     // the ride does, and it flies
     r.airborne = true;
@@ -678,4 +731,5 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   }
   const lean = clamp((r.yawRate * r.speed) / 9.8, -1, 1) * 0.8 * spec.lean + roll;
   r.lean += (clamp(lean, -0.6, 0.6) - r.lean) * Math.min(1, dt * 6);
+  if (car) stepSprings(r, car, spec, began, dt);
 }

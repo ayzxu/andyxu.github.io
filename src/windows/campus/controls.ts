@@ -18,7 +18,7 @@ export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC'
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
-  'KeyT', 'KeyL', 'KeyU',
+  'KeyT', 'KeyL', 'KeyU', 'KeyN',
 ] as const;
 
 /** By the stadium's track: run Tartan Topple, and leave it */
@@ -84,6 +84,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['S'], what: 'Brake' },
       { keys: ['A', 'D'], what: 'Steer' },
       { keys: ['Shift'], what: 'Hold while steering to drift, let go to boost' },
+      { keys: ['N'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
       { keys: ['Shift'], what: 'On the skateboard: tap to ollie; in the air, tap W to kickflip, S to shove-it, Shift to heelflip, and (Shift let go) hold A or D to spin. Run into a wall or the lip of a deck to grind along it; steer away or ollie to come off' },
       { keys: ['E'], what: 'Get off, or out of a car' },
     ],
@@ -241,6 +242,7 @@ const TOUCH: ControlSection[] = [
     rows: [
       { keys: ['Stick'], what: 'Push up to go, down to brake, sideways to steer' },
       { keys: ['Drift'], what: 'Hold while steering to drift, let go to boost' },
+      { keys: ['Turbo'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
       { keys: ['Drift'], what: 'On the skateboard: tap to ollie; in the air, flick the stick up to kickflip, down to shove-it, tap Drift to heelflip, and (Drift let go) hold it sideways to spin. Run into a wall or the lip of a deck to grind along it; steer away or ollie to come off' },
       { keys: ['Exit'], what: 'Get off, or out of a car' },
     ],

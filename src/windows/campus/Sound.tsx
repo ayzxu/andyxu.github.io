@@ -23,6 +23,8 @@ import { groundAt, groundMask, standAt } from './world';
 import { specFor, type Garage, type Spec } from './vehicle';
 import type { Lighting } from './graphics';
 import type { PlayerState } from './runner';
+import { CAR_TONE, CarSound, playCar } from './carSound';
+import { isCarBody } from './sportsCars';
 
 type SoundProps = {
   player: React.RefObject<PlayerState>;
@@ -239,6 +241,8 @@ const BODY_TONE: Record<Spec['body'], { base: number; span: number; wave: Oscill
   car: { base: 22, span: 70, wave: 'sawtooth', sub: 'triangle', bright: 0.65 },
   // a buggy has no engine (this never sounds)
   buggy: { base: 30, span: 60, wave: 'sine', sub: 'sine', bright: 0 },
+  // the sports cars
+  ...CAR_TONE,
 };
 
 /* How loud flying is: the jetpack's roar at full thrust, its whoomph as it
@@ -566,6 +570,9 @@ class Soundscape {
     } else if (was < 0.5) f.wait = Math.min(f.wait, 0);
   }
 
+  /** a sports car's turbo (made the first time you're in one) */
+  private turbo: CarSound | null = null;
+
   private updateEngine(dt: number, t: number, s: PlayerState, spec: Spec, riding: boolean) {
     const e = this.engine;
     const r = s.ride;
@@ -584,6 +591,14 @@ class Soundscape {
       target = (g ? 0.32 : 0.2) + (g ? 0.68 : 0.8) * clamp((frac - lo) / (GEARS[g] - lo), 0, 1);
     }
     if (r.airborne) target = throttle ? 1 : 0.35;
+    // (a sports car knows its own revs and gears: carDrive.ts)
+    if (r.car && spec.car) {
+      target = 0.14 + 0.86 * r.car.revs;
+      e.shift = r.car.shift;
+      e.rpm += (target - e.rpm) * Math.min(1, dt * 20);
+    }
+    if (riding && r.car && isCarBody(spec.body)) (this.turbo ??= new CarSound(this.synth)).frame(r.car, spec.body, r.x, r.y, r.z, t);
+    else this.turbo?.frame(null, 'razorbill', r.x, r.y, r.z, t);
     if (r.boost > 0) target += 0.08;
     e.shift = Math.max(0, e.shift - dt);
     e.rpm += (target - e.rpm) * Math.min(1, dt * (e.shift > 0 ? 18 : 7));
@@ -617,7 +632,7 @@ class Soundscape {
     const v = Math.abs(r.speed);
     const down = riding && !r.airborne;
     ty.voice.at(r.x, r.y + 0.2, r.z);
-    const sliding = down && v > 4 ? (r.drift ? 0.06 + 0.035 * r.tier : r.braking && v > 9 ? 0.05 : 0) : 0;
+    const sliding = down && v > 4 ? (r.drift ? 0.06 + 0.035 * r.tier : r.braking && v > 9 ? 0.05 : r.car ? 0.09 * Math.max(r.car.spin, Math.min(1, Math.abs(r.slide) * 5 - 0.3)) : 0) : 0;
     level(ty.squeal, sliding * smooth(v, 4, 10), t, 0.06);
     const wobble = 1 + (this.synth.rand() - 0.5) * 0.08;
     param(ty.squealF.frequency, (1750 + v * 18) * wobble, t, 0.03);
@@ -813,6 +828,12 @@ class Soundscape {
         sy.thud(o, t + 0.05, 0.32, 85, 0.12);
         sy.clang(o, t + 0.05, 260 + r() * 60, 0.04, 0.12);
         length = 0.4;
+        break;
+      case 'spool':
+      case 'blowoff':
+      case 'gear':
+      case 'backfire':
+        length = playCar(sy, o, t, ev.kind, k);
         break;
       case 'hop':
         sy.tone(o, t, { type: 'sine', f: 260, f2: 520, glide: 0.07, gain: 0.12, decay: 0.12 });
