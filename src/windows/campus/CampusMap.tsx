@@ -514,7 +514,7 @@ export function CampusMap({
     view.current = { ...goal.current, k: lastZoom * (live.current.still ? 1 : 0.86) };
     mapBlips.open = true;
     el.focus({ preventScroll: true });
-    const font = getComputedStyle(el).fontFamily || 'sans-serif';
+    const font = getComputedStyle(under.current ?? el).fontFamily || 'sans-serif';
     let dpr = 1;
     const fit = () => {
       const r = el.getBoundingClientRect();

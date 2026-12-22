@@ -3611,7 +3611,10 @@ button.chess-move-san.current {
   user-select: none;
   -webkit-user-select: none;
   animation: campus-map 0.14s ease-out;
-  /* (what the names are written in) */
+}
+
+/* (what the names on it are written in, in either theme) */
+.campus-map canvas {
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
@@ -6790,7 +6793,8 @@ button.chess-move-san.current {
   bottom: auto;
   left: var(--touch-left);
   right: auto;
-  max-width: calc(100% - 140px);
+  /* (clear of the round buttons across from it) */
+  max-width: calc(100% - 210px);
   padding: 0 4px;
   border-width: 1px;
   font-size: 11px;
