@@ -331,9 +331,7 @@ export function dressRoads<T extends TidyPath>(paths: T[], edge?: (x: number, z:
     boxes.set(i, [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]);
   }
   const width = new Map<number, number>();
-  // (the wide ones only: a side street beside another is two streets)
-  const wide = roads.filter((i) => paths[i].w >= 10);
-  for (const i of wide) {
+  for (const i of roads) {
     const q = pts.get(i)!;
     const [x0, z0, x1, z1] = boxes.get(i)!;
     let long = 0;
@@ -348,14 +346,14 @@ export function dressRoads<T extends TidyPath>(paths: T[], edge?: (x: number, z:
         const [x, z] = [q[k - 1][0] + ux * len * ((t + 0.5) / steps), q[k - 1][1] + uz * len * ((t + 0.5) / steps)];
         long += len / steps;
         let d = Infinity;
-        for (const j of wide) {
+        for (const j of roads) {
           if (j === i || !!paths[j].b !== !!paths[i].b) continue;
           const reach = (paths[i].w + paths[j].w) / 2;
           const [a0, b0, a1, b1] = boxes.get(j)!;
           if (a0 > x1 + reach || a1 < x0 - reach || b0 > z1 + reach || b1 < z0 - reach) continue;
           const n = nearest(pts.get(j)!, x, z);
-          // (beside it across a median too: a wide road with one as wide a few metres off is half of one road)
-          const median = 16;
+          // (beside it across a median too: a wide road with another wide one a few metres off is half of one road)
+          const median = paths[i].w >= 10 && paths[j].w >= 10 ? 16 : 0;
           if (n.past || n.d < 2 || n.d >= reach + median || Math.abs(ux * n.tx + uz * n.tz) < 0.94) continue;
           d = Math.min(d, n.d);
         }
@@ -367,7 +365,8 @@ export function dressRoads<T extends TidyPath>(paths: T[], edge?: (x: number, z:
     }
     if (beside > 25 && beside > long * 0.5) width.set(i, Math.max(4.5, Math.min(paths[i].w, gap - 0.8)));
   }
-  for (const [i, w] of width) out[i] = { ...out[i], w, one: true };
+  // (a lane beside a street is narrowed clear of it, but it's the wide ones that are carriageways)
+  for (const [i, w] of width) out[i] = { ...out[i], w, ...(paths[i].w >= 10 ? { one: true } : {}) };
 
   // 2. where roads meet: the points two of them share
   const at = new Map<string, number[]>();
@@ -400,7 +399,8 @@ export function dressRoads<T extends TidyPath>(paths: T[], edge?: (x: number, z:
     }
     const end = (k: 0 | 1) => {
       const [x, z] = k ? q[q.length - 1] : q[0];
-      return !edge?.(x, z);
+      // (nor where it carries on as another road: that one's paint runs up to the join)
+      return !edge?.(x, z) && legs.get(k ? `${f[f.length - 2]},${f[f.length - 1]}` : `${f[0]},${f[1]}`) !== 2;
     };
     out[i] = { ...out[i], cap: [end(0), end(1)], ...(joins.length ? { joins } : {}) };
   }

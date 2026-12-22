@@ -1425,6 +1425,9 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
     const [mbx, mbz] = s.mb ?? [nx, nz];
     // corners 0 (a, +side), 1 (b, −side), 2 (a, −side), 3 (b, +side)
     pos.push(s.ax + max * h, s.ya, s.az + maz * h, s.bx - mbx * h, s.yb, s.bz - mbz * h, s.ax - max * h, s.ya, s.az - maz * h, s.bx + mbx * h, s.yb, s.bz + mbz * h);
+    // (across a slope the ground rises past the road's middle on the uphill side, and bit ragged
+    // pieces out of its edge: there the edge comes up with it. Never down: the kerb covers that.)
+    if (!s.bridge) for (let k = pos.length - 12; k < pos.length; k += 3) pos[k + 1] = Math.max(pos[k + 1], groundAt(pos[k], pos[k + 2]) + 0.1);
     att.push(h, a, h, kind, -h, b, h, kind, -h, a, h, kind, h, b, h, kind);
     const [ja, jb, one] = [s.ja ?? 99, s.jb ?? 99, (s.one ? 1 : 0) + (s.stop ? 2 : 0)];
     road.push(ja, one, jb, one, ja, one, jb, one);
@@ -1441,7 +1444,8 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
     if (!s.bridge && s.cap)
       for (const e of [1, 2]) {
         if (!(s.cap & e)) continue;
-        const [x, y, z, along] = e === 1 ? [s.ax, s.ya, s.az, a] : [s.bx, s.yb, s.bz, b];
+        // (a finger's breadth under the road: whatever road it meets there lies over it, paint and all)
+        const [x, y, z, along] = e === 1 ? [s.ax, s.ya - 0.02, s.az, a] : [s.bx, s.yb - 0.02, s.bz, b];
         // (from the +side round the outside of the end to the −side)
         const [ux, uz] = e === 1 ? [-(s.bx - s.ax) / len, -(s.bz - s.az) / len] : [(s.bx - s.ax) / len, (s.bz - s.az) / len];
         const turn = e === 1 ? 1 : -1;
@@ -1472,9 +1476,12 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
     const [mbx, mbz] = s.mb ?? [nx * side, nz * side];
     const A = [s.ax + max * side * s.half, s.ya, s.az + maz * side * s.half];
     const B = [s.bx + mbx * side * s.half, s.yb, s.bz + mbz * side * s.half];
+    // (the edge's height is the ribbon's there)
+    A[1] = Math.max(A[1], groundAt(A[0], A[2]) + 0.1);
+    B[1] = Math.max(B[1], groundAt(B[0], B[2]) + 0.1);
     const drop = s.road ? 0.3 : 0.38;
-    const A0 = [A[0], s.ya - drop, A[2]];
-    const B0 = [B[0], s.yb - drop, B[2]];
+    const A0 = [A[0], A[1] - drop, A[2]];
+    const B0 = [B[0], B[1] - drop, B[2]];
     // wound so the face looks outward (+n) from the strip
     const corners = [A, A0, B0, B];
     idx.push(...(side > 0 ? [n, n + 1, n + 2, n, n + 2, n + 3] : [n, n + 2, n + 1, n, n + 3, n + 2]));

@@ -162,9 +162,20 @@ export function chunkTrees(chunk: Chunk): TreeSpot[] {
   const out: TreeSpot[] = [];
   onChunk(chunk, () => {
     // (the map's trees are crowns seen from the air: one that overhangs a street isn't rooted in it)
-    const roads = chunk.strips.filter((s) => s.road);
+    const cell = 16;
+    const roads = new Map<number, Strip[]>();
+    for (const s of chunk.strips) {
+      if (!s.road) continue;
+      const reach = s.half + 3.5;
+      for (let gx = Math.floor((Math.min(s.ax, s.bx) - reach) / cell); gx <= Math.floor((Math.max(s.ax, s.bx) + reach) / cell); gx++)
+        for (let gz = Math.floor((Math.min(s.az, s.bz) - reach) / cell); gz <= Math.floor((Math.max(s.az, s.bz) + reach) / cell); gz++) {
+          const list = roads.get(gx * 65536 + gz);
+          if (list) list.push(s);
+          else roads.set(gx * 65536 + gz, [s]);
+        }
+    }
     const inRoad = (x: number, z: number) =>
-      roads.some((s) => {
+      (roads.get(Math.floor(x / cell) * 65536 + Math.floor(z / cell)) ?? []).some((s) => {
         const dx = s.bx - s.ax;
         const dz = s.bz - s.az;
         const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
