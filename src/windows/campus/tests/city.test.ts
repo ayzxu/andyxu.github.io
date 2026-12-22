@@ -138,4 +138,32 @@ describe('the city, building by building', () => {
     expect(r2).toBeGreaterThan(b2 * 1.4);
     expect(b).toBeGreaterThan(0);
   });
+
+  it('hands low roofs over to the aerial photograph, by where they lie in it, and keeps tall ones', () => {
+    const { chunks } = open('sanjose');
+    const c = chunks.find((c) => c.buildings.length > 20 && c.aerial)!;
+    expect(c.aerial).toMatchObject({ size: 512 });
+    // the tile is the 2 × 2 chunks this one is among
+    expect(c.x0).toBeGreaterThanOrEqual(c.aerial!.x0);
+    expect(c.x0 + c.size).toBeLessThanOrEqual(c.aerial!.x0 + c.aerial!.size);
+    expect(c.aerial!.url).toMatch(/world-data\/sanjose\/aerial\/-?\d+_-?\d+\.jpg$/);
+    const plan = planChunk(c.buildings, c.strips, true);
+    const plain = cityGeometry(plan, [c.x0, c.z0], true);
+    const photo = cityGeometry(plan, [c.x0, c.z0], true, false, undefined, { ...c.aerial!, under: 14 });
+    expect(plain.roof).toBeUndefined();
+    expect(photo.roof).toBeTruthy();
+    // every roof vertex's place in the picture is inside it (or, for a house
+    // that straddles the tile's edge, just over: the picture's edge is held there)
+    const uv = Array.from(photo.roof!.getAttribute('uv').array);
+    expect(uv.every((v) => v > -0.15 && v < 1.15)).toBe(true);
+    expect(uv.filter((v) => v >= 0 && v <= 1).length / uv.length).toBeGreaterThan(0.9);
+    // the shingles went to it; nothing was lost
+    const count = (m: typeof plain) => Object.values(m).reduce((a, g) => a + g.getAttribute('position').count, 0);
+    expect(count(photo)).toBe(count(plain));
+    expect(photo.shingle?.getAttribute('position').count ?? 0).toBeLessThan(plain.shingle!.getAttribute('position').count);
+    // nothing under 14 m: no photographed roofs at all
+    expect(cityGeometry(plan, [c.x0, c.z0], true, false, undefined, { ...c.aerial!, under: 0 }).roof).toBeUndefined();
+    // and the 1-bit look keeps its greys
+    expect(cityGeometry(plan, [c.x0, c.z0], true, true, undefined, { ...c.aerial!, under: 14 }).roof).toBeUndefined();
+  });
 });

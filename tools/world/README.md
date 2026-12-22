@@ -100,3 +100,9 @@ Where the map gives no height, a kind's default is used: the location's own (`he
 Each chunk also lists (`f`) the pitches (with their sport), running tracks, pools, playgrounds, sand, parks and car parks that reach into it. The engine paints them on the ground (`cityGround.ts`) and furnishes them (`cityProps.ts`).
 
 Stadiums the map gives only as an outline, schools' grounds and fountains are listed too, the first two with their names (`n`): the engine builds a few well-known ones its own way (`cityLandmarks.ts`).
+
+## The ground from the air
+
+`node tools/world/fetch-aerial.mjs <id>` fetches aerial photography (USDA NAIP and USGS orthoimagery, by way of the USGS's imagery base map; public domain) a metre a pixel, in tiles of 2 × 2 chunks, into the cache. The builder copies those tiles into the world as they came (`aerial/<I>_<J>.jpg`), so building again doesn't change them, and writes `overview.png`: the whole world in one picture, 8 m a pixel.
+
+The engine draws the ground of each chunk from its tile (with the painted ground showing through underfoot), lays low roofs' own photographs on them, draws the tiles alone out to 2.3 km, and the overview over the coarse ground beyond that. `node tools/campus/fetch-aerial.mjs` fetches the campus's own photograph into `public/campus-aerial.jpg`.

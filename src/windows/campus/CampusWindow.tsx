@@ -2879,7 +2879,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               {' '}
               ·{' '}
               <a href="https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer" target="_blank" rel="noreferrer">
-                Colours: USDA NAIP
+                Imagery: USDA NAIP
               </a>
             </>
           )}
