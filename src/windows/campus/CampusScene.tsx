@@ -64,7 +64,7 @@ import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure,
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
-import { HumanCrowd, loadHumans, withHair, type HumanSet } from './humans';
+import { HumanCrowd, limbsOf, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
 import { airSteer, HOP_WINDOW, strafeGain } from './hop';
 import { ballClear, cameraFits, cameraRoom, CAM_CLEAR, nearFor, viewSides } from './camera';
@@ -72,6 +72,8 @@ import { feetOn } from './terrain';
 import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from './glide';
 import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
+import { mapBlips } from './campusMap';
+import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
 import { Guide } from './GuideScene';
 import { arena, flightAt, flightDown, flightOut, HANG_REACH } from './arena';
 import { armsAt, bodyAt, GRAB, slamAt, turnAt } from './dunks';
@@ -1510,12 +1512,17 @@ function Runner({
     const worn = find(FITS[closet.fit]) ?? people.models[0];
     const donor = find(HAIRS[closet.hair]) ?? worn;
     const spliced = donor === worn ? null : withHair(worn, donor);
-    const human = new HumanCrowd({ models: [{ ...worn, lods: [spliced ?? worn.lods[0]] }], atlas: people.atlas }, 1);
+    const whole = spliced ?? worn.lods[0];
+    // (and what they see of themselves on a skateboard)
+    const limbs = limbsOf(whole);
+    const human = new HumanCrowd({ models: [{ ...worn, lods: [whole, limbs] }], atlas: people.atlas }, 1);
+    human.meshes[0][1].castShadow = false;
     // (in its colours before it's ever drawn)
     human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
     setFigure({ human, rest: fitRig(rig, worn.skeleton) });
     return () => {
       human.dispose();
+      limbs.dispose();
       spliced?.dispose();
     };
     // (a change of colour alone is the next effect's)
@@ -1639,6 +1646,7 @@ function Runner({
           reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, seat.current.parent.localToWorld(hipsAt), w);
         }
       }
+      if (on === 'skate') noteHead(skateEyes, rig, s.ride);
       // both hands on the grips, wherever your weight's thrown and the bars are turned
       const grips = seat.current.userData.grips as THREE.Object3D[] | undefined;
       posed('ride');
@@ -1942,6 +1950,10 @@ function Runner({
       rig.root.updateMatrixWorld(true);
       poseFigure(rig, rest, human, 0);
       human.draw(0, 0, 0);
+    } else if (skateEyes.on) {
+      // (posed, though it's not there to be seen: noteHead's brought it up to date)
+      poseFigure(rig, rest, human, 0);
+      human.draw(0, 1, 0);
     }
     human.end();
   });
@@ -1953,6 +1965,7 @@ function Runner({
       <primitive object={trails[0].mesh} />
       <primitive object={trails[1].mesh} />
       {figure && <primitive object={figure.human.meshes[0][0]} />}
+      {figure && <primitive object={figure.human.meshes[0][1]} />}
     </>
   );
 }
@@ -2441,6 +2454,13 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     const dt = real * sim.rate;
     const cam = camera as THREE.PerspectiveCamera;
     chasing.frame++;
+    // (for the map in the corner: the way the last frame looked. Straight up or down, no way at all)
+    const [lx, lz] = [cam.matrixWorld.elements[8], cam.matrixWorld.elements[10]];
+    // (going over in a flip, the way they'd be looking if they weren't)
+    if (skateEyes.on) mapBlips.look = s.yaw + skateEyes.spun + skateEyes.rest;
+    else if (lx * lx + lz * lz > 1e-3) mapBlips.look = Math.atan2(lx, lz);
+    const eyed = skateEyes.on;
+    skateEyes.on = false;
     // (the chase camera says when it's come in to the head)
     s.camClose = s.camOut = false;
     // the Ferris wheel turns (and takes you round, if you're on it)
@@ -2855,6 +2875,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       s.yaw -= s.lookDX * LOOK;
       s.pitch = THREE.MathUtils.clamp(s.pitch - s.lookDY * LOOK, eyes ? -1.1 : -1.1, eyes ? 0.9 : 0.45);
       s.lookDX = s.lookDY = 0;
+      // (on a skateboard the view goes where the skater does: skateEyes.ts. Asked for less motion, it stays level)
+      const boardEyes = eyes && !!spec.skate && !reducedMotion && skateEyes.known;
       // (up, back and looking further down in a buggy with someone on the bar, to see it over them)
       const over = spec.roll && trial.phase !== 'off' ? pushView() : 0;
       // left alone, the view swings round behind the ride, leading into turns
@@ -2863,7 +2885,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         // (the faster you're going the sooner, and never off with a jerk)
         const k = Math.min(1, dt * (0.8 + 4.2 * THREE.MathUtils.smoothstep(Math.abs(r.speed), 0.5, 7)) * THREE.MathUtils.smoothstep(s.lookIdle, 0.6, 1.3));
         // (round to one side of whoever's pushing a buggy, to see it past them)
-        if (!spec.skate || eyes) s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
+        if (!spec.skate || (eyes && !boardEyes)) s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
         s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over - PARK_DOWN * skateLook.current.back) - s.pitch) * Math.min(1, dt * 1.6);
       }
       // (a skateboard's turns are too quick for that: skateLook.ts)
@@ -2876,6 +2898,11 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         // in the driver's seat
         driverEye(r, spec, camera.position);
         camera.rotation.set(s.pitch + eyePitch(r), s.yaw, r.lean * 0.7 - (fast?.roll ?? 0), 'YXZ');
+      } else if (boardEyes) {
+        skateEyes.on = eyed;
+        const home = Math.min(1, dt * (0.8 + 4.2 * THREE.MathUtils.smoothstep(Math.abs(r.speed), 0.5, 7)) * THREE.MathUtils.smoothstep(s.lookIdle, 0.6, 1.3));
+        throughEyes(skateEyes, camera, s, s.pitch, r, home, dt);
+        camera.position.y += Math.sin(r.rolled * 2.3) * shake;
       } else if (eyes) {
         // at the rider's eyes, leaning with the ride
         const h = r.heading + r.slide;
@@ -3012,7 +3039,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     // render distance: the far plane (the flyover always sees the whole campus)
     const far = (s.mode === 'fly' || swooping ? Math.max(graphics.distance, 2200) : graphics.distance) * 1.06 + 40;
     // and the near plane in close to a wall, so it never cuts into it
-    const near = fitNear(cam, nextFov);
+    // (nor into your own sleeve, in your own eyes with a hand to a skateboard)
+    const near = Math.min(fitNear(cam, nextFov), skateEyes.on ? nearArm(s.ride) : Infinity);
     if (Math.abs(nextFov - cam.fov) > 0.01 || Math.abs(cam.far - far) > 0.5 || cam.near !== near) {
       cam.fov = nextFov;
       cam.far = far;

@@ -73,7 +73,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['E'], what: 'With the skateboard, at a run (or in the air): drop it under you and roll away at the speed you were going' },
       { keys: ['J'], what: 'Jetpack on or off' },
       { keys: ['V'], what: 'View from behind or first person' },
-      { keys: ['M'], what: 'The map: where you are, and the name of everything' },
+      { keys: ['M'], what: 'The map: where you are, and the name of everything. The little one in the corner turns the way you’re looking (Settings, Mini-map, to hide it)' },
       { keys: ['Y'], what: 'Swap your ride for the next one: motorcycle, scooter, kart, skateboard, then the sports cars. On it or on foot' },
       { keys: ['1–8'], what: 'Straight onto one of them' },
       { keys: ['G'], what: 'Garage: its wheels and paint' },
@@ -451,7 +451,7 @@ const MAP: { keyboard: ControlSection; touch: ControlSection } = {
     id: 'map',
     title: 'Map',
     rows: [
-      { keys: ['Map'], what: 'The button at the top: where you are, the yellow arrow, and the name of everything' },
+      { keys: ['Map'], what: 'The button at the top, or the little map over the stick: where you are, the yellow arrow, and the name of everything' },
       { keys: ['Drag'], what: 'Move it. Pinch to zoom' },
       { keys: ['Tap'], what: 'A name, a pin, a building or bare ground: what it is and how far, and Go there takes you' },
     ],

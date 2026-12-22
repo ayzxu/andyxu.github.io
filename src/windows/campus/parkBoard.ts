@@ -107,6 +107,8 @@ const DROP = 0.075;
 const DROP_IN = 6.5;
 /** Up over a lip slower than this (m/s, straight up), there's no air in it */
 const LEAST_AIR = 1.8;
+/** How long it takes the board to come off the angle of the lip, seconds */
+const OFF_LIP = 0.22;
 /** How far inside the lip an air comes down, metres */
 const INSIDE = 0.24;
 /** …and no more than this is had from one, however fast it's hit */
@@ -786,6 +788,11 @@ function overWall(r: RideState, b: ParkBoard, input: RideInput, h: number) {
   surf(p[0] - lip.ou * Math.max(0, INSIDE - want), p[2] - lip.ov * Math.max(0, INSIDE - want), s2);
   if (s2.wall) normalOf(s2, tmpN);
   else copy(tmpN, b.n0);
+  // (that's the wall a little way down, where it'll come in: from how steep
+  // it was at the lip, to begin with)
+  const off = clamp01(b.t / OFF_LIP);
+  const in0 = off * off * (3 - 2 * off);
+  for (let i = 0; i < 3; i++) tmpN[i] = b.n0[i] + (tmpN[i] - b.n0[i]) * in0;
   const lay0 = 0.45 * Math.sin(Math.PI * k);
   set(n, tmpN[0], tmpN[1] + lay0, tmpN[2]);
   unit(n);

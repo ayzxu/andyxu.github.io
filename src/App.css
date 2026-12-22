@@ -3507,6 +3507,9 @@ button.chess-move-san.current {
   /* (the campus is as often a window as the whole screen: what has to give
      way as the view gets short or narrow asks after this, not the screen) */
   container: campus-hud / size;
+  /* how wide the map in the corner is (MiniMap.tsx): what else is along the
+     foot of the view starts after it */
+  --radar: clamp(132px, 21cqw, 272px);
 }
 
 .campus-hud > * {
@@ -3566,6 +3569,52 @@ button.chess-move-san.current {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+}
+
+/* The map in the corner (MiniMap.tsx) */
+.campus-radar {
+  position: absolute;
+  bottom: 8px;
+  left: 10px;
+  z-index: 2;
+  display: block;
+  width: var(--radar);
+  aspect-ratio: 3 / 2;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #1b2127;
+  border: 2px solid #000000;
+  box-shadow: 3px 3px 0 #000000;
+  cursor: pointer;
+}
+
+.campus-radar canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* (a click's on the button, not into the view) */
+  pointer-events: none;
+  filter: grayscale(1) contrast(1.12);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* (what goes along the foot of the view goes after it) */
+.campus-content:not(.is-touch) .campus-hud:has(> .campus-radar) > :is(.campus-hint, .campus-swap) {
+  left: calc(var(--radar) + 22px);
+}
+
+.campus-content:not(.is-touch) .campus-hud:has(> .campus-radar) > .campus-hint {
+  max-width: calc(100% - var(--radar) - 360px);
+}
+
+.campus-content:not(.is-touch) .campus-hud:has(> .campus-radar) > .campus-hint:has(~ .campus-credit-long) {
+  max-width: calc(100% - var(--radar) - 480px);
+}
+
+.campus-content:not(.is-touch) .campus-hud:has(> .campus-radar) > .campus-swap {
+  bottom: 62px;
+  max-width: calc(100% - var(--radar) - 200px);
 }
 
 /* the row of rides, over the foot of the view: a pick away, whatever you're on */
@@ -7448,6 +7497,22 @@ button.chess-move-san.current {
 
 .is-touch .campus-hud:has(> .campus-dash) .campus-touch-here {
   margin-right: 170px;
+}
+
+/* the map in the corner: over the stick, clear of a thumb on it */
+.is-touch .campus-hud {
+  --radar: clamp(104px, 31cqmin, 150px);
+}
+
+.is-touch .campus-radar {
+  left: var(--touch-left);
+  bottom: calc(var(--touch-bottom) + 108px);
+}
+
+@container campus-hud (max-height: 440px) {
+  .is-touch .campus-radar {
+    bottom: calc(var(--touch-bottom) + 92px);
+  }
 }
 
 /* (five round buttons across from the place's name, on the narrowest phone too) */

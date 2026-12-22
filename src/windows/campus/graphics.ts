@@ -46,6 +46,8 @@ export type CampusGraphics = {
   invertY: boolean;
   clouds: boolean;
   showFps: boolean;
+  /** the map in the corner */
+  radar: boolean;
   /** 0 silent … 1 full */
   volume: number;
   /** the buskers' music, against the rest: 0 off … 1 full */
@@ -143,6 +145,7 @@ function defaults(): CampusGraphics {
     invertY: false,
     clouds: true,
     showFps: false,
+    radar: true,
     volume: 0.7,
     music: 0.7,
   };
@@ -173,6 +176,7 @@ function load(): CampusGraphics {
       invertY: bool(saved.invertY, base.invertY),
       clouds: bool(saved.clouds, base.clouds),
       showFps: bool(saved.showFps, base.showFps),
+      radar: bool(saved.radar, base.radar),
       volume: clampTo(saved.volume, 0, 1, base.volume),
       music: clampTo(saved.music, 0, 1, base.music),
     };
@@ -197,6 +201,7 @@ export function resetViewSettings() {
     invertY: d.invertY,
     clouds: d.clouds,
     showFps: d.showFps,
+    radar: d.radar,
   });
 }
 

@@ -1626,6 +1626,16 @@
   color: var(--m-on-accent);
 }
 
+:root[data-theme="modern"] .campus-radar {
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 0 0 2px rgba(12, 15, 18, 0.55), 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="modern"] .campus-radar canvas {
+  filter: none;
+}
+
 :root[data-theme="modern"] .campus-map canvas {
   filter: none;
 }

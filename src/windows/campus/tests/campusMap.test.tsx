@@ -4,8 +4,11 @@ import { createRef } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ACTIVITIES } from '../activities';
-import { Taken, ZOOM, campusPlaces, joined, middleOf, nameSpots, shortName, streetLines, toScreen, toWorld, wayTo, within, zoomAt } from '../campusMap';
+import { RADAR_DOWN, RADAR_FAR, RADAR_NEAR, Taken, ZOOM, campusPlaces, joined, middleOf, nameSpots, onEdge, onRadar, radarZoom, shortName, streetLines, toScreen, toWorld, wayTo, within, zoomAt } from '../campusMap';
 import { CampusMap } from '../CampusMap';
+import { MiniMap } from '../MiniMap';
+import { meets } from '../mapPaint';
+import { TILE, tilesAbout } from '../mapTiles';
 import { ACTION_KEYS, CONTROLS_KEY, CURSOR_KEY, FULL_KEY, MAP_KEY, MUTE_KEY, SWAP_KEY, controlsPage } from '../controls';
 import { initialPlayer } from '../runner';
 import { GARAGE_BODIES, nextBody } from '../vehicle';
@@ -154,6 +157,66 @@ describe('the map, open', () => {
     expect(new Set(keys).size).toBe(keys.length);
     for (const k of [MAP_KEY, MUTE_KEY, SWAP_KEY]) expect(ACTION_KEYS as readonly string[]).toContain(k);
     for (const touch of [false, true]) expect(controlsPage('walk', touch, true).some((s) => s.id === 'map')).toBe(true);
+  });
+});
+
+describe('the map in the corner', () => {
+  it('has the way you are looking up, whichever way that is', () => {
+    for (const look of [0, 0.7, Math.PI / 2, -2.4, 3]) {
+      const [x, y] = onRadar(-Math.sin(look) * 40, -Math.cos(look) * 40, look, 0.8);
+      expect(x).toBeCloseTo(0);
+      expect(y).toBeCloseTo(-32);
+      // (what's on your right is on its right)
+      const [rx, ry] = onRadar(Math.cos(look) * 25, -Math.sin(look) * 25, look, 0.8);
+      expect(rx).toBeCloseTo(20);
+      expect(ry).toBeCloseTo(0);
+    }
+  });
+
+  it('keeps what is off it at its edge, the way it is from you, and leaves what is on it alone', () => {
+    const [w, h, pad] = [200, 134, 9];
+    for (let a = 0; a < 6.3; a += 0.3) {
+      const [x, y] = onEdge(Math.cos(a) * 900, Math.sin(a) * 900, w, h, pad);
+      expect(Math.abs(x)).toBeLessThanOrEqual(w / 2 - pad + 1e-6);
+      expect(y).toBeGreaterThanOrEqual(-(h * RADAR_DOWN - pad) - 1e-6);
+      expect(y).toBeLessThanOrEqual(h * (1 - RADAR_DOWN) - pad + 1e-6);
+      expect(Math.cos(Math.atan2(y, x) - a)).toBeCloseTo(1);
+    }
+    expect(onEdge(12, -20, w, h, pad)).toEqual([12, -20]);
+  });
+
+  it('shows further ahead the faster you go, and no further than it should', () => {
+    expect(radarZoom(0)).toBe(RADAR_NEAR);
+    expect(radarZoom(4)).toBe(RADAR_NEAR);
+    expect(radarZoom(500)).toBeCloseTo(RADAR_FAR);
+    for (let v = 0; v < 80; v += 2) expect(radarZoom(v + 2)).toBeLessThanOrEqual(radarZoom(v));
+  });
+
+  it('is drawn from pieces that cover all it shows, those under you first', () => {
+    for (const [x, z, r] of [[0, 0, 150], [-311, 87, 210], [63.9, -128, 90]]) {
+      const tiles = tilesAbout(x, z, r);
+      const on = (px: number, pz: number) => tiles.findIndex(([i, j]) => px >= i * TILE && px <= (i + 1) * TILE && pz >= j * TILE && pz <= (j + 1) * TILE);
+      expect(on(x, z)).toBeLessThan(4);
+      for (let a = 0; a < 6.3; a += 0.1) for (const f of [0.3, 0.7, 0.999]) expect(on(x + Math.cos(a) * r * f, z + Math.sin(a) * r * f)).toBeGreaterThanOrEqual(0);
+      expect(new Set(tiles.map(String)).size).toBe(tiles.length);
+    }
+  });
+
+  it('draws only what comes into a piece', () => {
+    const box = (minX: number, minZ: number, maxX: number, maxZ: number) => ({ minX, minZ, maxX, maxZ });
+    expect(meets(box(0, 0, 10, 10), box(5, 5, 20, 20))).toBe(true);
+    expect(meets(box(0, 0, 10, 10), box(2, 2, 3, 3))).toBe(true);
+    expect(meets(box(0, 0, 10, 10), box(11, 0, 20, 10))).toBe(false);
+  });
+
+  it('is a button that opens the big one, out of the way of the keys, and can be turned off', () => {
+    const player = createRef<ReturnType<typeof initialPlayer>>() as { current: ReturnType<typeof initialPlayer> };
+    player.current = initialPlayer();
+    const html = renderToStaticMarkup(<MiniMap player={player} onOpen={() => {}} />);
+    expect(html).toMatch(/^<button[^>]*aria-label="Open the map"/);
+    expect(html).toContain('tabindex="-1"');
+    expect(windowSource).toContain('<MiniMap player={player} onOpen={openMap} />');
+    expect(windowSource).toMatch(/const radar =[^;]*graphics\.radar/);
   });
 });
 

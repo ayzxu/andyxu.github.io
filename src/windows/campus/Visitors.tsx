@@ -125,7 +125,7 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
         map.delete(id);
       }
     }
-    // (on the map too, while it's open)
+    // (on the maps too, while there's one open)
     if (mapBlips.open) mapBlips.others.length = 0;
     const human = crowd?.human;
     human?.begin();
