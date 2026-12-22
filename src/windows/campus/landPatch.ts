@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { SNOW } from './materials';
 import { CORE } from './world';
 
-export type LandUniforms = { uEye: { value: THREE.Vector2 }; uHole: { value: number }; uCore: { value: THREE.Vector4 } };
+export type LandUniforms = { uEye: { value: THREE.Vector2 }; uHole: { value: number }; uCore: { value: THREE.Vector4 }; uDusk: { value: number } };
 
 /** Where the camera is and how far the chunks reach, for everything drawn
     beyond them (FarLand keeps these up to date) */
@@ -15,6 +15,8 @@ export const LAND: LandUniforms = {
   uEye: { value: new THREE.Vector2() },
   uHole: { value: 0 },
   uCore: { value: new THREE.Vector4(CORE.minX + 8, CORE.minZ + 8, CORE.maxX - 8, CORE.maxZ - 8) },
+  /** 0 by day, 1 from golden hour on: the haze the far land fades into is dimmer then (OutskirtsScene sets it) */
+  uDusk: { value: 0 },
 };
 
 /** Teach a material that wears a picture of the land to be cut away where
@@ -37,7 +39,7 @@ export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: numb
         transformed.y -= ${sink.toFixed(1)} * (1.0 - smoothstep(fOut, fOut + 520.0, distance(vFarAt, uEye)));`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uEye;\nuniform float uHole;\nuniform vec4 uCore;\nuniform float uLandSnow;\nuniform vec3 uLandSnowColour;\nvarying vec2 vFarAt;')
+      .replace('#include <common>', '#include <common>\nuniform vec2 uEye;\nuniform float uHole;\nuniform vec4 uCore;\nuniform float uLandSnow;\nuniform vec3 uLandSnowColour;\nuniform float uDusk;\nvarying vec2 vFarAt;')
       .replace(
         '#include <map_fragment>',
         `if (distance(vFarAt, uEye) < uHole) discard;
@@ -48,6 +50,16 @@ export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: numb
         diffuseColor.rgb = mix(vec3(fLum), diffuseColor.rgb, 1.18) * 1.12;
         // (the photographs are summer's: under snow the land is mostly white, the dark of roads and woods showing through)
         diffuseColor.rgb = mix(diffuseColor.rgb, uLandSnowColour * (0.72 + 0.4 * fLum), uLandSnow * 0.86);`,
+      )
+      .replace(
+        '#include <fog_fragment>',
+        // (the low sun's haze is bright only toward the sun: hills kilometres off, faded all the
+        // way into it, would stand pale as dunes against the dark side of the sky. So it dims with
+        // distance, from where the chunks stop, whose own haze it must match there)
+        `#ifdef USE_FOG
+          float fDim = uDusk * smoothstep(fogFar * 0.5, fogFar, vFogDepth);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * (1.0 - vec3(0.72, 0.7, 0.6) * fDim), smoothstep(fogNear, fogFar, vFogDepth));
+        #endif`,
       );
   };
   m.customProgramCacheKey = () => key;

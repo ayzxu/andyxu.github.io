@@ -22,7 +22,7 @@ import { CITY_MATERIALS, cityGeometry, planChunk } from './city';
 import { makeCityLook } from './cityLook';
 import { landmarks } from './cityLandmarks';
 import { FarLand } from './FarLand';
-import { landPatch } from './landPatch';
+import { LAND, landPatch } from './landPatch';
 import { groundTexture, mottlePatch, paintGround, photoPatch, roofPhotoPatch, waterPatch } from './cityGround';
 import { PROPS, placeProps, propShapes } from './cityProps';
 import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
@@ -522,7 +522,10 @@ export function Outskirts({
       picture = tile!.texture!;
       tile!.refs++;
       into.own.push({ dispose: () => release(air.url) });
-      painted = groundTexture(paintGround(chunk, plan, tile!.texture!.image as CanvasImageSource, detail ? 512 : 256, air), aniso);
+      painted = seen
+        ? groundTexture(paintGround(chunk, plan, seen.image as CanvasImageSource, detail ? 512 : 256), aniso)
+        : groundTexture(paintGround(chunk, plan, tile!.texture!.image as CanvasImageSource, detail ? 512 : 256, air), aniso);
+      seen?.dispose();
       into.own.push(painted);
     } else if (modern) {
       picture = groundTexture(paintGround(chunk, plan, (seen?.image as CanvasImageSource | undefined) ?? null, detail ? 512 : 256), aniso);
@@ -733,8 +736,10 @@ export function Outskirts({
         if (tile.state === 'loading') continue;
         if (tile.state === 'failed') tile = null;
       }
-      let picture = tile ? null : pictures.current.get(key);
-      if (!tile && picture === undefined) {
+      // (its own small picture too, even under a tile: the painted ground underfoot takes its
+      // colours from that, a cell at a time, and not from the photograph's crowns and shadows)
+      let picture = pictures.current.get(key);
+      if (picture === undefined) {
         if (chunk.ground && modern) {
           pictures.current.set(key, 'loading');
           loader.load(
@@ -765,6 +770,7 @@ export function Outskirts({
       todo.current.push(...build(chunk, made, picture ?? null, tile).map((work) => () => shown.current.get(key) === made && work()));
     }
     materials.city.night(light.current?.night ?? 0);
+    LAND.uDusk.value = Math.min(1, (light.current?.night ?? 0) / 0.18);
     if (!still) waterTime.value = sim.time;
   });
 
