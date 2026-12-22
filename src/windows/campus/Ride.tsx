@@ -20,9 +20,11 @@ import { jack } from './carjack';
 import { SKATE_TUCK, popPitch, skateYaw, stumbling } from './skate';
 import { topple } from './toppleGame';
 import { rideShown } from './keepOff';
+import { atWheel, lock, settleCar } from './sportsCarRig';
+import type { Lighting } from './graphics';
 
 /** How wide each body's back tyres lay rubber (metres) */
-const TYRE = { sport: 0.15, scooter: 0.11, kart: 0.2, skate: 0.05, buggy: 0.07, car: 0.22 } as const;
+const TYRE = { sport: 0.15, scooter: 0.11, kart: 0.2, skate: 0.05, buggy: 0.07, car: 0.22, bessemer: 0.32, tanuki: 0.3, razorbill: 0.32, peregrine: 0.34 } as const;
 
 
 
@@ -34,11 +36,13 @@ export function Ride({
   garage,
   seat,
   modern,
+  light,
 }: {
   player: React.RefObject<PlayerState>;
   garage: Garage;
   seat: React.RefObject<THREE.Object3D | null>;
   modern: boolean;
+  light: React.RefObject<Lighting>;
 }) {
   const rig = useMemo(() => buildVehicle(garage), [garage]);
   const spec = useMemo(() => specFor(garage), [garage]);
@@ -62,6 +66,8 @@ export function Ride({
     const r = jack.bike ?? s.ride;
     const dt = Math.min(delta, 0.05);
     seat.current = rig.seat;
+    // (a sports car's flames and smoke: CarFx.tsx)
+    atWheel.rig = s.mode === 'ride' && rig.car ? rig : null;
     // (parked by the track, it would stand between the sprint and its camera;
     // left on a court or a pitch, it isn't stood in the middle of the game)
     rig.root.visible = rideShown(topple.on, s.mode !== 'ride' || !!jack.bike, r.x, r.z);
@@ -103,11 +109,12 @@ export function Ride({
       rig.deck.position.y = deckY + SKATE_TUCK * r.skate.tuck;
     }
     // in a drift the front points back along the way you're going
-    const angle = r.drift ? -r.drift * spec.steerAngle * 0.65 + r.steer * 0.12 : r.steer * spec.steerAngle;
+    const angle = r.drift ? -r.drift * spec.steerAngle * 0.65 + r.steer * 0.12 : r.steer * spec.steerAngle * (rig.car ? lock(r.speed) : 1);
     for (const g of rig.steer) g.rotation.y += (angle - g.rotation.y) * Math.min(1, dt * 14);
     if (rig.steeringWheel) rig.steeringWheel.rotation.y = rig.steer[0].rotation.y * 2.6;
     for (const w of rig.wheels) w.group.rotation.x = r.rolled / w.r;
     rig.tail.emissiveIntensity = r.braking ? 7 : 1.4;
+    if (rig.car) settleCar(rig, r, s, s.mode === 'ride' && !jack.bike, modern ? (light.current?.night ?? 0) : 0, s.mode === 'ride' || s.showroom, dt);
 
     clock.current += dt;
     skids.tick(clock.current);
@@ -157,7 +164,7 @@ export class RideTrail {
     // a track pressed by every turn of the wheels instead
     const v = Math.abs(r.speed);
     const snowy = !!tracks && !r.airborne && v > 0.3 && onSnow(r.x, r.z, r.y);
-    const dark = r.airborne || !riding || snowy ? 0 : r.drift ? 0.34 + 0.08 * r.tier : r.braking && v > 4 ? 0.55 * Math.min(1, (v - 3) / 7) : 0;
+    const dark = r.airborne || !riding || snowy ? 0 : r.drift ? 0.34 + 0.08 * r.tier : r.braking && v > 4 ? 0.55 * Math.min(1, (v - 3) / 7) : r.car ? 0.6 * Math.max(r.car.spin, Math.min(1, Math.abs(r.slide) * 4 - 0.2)) : 0;
     const press = snowy ? (r.drift ? 0.75 : 0.55) : 0;
     if (dark > 0 || press > 0) rig.root.updateMatrixWorld(true);
     const ahead = along(r.heading + r.slide);

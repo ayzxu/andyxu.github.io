@@ -14,7 +14,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { network, spotAround } from './routes';
-import { BUS, CAR_TYPES, PAINTS, cars, driveCars, newCar, placeCar, recycleCar, type Hazard } from './trafficSim';
+import { BUS, CAR_TYPES, PAINTS, SPORTS, TOO_FAST, cars, driveCars, newCar, placeCar, recycleCar, type Hazard } from './trafficSim';
+import { SportsFleet, makeAhead } from './sportsTraffic';
 import { onCourse, trial } from './trialState';
 import { hazardsFromPeople } from './crowdSim';
 import type { PlayerState } from './runner';
@@ -226,6 +227,16 @@ export function Traffic({ player, light, count, modern }: Props) {
     [parts],
   );
 
+  // the sports cars among them, drawn their own way
+  const fleet = useMemo(() => new SportsFleet(), []);
+  useEffect(() => {
+    const stop = makeAhead(fleet);
+    return () => {
+      stop();
+      fleet.dispose();
+    };
+  }, [fleet]);
+
   const paints = useMemo(
     () => ({
       list: PAINTS.map((c) => new THREE.Color(c)),
@@ -293,7 +304,9 @@ export function Traffic({ player, light, count, modern }: Props) {
     if (dt > 0) {
       const blockers = tmp.blockers;
       blockers.length = 0;
-      if (s.mode !== 'fly') blockers.push({ x: px, z: pz, you: true });
+      const fast = s.mode === 'ride' && s.ride.speed > TOO_FAST ? s.ride.speed : 0;
+      if (fast) blockers.push({ x: px, z: pz, you: true, vx: -Math.sin(s.ride.heading) * fast, vz: -Math.cos(s.ride.heading) * fast });
+      else if (s.mode !== 'fly') blockers.push({ x: px, z: pz, you: true });
       // and the ride, if it's been left in the road
       if (s.mode !== 'ride') blockers.push({ x: s.ride.x, z: s.ride.z });
       // (or parked while you drive a car you took)
@@ -354,6 +367,7 @@ export function Traffic({ player, light, count, modern }: Props) {
       tmp.part.makeScale(sx, sy, sz).setPosition(x, y, z);
       mesh.setMatrixAt(i, tmp.m.multiplyMatrices(frame, tmp.part));
     };
+    fleet.begin();
     for (const c of cars) {
       const t = CAR_TYPES[c.type];
       const dist = Math.hypot(c.x - camX, c.z - camZ);
@@ -369,6 +383,12 @@ export function Traffic({ player, light, count, modern }: Props) {
       tmp.part.makeRotationFromEuler(tmp.e);
       tmp.body.makeTranslation(0, t.wheelR, 0).multiply(tmp.part).multiply(tmp.m.makeTranslation(0, -t.wheelR, 0));
       tmp.body.premultiply(tmp.base);
+      if (night > 0.05 && dist < BEAMS && (c.type < SPORTS || !c.parked)) put(M.beams, nBeam++, tmp.base, 0, 0.05, t.len / 2 - 0.3, t.wid * 2.3, 1, c.type >= SPORTS ? 22 : 15);
+      if (c.type >= SPORTS) {
+        // (yours, or the one you've just left, is drawn whole: TakenCar.tsx)
+        if (c !== jack.car && c !== jack.left?.car) fleet.put(c, tmp.base, tmp.body, dist, night, blinkOn && (c.hazard > 0 || c.signal < 0), blinkOn && (c.hazard > 0 || c.signal > 0));
+        continue;
+      }
 
       const paint = c.type === BUS ? paints.bus : paints.list[c.paint];
       const bodyY = t.clear + t.bodyH / 2;
@@ -418,9 +438,9 @@ export function Traffic({ player, light, count, modern }: Props) {
       const hazard = c.hazard > 0;
       M.left.setColorAt(n, blinkOn && (hazard || c.signal < 0) ? amber : amberOff);
       M.right.setColorAt(n, blinkOn && (hazard || c.signal > 0) ? amber : amberOff);
-      if (night > 0.05 && dist < BEAMS) put(M.beams, nBeam++, tmp.base, 0, 0.05, t.len / 2 - 0.3, t.wid * 2.3, 1, 15);
       n++;
     }
+    fleet.end();
     const done = (mesh: THREE.InstancedMesh, k: number) => {
       mesh.count = k;
       mesh.instanceMatrix.needsUpdate = true;
@@ -442,6 +462,7 @@ export function Traffic({ player, light, count, modern }: Props) {
       {Object.entries(parts.meshes).map(([k, m]) => (
         <primitive key={k} object={m} />
       ))}
+      <primitive object={fleet.group} />
     </>
   );
 }

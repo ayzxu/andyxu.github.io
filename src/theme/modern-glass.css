@@ -354,7 +354,7 @@
     top: calc(var(--m-titlebar-h) + 52px);
   }
 
-  :root[data-theme="modern"] :is(.campus-speedo, .campus-fuel) {
+  :root[data-theme="modern"] :is(.campus-speedo, .campus-fuel, .campus-dash) {
     top: calc(var(--m-titlebar-h) + 10px);
   }
 }
@@ -564,6 +564,98 @@
 :root[data-theme="modern"] .campus-drift[data-state="boost"] {
   border-radius: var(--m-radius-pill);
   background: linear-gradient(90deg, #ff8a1f, #c74bff);
+}
+
+:root[data-theme="modern"] .campus-dash {
+  border: 0;
+  background: var(--lg-tint-text);
+  -webkit-backdrop-filter: var(--lg-backdrop-text);
+  backdrop-filter: var(--lg-backdrop-text);
+  box-shadow: var(--lg-rim), var(--lg-edge), var(--lg-lift-small);
+  color: var(--m-label);
+}
+
+:root[data-theme="modern"] .campus-dash path {
+  stroke: currentColor;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-dash-track {
+  stroke: currentColor;
+  opacity: 0.13;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-dash-red {
+  stroke: #ff3b30;
+  opacity: 0.4;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-dash-revs {
+  stroke-linecap: butt;
+  opacity: 0.86;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-dash-tick {
+  opacity: 0.45;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-dash-tick.is-red {
+  stroke: #ff3b30;
+  opacity: 0.9;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-dash-turbo {
+  stroke: #22b8ff;
+}
+
+:root[data-theme="modern"] .campus-dash[data-turbo="on"] .campus-dash-turbo {
+  stroke: #ff8a1f;
+  filter: drop-shadow(0 0 5px #ff8a1f);
+}
+
+:root[data-theme="modern"] .campus-dash[data-turbo="dry"] .campus-dash-turbo {
+  stroke: currentColor;
+  opacity: 0.45;
+}
+
+:root[data-theme="modern"] .campus-dash[data-turbo="dry"] .campus-dash-ready {
+  stroke: #22b8ff;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-speed {
+  margin-top: 55px;
+  font-size: 38px;
+  line-height: 1.05;
+}
+
+:root[data-theme="modern"] .campus-dash small {
+  font-family: var(--m-font);
+  font-size: var(--m-text-caption);
+  color: var(--m-label-2);
+}
+
+:root[data-theme="modern"] .campus-dash-gear {
+  bottom: 18px;
+  font-family: var(--m-font);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+:root[data-theme="modern"] .campus-dash .campus-drift {
+  padding: 3px 10px;
+  border-radius: var(--m-radius-pill);
+  background: var(--lg-tint-text);
+  -webkit-backdrop-filter: var(--lg-backdrop-text);
+  backdrop-filter: var(--lg-backdrop-text);
+}
+
+:root[data-theme="modern"] .campus-dash .campus-drift[data-state="boost"] {
+  background: linear-gradient(90deg, #ff8a1f, #c74bff);
+}
+
+:root[data-theme="modern"] .campus-garage-note {
+  font-size: var(--m-text-caption);
+  line-height: 1.35;
+  color: var(--m-label-2);
 }
 
 :root[data-theme="modern"] .campus-fuel {
@@ -1103,6 +1195,15 @@
 
 :root[data-theme="modern"] .is-touch .campus-speed {
   font-size: 22px;
+}
+
+:root[data-theme="modern"] .is-touch .campus-dash .campus-speed {
+  font-size: 40px;
+}
+
+:root[data-theme="modern"] .is-touch .campus-pad > .campus-pad-turbo:active {
+  background: var(--lg-glass-shine-soft), var(--lg-prominent);
+  color: var(--m-on-accent);
 }
 
 :root[data-theme="modern"] .is-touch .campus-hop-jet {

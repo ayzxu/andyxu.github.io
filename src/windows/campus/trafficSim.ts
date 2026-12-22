@@ -12,6 +12,7 @@
 import { sfx } from './sfx';
 import { floorAt, groundAt } from './world';
 import { network, pointOn, spotAround, waysOn, type Network, type Point, type Route, type Way } from './routes';
+import { CAR_BODIES, CAR_SIZE, type CarBody } from './sportsCars';
 
 export type CarType = {
   len: number;
@@ -36,10 +37,25 @@ export const CAR_TYPES: CarType[] = [
   { len: 4.8, wid: 1.95, bodyH: 0.86, clear: 0.4, cabinLen: 2.9, cabinH: 0.7, cabinBack: 0.35, boxy: false, wheelR: 0.38, wheelbase: 2.85 },
   { len: 5.3, wid: 2.0, bodyH: 1.3, clear: 0.36, cabinLen: 3.9, cabinH: 0.62, cabinBack: 0.45, boxy: true, wheelR: 0.36, wheelbase: 3.3 },
   { len: 12, wid: 2.55, bodyH: 2.0, clear: 0.34, cabinLen: 11.3, cabinH: 0.95, cabinBack: 0.1, boxy: true, wheelR: 0.5, wheelbase: 7.2 },
+  // and the sports cars (sportsCars.ts), in the order they're listed there
+  ...CAR_BODIES.map((b): CarType => {
+    const s = CAR_SIZE[b];
+    return { len: s.len, wid: s.wid, bodyH: s.height * 0.55, clear: 0.12, cabinLen: 1.9, cabinH: s.height * 0.45 - 0.12, cabinBack: 0.25, boxy: false, wheelR: s.wheelR[0], wheelbase: s.wheelbase };
+  }),
 ];
 export const BUS = 4;
+/** The first of the sports cars among the types */
+export const SPORTS = 5;
+/** Which sports car a type is, if it is one */
+export const sportsBody = (type: number): CarBody | null => CAR_BODIES[type - SPORTS] ?? null;
+/** How many of the cars on the roads are sports cars, and how that's shared
+    out: a Peregrine going by is an event */
+export const RARE = 0.07;
+const SHARE = [0.36, 0.32, 0.22, 0.1];
 
 export const PAINTS = ['#ecebe6', '#16181c', '#a3a8ad', '#5b6066', '#1f3a5f', '#8f1d1d', '#5a1a22', '#2f4a3a', '#c8b48c', '#2c5d8c', '#e4e2dc', '#31343a'];
+/** What the sports cars come in: nobody buys one of those in beige */
+export const LOUD_PAINTS = ['#d11a1f', '#f2b705', '#0b6fd6', '#ff5a1f', '#12a05c', '#ecebe6', '#15161a', '#6a2bd9', '#c9ccd2'];
 
 export type Car = {
   type: number;
@@ -90,6 +106,8 @@ export type Car = {
       you got out and left it where it stopped, nobody at the wheel */
   driven: boolean;
   parked: boolean;
+  /** pulled over to the kerb for someone coming far too fast, 0 … 1 */
+  shy: number;
 };
 
 /** The cars on the roads now (Traffic.tsx fills and drives this) */
@@ -100,17 +118,20 @@ const tp = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
 
 /** Where on the road a car wants to be: on its line, in its lane */
 function target(net: Network, c: Car, out: Point) {
-  pointOn(net.routes[c.route], c.d, out);
+  const r = net.routes[c.route];
+  pointOn(r, c.d, out);
   const fx = out.ux * c.dir;
   const fz = out.uz * c.dir;
-  out.x += -fz * c.lane;
-  out.z += fx * c.lane;
+  // (pulled over, its near side to the kerb)
+  const lane = c.lane + c.shy * Math.max(0, Math.min(1.5, r.half - CAR_TYPES[c.type].wid / 2 - 0.15 - c.lane));
+  out.x += -fz * lane;
+  out.z += fx * lane;
   return out;
 }
 
 function cruiseFor(half: number, type: number) {
   const base = half >= 5 ? 13.5 : half >= 3.5 ? 11 : 8;
-  return base * (0.85 + Math.random() * 0.25) * (type === BUS ? 0.85 : 1);
+  return base * (0.85 + Math.random() * 0.25) * (type === BUS ? 0.85 : type >= SPORTS ? 1.15 : 1);
 }
 
 function laneFor(half: number) {
@@ -130,7 +151,16 @@ export function placeCar(c: Car, net: Network, route: number, d: number) {
   const wide = r.half >= 4;
   const roll = Math.random();
   c.type = wide && roll < 0.08 ? BUS : roll < 0.2 ? 3 : roll < 0.48 ? 2 : roll < 0.68 ? 1 : 0;
-  c.paint = c.type === BUS ? 0 : Math.floor(Math.random() * PAINTS.length);
+  if (roll > 1 - RARE) {
+    let k = (1 - roll) / RARE;
+    c.type = SPORTS;
+    for (const share of SHARE) {
+      if (k < share || c.type === CAR_TYPES.length - 1) break;
+      k -= share;
+      c.type++;
+    }
+  }
+  c.paint = c.type === BUS ? 0 : Math.floor(Math.random() * (c.type >= SPORTS ? LOUD_PAINTS : PAINTS).length);
   c.lane = laneFor(r.half);
   c.cruise = cruiseFor(r.half, c.type);
   c.speed = c.cruise * 0.6;
@@ -149,6 +179,7 @@ export function placeCar(c: Car, net: Network, route: number, d: number) {
   c.kx = c.kz = 0;
   c.braking = false;
   c.driven = c.parked = false;
+  c.shy = 0;
 }
 
 export function newCar(): Car {
@@ -185,6 +216,7 @@ export function newCar(): Car {
     far: 0,
     driven: false,
     parked: false,
+    shy: 0,
   };
 }
 
@@ -277,7 +309,25 @@ function advance(net: Network, c: Car, dist: number) {
 
 /** Others in the road ahead of a car that it should stop for (the player,
     people) */
-export type Hazard = { x: number; z: number; you?: boolean };
+export type Hazard = { x: number; z: number; you?: boolean; vx?: number; vz?: number };
+
+/** Going faster than this at a car, m/s, and it gets out of your way: it
+    sees you this many seconds off, pulls in to the kerb and slows down */
+export const TOO_FAST = 26;
+const SEEN = 2.6;
+
+/** Whether something going (vx, vz) at (x, z) is about to come past a car
+    within a lane of it, fast */
+function bearingDown(c: Car, b: Hazard): boolean {
+  if (!b.vx && !b.vz) return false;
+  const vx = b.vx! - Math.sin(c.yaw) * c.speed;
+  const vz = b.vz! - Math.cos(c.yaw) * c.speed;
+  const v2 = vx * vx + vz * vz;
+  const dx = c.x - b.x;
+  const dz = c.z - b.z;
+  const t = (dx * vx + dz * vz) / v2;
+  return t > 0 && t < SEEN && Math.hypot(dx - vx * t, dz - vz * t) < 4;
+}
 
 /* Horns: only ever at the player, not before they've stood in the way a
    while, and never more than one anywhere every few seconds */
@@ -349,7 +399,9 @@ export function driveCars(dt: number, blockers: Hazard[]) {
       /* people (and the player) in the road; stood there long, they get honked at */
       let held = false;
       let you = false;
+      let shy = false;
       for (const b of blockers) {
+        if (b.vx !== undefined && !shy && bearingDown(c, b)) shy = true;
         const dx = b.x - c.x;
         const dz = b.z - c.z;
         if (Math.abs(dx) > 24 || Math.abs(dz) > 24) continue;
@@ -362,6 +414,8 @@ export function driveCars(dt: number, blockers: Hazard[]) {
           you ||= !!b.you && ahead < 12;
         }
       }
+      if (shy) want = Math.min(want, c.cruise * 0.45);
+      c.shy += ((shy ? 1 : 0) - c.shy) * (1 - Math.exp(-dt * (shy ? 6 : 1.1)));
       c.wait += dt;
       if (!(held && you && c.speed < 1.2) && c.wait > 0) c.wait = 0;
       if (c.wait > HORN_AFTER && c.far < 60 && hornClock > HORN_GAP) {
@@ -400,7 +454,7 @@ export function driveCars(dt: number, blockers: Hazard[]) {
     // front wheels at the angle that makes this turn (a bicycle model), body leaning out
     const steer = c.speed > 0.5 ? Math.atan((type.wheelbase * c.yawRate) / c.speed) : c.steer;
     c.steer += (Math.max(-0.6, Math.min(0.6, steer)) - c.steer) * Math.min(1, dt * 8);
-    c.lean += (Math.max(-0.06, Math.min(0.06, c.speed * c.yawRate * (c.type >= 3 ? 0.011 : 0.008))) - c.lean) * Math.min(1, dt * 4);
+    c.lean += (Math.max(-0.06, Math.min(0.06, c.speed * c.yawRate * (c.type >= SPORTS ? 0.003 : c.type >= 3 ? 0.011 : 0.008))) - c.lean) * Math.min(1, dt * 4);
     c.hazard = Math.max(0, c.hazard - dt);
 
     /* on the road surface, nose up or down with the hill (close by only) */
@@ -471,10 +525,14 @@ export function outOfCars(x: number, z: number, r: number, y: number, ok: (x: nu
   return null;
 }
 
+/** The hardest a car's hit counts for, m/s */
+const HARDEST = 38;
+
 /** Run into a car at (vx, vz) m/s: it's shoved, stops, and puts its hazards on */
 export function bumpCar(c: Car, vx: number, vz: number) {
   if (c.hazard > 3.6) return; // one knock at a time
-  const k = c.type === BUS ? 0.05 : 0.22;
+  // (no harder than anything but a sports car could: it isn't knocked into the river)
+  const k = (c.type === BUS ? 0.05 : 0.22) * Math.min(1, HARDEST / Math.max(1, Math.hypot(vx, vz)));
   c.kx += vx * k;
   c.kz += vz * k;
   c.speed *= 0.3;

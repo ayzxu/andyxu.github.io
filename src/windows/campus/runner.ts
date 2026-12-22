@@ -20,7 +20,9 @@
 import * as THREE from 'three';
 import { groundAt, isFree } from './world';
 import { initialRide, type Boarding, type RideState } from './drive';
-import { SKATE_HIPS, type Body } from './vehicle';
+import { SKATE_HIPS, type Body, type Spec } from './vehicle';
+import { isCarBody } from './sportsCars';
+import { carSpot } from './carPark';
 import { LOB_RELEASE, PASS_RELEASE } from './arena';
 import { thrownBody, type Thrown } from './thrown';
 import { PUSH_OFF, PUSH_ON, PUSH_STEP, SKATE_TUCK, STUMBLE, landCrouch, popPitch, skateYaw, stumbling, type SkateState } from './skate';
@@ -162,7 +164,10 @@ export function initialPlayer(): PlayerState {
 }
 
 /** The ride waits a couple of steps to your right, pointing the way you look */
-export function parkBeside(x: number, z: number, facing: number): RideState {
+export function parkBeside(x: number, z: number, facing: number, spec?: Spec): RideState {
+  // (a car needs more room, and is parked with its door beside you)
+  const spot = spec?.car ? carSpot(x, z, undefined, facing, spec) : null;
+  if (spot) return initialRide(spot.x, spot.z, spot.heading);
   const right = { x: Math.cos(facing), z: -Math.sin(facing) };
   for (const d of [2.4, -2.4, 3.6, -3.6]) {
     const px = x + right.x * d;
@@ -1041,6 +1046,12 @@ const RIDER: Record<Body, RiderPose> = {
   skate: { spine: 0.14, hip: -0.5, splay: 0.24, knee: 0.95, ankle: -0.45, shoulder: 0.1, armSplay: 0.32, elbow: -0.5, neck: -0.05 },
   // lying inside the buggy, out of sight
   buggy: { spine: 0, hip: 0, splay: 0.05, knee: 0, ankle: 0, shoulder: -3, armSplay: 0.1, elbow: 0, neck: 0 },
+  // laid back in a sports car's bucket seat, legs out to the pedals (its
+  // seats are laid back by as much: sportsCarModel.ts), the head brought up
+  bessemer: { spine: -0.34, hip: -1.5, splay: 0.1, knee: 0.52, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.3 },
+  tanuki: { spine: -0.36, hip: -1.52, splay: 0.1, knee: 0.5, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.31 },
+  razorbill: { spine: -0.4, hip: -1.5, splay: 0.1, knee: 0.4, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.35 },
+  peregrine: { spine: -0.42, hip: -1.5, splay: 0.1, knee: 0.4, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.37 },
 };
 
 /**
@@ -1092,7 +1103,8 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   if (dt > 0) {
     const accel = w.primed ? THREE.MathUtils.clamp((feel.speed - w.was) / dt, -30, 30) : 0;
     // (back only as far as your arms let you: your hands are on the grips)
-    const back = body === 'kart' ? 0.19 : body === 'scooter' ? 0.03 : 0.1;
+    // (strapped into a sports car's seat, there's nowhere to go but forward against the belts)
+    const back = isCarBody(body) ? 0.015 : body === 'kart' ? 0.19 : body === 'scooter' ? 0.03 : 0.1;
     const to = THREE.MathUtils.clamp(-accel * WEIGHT_PULL, -back * 0.65, 0.3) - (feel.boost ? back * 0.3 : 0);
     const n = Math.max(1, Math.ceil(dt / 0.008));
     const h = dt / n;
@@ -1113,14 +1125,17 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
   w.wasAir = feel.airborne;
   const pitch = w.p + 0.12 * w.sink - 0.06 * w.up;
   // (the shoulders turn with the bars, and you come over them a little: the outside hand has further to go)
-  rig.spine.rotation.y += steer * 0.34;
-  rig.spine.rotation.x += Math.abs(steer) * 0.16;
+  if (!isCarBody(body)) {
+    rig.spine.rotation.y += steer * 0.34;
+    rig.spine.rotation.x += Math.abs(steer) * 0.16;
+  }
   // (sat in a kart there's less of you to throw about, and nothing to stand on)
-  const seated = body === 'kart' ? 0.55 : 1;
+  const sat = body === 'kart' || isCarBody(body);
+  const seated = isCarBody(body) ? 0.22 : sat ? 0.55 : 1;
   rig.spine.rotation.x += pitch * seated;
   // the head stays on the road
   rig.neck.rotation.x -= pitch * seated * 0.8;
-  rig.body.position.y += (0.07 * w.up - 0.07 * w.sink) * (body === 'kart' ? 0.2 : 1);
+  rig.body.position.y += (0.07 * w.up - 0.07 * w.sink) * (sat ? 0.2 : 1);
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
     // the hands stay on the grips: as the chest comes over them the arms
@@ -1128,16 +1143,16 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
     rig.shoulder[i].rotation.x += pitch * seated * 0.8;
     rig.elbow[i].rotation.x -= Math.max(-0.25, pitch * seated * 1.1) + 0.2 * w.sink;
     // up on the pegs in the air, the knees taking the landing
-    if (body !== 'kart') {
+    if (!sat) {
       rig.hip[i].rotation.x += 0.16 * w.up - 0.1 * w.sink;
       rig.knee[i].rotation.x += -0.22 * w.up + 0.16 * w.sink;
     }
     // the inside knee out into a drift, the outside one tucked in
     const inside = feel.drift * side;
-    if (body !== 'kart') rig.hip[i].rotation.z += side * (inside > 0 ? 0.3 : -0.06) * Math.abs(feel.drift);
+    if (!sat) rig.hip[i].rotation.z += side * (inside > 0 ? 0.3 : -0.06) * Math.abs(feel.drift);
   }
   // and the chest and head into it
-  rig.spine.rotation.z += 0.12 * feel.drift;
+  rig.spine.rotation.z += (isCarBody(body) ? 0.05 : 0.12) * feel.drift;
   rig.neck.rotation.y += 0.2 * feel.drift;
 }
 

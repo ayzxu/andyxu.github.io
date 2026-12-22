@@ -74,7 +74,7 @@ import {
   loadGarage,
   saveGarage,
   specFor,
-  statsFor,
+  barsFor,
   type GarageBody,
   type Garage,
   type Paint,
@@ -110,6 +110,9 @@ import { CursorFree } from './CursorFree';
 import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_LABEL, SKIN_TONES, TOP_COLOURS, fitsFor, loadCloset, saveCloset, type Build, type Closet, type Fit, type Hair, type Swatch } from './closet';
 import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
 import { GuideCard } from './GuideCard';
+import { CAR_BLURB, isCarBody } from './sportsCars';
+import { carSpot, fits } from './carPark';
+import { CarDash } from './CarHud';
 
 /** A field of view as the lens that gives it on a full-frame camera */
 const lens = (fov: number) => `${Math.round(12 / Math.tan((fov * Math.PI) / 360))} mm`;
@@ -120,7 +123,7 @@ function startAt(s: PlayerState, v: SharedView) {
   const floor = floorAt(v.x, v.z);
   if (!isFree(v.x, v.z, 0.45, floor.y)) return;
   Object.assign(s, { x: v.x, z: v.z, y: floor.y, onDeck: floor.deck, yaw: v.yaw, facing: v.yaw, pitch: -0.15, camY: floor.y + 1.75 });
-  Object.assign(s.ride, parkBeside(s.x, s.z, s.facing));
+  Object.assign(s.ride, parkBeside(s.x, s.z, s.facing, specFor(loadGarage())));
 }
 
 const stamp = () => {
@@ -132,6 +135,11 @@ const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
 
 /** Mouse movement while the pointer is locked counts for less than a drag */
 const LOCKED_LOOK = 0.6;
+
+/** The garage's rides, and its sports cars, a row of each */
+const garageRow = (cars: boolean) => Object.fromEntries(Object.entries(BODY_LABEL).filter(([b]) => isCarBody(b) === cars)) as Record<GarageBody, string>;
+const RIDE_LABEL = garageRow(false);
+const CAR_LABEL = garageRow(true);
 
 /** How each paint shows in the garage's swatches */
 const SWATCH: Record<Paint, string> = {
@@ -787,7 +795,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         setMode('walk');
       }
       // bring the ride over if it's been left across campus
-      if (s.mode === 'walk' && Math.hypot(s.ride.x - s.x, s.ride.z - s.z) > 10) Object.assign(s.ride, parkBeside(s.x, s.z, s.facing));
+      if (s.mode === 'walk' && Math.hypot(s.ride.x - s.x, s.ride.z - s.z) > 10) Object.assign(s.ride, parkBeside(s.x, s.z, s.facing, specFor(garage)));
     }
   };
 
@@ -798,7 +806,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       or the button); otherwise stood beside it at once */
   const getOff = (s: PlayerState, jump = false) => {
     if (jack.car) leaveCar(s, jump);
-    else dismount(s, jump);
+    else dismount(s, jump, specFor(garage));
     setInCar(false);
   };
 
@@ -892,6 +900,21 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       setMode('ride');
     }
     focusView();
+  };
+
+  /** Another ride chosen in the garage: a car needs more room than a
+      scooter did, so it's moved to where there is some */
+  const chooseRide = (body: GarageBody) => {
+    const s = player.current;
+    const next = { ...garage, body };
+    const spec = specFor(next);
+    const r = s.ride;
+    if (spec.car && !jack.car && !fits(r.x, r.z, r.y, r.heading, spec)) {
+      const spot = carSpot(s.x, s.z, s.y, s.facing, spec);
+      if (spot) Object.assign(r, { ...spot, y: floorAt(spot.x, spot.z).y, speed: 0, slide: 0, pitch: 0, lean: 0 });
+      if (s.mode === 'ride') syncRider(s);
+    }
+    setGarage(next);
   };
 
   const toggleJet = () => {
@@ -1084,7 +1107,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       goal: { n: l.n, x: v.x, z: v.z },
     });
     if (riding) {
-      Object.assign(s.ride, { x: v.x, z: v.z, y: floor.y, onDeck: floor.deck, heading: v.yaw, speed: 0, vy: 0, airborne: false });
+      const spec = specFor(garage);
+      // (a car, where there's room for one)
+      const spot = (spec.car && carSpot(v.x, v.z, floor.y, v.yaw, spec)) || { x: v.x, z: v.z, heading: v.yaw };
+      Object.assign(s.ride, { ...spot, y: floor.y, onDeck: floor.deck, speed: 0, vy: 0, airborne: false });
       Object.assign(s.ride, { drift: 0, tier: 0, boost: 0, slide: 0, pitch: 0, lean: 0 });
       syncRider(s);
     }
@@ -1478,6 +1504,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       case 'KeyG':
         if (!e.repeat) openPanel('garage');
         return;
+      case 'KeyN':
+        // (the turbo, held, in a sports car: the scene reads it)
+        s.keys.add('KeyN');
+        return;
       case 'KeyU':
         if (!e.repeat) openPanel('closet');
         return;
@@ -1632,7 +1662,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
   const modern = theme === 'modern';
   const q = QUALITY[graphics.quality];
-  const stats = statsFor(garage);
+  const stats = barsFor(garage);
+  /** in a sports car: your own, or one you took */
+  const sporty = mode === 'ride' && race === 'off' && isCarBody((inCar && jack.spec?.body) || garage.body);
 
   // the line along the bottom: only what matters here and now; every key is
   // on the controls page (H)
@@ -1643,7 +1675,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     mode === 'fly'
       ? [locked ? 'Move the mouse to turn and climb' : 'Click, then move the mouse to turn and climb', helpKey, esc]
       : mode === 'ride'
-        ? [locked ? '' : 'Click to look around', 'Shift drift', `E ${inCar ? 'get out' : 'get off'}`, helpKey, esc]
+        ? [locked ? '' : 'Click to look around', sporty ? 'N turbo' : '', 'Shift drift', `E ${inCar ? 'get out' : 'get off'}`, helpKey, esc]
         : onFerris
           ? [locked ? '' : 'Click to look around', wheelPhase === 'call' ? 'E walk away' : 'E get off', 'V view', helpKey, esc]
           : [
@@ -1896,7 +1928,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         mode === 'walk'
           ? 'Carnegie Mellon campus. Click to look around with the mouse; Escape gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block; by a soccer goal it starts a penalty shootout: the arrow keys aim, Space runs up, and Space again in the green shoots), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, ` to switch the look between 1984 and today, M to mute. H opens the controls page with every key; O puts the view in full screen.'
           : mode === 'ride'
-            ? `Carnegie Mellon campus, ${inCar ? 'driving a car you took' : 'riding'}. W to go, S to brake, A and D to steer; hold Shift while steering to drift and let go to boost. E to ${inCar ? 'get out' : 'get off'}. H for the controls, O for full screen.`
+            ? `Carnegie Mellon campus, ${inCar ? 'driving a car you took' : 'riding'}. W to go, S to brake, A and D to steer; hold Shift while steering to drift and let go to boost.${sporty ? ' Hold N for the turbo.' : ''} E to ${inCar ? 'get out' : 'get off'}. H for the controls, O for full screen.`
             : 'Carnegie Mellon campus, flyover. Move the mouse to turn and climb; scroll to come closer. H for the controls, O for full screen.'
       }
       onKeyDown={onKeyDown}
@@ -2229,7 +2261,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             {panel === 'garage' && (
               <div className="campus-panel campus-garage" id="campus-garage" role="dialog" aria-label="Garage">
                 <p className="campus-panel-title">Garage</p>
-                <Segmented<GarageBody> label="Ride" value={garage.body as GarageBody} options={BODY_LABEL} onChange={(body) => setGarage((g) => ({ ...g, body }))} />
+                <Segmented<GarageBody> label="Ride" value={garage.body as GarageBody} options={RIDE_LABEL} onChange={(body) => chooseRide(body)} />
+                <Segmented<GarageBody> label="Sports cars" value={garage.body as GarageBody} options={CAR_LABEL} onChange={(body) => chooseRide(body)} />
+                {isCarBody(garage.body) && (
+                  <p className="campus-garage-note">
+                    {CAR_BLURB[garage.body]} {Math.round(specFor(garage).maxSpeed * 3.6)} km/h, {Math.round((specFor(garage).maxSpeed + specFor(garage).car!.turbo.top) * 3.6)} with the turbo on.
+                  </p>
+                )}
                 <Segmented<Wheels>
                   label="Wheels"
                   value={garage.wheels}
@@ -2434,7 +2472,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           </p>
         )}
 
-        {mode === 'ride' && !panel && !shooting && (
+        {sporty && !panel && !shooting && <CarDash hud={hud} />}
+        {mode === 'ride' && !sporty && !panel && !shooting && (
           <div className="campus-speedo" aria-hidden>
             <span
               className="campus-speed"
@@ -2680,6 +2719,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     <button type="button" className="mac-button" aria-label={inCar ? 'Get out' : 'Get off'} onClick={toggleOwnRide}>
                       Exit
                     </button>
+                    {sporty && (
+                      <button type="button" className="mac-button campus-pad-turbo" {...holdKey('Turbo')}>
+                        Turbo
+                      </button>
+                    )}
                   </>
                 ) : onFerris ? (
                   <>

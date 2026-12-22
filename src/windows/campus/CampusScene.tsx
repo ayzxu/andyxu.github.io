@@ -88,6 +88,12 @@ import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive'
 import { skateLine } from './skate';
 import { specFor, type Garage, type Spec } from './vehicle';
 import { Ride } from './Ride';
+import { TakenCar } from './TakenCar';
+import { CarFx } from './CarFx';
+import { DashFeed } from './CarHud';
+import { driverEye, eyePitch, fallBack, openUp, tremble } from './carCamera';
+import { enterCar } from './carPark';
+import { CAR_SIZE, isCarBody } from './sportsCars';
 import { Snowballs } from './Snowballs';
 import { Trial } from './Trial';
 import { Pushers } from './PusherCrew';
@@ -294,7 +300,9 @@ export default function CampusScene({
       <Landmarks fencePaint={fencePaint} />
       <ChessTable still={reducedMotion} />
       <Carnival light={light} />
-      <Ride player={player} garage={garage} seat={seat} modern={modern} />
+      <Ride player={player} garage={garage} seat={seat} modern={modern} light={light} />
+      <TakenCar player={player} seat={seat} light={light} modern={modern} />
+      <CarFx player={player} light={light} modern={modern} effects={reducedMotion ? 0 : graphics.fovEffects} />
       <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} still={reducedMotion} />
       <Visitors player={player} hud={hud} />
       <Guide player={player} garage={garage} touch={touch} modern={modern} />
@@ -314,6 +322,7 @@ export default function CampusScene({
       <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
       {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
       <HudFeed player={player} hud={hud} />
+      <DashFeed player={player} />
       <Sound player={player} garage={garage} light={light} volume={volume} />
       <Buskers hud={hud} volume={volume * graphics.music} />
       <Anisotropy level={graphics.aniso} modern={modern} garage={garage} />
@@ -1507,7 +1516,11 @@ function Runner({
     // (lying inside a buggy, nobody sees them, nor in a car, once they're
     // in; lining up a kick, the camera's behind them)
     const boarding = s.mode === 'ride' && !!s.boarding;
-    rig.root.visible = ((view === 'behind' ? !s.camClose : s.camOut) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && (boarding || (!(s.mode === 'ride' && body === 'buggy') && !jack.car)) && !topple.on;
+    // (what you're on: your own ride, or a car you took, a sports car's
+    // seat being one you're seen in)
+    const on = (jack.car ? jack.spec!.body : body) as Garage['body'];
+    const inCar = !!jack.car && !isCarBody(on);
+    rig.root.visible = ((view === 'behind' ? !s.camClose : s.camOut) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && (boarding || (!(s.mode === 'ride' && on === 'buggy') && !inCar)) && !topple.on;
     // (posed for this: over from whatever you were doing the frame before,
     // if anyone could see it)
     const posed = (what: string, T?: number) => {
@@ -1521,7 +1534,7 @@ function Runner({
     // nothing where there's a seat back it would go through; put on and
     // taken off, rather than there one frame and gone the next
     if (!photo.on) {
-      const backed = !!onWheel?.sitting || (s.mode === 'ride' && (body === 'kart' || body === 'buggy' || !!jack.car));
+      const backed = !!onWheel?.sitting || (s.mode === 'ride' && (body === 'kart' || body === 'buggy' || !!jack.car || isCarBody(body)));
       const k = still ? 1 : Math.min(1, dt * 14);
       const w = onBack.current;
       w.jet += ((s.jet.equipped && !backed ? 1 : 0) - w.jet) * k;
@@ -1569,7 +1582,7 @@ function Runner({
     if (s.mode === 'ride' && s.boarding && (jack.car || seat.current)) {
       // getting on: up off the ground where you stood, round to face the
       // way the ride does, and down onto its seat (or in at a car's door)
-      if (jack.car) {
+      if (inCar) {
         // (the driver's seat: where their eyes are along it, a bus's right up front)
         const to = along(s.ride.heading);
         const d = jack.spec?.eye[1] ?? 0;
@@ -1579,11 +1592,13 @@ function Runner({
         seat.current!.getWorldPosition(hipsAt);
         seat.current!.getWorldQuaternion(seatTurn);
       }
-      const [x, y, z, k] = boardingAt(s.boarding, hipsAt.x, hipsAt.y, hipsAt.z);
+      const [bx, by, bz, k] = boardingAt(s.boarding, hipsAt.x, hipsAt.y, hipsAt.z);
+      // (through the door of a sports car, under its roof, rather than over the top)
+      const [x, y, z] = isCarBody(on) ? enterCar(s.boarding.from, k, hipsAt.x, hipsAt.y, hipsAt.z, s.ride.heading, CAR_SIZE[on].wid / 2, CAR_SIZE[on].seat[0]) : [bx, by, bz];
       rig.root.position.set(x, y, z);
       wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.boarding.facing + Math.PI);
       rig.root.quaternion.slerpQuaternions(wheelYaw, seatTurn, THREE.MathUtils.smoothstep(k, 0.1, 0.9));
-      poseBoarding(rig, anim.current, jack.car ? 'kart' : body, k, dt);
+      poseBoarding(rig, anim.current, inCar ? 'kart' : on, k, dt);
       posed('board', 0.16);
       return;
     }
@@ -1593,8 +1608,8 @@ function Runner({
       seat.current.getWorldQuaternion(rig.root.quaternion);
       // (into a drift and out of it, the body goes with it)
       drift.current += (s.ride.drift - drift.current) * Math.min(1, dt * 9);
-      poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, body === 'skate' || body === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: drift.current, boost: s.ride.boost > 0, airborne: s.ride.airborne });
-      if (body === 'skate') poseSkater(rig, s.ride.skate, s.ride.steer, seat.current.position.y);
+      poseRider(rig, anim.current, on, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, on === 'skate' || on === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: drift.current, boost: s.ride.boost > 0, airborne: s.ride.airborne });
+      if (on === 'skate') poseSkater(rig, s.ride.skate, s.ride.steer, seat.current.position.y);
       // both hands on the grips, wherever your weight's thrown and the bars are turned
       const grips = seat.current.userData.grips as THREE.Object3D[] | undefined;
       posed('ride');
@@ -2013,7 +2028,7 @@ function rideInput(s: PlayerState): RideInput {
   if (s.joy.y < -0.15) throttle = Math.max(throttle, Math.min(1, -s.joy.y * 1.3));
   if (s.joy.y > 0.35) brake = Math.max(brake, s.joy.y);
   steer = THREE.MathUtils.clamp(steer - s.joy.x * 1.25, -1, 1);
-  return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift') };
+  return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift'), turbo: held(s, 'KeyN', 'Turbo') };
 }
 
 /** A game's broadcast camera: on springs after where it asks (courtCam.ts),
@@ -2052,6 +2067,9 @@ const LEGS = 28;
 const TURN_GATHER = 150;
 /** and in a game, where there's a ball to get round to */
 const TURN_GATHER_GAME = 260;
+
+/** A sports car's camera shaking, just now */
+const trembling = { x: 0, y: 0, roll: 0 };
 
 /** Which frame it is, and the last one the chase camera drew */
 const chasing = { frame: 0, last: -9 };
@@ -2813,8 +2831,14 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
         s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over) - s.pitch) * Math.min(1, dt * 1.6);
       }
-      const shake = reducedMotion ? 0 : r.bump * 0.12 + (bobbing ? Math.min(1, Math.abs(r.speed) / 25) * 0.006 : 0);
-      if (eyes) {
+      // (a sports car's camera is carCamera.ts's)
+      const fast = spec.car ? (r.car ?? null) : null;
+      const shake = reducedMotion || fast ? 0 : r.bump * 0.12 + (bobbing ? Math.min(1, Math.abs(r.speed) / 25) * 0.006 : 0);
+      if (eyes && spec.car) {
+        // in the driver's seat
+        driverEye(r, spec, camera.position);
+        camera.rotation.set(s.pitch + eyePitch(r), s.yaw, r.lean * 0.7 - (fast?.roll ?? 0), 'YXZ');
+      } else if (eyes) {
         // at the rider's eyes, leaning with the ride
         const h = r.heading + r.slide;
         const f = along(h);
@@ -2828,11 +2852,17 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         camera.rotation.set(s.pitch - r.pitch * 0.8, s.yaw, r.lean * 0.7, 'YXZ');
       } else {
         // (further back and higher for a car, the more so the bigger it is)
-        const view = jack.car ? carView(jack.car.type) : null;
-        chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, s.zoom * 0.88 + (view ? view.back : 0) + Math.abs(r.speed) * 0.045 + 1.7 * over, dt, r.airborne ? 5 : 12);
+        const view = jack.car ? carView(jack.car.type) : (spec.view ?? null);
+        chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, s.zoom * 0.88 + (view ? view.back : 0) + (fast ? fallBack(r, fast, reducedMotion) : Math.abs(r.speed) * 0.045) + 1.7 * over, dt, r.airborne ? 5 : 12);
         camera.position.y += Math.sin(r.rolled * 2.3) * shake;
       }
-      kick = THREE.MathUtils.smoothstep(Math.abs(r.speed), 8, spec.maxSpeed + 3) * 8 + (r.boost > 0 ? 6 : 0);
+      if (fast && !reducedMotion) {
+        tremble(r, fast, sim.time, !bobbing, trembling);
+        camera.translateX(trembling.x);
+        camera.translateY(trembling.y);
+        camera.rotateZ(trembling.roll);
+      }
+      kick = fast ? openUp(r, fast) : THREE.MathUtils.smoothstep(Math.abs(r.speed), 8, spec.maxSpeed + 3) * 8 + (r.boost > 0 ? 6 : 0);
     } else {
       s.speed = 0;
       s.fly.angle -= s.lookDX * 0.004;
@@ -2851,7 +2881,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       const r = s.ride;
       const sh = show.current;
       if (!reducedMotion) sh.angle += dt * 0.32;
-      const d = spec.body === 'kart' ? 3.3 : spec.body === 'skate' ? 3.1 : 3.6;
+      const d = spec.car ? 5.9 : spec.body === 'kart' ? 3.3 : spec.body === 'skate' ? 3.1 : 3.6;
       const a = r.heading + Math.PI + sh.angle;
       const cx = r.x - Math.sin(a) * d;
       const cz = r.z - Math.cos(a) * d;
