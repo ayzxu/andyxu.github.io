@@ -314,7 +314,14 @@ function paintFeatures(c: Ctx, features: Feature[], px: (x: number) => number, p
 
 /** The ground of a chunk as a canvas, `size` pixels a side, north up (row 0)
     and west left. `picture`: its aerial colours, a pixel a cell, if they came. */
-export function paintGround(chunk: Chunk, plan: Planned[], picture: CanvasImageSource | null, size: number): HTMLCanvasElement {
+export function paintGround(
+  chunk: Chunk,
+  plan: Planned[],
+  picture: CanvasImageSource | null,
+  size: number,
+  /** the picture is a bigger one (an aerial tile) that the chunk is only part of: its corner and side */
+  within?: { x0: number; z0: number; size: number },
+): HTMLCanvasElement {
   const n = chunk.n;
   const small = document.createElement('canvas');
   small.width = small.height = n;
@@ -322,7 +329,12 @@ export function paintGround(chunk: Chunk, plan: Planned[], picture: CanvasImageS
   let seen: Uint8ClampedArray | null = null;
   if (picture) {
     try {
-      sc.drawImage(picture, 0, 0, n, n);
+      if (within) {
+        const w = (picture as { width: number }).width;
+        const h = (picture as { height: number }).height;
+        const k = chunk.size / within.size;
+        sc.drawImage(picture, ((chunk.x0 - within.x0) / within.size) * w, ((chunk.z0 - within.z0) / within.size) * h, w * k, h * k, 0, 0, n, n);
+      } else sc.drawImage(picture, 0, 0, n, n);
       seen = sc.getImageData(0, 0, n, n).data;
     } catch {
       seen = null;
@@ -401,8 +413,8 @@ export function groundTexture(canvas: HTMLCanvasElement, aniso: number): THREE.C
 export function mottlePatch(material: THREE.MeshStandardMaterial, key: string) {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vCityAt;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityAt = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCityAt;\nvarying float vCityUp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 pWorld = modelMatrix * vec4(transformed, 1.0);\nvCityAt = pWorld.xz;\nvCityUp = pWorld.y;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -429,4 +441,200 @@ export function mottlePatch(material: THREE.MeshStandardMaterial, key: string) {
       );
   };
   material.customProgramCacheKey = () => key;
+}
+
+/** A ground that wears an aerial photograph. From the air the photograph
+    is the place itself; underfoot, at a metre a pixel, it's a blur. So near
+    the camera the chunk's painted ground (paintGround: crisp pavements,
+    lawns, pitch lines) comes through instead, tinted toward the photograph
+    so the two agree, and the photograph takes over by 220 m from the
+    air (660 m from the street, where it would lie on the road as a blur). The
+    photograph is sharpened a little (each pixel pushed away from its
+    neighbours' average) and its flat midday light lifted, as the eye would. */
+export function photoPatch(material: THREE.MeshStandardMaterial, key: string, paint: { texture: THREE.Texture; x0: number; z0: number; size: number }) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uPaint = { value: paint.texture };
+    shader.uniforms.uChunk = { value: new THREE.Vector3(paint.x0, paint.z0, paint.size) };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCityAt;\nvarying float vCityUp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 pWorld = modelMatrix * vec4(transformed, 1.0);\nvCityAt = pWorld.xz;\nvCityUp = pWorld.y;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vCityAt;
+        varying float vCityUp;
+        uniform sampler2D uPaint;
+        uniform vec3 uChunk;
+        float pHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float pNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(pHash(i), pHash(i + vec2(1.0, 0.0)), u.x), mix(pHash(i + vec2(0.0, 1.0)), pHash(i + vec2(1.0, 1.0)), u.x), u.y);
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float pDist = length(vViewPosition);
+        #ifdef USE_MAP
+          vec2 pTexel = 1.0 / vec2(textureSize(map, 0));
+          vec3 pAround = (texture2D(map, vMapUv + vec2(pTexel.x, 0.0)).rgb + texture2D(map, vMapUv - vec2(pTexel.x, 0.0)).rgb + texture2D(map, vMapUv + vec2(0.0, pTexel.y)).rgb + texture2D(map, vMapUv - vec2(0.0, pTexel.y)).rgb) * 0.25;
+          diffuseColor.rgb = max(vec3(0.0), diffuseColor.rgb + (diffuseColor.rgb - pAround) * 0.9 * (1.0 - smoothstep(150.0, 700.0, pDist)));
+        #endif
+        // (a little more light and colour than the camera in the aeroplane caught)
+        float pLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb = mix(vec3(pLum), diffuseColor.rgb, 1.18) * 1.12;
+        // (between the painted ground underfoot and the far view, a metre a pixel is soft: a fine
+        // grain over it, as film has, gives the eye the detail the picture hasn't)
+        float pGrain = pNoise(vCityAt * 2.3) * 0.5 + pNoise(vCityAt * 6.7 + 9.2) * 0.5;
+        diffuseColor.rgb *= 1.0 + (pGrain - 0.5) * 0.16 * (1.0 - smoothstep(180.0, 520.0, pDist));
+        // underfoot: the painted ground, pulled a third of the way to the photograph's own colour
+        // (from the street the photograph is trees' crowns laid flat over the road: the painted
+        // ground holds three times as far for a camera at eye height as for one in the air)
+        float pReach = mix(3.0, 1.0, smoothstep(12.0, 110.0, cameraPosition.y - vCityUp));
+        float pNear = 1.0 - smoothstep(70.0 * pReach, 220.0 * pReach, pDist);
+        if (pNear > 0.0) {
+          vec3 pPainted = texture2D(uPaint, (vCityAt - uChunk.xy) / uChunk.z).rgb;
+          float pTurf = clamp((pPainted.g - max(pPainted.r, pPainted.b)) * 6.0, 0.0, 1.0);
+          float pFine = pNoise(vCityAt * 1.3) * 0.6 + pNoise(vCityAt * 4.1 + 3.1) * 0.4;
+          pPainted *= 1.0 + (pFine - 0.5) * mix(0.07, 0.24, pTurf) * (1.0 - smoothstep(40.0, 200.0, pDist));
+          // (grass takes the photograph's own green; paving keeps its own colour, whatever hangs over it)
+          pPainted = mix(pPainted, diffuseColor.rgb, 0.08 + 0.26 * pTurf);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pPainted, pNear);
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => key;
+}
+
+/** Streets that give way to the aerial photograph with distance, exactly as
+    the ground they lie on does (photoPatch): drawn underfoot, with their
+    lines and kerbs; from the air the street the aeroplane saw, its cars,
+    its crossings, the trees that hang over it. Laid over a material that
+    patchPathMaterial has already taught (it has `vGround`, where on the
+    ground a fragment is). Not under snow: a ploughed street is as it's drawn. */
+export function roadPhotoPatch(material: THREE.MeshStandardMaterial, key: string, air: { texture: THREE.Texture; x0: number; z0: number; size: number }, snow: { value: number }) {
+  const before = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    shader.uniforms.uAir = { value: air.texture };
+    shader.uniforms.uAirAt = { value: new THREE.Vector3(air.x0, air.z0, air.size) };
+    shader.uniforms.uAirSnow = snow;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vRoadUp;')
+      .replace('#include <project_vertex>', 'vRoadUp = (modelMatrix * vec4(transformed, 1.0)).y;\n#include <project_vertex>');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vRoadUp;\nuniform sampler2D uAir;\nuniform vec3 uAirAt;\nuniform float uAirSnow;')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `{
+          float rdDist = length(vViewPosition);
+          float rdReach = mix(3.0, 1.0, smoothstep(12.0, 110.0, cameraPosition.y - vRoadUp));
+          float rdFar = smoothstep(70.0 * rdReach, 220.0 * rdReach, rdDist) * (1.0 - uAirSnow);
+          if (rdFar > 0.0) {
+            vec3 rdSeen = texture2D(uAir, (vGround - uAirAt.xy) / uAirAt.z).rgb;
+            float rdLum = dot(rdSeen, vec3(0.2126, 0.7152, 0.0722));
+            rdSeen = mix(vec3(rdLum), rdSeen, 1.18) * 1.12;
+            diffuseColor.rgb = mix(diffuseColor.rgb, rdSeen, rdFar);
+          }
+        }
+        #include <roughnessmap_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => key;
+}
+
+/** A roof that wears the aerial photograph where it lies in it. From the
+    air that's the roof itself: its vents, its panels, its real colour. Up
+    close a metre a pixel is a smear, so there it's the photograph's own
+    colour for that roof, smoothed, under a grain and (on a pitched roof)
+    the lines of its courses, which follow the slope's contours. */
+export function roofPhotoPatch(material: THREE.MeshStandardMaterial, key: string) {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRoofAt;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoofAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vRoofAt;
+        float rHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float rNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x), mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x), u.y);
+        }`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float rDist = length(vViewPosition);
+        float rNear = 1.0 - smoothstep(60.0, 230.0, rDist);
+        #ifdef USE_MAP
+          if (rNear > 0.0) {
+            vec3 rSmooth = textureLod(map, vMapUv, 2.0).rgb;
+            // (a roof is darker than the washed-out noon the photograph caught it in)
+            rSmooth *= 0.86;
+            float rGrain = rNoise(vRoofAt.xz * 5.0) * 0.6 + rNoise(vRoofAt.xz * 17.0 + 4.0) * 0.4;
+            // a course every 22 cm up the slope (none on a flat roof: its height doesn't change)
+            float rUp = vRoofAt.y / 0.085;
+            float rCourse = smoothstep(0.0, 0.18, fract(rUp)) * (1.0 - smoothstep(0.86, 1.0, fract(rUp)));
+            float rSlope = clamp(fwidth(vRoofAt.y) * 60.0, 0.0, 1.0);
+            rSmooth *= (0.9 + 0.2 * rGrain) * mix(1.0, 0.82 + 0.18 * rCourse, rSlope * (1.0 - smoothstep(25.0, 110.0, rDist)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, rSmooth, rNear);
+          }
+        #endif
+        float rLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb = mix(vec3(rLum), diffuseColor.rgb, 1.18) * 1.12;`,
+      );
+  };
+  material.customProgramCacheKey = () => key;
+}
+
+/** Water that looks like water: its surface rippled (two sets of small
+    waves crossing, moving with `time`), so the sky it mirrors breaks up and
+    the sun glints off it; darker and clearer looked straight down into,
+    brighter toward the horizon. */
+export function waterPatch(material: THREE.MeshStandardMaterial, time: { value: number }) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterTime = time;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vWaterAt;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWaterAt = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vWaterAt;
+        uniform float uWaterTime;
+        float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        /* a noise's height and its slope */
+        vec3 wNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          vec2 du = 6.0 * f * (1.0 - f);
+          float a = wHash(i);
+          float b = wHash(i + vec2(1.0, 0.0));
+          float c = wHash(i + vec2(0.0, 1.0));
+          float d = wHash(i + vec2(1.0, 1.0));
+          float k = a - b - c + d;
+          return vec3(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * vec2(b - a + k * u.y, c - a + k * u.x));
+        }`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        float wFar = 1.0 - smoothstep(120.0, 900.0, length(vViewPosition));
+        vec2 wSlope = wNoise(vWaterAt * 0.22 + vec2(uWaterTime * 0.16, uWaterTime * 0.1)).yz * 0.3
+                    + wNoise(vWaterAt * 0.7 - vec2(uWaterTime * 0.24, -uWaterTime * 0.15)).yz * 0.12 * wFar
+                    + wNoise(vWaterAt * 0.045 + vec2(uWaterTime * 0.04, 0.0)).yz * 0.5;
+        normal = normalize(normal - (viewMatrix * vec4(wSlope.x, 0.0, wSlope.y, 0.0)).xyz * (0.05 + 0.13 * wFar));`,
+      );
+  };
+  material.customProgramCacheKey = () => 'city-water';
 }

@@ -21,12 +21,15 @@ import { bridgeGeometry, groundAt, pathGeometry } from './world';
 import { CITY_MATERIALS, cityGeometry, planChunk } from './city';
 import { makeCityLook } from './cityLook';
 import { landmarks } from './cityLandmarks';
-import { groundTexture, mottlePatch, paintGround } from './cityGround';
+import { FarLand } from './FarLand';
+import { LAND, landPatch } from './landPatch';
+import { groundTexture, mottlePatch, paintGround, photoPatch, roadPhotoPatch, roofPhotoPatch, waterPatch } from './cityGround';
 import { PROPS, placeProps, propShapes } from './cityProps';
 import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
-import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours } from './outskirtsGeometry';
+import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours, type TreeSpot } from './outskirtsGeometry';
+import { CROWN_SHAPES, TREE_DETAIL, barkPatch, coniferCrown, foliagePatch, leafyCrown, trunkGeometry } from './trees';
 import { palettes } from './palettes';
-import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, snowPatch, type GrassField } from './materials';
+import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, SNOW, snowPatch, type GrassField } from './materials';
 import { CORE } from './world';
 import { COVER, chunkKeyAt } from './outskirts';
 import type { Planned } from './city';
@@ -45,9 +48,32 @@ const START_AFTER = 1500;
 
 /** What's drawn of a chunk, and what to free with it (its ground's picture
     and the material that wears it are its own) */
-type Shown = { group: THREE.Group; geometries: THREE.BufferGeometry[]; own: { dispose(): void }[] };
+type Shown = {
+  group: THREE.Group;
+  geometries: THREE.BufferGeometry[];
+  own: { dispose(): void }[];
+  /** its trees: where they stand, whether they're drawn in full, and their meshes */
+  trees?: { spots: TreeSpot[]; full: boolean; meshes: THREE.InstancedMesh[] };
+};
+/** Trees are drawn in full (the campus's own crowns and trunks, trees.ts)
+    in chunks whose middle is this near, and as a ball on a stick beyond (m);
+    the second number is where a chunk drawn in full goes back */
+const TREES_FULL = [300, 380];
 /** A chunk's ground picture: on its way, in, or not to be had (null) */
 type Picture = THREE.Texture | 'loading' | null;
+/** An aerial tile (the ground from the air, shared by the chunks that lie
+    in it): its picture, the material roofs wear it in, and how many chunks
+    are drawn with it */
+type Tile = { state: 'loading' | 'in' | 'failed'; texture: THREE.Texture | null; roofs: THREE.MeshStandardMaterial | null; roads: THREE.MeshStandardMaterial | null; refs: number; idle: number };
+/** Past the chunks, the ground alone is drawn from the air this far out
+    (m): the same aerial tiles, laid over the coarse ground, with nothing
+    standing on them. Beyond that it's the one picture of the whole world. */
+const MID_REACH = 2300;
+type Mid = { mesh: THREE.Mesh; url: string };
+
+/** Roofs taller than this keep their own colour: a tall building leans in
+    an aerial photograph, and its roof lies beside its outline (m) */
+const ROOF_UNDER = 14;
 
 /** Each drawn chunk's plan (what its buildings are, their drives), for the
     grass to keep off them; and a count that moves whenever the set changes */
@@ -227,6 +253,8 @@ export function Outskirts({
   const root = useRef<THREE.Group>(null);
 
   const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
+  /** the clock the water's ripples run on */
+  const waterTime = useMemo(() => ({ value: 0 }), []);
   const materials = useMemo(() => {
     const pal = palettes(modern);
     const paths = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -245,7 +273,11 @@ export function Outskirts({
       colours,
       pathPalette: pal.paths,
       paths,
-      water: new THREE.MeshStandardMaterial({ color: modern ? '#3f6f8c' : '#7a7a7a', roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.9 }),
+      water: (() => {
+        const m = new THREE.MeshStandardMaterial({ color: modern ? '#2c4f63' : '#7a7a7a', roughness: modern ? 0.06 : 0.12, metalness: modern ? 0.1 : 0.25, transparent: true, opacity: modern ? 0.94 : 0.9, envMapIntensity: 1.6 });
+        if (modern) waterPatch(m, waterTime);
+        return m;
+      })(),
       concrete: new THREE.MeshStandardMaterial({ color: pal.concrete, roughness: 0.85 }),
       steel: new THREE.MeshStandardMaterial({ color: modern ? '#3d4651' : '#3a3a3a', roughness: 0.6, metalness: 0.5 }),
       trunk: new THREE.MeshStandardMaterial({ roughness: 1 }),
@@ -255,7 +287,7 @@ export function Outskirts({
       // the buildings' own walls, windows and roofs (cityLook.ts)
       city: makeCityLook(aniso, modern, detail),
     };
-  }, [modern, aniso, detail, season]);
+  }, [modern, aniso, detail, season, waterTime]);
 
   // one tree's shapes, shared by every chunk's instances
   const shapes = useMemo(() => {
@@ -268,10 +300,83 @@ export function Outskirts({
     conifer.translate(0, 5.4, 0);
     return { trunk, leafy, conifer, ...propShapes() };
   }, []);
+  // the campus's own trees, for the chunks near enough to see them as trees
+  const full = useMemo(() => {
+    const d = TREE_DETAIL[detail ? 'high' : 'balanced'];
+    const crowns = CROWN_SHAPES.map((sh) => leafyCrown(sh, Math.min(d.lobes, 12)));
+    const conifer = coniferCrown();
+    const trunk = trunkGeometry();
+    const foliage = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.45 });
+    foliagePatch(foliage, d);
+    snowPatch(foliage, `city-foliage-${detail ? 1 : 0}`);
+    const bark = new THREE.MeshStandardMaterial({ roughness: 1 });
+    barkPatch(bark);
+    return { crowns, conifer, trunk, foliage, bark };
+  }, [detail]);
+  useEffect(
+    () => () => {
+      [...full.crowns, full.conifer, full.trunk].forEach((g) => g.dispose());
+      full.foliage.dispose();
+      full.bark.dispose();
+    },
+    [full],
+  );
   useEffect(() => () => Object.values(shapes).forEach((g) => g.dispose()), [shapes]);
   const loader = useMemo(() => new THREE.TextureLoader(), []);
+  // the aerial tiles: decoded off the main thread, kept while any chunk wears them
+  const bitmaps = useMemo(() => new THREE.ImageBitmapLoader(), []);
+  const tiles = useRef(new Map<string, Tile>());
+  const tileFor = (url: string): Tile => {
+    let t = tiles.current.get(url);
+    if (t) return t;
+    t = { state: 'loading', texture: null, roofs: null, roads: null, refs: 0, idle: 0 };
+    tiles.current.set(url, t);
+    const tile = t;
+    const wear = (texture: THREE.Texture) => {
+      // (let go while it was on its way)
+      if (tiles.current.get(url) !== tile) {
+        (texture.image as ImageBitmap | undefined)?.close?.();
+        return texture.dispose();
+      }
+      texture.colorSpace = THREE.SRGBColorSpace;
+      // (its first row is the north edge, as the ground's uvs have it)
+      texture.flipY = false;
+      texture.anisotropy = aniso;
+      texture.needsUpdate = true;
+      tile.texture = texture;
+      tile.state = 'in';
+    };
+    bitmaps.load(
+      url,
+      (bitmap) => wear(new THREE.Texture(bitmap)),
+      undefined,
+      // (a browser that won't decode it off the main thread: the ordinary way, then)
+      () => loader.load(url, wear, undefined, () => (tile.state = 'failed')),
+    );
+    return t;
+  };
+  const release = (url: string) => {
+    const t = tiles.current.get(url);
+    if (!t || --t.refs > 0) return;
+    (t.texture?.image as ImageBitmap | undefined)?.close?.();
+    t.texture?.dispose();
+    t.roofs?.dispose();
+    t.roads?.dispose();
+    tiles.current.delete(url);
+  };
 
   const shown = useRef(new Map<string, Shown>());
+  // the middle distance: aerial tiles past the chunks, by "<world>/<I>_<J>"
+  const mid = useRef(new Map<string, Mid>());
+  const dropMid = (key: string) => {
+    const m = mid.current.get(key);
+    if (!m) return;
+    root.current?.remove(m.mesh);
+    m.mesh.geometry.dispose();
+    (m.mesh.material as THREE.Material).dispose();
+    release(m.url);
+    mid.current.delete(key);
+  };
   const pictures = useRef(new Map<string, Picture>());
   const state = useRef({ ready: false, fetching: 0, clock: 0, want: [] as string[], keep: new Set<string>() });
   /** meshing still to do, a step a frame */
@@ -300,9 +405,18 @@ export function Outskirts({
   useEffect(() => {
     const live = shown.current;
     const waiting = pictures.current;
+    const middle = mid.current;
+    const scene = root.current;
     return () => {
       todo.current = [];
       for (const key of new Set([...live.keys(), ...waiting.keys()])) hide(key);
+      for (const [key, m] of [...middle]) {
+        scene?.remove(m.mesh);
+        m.mesh.geometry.dispose();
+        (m.mesh.material as THREE.Material).dispose();
+        release(m.url);
+        middle.delete(key);
+      }
       const { city, colours: _colours, pathPalette: _palette, ...rest } = materials;
       city.dispose();
       for (const m of Object.values(rest)) m.dispose();
@@ -331,10 +445,52 @@ export function Outskirts({
     };
   }, []);
 
+  /** A chunk's trees, as instanced meshes in its group: in full (the
+      campus's crowns, by shape, on its trunks) or, far off, a ball on a stick */
+  const plant = (group: THREE.Group, trees: TreeSpot[], inFull: boolean): THREE.InstancedMesh[] => {
+    const out: THREE.InstancedMesh[] = [];
+    const matrix = new THREE.Matrix4();
+    const turn = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const at = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    const colour = new THREE.Color();
+    const place = (list: TreeSpot[], shape: THREE.BufferGeometry, material: THREE.Material, tint: (kind: number) => string, lift = 0, grow = 1) => {
+      if (!list.length) return;
+      const mesh = new THREE.InstancedMesh(shape, material, list.length);
+      list.forEach((t, i) => {
+        matrix.compose(at.set(t.x, t.y - 0.2 + lift * t.scale, t.z), turn.setFromAxisAngle(up, (t.id % 628) / 100), size.setScalar(t.scale * grow));
+        mesh.setMatrixAt(i, matrix);
+        mesh.setColorAt(i, colour.set(tint(t.id % 1000)));
+      });
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      // (so the whole stand is culled when it's out of view)
+      mesh.computeBoundingSphere();
+      group.add(mesh);
+      out.push(mesh);
+    };
+    const conifer = (t: TreeSpot) => isConifer(t.id % 1000);
+    const leaf = (k: number) => leafColour(k, modern, season);
+    // (bare in winter: the ball's own shader thins it to twigs, so far and near are drawn the same)
+    if (inFull && modern && season !== 'winter') {
+      place(trees, full.trunk, full.bark, (k) => barkColour(k, modern));
+      // a crown is a unit across, 3.1 × the tree's size, its middle 5.4 × its size up (trees.ts)
+      full.crowns.forEach((crown, k) => place(trees.filter((t) => !conifer(t) && t.id % full.crowns.length === k), crown, full.foliage, leaf, 5.4, 3.1));
+      place(trees.filter(conifer), full.conifer, full.foliage, leaf, 5.4, 3.1);
+    } else {
+      place(trees, shapes.trunk, materials.trunk, (k) => barkColour(k, modern));
+      place(trees.filter((t) => !conifer(t)), shapes.leafy, materials.crown, leaf);
+      place(trees.filter(conifer), shapes.conifer, materials.crown, leaf);
+    }
+    return out;
+  };
+
   /** A chunk's meshes, as steps to take one a frame (meshing a chunk whole
       would drop a frame or two): each adds to `into`, which is in the scene
       from the first */
-  const build = (chunk: Chunk, into: Shown, seen: THREE.Texture | null): (() => void)[] => {
+  const build = (chunk: Chunk, into: Shown, seen: THREE.Texture | null, tile: Tile | null = null): (() => void)[] => {
     const { group, geometries } = into;
     const origin: [number, number] = [chunk.x0, chunk.z0];
     const add = (g: THREE.BufferGeometry | null, material: THREE.Material, cast: boolean, receive = true) => {
@@ -358,22 +514,55 @@ export function Outskirts({
     // painted from the land cover and the aerial colours (cityGround.ts),
     // or in the 1-bit look the land cover alone, a block a cell
     let picture: THREE.Texture;
-    if (modern) {
+    const air = tile?.texture && chunk.aerial ? chunk.aerial : null;
+    let painted: THREE.Texture | null = null;
+    if (air) {
+      // the ground from the air: the tile's own picture, shared with the
+      // other chunks in it and let go with the last of them; and its painted
+      // ground, which shows through underfoot (cityGround.ts)
+      picture = tile!.texture!;
+      tile!.refs++;
+      into.own.push({ dispose: () => release(air.url) });
+      painted = seen
+        ? groundTexture(paintGround(chunk, plan, seen.image as CanvasImageSource, detail ? 512 : 256), aniso)
+        : groundTexture(paintGround(chunk, plan, tile!.texture!.image as CanvasImageSource, detail ? 512 : 256, air), aniso);
+      seen?.dispose();
+      into.own.push(painted);
+    } else if (modern) {
       picture = groundTexture(paintGround(chunk, plan, (seen?.image as CanvasImageSource | undefined) ?? null, detail ? 512 : 256), aniso);
       seen?.dispose();
     } else picture = seen ?? coverTexture(chunk, materials.colours);
     const ground = new THREE.MeshStandardMaterial({ map: picture, roughness: 1 });
-    if (modern) mottlePatch(ground, 'city-ground');
-    snowPatch(ground, modern ? 'city-ground-snow' : 'outskirts-ground-snow');
-    into.own.push(ground, picture);
+    if (air && painted) photoPatch(ground, 'city-ground-photo', { texture: painted, x0: chunk.x0, z0: chunk.z0, size: chunk.size });
+    else if (modern) mottlePatch(ground, 'city-ground');
+    snowPatch(ground, air ? 'city-ground-photo-snow' : modern ? 'city-ground-snow' : 'outskirts-ground-snow');
+    into.own.push(ground);
+    if (!air) into.own.push(picture);
     return [
       () => {
-        add(chunkTerrain(chunk), ground, false);
+        const land = chunkTerrain(chunk);
+        if (air && land) {
+          // (its uvs run 0…1 across the chunk: here, across its part of the tile)
+          const uv = land.getAttribute('uv');
+          const k = chunk.size / air.size;
+          for (let i = 0; i < uv.count; i++) uv.setXY(i, (chunk.x0 - air.x0) / air.size + uv.getX(i) * k, (chunk.z0 - air.z0) / air.size + uv.getY(i) * k);
+        }
+        add(land, ground, false);
         add(chunkWater(chunk), materials.water, false, false);
       },
       () => {
         if (!chunk.strips.length) return;
-        add(pathGeometry(materials.pathPalette, chunk.strips, origin), materials.paths, false);
+        let streets = materials.paths;
+        if (air && tile) {
+          // its streets give way to the photograph with distance, as its ground does
+          if (!tile.roads) {
+            tile.roads = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+            patchPathMaterial(tile.roads);
+            roadPhotoPatch(tile.roads, 'city-roads-photo', { texture: tile.texture!, x0: air.x0, z0: air.z0, size: air.size }, SNOW.amount);
+          }
+          streets = tile.roads;
+        }
+        add(pathGeometry(materials.pathPalette, chunk.strips, origin), streets, false);
         if (chunk.strips.some((s) => s.bridge)) add(bridgeGeometry(chunk.strips, origin), materials.concrete, true);
         add(trussGeometry(chunk.trusses, origin), materials.steel, true);
       },
@@ -382,8 +571,17 @@ export function Outskirts({
         // each worked out from what it is and where it stands (city.ts);
         // the 1-bit look keeps to greys, which dither cleanly
         const mine = (x: number, z: number) => x >= chunk.x0 && x < chunk.x0 + chunk.size && z >= chunk.z0 && z < chunk.z0 + chunk.size;
-        const meshes = cityGeometry(plan, origin, west, !modern, landmarks(chunk.features, mine, west));
+        const meshes = cityGeometry(plan, origin, west, !modern, landmarks(chunk.features, mine, west), air ? { ...air, under: ROOF_UNDER } : undefined);
         for (const m of CITY_MATERIALS) add(meshes[m] ?? null, materials.city.materials[m], true);
+        if (meshes.roof && tile) {
+          // low roofs wear the same picture as the ground, where they lie in it
+          if (!tile.roofs) {
+            tile.roofs = new THREE.MeshStandardMaterial({ map: tile.texture, roughness: 0.9, side: THREE.DoubleSide });
+            roofPhotoPatch(tile.roofs, 'city-roof-photo');
+            snowPatch(tile.roofs, 'city-roof-photo-snow');
+          }
+          add(meshes.roof, tile.roofs, true);
+        }
       },
       () => {
         // what stands about: cars, lamps, shrubs, goals… and the streets' own trees
@@ -413,28 +611,9 @@ export function Outskirts({
           }
         }
         if (!trees.length) return;
-        const matrix = new THREE.Matrix4();
-        const size = new THREE.Vector3();
-        const colour = new THREE.Color();
-        const place = (list: typeof trees, shape: THREE.BufferGeometry, material: THREE.Material, tint: (kind: number) => string) => {
-          if (!list.length) return;
-          const mesh = new THREE.InstancedMesh(shape, material, list.length);
-          list.forEach((t, i) => {
-            matrix.makeRotationY((t.id % 628) / 100).scale(size.setScalar(t.scale)).setPosition(t.x, t.y - 0.2, t.z);
-            mesh.setMatrixAt(i, matrix);
-            mesh.setColorAt(i, colour.set(tint(t.id % 1000)));
-          });
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          mesh.matrixAutoUpdate = false;
-          // (so the whole stand is culled when it's out of view)
-          mesh.computeBoundingSphere();
-          group.add(mesh);
-        };
-        const conifer = (t: (typeof trees)[number]) => isConifer(t.id % 1000);
-        place(trees, shapes.trunk, materials.trunk, (k) => barkColour(k, modern));
-        place(trees.filter((t) => !conifer(t)), shapes.leafy, materials.crown, (k) => leafColour(k, modern, season));
-        place(trees.filter(conifer), shapes.conifer, materials.crown, (k) => leafColour(k, modern, season));
+        const { x, z } = camera.position;
+        const near = detail && Math.hypot(chunk.x0 + chunk.size / 2 - x, chunk.z0 + chunk.size / 2 - z) < TREES_FULL[0];
+        into.trees = { spots: trees, full: near, meshes: plant(group, trees, near) };
       },
     ];
   };
@@ -455,6 +634,96 @@ export function Outskirts({
         hide(key);
         unloadChunk(key);
       }
+      // the middle distance: the aerial tiles in the ring past the chunks,
+      // a few asked for at a time; the ones left behind (or come up to) let go
+      // (on the high tier: sixty-odd pictures more than a phone's memory should be asked for)
+      if (modern && detail) {
+        const inner = far - 420;
+        for (const [key, m] of mid.current) {
+          const d = Math.hypot(m.mesh.position.x + (m.mesh.userData.size as number) / 2 - x, m.mesh.position.z + (m.mesh.userData.size as number) / 2 - z);
+          if (d > MID_REACH + 500 || d < inner - 300) dropMid(key);
+        }
+        let asked = 0;
+        for (const w of outskirts.worlds) {
+          if (!w.aerial || asked >= 3) continue;
+          const side = w.aerial;
+          const per = Math.round(side / w.chunk);
+          const [lx, lz] = [x - w.def.dx, z - w.def.dz];
+          for (let I = Math.floor((lx - MID_REACH) / side); I <= Math.floor((lx + MID_REACH) / side) && asked < 3; I++)
+            for (let J = Math.floor((lz - MID_REACH) / side); J <= Math.floor((lz + MID_REACH) / side) && asked < 3; J++) {
+              const key = `${w.def.id}/${I}_${J}`;
+              if (mid.current.has(key)) continue;
+              const d = Math.hypot((I + 0.5) * side - lx, (J + 0.5) * side - lz);
+              if (d > MID_REACH || d < inner) continue;
+              // (a tile exists where any of its chunks does)
+              let any = false;
+              for (let a = 0; a < per && !any; a++) for (let b = 0; b < per && !any; b++) any = w.has(I * per + a, J * per + b);
+              if (!any) continue;
+              const url = `${import.meta.env.BASE_URL}world-data/${w.def.id}/aerial/${I}_${J}.jpg`;
+              const tile = tileFor(url);
+              if (tile.state === 'loading') {
+                asked++;
+                continue;
+              }
+              if (tile.state !== 'in' || !tile.texture) continue;
+              // laid over the coarse ground, a height every 64 m
+              const n = 9;
+              const [x0, z0] = [I * side + w.def.dx, J * side + w.def.dz];
+              const pos = new Float32Array(n * n * 3);
+              const uv = new Float32Array(n * n * 2);
+              for (let r = 0; r < n; r++)
+                for (let c = 0; c < n; c++) {
+                  const k = r * n + c;
+                  pos.set([(c / (n - 1)) * side, w.coarse(x0 + (c / (n - 1)) * side, z0 + (r / (n - 1)) * side), (r / (n - 1)) * side], k * 3);
+                  uv.set([c / (n - 1), r / (n - 1)], k * 2);
+                }
+              const index: number[] = [];
+              for (let r = 0; r + 1 < n; r++)
+                for (let c = 0; c + 1 < n; c++) {
+                  const a = r * n + c;
+                  index.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+                }
+              const g = new THREE.BufferGeometry();
+              g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+              g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+              g.setIndex(index);
+              g.computeVertexNormals();
+              const material = new THREE.MeshStandardMaterial({ map: tile.texture, roughness: 1 });
+              landPatch(material, 'city-mid-land', 9);
+              const mesh = new THREE.Mesh(g, material);
+              mesh.position.set(x0, 0, z0);
+              mesh.userData.size = side;
+              mesh.updateMatrix();
+              mesh.matrixAutoUpdate = false;
+              tile.refs++;
+              root.current.add(mesh);
+              mid.current.set(key, { mesh, url });
+            }
+        }
+      }
+      // a tile nothing wears (its chunk was left behind before it was built) is let go in a few seconds
+      for (const [url, t] of tiles.current) {
+        if (t.refs > 0 || t.state !== 'in') t.idle = 0;
+        else if (++t.idle > 24) {
+          t.refs = 1;
+          release(url);
+        }
+      }
+      // trees come into full as you near their chunk, and go back as you leave (one chunk a turn)
+      for (const [key, made] of shown.current) {
+        const t = made.trees;
+        const chunk = outskirts.chunks.get(key);
+        if (!t || !chunk) continue;
+        const d = Math.hypot(chunk.x0 + chunk.size / 2 - x, chunk.z0 + chunk.size / 2 - z);
+        const want = detail && (t.full ? d < TREES_FULL[1] : d < TREES_FULL[0]);
+        if (want === t.full) continue;
+        for (const mesh of t.meshes) {
+          made.group.remove(mesh);
+          mesh.dispose();
+        }
+        made.trees = { spots: t.spots, full: want, meshes: plant(made.group, t.spots, want) };
+        break;
+      }
     }
     // one step of meshing a frame; then, nearest first, ask for the files
     // still missing and start on a chunk that's in
@@ -470,8 +739,16 @@ export function Outskirts({
         }
         continue;
       }
-      // its ground's picture first: the real colours where the world has
-      // them (and this look uses them), the land cover's otherwise
+      // its ground's picture first: from the air, where the world has that
+      // (and this look uses it); else its real colours; else the land cover's
+      let tile: Tile | null = null;
+      if (modern && chunk.aerial) {
+        tile = tileFor(chunk.aerial.url);
+        if (tile.state === 'loading') continue;
+        if (tile.state === 'failed') tile = null;
+      }
+      // (its own small picture too, even under a tile: the painted ground underfoot takes its
+      // colours from that, a cell at a time, and not from the photograph's crowns and shadows)
       let picture = pictures.current.get(key);
       if (picture === undefined) {
         if (chunk.ground && modern) {
@@ -501,14 +778,18 @@ export function Outskirts({
       shown.current.set(key, made);
       pictures.current.set(key, null);
       // (a chunk hidden before it's finished leaves its last steps to do nothing visible)
-      todo.current.push(...build(chunk, made, picture).map((work) => () => shown.current.get(key) === made && work()));
+      todo.current.push(...build(chunk, made, picture ?? null, tile).map((work) => () => shown.current.get(key) === made && work()));
     }
     materials.city.night(light.current?.night ?? 0);
+    LAND.uDusk.value = Math.min(1, (light.current?.night ?? 0) / 0.18);
+    if (!still) waterTime.value = sim.time;
   });
 
   return (
     <>
       <group ref={root} />
+      {/* the land beyond the chunks, cut away where they are */}
+      {modern && <FarLand hole={Math.min(reach, MAX_REACH) - 60} under={detail ? MID_REACH + 600 : 0} />}
       {modern && grass > 0 && season !== 'winter' && <CityGrass count={grass} still={still} season={season} />}
     </>
   );

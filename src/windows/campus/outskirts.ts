@@ -70,6 +70,10 @@ export type RawManifest = {
   coarse: { x0: number; z0: number; cols: number; rows: number; cell: number; dm: string };
   places: Place[];
   spawn?: Place;
+  /** the side of an aerial tile (m), where the world has the ground from the air */
+  aerial?: number;
+  /** one small picture of the whole world: its corner, size in pixels, metres a pixel */
+  overview?: { x0: number; z0: number; w: number; h: number; cell: number };
 };
 
 /** A world as loaded: everything in the campus's frame (moved by dx, dz) */
@@ -88,6 +92,12 @@ export type World = {
   coarse: (x: number, z: number) => number;
   /** its chunks that are in, by (i, j) */
   loaded: Map<number, Chunk>;
+  /** the side of an aerial tile (m), or 0 where there's none */
+  aerial: number;
+  /** the whole world at a glance, for the land beyond what's drawn in full:
+      its picture and where that lies, and its ground on a coarse grid */
+  overview: { url: string; x0: number; z0: number; w: number; h: number; cell: number } | null;
+  land: { heights: Float32Array; cols: number; rows: number; x0: number; z0: number; cell: number };
 };
 
 export type RawChunk = {
@@ -134,6 +144,8 @@ export type Chunk = {
   ground: string | null;
   /** pitches, pools, playgrounds, car parks: whatever of each reaches into this chunk */
   features: Feature[];
+  /** the aerial tile it lies in: its picture, its corner and its side (m) */
+  aerial: { url: string; x0: number; z0: number; size: number } | null;
 };
 
 /* --- Small things ------------------------------------------------------------------ */
@@ -273,6 +285,9 @@ export function worldFromManifest(raw: RawManifest, def: WorldDef): World {
     },
     coarse: surface(metres(k.dm), k.cols, k.rows, k.x0 + def.dx, k.z0 + def.dz, k.cell),
     loaded: new Map(),
+    aerial: raw.aerial ?? 0,
+    overview: raw.overview ? { ...raw.overview, url: `${DATA}${def.id}/overview.png`, x0: raw.overview.x0 + def.dx, z0: raw.overview.z0 + def.dz } : null,
+    land: { heights: metres(k.dm), cols: k.cols, rows: k.rows, x0: k.x0 + def.dx, z0: k.z0 + def.dz, cell: k.cell },
   };
 }
 
@@ -291,7 +306,7 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
   }
   const heights = metres(raw.h);
   if (heights.length !== (w.chunk / CELL + 3) ** 2) throw new Error(`${key}: ground size`);
-  const chunk: Chunk = { key, world: w, i, j, x0, z0, size: w.chunk, heights, cover, n, water: raw.wl ?? null, buildings: [], strips: [], trusses: [], trees: [], ground: null, features: [] };
+  const chunk: Chunk = { key, world: w, i, j, x0, z0, size: w.chunk, heights, cover, n, water: raw.wl ?? null, buildings: [], strips: [], trusses: [], trees: [], ground: null, features: [], aerial: null };
   // (the file holds decimetres from the chunk's own corner)
   const place = (flat: number[]) => flat.map((v, k) => v + (k % 2 ? z0 : x0) * 10);
   onChunk(chunk, () => {
@@ -321,6 +336,11 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
     return { kind: f.k, sport: f.s, name: f.n, ring };
   });
   chunk.ground = raw.g ? `${DATA}${w.def.id}/ground/${i}_${j}.png` : null;
+  if (w.aerial) {
+    const per = Math.round(w.aerial / w.chunk);
+    const [I, J] = [Math.floor(i / per), Math.floor(j / per)];
+    chunk.aerial = { url: `${DATA}${w.def.id}/aerial/${I}_${J}.jpg`, x0: I * w.aerial + w.def.dx, z0: J * w.aerial + w.def.dz, size: w.aerial };
+  }
   w.loaded.set(slot(i, j), chunk);
   outskirts.chunks.set(key, chunk);
   return chunk;

@@ -608,19 +608,46 @@ export function cityGeometry(
   /** the buildings that are built their own way (cityLandmarks.ts): `building`
       says whether it built this one; `extra` adds what isn't a building at all */
   own?: { building(acc: Acc, p: Planned): boolean; extra(acc: Acc): void },
-): Partial<Record<CityMaterial, THREE.BufferGeometry>> {
+  /** the ground from the air, where there is one: the aerial tile's corner
+      and side. Then the flat roofs of everything no taller than `under` come back
+      as `roof`, to wear that picture where they lie in it (a tall building
+      leans in an aerial photograph: its roof isn't where its outline is) */
+  photo?: { x0: number; z0: number; size: number; under: number },
+): Partial<Record<CityMaterial | 'roof', THREE.BufferGeometry>> {
   const acc = Object.fromEntries(CITY_MATERIALS.map((m) => [m, parts()])) as Acc;
+  const roof = parts();
+  /** everything a building added to a roof material goes to the photographed roof instead */
+  const take = (from: Parts, start: number) => {
+    for (let i = start; i < from.pos.length; i += 3) {
+      roof.pos.push(from.pos[i], from.pos[i + 1], from.pos[i + 2]);
+      roof.nor.push(from.nor[i], from.nor[i + 1], from.nor[i + 2]);
+      roof.uv.push((from.pos[i] - photo!.x0) / photo!.size, (from.pos[i + 2] - photo!.z0) / photo!.size);
+      roof.col.push(1, 1, 1);
+      roof.glow.push(0);
+    }
+    from.pos.length = from.nor.length = from.col.length = start;
+    from.uv.length = (start / 3) * 2;
+    from.glow.length = start / 3;
+  };
   for (const p of plan) {
     if (p.b.ring.length < 3) continue;
     if (own?.building(acc, p)) continue;
+    const flat = acc.flat.pos.length;
     if (p.kind === 'home') home(acc, p, stucco);
     else block(acc, p);
+    if (photo && !mono && p.b.top - p.b.base <= photo.under) {
+      // (flat roofs only: a pitched roof's slopes are a smear in the photograph, and it has
+      // its colour from the air already, under shingles drawn sharp)
+      take(acc.flat, flat);
+    }
   }
   own?.extra(acc);
-  const out: Partial<Record<CityMaterial, THREE.BufferGeometry>> = {};
+  const out: Partial<Record<CityMaterial | 'roof', THREE.BufferGeometry>> = {};
   for (const m of CITY_MATERIALS) {
     const g = toGeometry(acc[m], origin, mono);
     if (g) out[m] = g;
   }
+  const g = toGeometry(roof, origin, false);
+  if (g) out.roof = g;
   return out;
 }

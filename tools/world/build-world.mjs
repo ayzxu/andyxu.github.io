@@ -36,9 +36,9 @@
           either end (g: which ends sit on the ground), t 1 for a truss
      t    trees the map marks */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { BLOCK, BLOCK_PX, CHUNK, COVER_CELL, COVER_N, decodePng, encodeIndexedPng, frame, here, imageryBlocks, latToTileY, lonToTileX, medianCut, osmTiles, readLocation, repo } from './geo.mjs';
+import { AERIAL_TILE, BLOCK, BLOCK_PX, CHUNK, COVER_CELL, COVER_N, decodePng, encodeIndexedPng, frame, here, imageryBlocks, latToTileY, lonToTileX, medianCut, osmTiles, readLocation, repo } from './geo.mjs';
 
 const loc = readLocation(process.argv[2]);
 const outArg = process.argv.indexOf('--out');
@@ -1267,8 +1267,72 @@ const coarseRows = Math.ceil((gridRows * CHUNK) / COARSE) + 1;
 const coarse = new Int16Array(coarseCols * coarseRows);
 for (let r = 0; r < coarseRows; r++) for (let c = 0; c < coarseCols; c++) coarse[r * coarseCols + c] = Math.round(groundAt(gridX0 + c * COARSE, gridZ0 + r * COARSE) * 10);
 
-const credit = `© OpenStreetMap contributors · Terrain: AWS Terrain Tiles${hasImagery ? ' · Colours from USDA NAIP imagery' : ''}`;
+const credit = `© OpenStreetMap contributors · Terrain: AWS Terrain Tiles${hasImagery ? ' · Aerial imagery: USDA NAIP and USGS' : ''}`;
 const rect = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, round1(v)]));
+/* --- The ground from the air, and the whole place at a glance ---------------------
+   Aerial tiles (fetch-aerial.mjs) are copied as they came, byte for byte.
+   The overview is one small picture of the whole world, 8 m a pixel, for
+   the land beyond what's drawn in full: the engine drapes it over the
+   coarse ground out to the horizon. */
+const aerialDir = join(here, 'cache', loc.id, 'aerial');
+let aerialCount = 0;
+let aerialBytes = 0;
+if (existsSync(aerialDir)) {
+  mkdirSync(join(outDir, 'aerial'), { recursive: true });
+  const wantTile = new Set();
+  for (let i = ci0; i <= ci1; i++) for (let j = cj0; j <= cj1; j++) if (bits[((j - cj0) * gridCols + (i - ci0)) >> 3] & (1 << (((j - cj0) * gridCols + (i - ci0)) & 7))) wantTile.add(`${Math.floor(i / 2)}_${Math.floor(j / 2)}`);
+  for (const key of wantTile) {
+    const from = join(aerialDir, `${key}.jpg`);
+    if (!existsSync(from)) continue;
+    copyFileSync(from, join(outDir, 'aerial', `${key}.jpg`));
+    aerialBytes += statSync(from).size;
+    aerialCount++;
+  }
+  log(`${aerialCount} aerial tiles, ${(aerialBytes / 1e6).toFixed(0)} MB`);
+}
+const OVER = 2;
+let overview = null;
+if (hasImagery) {
+  const w = Math.floor(gridW / OVER);
+  const h = Math.floor(gridH / OVER);
+  const rgb = new Uint8Array(w * h * 3);
+  for (let r = 0; r < h; r++)
+    for (let c = 0; c < w; c++) {
+      let n = 0, R = 0, G = 0, B = 0;
+      for (let dr = 0; dr < OVER; dr++)
+        for (let dc = 0; dc < OVER; dc++) {
+          const at = (r * OVER + dr) * gridW + c * OVER + dc;
+          if (!coloured[at]) continue;
+          R += colour[at * 3]; G += colour[at * 3 + 1]; B += colour[at * 3 + 2];
+          n++;
+        }
+      // (where there's no picture: a quiet green-grey, not black)
+      rgb.set(n ? [R / n, G / n, B / n] : [96, 108, 92], (r * w + c) * 3);
+    }
+  const sample = [];
+  for (let k = 0; k < w * h; k += 7) sample.push(rgb[k * 3], rgb[k * 3 + 1], rgb[k * 3 + 2]);
+  const pal = medianCut(Uint8Array.from(sample), 256);
+  // nearest palette entry, remembered by colour (15 bits)
+  const memo = new Int16Array(32768).fill(-1);
+  const index = new Uint8Array(w * h);
+  for (let k = 0; k < w * h; k++) {
+    const key = ((rgb[k * 3] >> 3) << 10) | ((rgb[k * 3 + 1] >> 3) << 5) | (rgb[k * 3 + 2] >> 3);
+    if (memo[key] < 0) {
+      let best = 0, bestD = Infinity;
+      pal.forEach(([pr, pg, pb], q) => {
+        const d = (pr - rgb[k * 3]) ** 2 + (pg - rgb[k * 3 + 1]) ** 2 + (pb - rgb[k * 3 + 2]) ** 2;
+        if (d < bestD) { bestD = d; best = q; }
+      });
+      memo[key] = best;
+    }
+    index[k] = memo[key];
+  }
+  const png = encodeIndexedPng(w, h, index, pal);
+  writeFileSync(join(outDir, 'overview.png'), png);
+  overview = { x0: gridX0, z0: gridZ0, w, h, cell: COVER_CELL * OVER };
+  log(`overview ${w} × ${h}, ${(png.length / 1e6).toFixed(1)} MB`);
+}
+
 const manifest = {
   v: 2,
   id: loc.id,
@@ -1286,6 +1350,9 @@ const manifest = {
   grid: { i0: ci0, j0: cj0, cols: gridCols, rows: gridRows, bits: Buffer.from(bits.buffer).toString('base64') },
   coarse: { x0: gridX0, z0: gridZ0, cols: coarseCols, rows: coarseRows, cell: COARSE, dm: Buffer.from(coarse.buffer).toString('base64') },
   places,
+  // (2 × 2 chunks a tile, in aerial/<I>_<J>.jpg; and the one picture of the whole place)
+  aerial: aerialCount ? AERIAL_TILE : undefined,
+  overview: overview ?? undefined,
 };
 const manifestJson = JSON.stringify(manifest);
 writeFileSync(join(outDir, 'manifest.json'), manifestJson);
