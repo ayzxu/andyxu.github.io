@@ -50,6 +50,8 @@ import { lookAround, mount } from './falls';
 import { Traffic } from './Traffic';
 import { Crowd } from './Crowd';
 import { Shatter } from './Shatter';
+import { Blood } from './Blood';
+import { bleed, struck } from './blood';
 import { Buskers } from './Buskers';
 import { Sound } from './Sound';
 import { sfx } from './sfx';
@@ -333,6 +335,7 @@ export default function CampusScene({
       <Crowd player={player} walkers={quality.crowd} near={quality.figures} still={reducedMotion} />
       <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
       <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
+      <Blood on={graphics.blood} />
       {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
       <HudFeed player={player} hud={hud} />
       <DashFeed player={player} />
@@ -1548,6 +1551,8 @@ function Runner({
     if (s.thrown && !s.thrown.doll && s.mode === 'walk') {
       const near = Math.hypot(rig.root.position.x - s.x, rig.root.position.z - s.z) < 2.5 && Math.abs(rig.root.position.y - s.y) < 2.5;
       comeOff(s.thrown, buildOfRig(rig), near ? stanceOfRig(rig) : stood(s), s.y);
+      // (into a wall hurts; off a board it's the ground that does)
+      if (s.thrown.how === 'wall' && s.thrown.doll) struck(s.thrown.doll, s.thrown.dx * s.thrown.speed, s.thrown.dz * s.thrown.speed);
     }
     const boarding = s.mode === 'ride' && !!s.boarding;
     // (what you're on: your own ride, or a car you took, a sports car's
@@ -2790,6 +2795,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         s.facing = thrown.facing;
         stepThrown(s, dt, (x, z, reach) => lookAround(x, z, reach, null), (x, z, y) => isFree(x, z, 0.38, y), eager);
         const thud = thrown.phase !== 'up' && thrown.doll ? thrown.doll.thud : 0;
+        if (thrown.phase !== 'up' && thrown.doll) bleed(thrown.doll, dt);
         if (thud > 2) sfx('land', s.x, s.y, s.z, Math.min(1.5, thud / 6));
       }
       s.turnRate = dt > 0 ? wrap(s.facing - before) / dt : 0;

@@ -2621,6 +2621,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                             onChange={(a) => setCampusGraphics({ aniso: Number(a) as Anisotropy })}
                           />
                           <Toggle label="Clouds" checked={graphics.clouds} onChange={(clouds) => setCampusGraphics({ clouds })} />
+                          <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
 
                           <Toggle label="Show FPS" checked={graphics.showFps} onChange={(showFps) => setCampusGraphics({ showFps })} />
                         </>

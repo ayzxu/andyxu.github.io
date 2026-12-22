@@ -48,6 +48,8 @@ export type CampusGraphics = {
   showFps: boolean;
   /** the map in the corner */
   radar: boolean;
+  /** splashes of it when someone's run over, or you come off something */
+  blood: boolean;
   /** 0 silent … 1 full */
   volume: number;
   /** the buskers' music, against the rest: 0 off … 1 full */
@@ -146,6 +148,7 @@ function defaults(): CampusGraphics {
     clouds: true,
     showFps: false,
     radar: true,
+    blood: true,
     volume: 0.7,
     music: 0.7,
   };
@@ -177,6 +180,7 @@ function load(): CampusGraphics {
       clouds: bool(saved.clouds, base.clouds),
       showFps: bool(saved.showFps, base.showFps),
       radar: bool(saved.radar, base.radar),
+      blood: bool(saved.blood, base.blood),
       volume: clampTo(saved.volume, 0, 1, base.volume),
       music: clampTo(saved.music, 0, 1, base.music),
     };
@@ -202,6 +206,7 @@ export function resetViewSettings() {
     clouds: d.clouds,
     showFps: d.showFps,
     radar: d.radar,
+    blood: d.blood,
   });
 }
 

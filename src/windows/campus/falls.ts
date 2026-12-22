@@ -24,6 +24,7 @@ import { CAR_TYPES, SPORTS, cars, type CarType } from './trafficSim';
 import type { Spec } from './vehicle';
 import { STEP, floorAt, postsNear, roofAt, wallAt, type Post } from './world';
 import { jack } from './carjack';
+import { bleed, struck as wound } from './blood';
 
 /** Someone who's a ragdoll: their body, how it's lying, and how much of how
     they're drawn is that (1, then less and less as they get up) */
@@ -255,6 +256,8 @@ function begin(w: Person, s: PlayerState, t: number, sk: Skeleton | null, size: 
   const side = (w.seed * 7.3) % 1 < 0.5 ? -1 : 1;
   const n = speed || 1;
   const turn = (hit.by === 'door' ? 5 : 0.6 + speed * 0.05) * side;
+  // (pulled out of a car, or run into by someone on foot: knocked over, not cut open)
+  if (hit.by === 'ride' || hit.by === 'car') wound(doll, hit.vx * 1.4, hit.vz * 1.4);
   tumble(doll, hit.by === 'door' ? (hit.vz / n) * 4 : 0, turn, hit.by === 'door' ? (-hit.vx / n) * 4 : 0);
   return { doll, now: stance(), weight: 1, ridden: 0, jolted: 0 };
 }
@@ -302,6 +305,7 @@ export function stepFalls(dt: number, t: number, s: PlayerState, lookOf: (w: Per
     if (l.doll.settled || w.react === Act.Down) runOver(w, l, near, dt);
     stepRagdoll(l.doll, dt, near);
     offTheBonnet(l, near, dt);
+    bleed(l.doll, dt);
     stanceOf(l.doll, l.now);
     follow(w, l);
     if (l.doll.thud > 2.2 && clock - lastThud > 0.07 && w.far < 40) {
@@ -377,6 +381,7 @@ function runOver(w: Person, l: Limp, near: Around, dt: number) {
       const k = 0.35 + 0.4 * Math.abs(Math.sin(i * 12.9 + w.seed * 78));
       push(l.doll, i, o.vx * v * k + o.fz * side * 1.4, 0.9 + 1.6 * k, o.vz * v * k - o.fx * side * 1.4);
     }
+    wound(l.doll, o.vx, o.vz);
     sfx('squish', h.x, h.y, h.z, Math.min(1.5, speed / 12));
     return;
   }
