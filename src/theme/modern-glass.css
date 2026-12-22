@@ -885,6 +885,26 @@
   font-size: 13px;
 }
 
+:root[data-theme="modern"] .campus-spike-timing {
+  font-family: var(--m-font);
+  font-weight: 800;
+  font-size: 19px;
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.75),
+    0 1px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* (on the glass of the scoreboard, a darker gold and red to read by) */
+:root[data-theme="modern"] .campus-volley-rally {
+  color: #7a4a00;
+  font-weight: 700;
+}
+
+:root[data-theme="modern"] .campus-volley-point {
+  color: #a3172b;
+  font-weight: 700;
+}
+
 :root[data-theme="modern"] .campus-hoops-banner[data-tone="big"] {
   font-size: clamp(30px, 9cqw, 46px);
   font-style: italic;
