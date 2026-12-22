@@ -486,6 +486,10 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
         // (a little more light and colour than the camera in the aeroplane caught)
         float pLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         diffuseColor.rgb = mix(vec3(pLum), diffuseColor.rgb, 1.18) * 1.12;
+        // (between the painted ground underfoot and the far view, a metre a pixel is soft: a fine
+        // grain over it, as film has, gives the eye the detail the picture hasn't)
+        float pGrain = pNoise(vCityAt * 2.3) * 0.5 + pNoise(vCityAt * 6.7 + 9.2) * 0.5;
+        diffuseColor.rgb *= 1.0 + (pGrain - 0.5) * 0.16 * (1.0 - smoothstep(180.0, 520.0, pDist));
         // underfoot: the painted ground, pulled a third of the way to the photograph's own colour
         // (from the street the photograph is trees' crowns laid flat over the road: the painted
         // ground holds three times as far for a camera at eye height as for one in the air)

@@ -57,7 +57,7 @@ export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: numb
         // way into it, would stand pale as dunes against the dark side of the sky. So it dims with
         // distance, from where the chunks stop, whose own haze it must match there)
         `#ifdef USE_FOG
-          float fDim = uDusk * smoothstep(fogFar * 0.5, fogFar, vFogDepth);
+          float fDim = uDusk * smoothstep(uHole + 150.0, uHole + 1100.0, distance(vFarAt, uEye));
           gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor * (1.0 - vec3(0.72, 0.7, 0.6) * fDim), smoothstep(fogNear, fogFar, vFogDepth));
         #endif`,
       );
