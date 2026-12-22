@@ -50,14 +50,15 @@ function landGeometry(w: World): THREE.BufferGeometry {
   return g;
 }
 
-function landMaterial(map: THREE.Texture, uniforms: Uniforms) {
+function landMaterial(map: THREE.Texture, uniforms: Uniforms, under: number) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 1 });
-  // (the whole-world picture lies under the nearer tiles of the middle distance, out to where they stop)
-  landPatch(m, 'city-far-land', SINK + 8, uniforms);
+  // (where the middle distance's tiles are laid over it, it lies well under them as far as they
+  // go: theirs is another, finer ground, and the two would cut through each other on a slope)
+  landPatch(m, `city-far-land-${under}`, under ? SINK + 20 : SINK + 8, uniforms, under);
   return m;
 }
 
-export function FarLand({ hole }: { hole: number }) {
+export function FarLand({ hole, under = 0 }: { hole: number; /** how far out something finer is laid over it (m), if anything is */ under?: number }) {
   const [worlds, setWorlds] = useState<World[]>(() => outskirts.worlds.filter((w) => w.overview));
   useEffect(() => subscribeOutskirts(() => setWorlds(outskirts.worlds.filter((w) => w.overview))), []);
   const uniforms = LAND;
@@ -69,7 +70,7 @@ export function FarLand({ hole }: { hole: number }) {
         // (its first row is the north edge)
         map.flipY = false;
         map.anisotropy = 4;
-        const material = landMaterial(map, uniforms);
+        const material = landMaterial(map, uniforms, under);
         const mesh = new THREE.Mesh(landGeometry(w), material);
         mesh.position.set(w.land.x0, 0, w.land.z0);
         mesh.updateMatrix();
@@ -79,7 +80,7 @@ export function FarLand({ hole }: { hole: number }) {
         mesh.renderOrder = 1;
         return { mesh, map, material };
       }),
-    [worlds, uniforms],
+    [worlds, uniforms, under],
   );
   useEffect(
     () => () => {

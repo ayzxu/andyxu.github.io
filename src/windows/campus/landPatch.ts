@@ -18,8 +18,9 @@ export const LAND: LandUniforms = {
 };
 
 /** Teach a material that wears a picture of the land to be cut away where
-    the chunks are, and sunk `sink` m round the cut */
-export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: number, uniforms: LandUniforms = LAND) {
+    the chunks are, and sunk `sink` m round the cut (out to `under` m from
+    the camera, if that's further) */
+export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: number, uniforms: LandUniforms = LAND, under = 0) {
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.uniforms.uLandSnow = SNOW.amount;
@@ -31,7 +32,9 @@ export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: numb
         `#include <begin_vertex>
         vFarAt = (modelMatrix * vec4(transformed, 1.0)).xz;
         // (down out of the way of the chunks' own ground, round the cut)
-        transformed.y -= ${sink.toFixed(1)} * (1.0 - smoothstep(uHole, uHole + 520.0, distance(vFarAt, uEye)));`,
+        // (and, for the land that lies under another's, as far out as that one goes: \`under\`)
+        float fOut = max(uHole, ${under.toFixed(1)});
+        transformed.y -= ${sink.toFixed(1)} * (1.0 - smoothstep(fOut, fOut + 520.0, distance(vFarAt, uEye)));`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec2 uEye;\nuniform float uHole;\nuniform vec4 uCore;\nuniform float uLandSnow;\nuniform vec3 uLandSnowColour;\nvarying vec2 vFarAt;')

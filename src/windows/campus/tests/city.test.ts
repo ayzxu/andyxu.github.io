@@ -139,7 +139,7 @@ describe('the city, building by building', () => {
     expect(b).toBeGreaterThan(0);
   });
 
-  it('hands low roofs over to the aerial photograph, by where they lie in it, and keeps tall ones', () => {
+  it('hands low flat roofs over to the aerial photograph, by where they lie in it, and keeps tall ones', () => {
     const { chunks } = open('sanjose');
     const c = chunks.find((c) => c.buildings.length > 20 && c.aerial)!;
     expect(c.aerial).toMatchObject({ size: 512 });
@@ -157,10 +157,11 @@ describe('the city, building by building', () => {
     const uv = Array.from(photo.roof!.getAttribute('uv').array);
     expect(uv.every((v) => v > -0.15 && v < 1.15)).toBe(true);
     expect(uv.filter((v) => v >= 0 && v <= 1).length / uv.length).toBeGreaterThan(0.9);
-    // the shingles went to it; nothing was lost
+    // the flat roofs went to it and the shingles stayed (a slope is a smear in the photograph); nothing was lost
     const count = (m: typeof plain) => Object.values(m).reduce((a, g) => a + g.getAttribute('position').count, 0);
     expect(count(photo)).toBe(count(plain));
-    expect(photo.shingle?.getAttribute('position').count ?? 0).toBeLessThan(plain.shingle!.getAttribute('position').count);
+    expect(photo.shingle!.getAttribute('position').count).toBe(plain.shingle!.getAttribute('position').count);
+    expect(photo.flat?.getAttribute('position').count ?? 0).toBeLessThan(plain.flat!.getAttribute('position').count);
     // nothing under 14 m: no photographed roofs at all
     expect(cityGeometry(plan, [c.x0, c.z0], true, false, undefined, { ...c.aerial!, under: 0 }).roof).toBeUndefined();
     // and the 1-bit look keeps its greys

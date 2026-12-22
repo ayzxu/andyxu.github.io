@@ -64,7 +64,7 @@ type Picture = THREE.Texture | 'loading' | null;
 /** An aerial tile (the ground from the air, shared by the chunks that lie
     in it): its picture, the material roofs wear it in, and how many chunks
     are drawn with it */
-type Tile = { state: 'loading' | 'in' | 'failed'; texture: THREE.Texture | null; roofs: THREE.MeshStandardMaterial | null; refs: number };
+type Tile = { state: 'loading' | 'in' | 'failed'; texture: THREE.Texture | null; roofs: THREE.MeshStandardMaterial | null; refs: number; idle: number };
 /** Past the chunks, the ground alone is drawn from the air this far out
     (m): the same aerial tiles, laid over the coarse ground, with nothing
     standing on them. Beyond that it's the one picture of the whole world. */
@@ -324,34 +324,34 @@ export function Outskirts({
   useEffect(() => () => Object.values(shapes).forEach((g) => g.dispose()), [shapes]);
   const loader = useMemo(() => new THREE.TextureLoader(), []);
   // the aerial tiles: decoded off the main thread, kept while any chunk wears them
-  const bitmaps = useMemo(() => {
-    const l = new THREE.ImageBitmapLoader();
-    l.setOptions({ imageOrientation: 'none', premultiplyAlpha: 'none' });
-    return l;
-  }, []);
+  const bitmaps = useMemo(() => new THREE.ImageBitmapLoader(), []);
   const tiles = useRef(new Map<string, Tile>());
   const tileFor = (url: string): Tile => {
     let t = tiles.current.get(url);
     if (t) return t;
-    t = { state: 'loading', texture: null, roofs: null, refs: 0 };
+    t = { state: 'loading', texture: null, roofs: null, refs: 0, idle: 0 };
     tiles.current.set(url, t);
     const tile = t;
+    const wear = (texture: THREE.Texture) => {
+      // (let go while it was on its way)
+      if (tiles.current.get(url) !== tile) {
+        (texture.image as ImageBitmap | undefined)?.close?.();
+        return texture.dispose();
+      }
+      texture.colorSpace = THREE.SRGBColorSpace;
+      // (its first row is the north edge, as the ground's uvs have it)
+      texture.flipY = false;
+      texture.anisotropy = aniso;
+      texture.needsUpdate = true;
+      tile.texture = texture;
+      tile.state = 'in';
+    };
     bitmaps.load(
       url,
-      (bitmap) => {
-        // (let go while it was on its way)
-        if (tiles.current.get(url) !== tile) return bitmap.close();
-        const texture = new THREE.Texture(bitmap);
-        texture.colorSpace = THREE.SRGBColorSpace;
-        // (its first row is the north edge, as the ground's uvs have it)
-        texture.flipY = false;
-        texture.anisotropy = aniso;
-        texture.needsUpdate = true;
-        tile.texture = texture;
-        tile.state = 'in';
-      },
+      (bitmap) => wear(new THREE.Texture(bitmap)),
       undefined,
-      () => (tile.state = 'failed'),
+      // (a browser that won't decode it off the main thread: the ordinary way, then)
+      () => loader.load(url, wear, undefined, () => (tile.state = 'failed')),
     );
     return t;
   };
@@ -598,7 +598,7 @@ export function Outskirts({
         }
         if (!trees.length) return;
         const { x, z } = camera.position;
-        const near = Math.hypot(chunk.x0 + chunk.size / 2 - x, chunk.z0 + chunk.size / 2 - z) < TREES_FULL[0];
+        const near = detail && Math.hypot(chunk.x0 + chunk.size / 2 - x, chunk.z0 + chunk.size / 2 - z) < TREES_FULL[0];
         into.trees = { spots: trees, full: near, meshes: plant(group, trees, near) };
       },
     ];
@@ -622,7 +622,8 @@ export function Outskirts({
       }
       // the middle distance: the aerial tiles in the ring past the chunks,
       // a few asked for at a time; the ones left behind (or come up to) let go
-      if (modern) {
+      // (on the high tier: sixty-odd pictures more than a phone's memory should be asked for)
+      if (modern && detail) {
         const inner = far - 420;
         for (const [key, m] of mid.current) {
           const d = Math.hypot(m.mesh.position.x + (m.mesh.userData.size as number) / 2 - x, m.mesh.position.z + (m.mesh.userData.size as number) / 2 - z);
@@ -686,13 +687,21 @@ export function Outskirts({
             }
         }
       }
+      // a tile nothing wears (its chunk was left behind before it was built) is let go in a few seconds
+      for (const [url, t] of tiles.current) {
+        if (t.refs > 0 || t.state !== 'in') t.idle = 0;
+        else if (++t.idle > 24) {
+          t.refs = 1;
+          release(url);
+        }
+      }
       // trees come into full as you near their chunk, and go back as you leave (one chunk a turn)
       for (const [key, made] of shown.current) {
         const t = made.trees;
         const chunk = outskirts.chunks.get(key);
         if (!t || !chunk) continue;
         const d = Math.hypot(chunk.x0 + chunk.size / 2 - x, chunk.z0 + chunk.size / 2 - z);
-        const want = t.full ? d < TREES_FULL[1] : d < TREES_FULL[0];
+        const want = detail && (t.full ? d < TREES_FULL[1] : d < TREES_FULL[0]);
         if (want === t.full) continue;
         for (const mesh of t.meshes) {
           made.group.remove(mesh);
@@ -763,7 +772,7 @@ export function Outskirts({
     <>
       <group ref={root} />
       {/* the land beyond the chunks, cut away where they are */}
-      {modern && <FarLand hole={Math.min(reach, MAX_REACH) - 60} />}
+      {modern && <FarLand hole={Math.min(reach, MAX_REACH) - 60} under={detail ? MID_REACH + 600 : 0} />}
       {modern && grass > 0 && season !== 'winter' && <CityGrass count={grass} still={still} season={season} />}
     </>
   );

@@ -609,7 +609,7 @@ export function cityGeometry(
       says whether it built this one; `extra` adds what isn't a building at all */
   own?: { building(acc: Acc, p: Planned): boolean; extra(acc: Acc): void },
   /** the ground from the air, where there is one: the aerial tile's corner
-      and side. Then the roofs of everything no taller than `under` come back
+      and side. Then the flat roofs of everything no taller than `under` come back
       as `roof`, to wear that picture where they lie in it (a tall building
       leans in an aerial photograph: its roof isn't where its outline is) */
   photo?: { x0: number; z0: number; size: number; under: number },
@@ -632,11 +632,12 @@ export function cityGeometry(
   for (const p of plan) {
     if (p.b.ring.length < 3) continue;
     if (own?.building(acc, p)) continue;
-    const [shingle, flat] = [acc.shingle.pos.length, acc.flat.pos.length];
+    const flat = acc.flat.pos.length;
     if (p.kind === 'home') home(acc, p, stucco);
     else block(acc, p);
     if (photo && !mono && p.b.top - p.b.base <= photo.under) {
-      take(acc.shingle, shingle);
+      // (flat roofs only: a pitched roof's slopes are a smear in the photograph, and it has
+      // its colour from the air already, under shingles drawn sharp)
       take(acc.flat, flat);
     }
   }

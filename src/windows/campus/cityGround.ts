@@ -413,8 +413,8 @@ export function groundTexture(canvas: HTMLCanvasElement, aniso: number): THREE.C
 export function mottlePatch(material: THREE.MeshStandardMaterial, key: string) {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vCityAt;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityAt = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCityAt;\nvarying float vCityUp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 pWorld = modelMatrix * vec4(transformed, 1.0);\nvCityAt = pWorld.xz;\nvCityUp = pWorld.y;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -447,7 +447,8 @@ export function mottlePatch(material: THREE.MeshStandardMaterial, key: string) {
     is the place itself; underfoot, at a metre a pixel, it's a blur. So near
     the camera the chunk's painted ground (paintGround: crisp pavements,
     lawns, pitch lines) comes through instead, tinted toward the photograph
-    so the two agree, and the photograph takes over by 220 m. The
+    so the two agree, and the photograph takes over by 220 m from the
+    air (660 m from the street, where it would lie on the road as a blur). The
     photograph is sharpened a little (each pixel pushed away from its
     neighbours' average) and its flat midday light lifted, as the eye would. */
 export function photoPatch(material: THREE.MeshStandardMaterial, key: string, paint: { texture: THREE.Texture; x0: number; z0: number; size: number }) {
@@ -455,13 +456,14 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
     shader.uniforms.uPaint = { value: paint.texture };
     shader.uniforms.uChunk = { value: new THREE.Vector3(paint.x0, paint.z0, paint.size) };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vCityAt;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCityAt = (modelMatrix * vec4(transformed, 1.0)).xz;');
+      .replace('#include <common>', '#include <common>\nvarying vec2 vCityAt;\nvarying float vCityUp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 pWorld = modelMatrix * vec4(transformed, 1.0);\nvCityAt = pWorld.xz;\nvCityUp = pWorld.y;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec2 vCityAt;
+        varying float vCityUp;
         uniform sampler2D uPaint;
         uniform vec3 uChunk;
         float pHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -485,13 +487,17 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
         float pLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         diffuseColor.rgb = mix(vec3(pLum), diffuseColor.rgb, 1.18) * 1.12;
         // underfoot: the painted ground, pulled a third of the way to the photograph's own colour
-        float pNear = 1.0 - smoothstep(70.0, 220.0, pDist);
+        // (from the street the photograph is trees' crowns laid flat over the road: the painted
+        // ground holds three times as far for a camera at eye height as for one in the air)
+        float pReach = mix(3.0, 1.0, smoothstep(12.0, 110.0, cameraPosition.y - vCityUp));
+        float pNear = 1.0 - smoothstep(70.0 * pReach, 220.0 * pReach, pDist);
         if (pNear > 0.0) {
           vec3 pPainted = texture2D(uPaint, (vCityAt - uChunk.xy) / uChunk.z).rgb;
           float pTurf = clamp((pPainted.g - max(pPainted.r, pPainted.b)) * 6.0, 0.0, 1.0);
           float pFine = pNoise(vCityAt * 1.3) * 0.6 + pNoise(vCityAt * 4.1 + 3.1) * 0.4;
           pPainted *= 1.0 + (pFine - 0.5) * mix(0.07, 0.24, pTurf) * (1.0 - smoothstep(40.0, 200.0, pDist));
-          pPainted = mix(pPainted, diffuseColor.rgb, 0.34);
+          // (grass takes the photograph's own green; paving keeps its own colour, whatever hangs over it)
+          pPainted = mix(pPainted, diffuseColor.rgb, 0.08 + 0.26 * pTurf);
           diffuseColor.rgb = mix(diffuseColor.rgb, pPainted, pNear);
         }`,
       );
