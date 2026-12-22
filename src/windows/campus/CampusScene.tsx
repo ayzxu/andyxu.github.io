@@ -1813,8 +1813,7 @@ function Runner({
         const ft = legsOn.feet;
         // (the arms swing with these feet, not the run's)
         anim.current.phase = (Math.PI * 2 * (ft.phase + 0.25)) % (Math.PI * 2);
-        const go = -Math.sin(s.facing) * ft.vx - Math.cos(s.facing) * ft.vz;
-        stepped.current = THREE.MathUtils.smoothstep(go, 2.6, 4.8);
+        stepped.current = ft.run;
       } else if (legsOn.on) offSteps(rig, legsOn);
       // a hand or the racket put on what the game says you're touching
       const tch = arena.touch;

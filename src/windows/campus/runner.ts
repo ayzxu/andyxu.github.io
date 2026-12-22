@@ -1685,18 +1685,19 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
   };
   /** a lawn game's frame (lawnMoves.ts): the arms (mixed with the run's by
       `arms`, 0 … 1), the body, and the legs: a crouch over whatever they're
-      doing on the ground, tucked under in the air */
-  const lawn = (f: Float32Array, arms = 1) => {
+      doing on the ground (these by `body`: up out of it, on the run), tucked
+      under in the air */
+  const lawn = (f: Float32Array, arms = 1, body = 1) => {
     const a = st.air;
     const r = rig.shoulder[R].rotation;
     const l = rig.shoulder[L].rotation;
     set(R, mix(r.x, f[Ch.RRx], arms), mix(r.z, -f[Ch.RRz], arms), mix(el[R].rotation.x, f[Ch.RBend], arms));
     set(L, mix(l.x, f[Ch.LRx], arms), mix(l.z, f[Ch.LRz], arms), mix(el[L].rotation.x, f[Ch.LBend], arms));
-    rig.spine.rotation.x += f[Ch.Lean];
+    rig.spine.rotation.x += f[Ch.Lean] * body;
     // (+ the right shoulder back: a turn to the left's the other way)
     rig.spine.rotation.y -= f[Ch.Twist];
     rig.neck.rotation.x = mix(rig.neck.rotation.x, f[Ch.Nod], arms);
-    const c = f[Ch.Crouch] * (1 - a);
+    const c = f[Ch.Crouch] * (1 - a) * body;
     const k = f[Ch.Tuck] * a;
     for (let i = 0; i < 2; i++) {
       const hip = rig.hip[i].rotation;
@@ -2049,7 +2050,7 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     }
     case 'ready':
       readyFrame(t, st.lawn);
-      lawn(st.lawn, 1 - (o.run ?? 0.7 * st.move));
+      lawn(st.lawn, 1 - (o.run ?? 0.7 * st.move), 1 - (o.run ?? 0));
       break;
     case 'bump':
     case 'set':

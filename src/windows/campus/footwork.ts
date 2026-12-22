@@ -13,11 +13,21 @@
    both feet about where they belong the clock stops, and one that isn't
    (turned on the spot, or pulled up short) steps back under them.
 
-   The legs are then bent to reach (contact.ts footTo), so no foot slides
-   and there's nothing to blend between one way of moving and another.
+   A foot in the air belongs to the body: it's carried along with it, from
+   where it was behind the hips to where it's wanted ahead of them, so however
+   suddenly the body goes the other way no leg is left stretched out after
+   it. And one still down that the leg can't get to is let go of.
+
+   Going forwards at more than a jog it's a run, and `run` says how much of
+   one: the clock goes at gait.ts's pace, foot for foot, and lawnBody.ts has
+   the legs over to its stride, which is how a leg swings through.
+
+   The legs are then bent to reach (contact.ts footTo), so no foot slides.
 
    Plain numbers, nothing allocated a frame. Yaw is the crowd's: ahead is
    (sin, cos), left (cos, −sin). */
+
+import { cadenceAt } from './gait';
 
 const TAU = Math.PI * 2;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -69,6 +79,9 @@ export type Feet = {
   rest: boolean;
   cad: number;
   duty: number;
+  /** how much of a run it is (0 a shuffle, a back-pedal, a stance … 1 gait.ts's stride), and how fast that's changing */
+  run: number;
+  runV: number;
   /** each foot (0 left, 1 right): down, or how far through its step (0 … 1), and how much of the clock the step takes */
   down: [boolean, boolean];
   u: Float64Array;
@@ -78,13 +91,10 @@ export type Feet = {
   pz: Float64Array;
   up: Float64Array;
   tip: Float64Array;
-  /** as it left the ground: where, and how it was tipped */
+  /** as it left the ground: where, from the body, and how it was tipped */
   fx: Float64Array;
   fz: Float64Array;
   ft: Float64Array;
-  /** where it's to be put down */
-  tx: Float64Array;
-  tz: Float64Array;
   /** how fast each is going, off the ground (m/s) */
   gx: Float64Array;
   gz: Float64Array;
@@ -113,6 +123,8 @@ export function makeFeet(): Feet {
     rest: true,
     cad: 1.6,
     duty: 0.62,
+    run: 0,
+    runV: 0,
     down: [true, true],
     u: new Float64Array(2),
     long: new Float64Array(2),
@@ -123,8 +135,6 @@ export function makeFeet(): Feet {
     fx: new Float64Array(2),
     fz: new Float64Array(2),
     ft: new Float64Array(2),
-    tx: new Float64Array(2),
-    tz: new Float64Array(2),
     gx: new Float64Array(2),
     gz: new Float64Array(2),
     ankle: new Float64Array(6),
@@ -148,6 +158,26 @@ function plant(f: Feet, b: Stand, half: number) {
 
 /** A foot this far from where it's wanted (m, size 1) is left behind */
 const LAG = 0.3;
+/** and this far, the leg can't stay with it: it's let go of, whoever's turn it is */
+const LET_GO = 0.5;
+/** The most strides a second anyone's feet go at: quick feet, but feet */
+const QUICKEST = 2.5;
+/** How far (m) a foot runs on with the ground as it leaves it, and as it comes down to it */
+const ALONG = 0.4;
+/** The furthest ahead of the hips one's put down (m, size 1) */
+const AHEAD = 0.36;
+
+/** How quickly it's a run, or stops being one (per second) */
+const RUN_IN = 12;
+
+/** As much of a run as `go` (0 … 1), eased */
+function toRun(f: Feet, go: number, dt: number) {
+  const e = Math.exp(-RUN_IN * dt);
+  const d = f.run - go;
+  const j = f.runV + RUN_IN * d;
+  f.run = clamp(go + (d + j * dt) * e, 0, 1);
+  f.runV = (f.runV - j * RUN_IN * dt) * e;
+}
 
 /** Further than this in a frame (m) isn't a step: they've been put somewhere */
 const PUT = 0.6;
@@ -162,7 +192,7 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
     f.x = b.x;
     f.z = b.z;
     f.yaw = b.yaw;
-    f.vx = f.vz = f.ax = f.az = f.bx = f.bz = f.turn = 0;
+    f.vx = f.vz = f.ax = f.az = f.bx = f.bz = f.turn = f.run = f.runV = 0;
     f.w = b.air ? 0 : 1;
     plant(f, b, b.half);
     place(f, b);
@@ -195,6 +225,8 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
 
   /* off the ground: they go with the body, and come down under it */
   if (b.air) {
+    // (and it's no run: they land on both, and run on from there)
+    toRun(f, 0, dt);
     // (pushing off from where they were, till the legs have let go of the ground)
     if (f.w > 0) f.w = Math.max(0, f.w - dt / 0.12);
     // (one that was on its way through still is)
@@ -220,22 +252,36 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
   if (f.w <= 0.3) f.landed[0] = f.landed[1] = true;
   f.w = Math.min(1, f.w + dt / 0.1);
 
+  /* a run, or not: forwards, and faster than they'd shuffle (into it and
+     out of it over a step or so) */
+  const go = smooth(1.9, 3.6, v * ahead) * smooth(0.5, 0.85, ahead);
+  toRun(f, go, dt);
+  const run = f.run;
+
   /* the clock: quick little steps for a shuffle, longer ones for a run */
-  const run = smooth(1.6, 4.2, v) * clamp(ahead, 0, 1);
-  const want = mix(Math.min(2.25, 1.3 + 0.24 * v), Math.min(3, 1.75 + 0.45 * v), across * across + 0.25 * clamp(-ahead, 0, 1));
+  // (going back they're short ones too: a foot left out in front's no use)
+  const back = clamp(-ahead, 0, 1) * smooth(0.4, 1.4, v);
+  const aside = Math.min(1, across * across + 0.8 * back);
+  const want = mix(mix(Math.min(2.1, 1.3 + 0.24 * v), Math.min(QUICKEST, 1.6 + 0.3 * v), aside), cadenceAt(v), run);
   const kc = 1 - Math.exp(-dt * 10);
   // (quick off the mark: the first steps are the short, fast ones)
-  const goal = Math.max(want, 1.9 * smooth(0.6, 0, v)) + 0.9 * smooth(6, 20, Math.hypot(f.bx, f.bz) / b.size) * (1 - run);
+  const goal = Math.min(QUICKEST, Math.max(want, 1.9 * smooth(0.6, 0, v)) + 0.5 * smooth(6, 20, Math.hypot(f.bx, f.bz) / b.size) * (1 - run));
   f.cad += (goal - f.cad) * (goal > f.cad ? 1 - Math.exp(-dt * 24) : kc);
   // (on the ground as long as the leg can stay with it)
   const over = v / f.cad;
-  const span = mix(0.72, 0.56, across);
-  f.duty += (clamp(over > 0.01 ? span / over : 1, 0.33, 0.62) - f.duty) * kc;
+  const span = mix(mix(mix(0.72, 0.56, across), 0.5, back), 0.84, run);
+  f.duty += (clamp(over > 0.01 ? span / over : 1, mix(0.33, 0.2, run), 0.62) - f.duty) * kc;
   // (the feet come in under the middle, running)
   const half = mix(b.half, 0.075, run);
   const off = (i: number) => (i === 0 ? half : -half) * b.size;
   const homeX = (i: number) => b.x + cos * off(i);
   const homeZ = (i: number) => b.z - sin * off(i);
+  // (how far ahead of the hips one's put down, for the time it'll be on the
+  // ground; further out against a stop, further back pushing off into a start)
+  const share = Math.min((f.duty / f.cad) * mix(0.42 + 0.1 * back, 0.33, run), (AHEAD * b.size) / Math.max(sp, 0.01));
+  const brace = 0.005 * Math.min(1, 24 / Math.max(1, Math.hypot(f.ax, f.az)));
+  const toX = f.vx * share - f.ax * brace;
+  const toZ = f.vz * share - f.az * brace;
   let worst = 0;
   let far = 0;
   for (let i = 0; i < 2; i++) {
@@ -253,9 +299,9 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
     }
   } else if (sp < 0.2 && f.down[0] && f.down[1] && far < 0.09 * b.size) f.rest = true;
   // (pulled up short, or turned back the other way: the one left behind goes
-  // at once, whoever's turn it was, and both of them quicker till they're under it)
-  else if (f.down[0] && f.down[1] && far > LAG * b.size && frac(f.phase + worst * 0.5) < f.duty) f.phase = frac(f.duty + 1e-4 - worst * 0.5);
-  const step = f.rest ? 0 : (f.cad + 1.6 * smooth(LAG, 2 * LAG, far / b.size) * (1 - run)) * dt;
+  // at once, whoever's turn it was)
+  else if (run < 0.3 && f.down[0] && f.down[1] && far > LAG * b.size && frac(f.phase + worst * 0.5) < f.duty) f.phase = frac(f.duty + 1e-4 - worst * 0.5);
+  const step = f.rest ? 0 : f.cad * dt;
   f.phase = frac(f.phase + step);
 
   const push = 0.75 * clamp(ahead, 0, 1) * smooth(0.5, 2.4, v);
@@ -274,14 +320,19 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
         tip = strike * (1 - smooth(0, 0.2, q)) + push * smooth(0.55, 1, q);
       }
       const e = Math.hypot(homeX(i) - f.px[i], homeZ(i) - f.pz[i]);
+      // (the further it's left behind, the further up on its toe; or out in front, back on its heel)
+      const infront = e > 0 ? ((f.px[i] - homeX(i)) * sin + (f.pz[i] - homeZ(i)) * cos) / e : 0;
+      const letGo = LET_GO - 0.12 * back + 0.12 * run;
+      const left = smooth(0.26, LET_GO, e / b.size) * (1 - run);
+      tip = infront > 0.35 ? Math.min(tip, -0.3 * left) : Math.max(tip, 0.7 * left);
       // (its turn, unless there's nowhere to go; or left right behind, whoever's turn it is)
       const turn = !f.rest && c >= f.duty && c < f.duty + (1 - f.duty) * 0.5 && (sp > 0.2 || e > 0.05 * b.size);
-      if (turn || e > (0.66 + 0.08 * run) * b.size) {
+      if (turn || e > letGo * b.size) {
         f.down[i] = false;
         f.u[i] = 0;
         f.long[i] = turn ? 1 - c : 1 - f.duty;
-        f.fx[i] = f.px[i];
-        f.fz[i] = f.pz[i];
+        f.fx[i] = f.px[i] - b.x;
+        f.fz[i] = f.pz[i] - b.z;
         f.ft[i] = f.tip[i];
         f.rest = false;
       }
@@ -290,29 +341,29 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
     if (!f.down[i]) {
       f.u[i] += step / f.long[i];
       if (f.u[i] >= 1) {
+        // (down where it's got to)
         f.down[i] = true;
         f.up[i] = 0;
         f.landed[i] = true;
         tip = strike;
         quick = 60;
       } else {
+        // carried along with the body, from where it was to where it's wanted,
+        // leaving the ground, and meeting it, at something like the ground's own pace
         const u = f.u[i];
-        const left = ((1 - u) * f.long[i]) / f.cad;
-        // where the body will be when it comes down, and the foot ahead of
-        // it by its share of the time it'll be on it
-        const lead = left + (f.duty / f.cad) * 0.42;
-        const yaw = b.yaw + clamp(f.turn * left, -0.6, 0.6);
-        // (once it's on its way down it goes where it's going)
-        const mind = u < 1e-9 || f.u[i] <= step / f.long[i] + 1e-9 ? 1 : 1 - smooth(0.45, 0.85, u);
-        f.tx[i] += (b.x + Math.cos(yaw) * off(i) + f.vx * lead - f.tx[i]) * mind;
-        f.tz[i] += (b.z - Math.sin(yaw) * off(i) + f.vz * lead - f.tz[i]) * mind;
+        const T = f.long[i] / f.cad;
+        const on = Math.min(T, (ALONG * (1 - 0.75 * back) * b.size) / Math.max(sp, 0.01));
+        const yaw = b.yaw + clamp(f.turn * (1 - u) * T, -0.6, 0.6);
+        const tx = Math.cos(yaw) * off(i) + toX;
+        const tz = -Math.sin(yaw) * off(i) + toZ;
         const s = u * u * (3 - 2 * u);
-        f.px[i] = f.fx[i] + (f.tx[i] - f.fx[i]) * s;
-        f.pz[i] = f.fz[i] + (f.tz[i] - f.fz[i]) * s;
-        // up and over: higher the faster, the heel kicked up behind in a run
+        const m = u * (1 - u) * (1 - 2 * u) * on;
+        f.px[i] = b.x + f.fx[i] + (tx - f.fx[i]) * s - f.vx * m;
+        f.pz[i] = b.z + f.fz[i] + (tz - f.fz[i]) * s - f.vz * m;
+        // up and over: higher the faster
         const w = Math.pow(u, mix(0.92, 0.78, run));
         const arc = 16 * w * w * (1 - w) * (1 - w);
-        f.up[i] = arc * (0.05 + 0.03 * Math.min(v, 2.5) + 0.2 * run);
+        f.up[i] = arc * (0.045 + 0.025 * Math.min(v, 3) + 0.12 * run);
         tip = mix(f.ft[i], strike, smooth(0.1, 0.95, u)) + 0.55 * run * Math.sin(Math.PI * Math.min(1, u * 1.25)) * (u < 0.8 ? 1 : 0);
       }
     }
