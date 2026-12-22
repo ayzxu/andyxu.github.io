@@ -163,6 +163,28 @@ export function imageryBlocks(loc) {
   return out;
 }
 
+/** The ground from the air: tiles this many metres square (2 × 2 chunks), a
+    metre a pixel across */
+export const AERIAL_TILE = 2 * CHUNK;
+export const AERIAL_PX = 512;
+
+/** The aerial tiles that cover a location, each with its box in degrees
+    and the size to ask for it in (the service keeps pixels square in degrees) */
+export function aerialTiles(loc) {
+  const { unproject } = frame(loc.origin);
+  const seen = new Map();
+  for (const c of chunksOf(loc)) {
+    const I = Math.floor(c.i / 2);
+    const J = Math.floor(c.j / 2);
+    const key = `${I}_${J}`;
+    if (seen.has(key)) continue;
+    const [n, w] = unproject(I * AERIAL_TILE, J * AERIAL_TILE);
+    const [s, e] = unproject((I + 1) * AERIAL_TILE, (J + 1) * AERIAL_TILE);
+    seen.set(key, { key, I, J, west: w, south: s, east: e, north: n, width: AERIAL_PX, height: Math.round((AERIAL_PX * (n - s)) / (e - w)) });
+  }
+  return [...seen.values()];
+}
+
 /* --- Writing a small indexed PNG (the ground's colours, a chunk at a time) -------- */
 
 const CRC = (() => {
