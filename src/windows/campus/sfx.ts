@@ -31,6 +31,15 @@ export type SfxKind =
   | 'turbo'
   | 'boost'
   | 'rideLand'
+  /** the skateboard: the tail popped off the ground, a foot flicking the
+      board round, its wheels coming down on concrete, its trucks onto an
+      edge (power: 1 steel, less stone), and a line of tricks scored
+      (power: how many are in it) */
+  | 'pop'
+  | 'flick'
+  | 'clack'
+  | 'clank'
+  | 'score'
   /** on foot: a footstep (power: speed, m/s), a jump and a landing */
   | 'step'
   | 'jump'

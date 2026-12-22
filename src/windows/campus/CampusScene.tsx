@@ -59,7 +59,7 @@ import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from 
 import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
 import { flowBody, freshBody, makeBodyFlow, noteBody } from './bodyFlow';
 import { flowCamera, makeCameraFlow } from './cameraFlow';
-import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseSkater, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
@@ -84,7 +84,11 @@ import { aboard, CAR_FLOOR, CAR_HIPS, endFerris, facingFor, nearWheel, riderPose
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
 import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
-import { skateLine } from './skate';
+import { feelOf, grabPoint, headOver, offBoard, poseSkater } from './skatePose';
+import { Skatepark } from './SkateparkScene';
+import { inPark } from './skatepark';
+import { PARK_BACK, PARK_DOWN, followBoard, makeSkateLook } from './skateLook';
+import { skateRun, stepRun } from './skateRun';
 import { specFor, type Garage, type Spec } from './vehicle';
 import { Ride } from './Ride';
 import { Snowballs } from './Snowballs';
@@ -213,6 +217,7 @@ type SceneProps = {
   onNearCar?: (near: boolean) => void;
   /** by the Ferris wheel, free to ride it */
   onNearWheel?: (near: boolean) => void;
+  onNearPark?: (near: boolean) => void;
   /** thrown off the ride in a crash: you're on foot now */
   onThrown?: () => void;
   /** by a court free for a game: a basketball court or a tennis court */
@@ -238,6 +243,7 @@ export default function CampusScene({
   onNearChess,
   onNearCar,
   onNearWheel,
+  onNearPark,
   onThrown,
   onNearCourt,
   touch = false,
@@ -281,12 +287,14 @@ export default function CampusScene({
         onNearChess={onNearChess}
         onNearCar={onNearCar}
         onNearWheel={onNearWheel}
+        onNearPark={onNearPark}
         onThrown={onThrown}
       />
       <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} quality={quality} player={player} light={light} />
       <Ground modern={modern} fine={quality.ao > 0} />
       <Sports />
       <Stadium modern={modern} light={light} />
+      <Skatepark modern={modern} light={light} />
       <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
       <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} grass={quality.grass} still={reducedMotion} />
       <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
@@ -352,10 +360,9 @@ function HudFeed({ player, hud }: { player: React.RefObject<PlayerState>; hud: R
     }
     if (h.drift) {
       const r = s.ride;
-      // (on a skateboard, the tricks: the line in the air, then how it landed)
-      const line = s.mode === 'ride' ? skateLine(r.skate) : null;
-      const state = line ? line.state : r.boost > 0 ? 'boost' : r.drift ? `tier${r.tier}` : '';
-      const text = line ? line.text : r.boost > 0 ? 'Boost!' : r.drift ? DRIFT_LABEL[r.tier] : '';
+      // (a skateboard's tricks have a line of their own: SkateHud.tsx)
+      const state = r.boost > 0 ? 'boost' : r.drift ? `tier${r.tier}` : '';
+      const text = r.boost > 0 ? 'Boost!' : r.drift ? DRIFT_LABEL[r.tier] : '';
       if (state + text !== l.drift) {
         l.drift = state + text;
         h.drift.dataset.state = state;
@@ -1543,6 +1550,7 @@ function Runner({
     // in photo mode, the runner holds the pose they were caught in
     if (photo.on) return;
     freshBody(doing);
+    if (s.mode !== 'ride' || body !== 'skate' || s.boarding) offBoard(rig);
 
     // the jetpack's flames, as hard as it fires
     const t = s.jet.thrust;
@@ -1592,7 +1600,16 @@ function Runner({
       // (into a drift and out of it, the body goes with it)
       drift.current += (s.ride.drift - drift.current) * Math.min(1, dt * 9);
       poseRider(rig, anim.current, body, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, body === 'skate' || body === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: drift.current, boost: s.ride.boost > 0, airborne: s.ride.airborne });
-      if (body === 'skate') poseSkater(rig, s.ride.skate, s.ride.steer, seat.current.position.y);
+      if (body === 'skate') {
+        poseSkater(rig, s.ride.skate, feelOf(s.ride), seat.current.position.y, dt);
+        const g = s.ride.skate.grab;
+        if (g > 0.01 && seat.current.parent) {
+          // (high over a ramp, the back hand down to the board)
+          const i = s.ride.skate.stance > 0 ? 0 : 1;
+          rig.root.updateMatrixWorld(true);
+          reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, seat.current.parent.localToWorld(grabPoint(s.ride.skate, seat.current.position.y, hipsAt)), g);
+        }
+      }
       // both hands on the grips, wherever your weight's thrown and the bars are turned
       const grips = seat.current.userData.grips as THREE.Object3D[] | undefined;
       posed('ride');
@@ -1978,6 +1995,7 @@ type WalkerProps = {
   onNearChess: (near: boolean) => void;
   onNearCar?: (near: boolean) => void;
   onNearWheel?: (near: boolean) => void;
+  onNearPark?: (near: boolean) => void;
   /** thrown off the ride in a crash: you're on foot now */
   onThrown?: () => void;
 };
@@ -1996,7 +2014,9 @@ function rideInput(s: PlayerState): RideInput {
   if (s.joy.y < -0.15) throttle = Math.max(throttle, Math.min(1, -s.joy.y * 1.3));
   if (s.joy.y > 0.35) brake = Math.max(brake, s.joy.y);
   steer = THREE.MathUtils.clamp(steer - s.joy.x * 1.25, -1, 1);
-  return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift') };
+  // (a skateboard's tricks have keys of their own as well: skate.ts)
+  const trick = held(s, 'KeyQ') ? 'kickflip' : held(s, 'KeyR') ? 'heelflip' : held(s, 'KeyC') ? 'shuvit' : null;
+  return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift'), trick };
 }
 
 /** A game's broadcast camera: on springs after where it asks (courtCam.ts),
@@ -2334,7 +2354,7 @@ function runTopple(s: PlayerState, camera: THREE.PerspectiveCamera, dt: number) 
   s.pitch = -0.08;
 }
 
-function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearTrack, onNearChess, onNearCar, onNearWheel, onThrown }: WalkerProps) {
+function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, onNearFence, onNearField, onNearTrack, onNearChess, onNearCar, onNearWheel, onNearPark, onThrown }: WalkerProps) {
   const { camera } = useThree();
   const lastPlace = useRef<string | null | undefined>(undefined);
   const lastNear = useRef(false);
@@ -2343,6 +2363,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
   const lastChess = useRef(false);
   const lastCar = useRef(false);
   const lastWheel = useRef(false);
+  const lastPark = useRef(false);
+  const skateLook = useRef(makeSkateLook());
   /** where the kick camera looks, eased */
   const kickLook = useRef(new THREE.Vector3());
   const since = useRef(1);
@@ -2410,6 +2432,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     }
     stepLeft(dt);
     stepTrial(s, dt);
+    stepRun(skateRun, s.ride.skate, !!spec.skate && inPark(s.x, s.z, 6), dt);
 
     // a field goal: only on foot (getting on the ride, or the flyover, ends it)
     if (fieldGoal.phase !== 'off' && s.mode !== 'walk') leaveKick();
@@ -2776,9 +2799,12 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         // (the faster you're going the sooner, and never off with a jerk)
         const k = Math.min(1, dt * (0.8 + 4.2 * THREE.MathUtils.smoothstep(Math.abs(r.speed), 0.5, 7)) * THREE.MathUtils.smoothstep(s.lookIdle, 0.6, 1.3));
         // (round to one side of whoever's pushing a buggy, to see it past them)
-        s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
-        s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over) - s.pitch) * Math.min(1, dt * 1.6);
+        if (!spec.skate || eyes) s.yaw += wrap(r.heading + r.slide * 0.3 + r.yawRate * 0.13 + 0.24 * over - s.yaw) * k;
+        s.pitch += ((eyes ? -0.06 : -0.2 - 0.14 * over - PARK_DOWN * skateLook.current.back) - s.pitch) * Math.min(1, dt * 1.6);
       }
+      // (a skateboard's turns are too quick for that: skateLook.ts)
+      if (spec.skate && !eyes) s.yaw = followBoard(skateLook.current, s.yaw, r, THREE.MathUtils.smoothstep(s.lookIdle, 0.6, 1.3), dt);
+      else skateLook.current.back = 0;
       const shake = reducedMotion ? 0 : r.bump * 0.12 + (bobbing ? Math.min(1, Math.abs(r.speed) / 25) * 0.006 : 0);
       if (eyes) {
         // at the rider's eyes, leaning with the ride
@@ -2791,11 +2817,13 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
           r.y + Math.cos(r.lean) * up + Math.sin(r.rolled * 2.3) * shake,
           r.z + f.z * spec.eye[1] + left.z * Math.sin(r.lean) * up,
         );
+        // (up a ramp, out from the wall as the rider is)
+        if (r.skate.board) camera.position.set(r.x, r.y, r.z).add(headOver(r, up));
         camera.rotation.set(s.pitch - r.pitch * 0.8, s.yaw, r.lean * 0.7, 'YXZ');
       } else {
         // (further back and higher for a car, the more so the bigger it is)
         const view = jack.car ? carView(jack.car.type) : null;
-        chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, s.zoom * 0.88 + (view ? view.back : 0) + Math.abs(r.speed) * 0.045 + 1.7 * over, dt, r.airborne ? 5 : 12);
+        chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, s.zoom * 0.88 + (view ? view.back : 0) + Math.abs(r.speed) * 0.045 + 1.7 * over + PARK_BACK * skateLook.current.back, dt, r.airborne ? 5 : 12);
         camera.position.y += Math.sin(r.rolled * 2.3) * shake;
       }
       kick = THREE.MathUtils.smoothstep(Math.abs(r.speed), 8, spec.maxSpeed + 3) * 8 + (r.boost > 0 ? 6 : 0);
@@ -2959,6 +2987,12 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       if (car !== lastCar.current) {
         lastCar.current = car;
         onNearCar?.(car);
+      }
+      // in the skate park, on foot or on wheels
+      const skating = grounded && !s.seat && inPark(s.x, s.z, 1.5);
+      if (skating !== lastPark.current) {
+        lastPark.current = skating;
+        onNearPark?.(skating);
       }
       // by the Ferris wheel, on foot and free to ride it
       const ferris = free && !s.airborne && nearWheel(s.x, s.z);

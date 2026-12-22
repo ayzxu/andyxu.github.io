@@ -17,7 +17,9 @@ import { onSnow, SNOW_MARK } from './snowy';
 import type { PlayerState } from './runner';
 import { sim } from './sim';
 import { jack } from './carjack';
-import { SKATE_TUCK, popPitch, skateYaw, stumbling } from './skate';
+import { skateYaw } from './skate';
+import { deckPose, deckTurn, type DeckPose } from './skatePose';
+import { EDGES } from './skatepark';
 import { topple } from './toppleGame';
 import { rideShown } from './keepOff';
 
@@ -54,6 +56,7 @@ export function Ride({
   const clock = useRef(0);
   const deckY = useMemo(() => rig.deck?.position.y ?? 0, [rig]);
   const popped = useRef<Boarding | null>(null);
+  const deckAt = useRef<DeckPose>({ y: 0, pitch: 0, yaw: 0, roll: 0 });
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -81,14 +84,26 @@ export function Ride({
     popped.current = b;
     rig.root.rotation.set(-r.pitch, r.heading + r.slide + Math.PI + r.skate.spin, -r.lean, 'YXZ');
     if (rig.deck) {
+      // (its own way round: up walls, and upside down for all it knows)
+      deckTurn(r, rig.root.quaternion);
       // a skateboard: whoever's on it stands side-on (less so, pushing),
       // and it flips and turns under their feet
       rig.seat.rotation.y = skateYaw(r.skate);
-      // (nose up as an ollie pops; slewing about under a stumble)
-      const wob = stumbling(r.skate);
-      // (and tipped onto the edge, in a grind, sparks off the trucks)
+      const d = deckPose(r.skate, deckAt.current);
+      rig.deck.rotation.set(-d.pitch, d.yaw, d.roll);
+      rig.deck.position.y = deckY + d.y;
+      // (along an edge, sparks off the trucks: steel on steel, or a scrape of dust off a ledge)
+      const rail = r.skate.board?.rail;
+      if (rail && s.mode === 'ride' && EDGES[rail.edge].kind !== 'ledge') {
+        const way = along(r.heading);
+        const up = 0.6 + Math.random() * 1.6;
+        for (let i = 0; i < 2; i++) {
+          const j = () => (Math.random() - 0.5) * 1.4;
+          const at = rail.style === 'slide' ? 0 : i ? 0.2 : -0.2;
+          sparks.emit(r.x + way.x * at, r.y + 0.01, r.z + way.z * at, -way.x * r.speed * 0.25 + j(), up, -way.z * r.speed * 0.25 + j(), TIER[2], modern ? 5 : 2, 0.12 + Math.random() * 0.2);
+        }
+      }
       const g = r.skate.grind;
-      rig.deck.rotation.set(-popPitch(r.skate), r.skate.shuv + 0.28 * wob * Math.sin((1 - wob) * 14), r.skate.flip - 0.22 * r.skate.grindK * (g?.side ?? 0));
       if (g && s.mode === 'ride') {
         const nx = -Math.cos(r.heading) * g.side;
         const nz = Math.sin(r.heading) * g.side;
@@ -99,8 +114,6 @@ export function Ride({
           sparks.emit(r.x + nx * 0.13 + back.x * at, r.y + 0.06, r.z + nz * 0.13 + back.z * at, -back.x * r.speed * 0.3 - nx * 1.5 + j(), 0.8 + Math.random() * 2, -back.z * r.speed * 0.3 - nz * 1.5 + j(), TIER[2], modern ? 6 : 2, 0.14 + Math.random() * 0.2);
         }
       }
-      // (and comes up with their feet as they tuck, in the air)
-      rig.deck.position.y = deckY + SKATE_TUCK * r.skate.tuck;
     }
     // in a drift the front points back along the way you're going
     const angle = r.drift ? -r.drift * spec.steerAngle * 0.65 + r.steer * 0.12 : r.steer * spec.steerAngle;
@@ -157,7 +170,7 @@ export class RideTrail {
     // a track pressed by every turn of the wheels instead
     const v = Math.abs(r.speed);
     const snowy = !!tracks && !r.airborne && v > 0.3 && onSnow(r.x, r.z, r.y);
-    const dark = r.airborne || !riding || snowy ? 0 : r.drift ? 0.34 + 0.08 * r.tier : r.braking && v > 4 ? 0.55 * Math.min(1, (v - 3) / 7) : 0;
+    const dark = r.airborne || !riding || snowy ? 0 : r.drift ? 0.34 + 0.08 * r.tier : r.braking && v > 4 && (body !== 'skate' || Math.abs(r.skate.slide) > 0.3) ? 0.55 * Math.min(1, (v - 3) / 7) : 0;
     const press = snowy ? (r.drift ? 0.75 : 0.55) : 0;
     if (dark > 0 || press > 0) rig.root.updateMatrixWorld(true);
     const ahead = along(r.heading + r.slide);
@@ -169,7 +182,8 @@ export class RideTrail {
 
     // sparks and flames
     const drifting = r.drift !== 0 && !r.airborne;
-    const boosting = r.boost > 0;
+    // (nothing comes out of the back of a skateboard)
+    const boosting = r.boost > 0 && body !== 'skate';
     if (drifting || boosting) {
       rig.root.updateMatrixWorld(true);
       const fwd = along(r.heading);

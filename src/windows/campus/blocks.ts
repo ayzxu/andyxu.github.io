@@ -6,6 +6,8 @@
    the way (a tier more than a step up). No Three.js and no world imports,
    so world.ts can use it without a cycle. */
 
+import { parkTop } from './skatepark';
+
 export type Block = {
   /** the middle of its front edge, its unit length axis, and the unit
       axis back from the front */
@@ -57,7 +59,8 @@ export function addBlock(b: Omit<Block, 'box'>): Block {
 
 /** The top of the blocks at a point, or −∞ where there are none */
 export function blockTop(x: number, z: number): number {
-  let best = -Infinity;
+  // (the skate park's concrete is one solid thing you can climb, too)
+  let best = parkTop(x, z);
   const list = cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
   if (!list) return best;
   for (const b of list) {

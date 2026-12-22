@@ -101,10 +101,12 @@ import {
   type TimeOfDay,
   type View,
 } from './graphics';
-import { CONTROLS_KEY, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS, TOPPLE_KEY, type SectionId } from './controls';
+import { CONTROLS_KEY, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS, SKATE_KEYS, TOPPLE_KEY, type SectionId } from './controls';
 import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, rideWords, seated as inWheelCar, standSpot, startFerris, subscribeFerris, wheel, type FerrisPhase } from './ferris';
 import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
 import { ToppleHud } from './ToppleHud';
+import { SkateHud } from './SkateHud';
+import { endRun, skateRun, startRun } from './skateRun';
 import { ControlsPanel } from './ControlsPanel';
 import { CursorFree } from './CursorFree';
 import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_LABEL, SKIN_TONES, TOP_COLOURS, fitsFor, loadCloset, saveCloset, type Build, type Closet, type Fit, type Hair, type Swatch } from './closet';
@@ -501,6 +503,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** by the Ferris wheel, and on it (its phase: your car coming round,
       stepping in, riding, stepping out) */
   const [nearWheel, setNearWheel] = useState(false);
+  // in the skate park; and the ride that was swapped for a board there, to swap back
+  const [nearPark, setNearPark] = useState(false);
+  const lent = useRef<GarageBody | null>(null);
   const wheelPhase = useSyncExternalStore<FerrisPhase | null>(subscribeFerris, () => wheel.ride?.phase ?? null);
   const onFerris = wheelPhase !== null;
   useEffect(() => () => resetJack(), []);
@@ -579,6 +584,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const onNearChess = useCallback((near: boolean) => setNearChess(near), []);
   const onNearCar = useCallback((near: boolean) => setNearCar(near), []);
   const onNearWheel = useCallback((near: boolean) => setNearWheel(near), []);
+  const onNearPark = useCallback((near: boolean) => setNearPark(near), []);
   /** thrown off the ride in a crash: on foot (the scene's already put you there) */
   const onThrown = useCallback(() => {
     setMode('walk');
@@ -830,9 +836,38 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       setNearCar(false);
       setMode('ride');
     } else if (s.mode === 'walk') {
-      mount(s, specFor(garage));
-      setMode('ride');
+      if (nearPark) getOnBoard();
+      else {
+        mount(s, specFor(garage));
+        setMode('ride');
+      }
     }
+    focusView();
+  };
+  /** In the skate park it's a skateboard, whatever's in your garage */
+  const getOnBoard = () => {
+    const s = player.current;
+    if (s.mode !== 'walk' || s.seat || s.thrown || race !== 'off') return;
+    const board = { ...garage, body: 'skate' as const };
+    if (garage.body !== 'skate') {
+      lent.current = garage.body as GarageBody;
+      setGarage(board);
+    }
+    mount(s, specFor(board));
+    setMode('ride');
+    focusView();
+  };
+  // (off it, and out of the park: your own ride's back)
+  useEffect(() => {
+    if (nearPark || mode !== 'walk' || !lent.current) return;
+    const body = lent.current;
+    lent.current = null;
+    setGarage((g) => (g.body === 'skate' ? { ...g, body } : g));
+  }, [nearPark, mode]);
+  /** A score run in the park: on the board, from a count of three */
+  const toggleRun = () => {
+    if (skateRun.phase === 'ready' || skateRun.phase === 'on') endRun(skateRun);
+    else startRun(skateRun);
     focusView();
   };
   /* --- The Ferris wheel ------------------------------------------------------------ */
@@ -996,6 +1031,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     backToView();
   };
   const inGame = hooping || playingTennis || onLawn || takingPenalties;
+  const skating = mode === 'ride' && garage.body === 'skate' && !inCar && race === 'off';
 
   /* --- The buggy race ---------------------------------------------------------- */
   const startRace = () => {
@@ -1433,6 +1469,18 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     }
     // (and no jetpack mid-game either)
     if (match.on && s.mode === 'walk' && e.code === 'KeyJ') return;
+    // on a skateboard, each trick has a key of its own; and B's a score run
+    if (skating) {
+      if (SKATE_KEYS.has(e.code)) {
+        e.preventDefault();
+        s.keys.add(e.code);
+        return;
+      }
+      if (e.code === 'KeyB' && nearPark) {
+        if (!e.repeat) toggleRun();
+        return;
+      }
+    }
     switch (e.code) {
       case 'KeyK':
         if (!e.repeat && nearField) startFieldGoal();
@@ -1643,12 +1691,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     mode === 'fly'
       ? [locked ? 'Move the mouse to turn and climb' : 'Click, then move the mouse to turn and climb', helpKey, esc]
       : mode === 'ride'
-        ? [locked ? '' : 'Click to look around', 'Shift drift', `E ${inCar ? 'get out' : 'get off'}`, helpKey, esc]
+        ? skating
+          ? [locked ? '' : 'Click to look around', 'Space ollie', 'Q kickflip', 'R heelflip', 'C shove-it', 'A D spin', nearPark ? 'B score run' : '', 'E get off', helpKey]
+          : [locked ? '' : 'Click to look around', 'Shift drift', `E ${inCar ? 'get out' : 'get off'}`, helpKey, esc]
         : onFerris
           ? [locked ? '' : 'Click to look around', wheelPhase === 'call' ? 'E walk away' : 'E get off', 'V view', helpKey, esc]
           : [
             locked ? '' : 'Click to look around',
             nearCar && race === 'off' && !inGame ? 'E take the car' : nearWheel && race === 'off' && !inGame && !toppling ? 'E ride the Ferris wheel' : '',
+            nearPark && !nearCar && race === 'off' && !inGame ? 'E get on a skateboard' : '',
             jetOn && !inGame ? 'Shift in the air to glide' : '',
             inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}` : '',
             nearField && kicking === 'off' && race === 'off' && !inGame ? 'K kick a field goal' : '',
@@ -1680,7 +1731,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   ? 'penalty'
                   : onFerris
                     ? 'wheel'
-                  : mode === 'ride'
+                  : skating
+                ? 'skate'
+                : mode === 'ride'
                 ? 'ride'
                 : jetOn && !touch
                   ? 'jet'
@@ -1738,6 +1791,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         ))}
       </select>
     </label>
+  );
+  const boardButton = nearPark && race === 'off' && !inGame && (mode === 'walk' || skating) && (
+    <button type="button" className="mac-button" onClick={mode === 'walk' ? getOnBoard : toggleRun}>
+      {mode === 'walk' ? (touch ? 'Skate' : 'Get on a skateboard') : touch ? 'Run' : 'Score run'}
+    </button>
   );
   const takeCarButton = mode === 'walk' && nearCar && race === 'off' && !inGame && (
     <button type="button" className="mac-button" aria-label={touch ? 'Take car' : undefined} onClick={takeNearCar}>
@@ -1850,7 +1908,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </>
   );
   // (on a touch screen, these stay out of the menu)
-  const here = [paintButton, !onFerris && wheelButton, !inGame && gameButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton]
+  const here = [mode === 'walk' && boardButton, paintButton, !onFerris && wheelButton, !inGame && gameButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton]
     .filter(Boolean)
     .map((b, i) => <Fragment key={i}>{b}</Fragment>);
   const helpButton = (
@@ -1941,6 +1999,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           onNearChess={onNearChess}
           onNearCar={onNearCar}
           onNearWheel={onNearWheel}
+          onNearPark={onNearPark}
           onThrown={onThrown}
           onNearCourt={onNearCourt}
           touch={touch}
@@ -2043,6 +2102,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 {gotoSelect}
                 {takeCarButton}
                 {wheelButton}
+                {boardButton}
                 {rideButton}
                 {jetButton}
                 {gameButton}
@@ -2445,12 +2505,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               0
             </span>
             <small>km/h</small>
-            <span
-              className="campus-drift"
-              ref={(el) => {
-                hud.current.drift = el;
-              }}
-            />
+            {/* (a skateboard's tricks have a line of their own: SkateHud.tsx) */}
+            {!skating && (
+              <span
+                className="campus-drift"
+                ref={(el) => {
+                  hud.current.drift = el;
+                }}
+              />
+            )}
           </div>
         )}
 
@@ -2482,6 +2545,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         )}
 
         {race !== 'off' && !shooting && <RaceHud race={race} touch={touch} onPhase={setRace} />}
+        {(skating || nearPark) && !shooting && <SkateHud player={player} touch={touch} />}
         {onFerris && mode === 'walk' && !shooting && <FerrisHud touch={touch} />}
         {kicking !== 'off' && !shooting && <KickHud touch={touch} onChange={onKickChange} />}
         {toppling && !shooting && <ToppleHud touch={touch} onAgain={againSprint} onDone={endSprint} />}
@@ -2671,6 +2735,26 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     <button type="button" className="mac-button" aria-label="Start the race again" onClick={startRace}>
                       Again
                     </button>
+                  </>
+                ) : skating ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('Drift')}>
+                      Ollie
+                    </button>
+                    <button type="button" className="mac-button" aria-label="Kickflip" {...holdKey('KeyQ')}>
+                      Flip
+                    </button>
+                    <button type="button" className="mac-button" aria-label="Shove-it" {...holdKey('KeyC')}>
+                      Shuv
+                    </button>
+                    <button type="button" className="mac-button" aria-label="Get off" onClick={toggleOwnRide}>
+                      Exit
+                    </button>
+                    {nearPark && (
+                      <button type="button" className="mac-button" aria-label="Score run" onClick={toggleRun}>
+                        Run
+                      </button>
+                    )}
                   </>
                 ) : mode === 'ride' ? (
                   <>
