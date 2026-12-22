@@ -442,8 +442,296 @@
   font-size: var(--m-text-body);
 }
 
-:root[data-theme="modern"] .campus-panel label:has(> input[type="radio"]:focus-visible) {
+:root[data-theme="modern"] :is(.campus-panel, .campus-sheet) label:has(> input[type="radio"]:focus-visible) {
   outline: none;
+}
+
+:root[data-theme="modern"] .campus-sheet {
+  top: calc(50% + var(--m-titlebar-h) / 2);
+  height: min(500px, calc(100% - var(--m-titlebar-h) - 20px));
+  border: 0;
+  border-radius: 20px;
+  background: var(--lg-tint-text);
+  -webkit-backdrop-filter: var(--lg-backdrop-text);
+  backdrop-filter: var(--lg-backdrop-text);
+  box-shadow: var(--lg-rim), var(--lg-edge), var(--lg-lift);
+  color: var(--m-label);
+  font-family: var(--m-font);
+  overflow: hidden;
+}
+
+:root[data-theme="modern"] .campus-sheet-bar {
+  align-items: center;
+  padding: 10px 10px 10px 12px;
+  border-bottom: 0.5px solid var(--m-separator);
+  background: none;
+}
+
+/* the tabs: one segmented control */
+:root[data-theme="modern"] .campus-sheet-tabs {
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--m-fill);
+}
+
+:root[data-theme="modern"] .campus-sheet-tabs button {
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--m-label);
+  font-family: var(--m-font);
+  font-size: var(--m-text-body);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+:root[data-theme="modern"] .campus-sheet-tabs button[aria-selected="true"] {
+  background: var(--m-control);
+  box-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.16), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  color: var(--m-label);
+  font-weight: 600;
+}
+
+:root[data-theme="modern"] .campus-sheet-close {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--m-fill);
+  color: var(--m-label-2);
+  font-family: var(--m-font);
+  font-size: 17px;
+  line-height: 1;
+}
+
+:root[data-theme="modern"] .campus-sheet-close:hover {
+  background: var(--m-fill-strong);
+}
+
+:root[data-theme="modern"] :is(.campus-sheet-tabs button, .campus-sheet-close, .campus-rail-list button):focus-visible {
+  outline: none;
+  box-shadow: var(--m-focus-ring);
+}
+
+:root[data-theme="modern"] .campus-sheet-body > .campus-pause {
+  border-bottom: 0.5px solid var(--m-separator);
+}
+
+:root[data-theme="modern"] .campus-sheet-foot {
+  border-top: 0.5px solid var(--m-separator);
+}
+
+/* the rail: a sidebar */
+:root[data-theme="modern"] .campus-rail-list {
+  gap: 1px;
+  padding: 8px;
+  border-right: 0.5px solid var(--m-separator);
+  background: rgba(120, 120, 128, 0.06);
+}
+
+:root[data-theme="modern"] .campus-rail-list button {
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-family: var(--m-font);
+  font-size: var(--m-text-body);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--m-label);
+}
+
+:root[data-theme="modern"] .campus-rail-list button:hover {
+  background: var(--m-fill);
+  text-decoration: none;
+}
+
+:root[data-theme="modern"] .campus-rail-list button[aria-selected="true"] {
+  background: var(--m-accent-text);
+  color: var(--m-on-accent);
+}
+
+:root[data-theme="modern"] .campus-rail-list em {
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--m-radius-pill);
+  background: var(--m-fill-strong);
+  font-family: var(--m-font);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-transform: none;
+}
+
+:root[data-theme="modern"] .campus-rail-list button[aria-selected="true"] em {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+:root[data-theme="modern"] .campus-rail-pane {
+  gap: 12px;
+  padding: 14px 18px 16px;
+}
+
+:root[data-theme="modern"] .campus-sheet .campus-keys {
+  gap: 7px;
+}
+
+:root[data-theme="modern"] .campus-sheet .campus-keys dd {
+  font-size: var(--m-text-body);
+  line-height: 1.35;
+}
+
+:root[data-theme="modern"] .campus-sheet .campus-keys kbd {
+  min-width: 22px;
+  padding: 0 6px;
+  font-size: var(--m-text-footnote);
+}
+
+:root[data-theme="modern"] .campus-sheet .campus-slider:has(.settings-slider:active) {
+  border-radius: 10px;
+  outline: 0;
+  background: var(--lg-tint-text);
+  box-shadow: 0 0 0 8px var(--lg-tint-text), var(--lg-lift);
+}
+
+:root[data-theme="modern"] .campus-tech-card {
+  gap: 6px;
+  padding-bottom: 14px;
+  border-bottom: 0.5px solid var(--m-separator);
+}
+
+:root[data-theme="modern"] .campus-tech-card:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+:root[data-theme="modern"] .campus-tech-card h3 {
+  font-family: var(--m-font-display);
+  font-size: var(--m-text-title3);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+:root[data-theme="modern"] .campus-tech-card p {
+  font-size: var(--m-text-body);
+  line-height: 1.4;
+}
+
+:root[data-theme="modern"] .campus-tech-card .campus-tech-how {
+  color: var(--m-label-2);
+}
+
+:root[data-theme="modern"] .campus-tech-card b {
+  margin-right: 7px;
+  padding: 1px 6px;
+  border-radius: var(--m-radius-pill);
+  background: var(--m-fill-strong);
+  color: var(--m-label);
+  font-family: var(--m-font);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-transform: none;
+  vertical-align: 1px;
+}
+
+:root[data-theme="modern"] .campus-tech-card .campus-tech-from {
+  font-family: var(--m-font-mono);
+  font-size: 10.5px;
+  color: var(--m-label-3);
+}
+
+@container campus-hud (max-height: 440px) {
+  :root[data-theme="modern"] .campus-sheet-bar {
+    padding: 6px 8px 6px 10px;
+  }
+
+  :root[data-theme="modern"] .campus-sheet-tabs button {
+    padding: 4px 12px;
+  }
+
+  :root[data-theme="modern"] .campus-rail-list {
+    padding: 6px;
+  }
+
+  :root[data-theme="modern"] .campus-rail-list button {
+    padding: 4px 9px;
+  }
+
+  :root[data-theme="modern"] .campus-rail-pane {
+    padding: 10px 16px;
+  }
+}
+
+@container campus-hud (max-width: 560px) {
+  :root[data-theme="modern"] .campus-sheet-tabs button {
+    padding: 5px 9px;
+    font-size: var(--m-text-footnote);
+  }
+
+  :root[data-theme="modern"] .campus-rail-list {
+    gap: 4px;
+    padding: 7px 8px;
+    border-right: 0;
+    border-bottom: 0.5px solid var(--m-separator);
+  }
+
+  :root[data-theme="modern"] .campus-rail-list button {
+    padding: 4px 10px;
+    border: 0;
+    background: var(--m-fill);
+  }
+
+  :root[data-theme="modern"] .campus-rail-list button[aria-selected="true"] {
+    background: var(--m-accent-text);
+  }
+}
+
+:root[data-theme="modern"] .campus-content:fullscreen .campus-sheet {
+  top: 50%;
+  height: min(500px, calc(100% - 20px));
+}
+
+:root[data-theme="modern"] .is-touch .campus-sheet {
+  top: calc(50% + (var(--touch-top) - var(--touch-bottom)) / 2);
+  height: min(500px, calc(100% - var(--touch-top) - var(--touch-bottom) - 12px));
+}
+
+/* the line of what matters now: a glass chip each, the key a cap on it */
+:root[data-theme="modern"] .campus-hint {
+  gap: 5px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+:root[data-theme="modern"] .campus-hint > span {
+  gap: 6px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: var(--m-radius-pill);
+  background: var(--lg-tint-text);
+  -webkit-backdrop-filter: var(--lg-backdrop-text);
+  backdrop-filter: var(--lg-backdrop-text);
+  box-shadow: var(--lg-rim), var(--lg-edge);
+}
+
+:root[data-theme="modern"] .campus-hint > span:has(> kbd) {
+  padding-left: 4px;
+}
+
+:root[data-theme="modern"] .campus-hint kbd {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: var(--m-radius-pill);
+  background: var(--m-label);
+  color: #ffffff;
+  font-family: var(--m-font);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.6;
 }
 
 :root[data-theme="modern"] .campus-panel-note {
