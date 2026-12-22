@@ -11,7 +11,7 @@
    recovery after. Between keys the angles follow a smooth curve through
    them (no stop at each key), held still at the first and the last. */
 
-export type LawnMove = 'bump' | 'set' | 'spike' | 'slap' | 'dive' | 'block' | 'underhand';
+export type LawnMove = 'bump' | 'set' | 'spike' | 'slap' | 'dive' | 'block' | 'underhand' | 'floater' | 'pump' | 'clap' | 'slump';
 
 /** The channels of a frame: each arm's lift (rx, − forward and up), spread
     (rz, + away from the body, − across it) and elbow (bend, − folded); the
@@ -111,12 +111,51 @@ const KEYS: Record<LawnMove, number[]> = {
     ...k(0.35, [-2.1, 0.35, -1.35, -1.2, 0.25, -0.5, 0.15, 0.35, -0.35, 0.45, 0]),
     ...k(0.6, [-2.2, 0.35, -1.4, -0.9, 0.35, -0.6, 0.2, 0.35, -0.2, 0.5, 0]),
   ],
+  // volleyball's serve from the ground: the ball lifted out of the left
+  // hand, the right drawn back past the ear as the chest opens, up and flat
+  // through it, and a step on after it
+  floater: [
+    ...k(-0.62, [-0.85, 0.05, -1.05, -0.85, 0.05, -1.0, 0.12, 0.05, 0.1, 0.3, 0]),
+    ...k(-0.4, [-1.3, 0.6, -1.75, -1.9, 0.1, -0.3, 0.02, 0.3, -0.3, 0.34, 0]),
+    ...k(-0.14, [-2.15, 0.85, -2.0, -2.5, 0.12, -0.15, -0.16, 0.55, -0.5, 0.22, 0]),
+    ...k(0, [-2.85, 0.12, -0.15, -1.2, 0.3, -0.85, 0.12, -0.1, -0.35, 0.02, 0]),
+    ...k(0.16, [-1.3, -0.2, -0.3, -0.55, 0.35, -0.95, 0.32, -0.35, 0, 0.18, 0]),
+    ...k(0.5, ready(0.2, 0.4)),
+  ],
+  // after a point (time from the start of it): a fist thrown up and hauled
+  // down, twice; a few claps; and bent over, hands on the knees
+  pump: [
+    ...k(0, [-0.4, 0.2, -0.7, -0.4, 0.2, -0.7, 0.08, 0, 0, 0.2, 0]),
+    ...k(0.2, [-2.55, 0.3, -1.35, -0.7, 0.4, -1.3, -0.1, 0.3, -0.3, 0.05, 0]),
+    ...k(0.42, [-0.85, 0.1, -2.0, -0.55, 0.35, -1.6, 0.28, -0.22, 0.12, 0.45, 0]),
+    ...k(0.62, [-1.6, 0.22, -1.75, -0.6, 0.35, -1.5, 0.05, 0.08, -0.12, 0.18, 0]),
+    ...k(0.8, [-0.85, 0.1, -2.0, -0.55, 0.35, -1.6, 0.24, -0.18, 0.08, 0.4, 0]),
+    ...k(1.2, both(-0.08, 0.1, -0.25, 0.03, 0, 0, 0.04)),
+  ],
+  clap: [
+    ...k(0, both(-0.4, 0.15, -0.7, 0.05, 0, 0, 0.08)),
+    ...k(0.2, both(-1.15, 0.2, -1.05, 0.02, 0, -0.08, 0.05)),
+    ...k(0.32, both(-1.15, -0.26, -1.05, 0.08, 0, 0, 0.1)),
+    ...k(0.44, both(-1.15, 0.18, -1.05, 0.02, 0, -0.08, 0.05)),
+    ...k(0.56, both(-1.15, -0.26, -1.05, 0.08, 0, 0, 0.1)),
+    ...k(0.68, both(-1.15, 0.18, -1.05, 0.02, 0, -0.08, 0.05)),
+    ...k(0.8, both(-1.15, -0.26, -1.05, 0.08, 0, 0, 0.1)),
+    ...k(0.92, both(-1.15, 0.18, -1.05, 0.02, 0, -0.08, 0.05)),
+    ...k(1.04, both(-1.15, -0.26, -1.05, 0.08, 0, 0, 0.1)),
+    ...k(1.45, both(-0.08, 0.1, -0.25, 0.03, 0, 0, 0.04)),
+  ],
+  slump: [
+    ...k(0, both(-0.3, 0.15, -0.5, 0.15, 0, 0.1, 0.2)),
+    ...k(0.42, both(-0.98, 0.1, -0.22, 0.95, 0, 0.35, 0.45)),
+    ...k(1.05, both(-1.0, 0.1, -0.24, 0.9, 0, 0.45, 0.42)),
+    ...k(1.6, both(-0.05, 0.1, -0.2, 0.08, 0, 0.25, 0.05)),
+  ],
 };
 
 /** How long before the touch each move's wind-up begins: a game that knows
     a touch is coming may start the move this much early (fieldPlay.ts
     setMove's lead, arena.ts setPose's lead) */
-export const LAWN_LEAD: Record<LawnMove, number> = { bump: 0.3, set: 0.38, spike: 0.65, block: 0.15, slap: 0.3, dive: 0.25, underhand: 0 };
+export const LAWN_LEAD: Record<LawnMove, number> = { bump: 0.3, set: 0.38, spike: 0.65, block: 0.15, slap: 0.3, dive: 0.25, underhand: 0, floater: 0.62, pump: 0, clap: 0, slump: 0 };
 
 /** How long a fade from one pose to another takes (seconds), by the most
     any joint has to turn (radians): a small change quickly, a big one (the
@@ -128,7 +167,7 @@ export const SPIKE_HIT = 0.36;
 
 /** When each move's keyframes run out (seconds after the touch): a pose held
     till then plays its follow-through and recovery whole */
-export const LAWN_END: Record<LawnMove, number> = { bump: 0.72, set: 0.75, spike: 0.8, block: 0.4, slap: 0.5, dive: 0.9, underhand: 0.6 };
+export const LAWN_END: Record<LawnMove, number> = { bump: 0.72, set: 0.75, spike: 0.8, block: 0.4, slap: 0.5, dive: 0.9, underhand: 0.6, floater: 0.5, pump: 1.2, clap: 1.45, slump: 1.6 };
 
 /**
  * The body `t` seconds from the touch in `move`, into `out` (CHANNELS
@@ -137,7 +176,17 @@ export const LAWN_END: Record<LawnMove, number> = { bump: 0.72, set: 0.75, spike
  * held at either end.
  */
 export function lawnFrame(move: LawnMove, t: number, out: Float32Array | number[]) {
-  const K = KEYS[move];
+  lawnCurve(KEYS[move], STRIDE, t, out);
+  // (elbows never bend backwards; knees and the tuck stay in range)
+  out[Ch.RBend] = Math.min(0, out[Ch.RBend]);
+  out[Ch.LBend] = Math.min(0, out[Ch.LBend]);
+  out[Ch.Crouch] = Math.min(1, Math.max(0, out[Ch.Crouch]));
+  out[Ch.Tuck] = Math.min(1, Math.max(0, out[Ch.Tuck]));
+}
+
+/** That curve, through any keys: rows `STRIDE` long, each its time and then its channels */
+export function lawnCurve(K: ArrayLike<number>, STRIDE: number, t: number, out: Float32Array | Float64Array | number[]) {
+  const CHANNELS = STRIDE - 1;
   const n = K.length / STRIDE;
   let i = 0;
   while (i < n - 2 && t >= K[(i + 1) * STRIDE]) i++;
@@ -173,11 +222,6 @@ export function lawnFrame(move: LawnMove, t: number, out: Float32Array | number[
     }
     out[c - 1] = h00 * p0 + h10 * h * m0 + h01 * p1 + h11 * h * m1;
   }
-  // (elbows never bend backwards; knees and the tuck stay in range)
-  out[Ch.RBend] = Math.min(0, out[Ch.RBend]);
-  out[Ch.LBend] = Math.min(0, out[Ch.LBend]);
-  out[Ch.Crouch] = Math.min(1, Math.max(0, out[Ch.Crouch]));
-  out[Ch.Tuck] = Math.min(1, Math.max(0, out[Ch.Tuck]));
 }
 
 /** The ready stance at time `t`, bouncing a little on the toes */

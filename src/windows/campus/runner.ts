@@ -1744,6 +1744,8 @@ export type ArenaPoseOpts = {
   up?: number;
   /** in goal: the dive (none: set on the line) */
   save?: Dive | null;
+  /** how much you're running (0 … 1) rather than shuffling, ready (lawnBody.ts) */
+  run?: number;
 };
 
 /**
@@ -1826,7 +1828,8 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     set(R, mix(r.x, f[Ch.RRx], arms), mix(r.z, -f[Ch.RRz], arms), mix(el[R].rotation.x, f[Ch.RBend], arms));
     set(L, mix(l.x, f[Ch.LRx], arms), mix(l.z, f[Ch.LRz], arms), mix(el[L].rotation.x, f[Ch.LBend], arms));
     rig.spine.rotation.x += f[Ch.Lean];
-    rig.spine.rotation.y += f[Ch.Twist];
+    // (+ the right shoulder back: a turn to the left's the other way)
+    rig.spine.rotation.y -= f[Ch.Twist];
     rig.neck.rotation.x = mix(rig.neck.rotation.x, f[Ch.Nod], arms);
     const c = f[Ch.Crouch] * (1 - a);
     const k = f[Ch.Tuck] * a;
@@ -2181,7 +2184,7 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     }
     case 'ready':
       readyFrame(t, st.lawn);
-      lawn(st.lawn, 1 - 0.7 * st.move);
+      lawn(st.lawn, 1 - (o.run ?? 0.7 * st.move));
       break;
     case 'bump':
     case 'set':
@@ -2189,6 +2192,9 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     case 'spike':
     case 'slap':
     case 'dive':
+    case 'pump':
+    case 'clap':
+    case 'slump':
       lawnFrame(pose as LawnMove, t, st.lawn);
       lawn(st.lawn);
       break;

@@ -17,6 +17,7 @@ import { setMove, sportPose } from '../fieldPlay';
 import { endVolley, joinVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyKeep, type LawnYou } from '../volleyGame';
 import { endSpike, joinSpike, rematchSpike, spike, spikeKeep, spikeTesting, startSpike, stepSpike } from '../spikeballGame';
 
+import { drawn } from './drawn';
 import { mulberry, restoreRandom, seedRandom, seedsFor } from './seeded';
 
 const DT = 1 / 60;
@@ -64,7 +65,10 @@ function drawBodies(W: Watch, who: (Person | null)[]) {
     W.moves.set(w, w.play.move);
     const o = standing();
     sportPose(w, o);
-    const now = flat(o);
+    let now = flat(o);
+    // (the volleyball's bodies are carried from one pose into the next as
+    // they're drawn, lawnBody.ts: it's that that mustn't pop)
+    if (w.play.flow) now = flat(drawn(w, 0, DT).pose);
     for (const v of now) expect(Number.isFinite(v), `pose NaN (${w.play.move})`).toBe(true);
     const prev = W.pose.get(w);
     if (prev) W.worst.lift = Math.max(W.worst.lift, Math.abs(now[3] - prev[3]));

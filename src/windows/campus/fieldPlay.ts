@@ -15,6 +15,7 @@ import { ballClock, balls, flyBall, gripFlat, launch, makeBall, quirk, returnHom
 import { sfx } from './sfx';
 import { armsAt, bodyAt, HANG_ARMS, NPC_DUNK, offRim, type Arm as DunkArm, type DunkId } from './dunks';
 import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
+import { CROUCH } from './footwork';
 import { motionOf } from './npcMotion';
 import { rackets, strikeWeight, touch } from './contact';
 import { sim } from './sim';
@@ -41,7 +42,12 @@ export type Move =
   | 'spike'
   | 'slap'
   | 'underhand'
+  | 'floater'
   | 'dive'
+  /** after a point: a fist pumped, a few claps, bent over with the hands on the knees */
+  | 'pump'
+  | 'clap'
+  | 'slump'
   /** people out on the grass (campusLife.ts): a backhand frisbee throw, a
       football's overhand spiral, hands out to catch, bending down to pick
       something up, a footbag kicked up off the inside of the left or right
@@ -103,6 +109,14 @@ export type Play = {
       long it takes (seconds, 0: not yet known), when it last looked, the
       pose it fades from and the last one drawn; kept by sportPose, made the
       first time it's needed */
+  /** the volleyball's players: their bodies are lawnBody.ts's (one move
+      flows into the next, the feet stay where they're put, the eyes on
+      `eyes`); `run`: how much they're running, not shuffling (0 … 1);
+      `easy`: how much they're between points, stood and walking about as anyone does (0 … 1) */
+  flow?: boolean;
+  run?: number;
+  easy?: number;
+  eyes?: [number, number, number] | null;
   fade?: number;
   fadeFor?: number;
   fadeAt?: number;
@@ -1018,7 +1032,7 @@ function stepKick(g: Kickabout, dt: number, you: Watcher) {
 /* --- Posing ------------------------------------------------------------------------------- */
 
 type Limb = { rx: number; rz: number; bend: number; end: number };
-type PoseLike = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number };
+type PoseLike = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number; bend?: number; twist?: number };
 
 const set = (l: Limb, rx: number, rz: number, bend: number, end: number) => {
   l.rx = rx;
@@ -1039,6 +1053,7 @@ export const MOVE_BLEND = fadeFor(Infinity);
 const POSE_N = 20;
 const LIMBS = ['legL', 'legR', 'armL', 'armR'] as const;
 const lawnF = new Float32Array(CHANNELS);
+const back2 = (now: number, was: number, k: number) => now + (was - now) * k;
 
 function poseOut(out: PoseLike, v: Float32Array, at: number) {
   let j = at;
@@ -1068,7 +1083,7 @@ export function sportPose(w: Person, out: PoseLike) {
   if (move !== 'none') movePose(w, p, out, move, mo);
   // (a basketball player's crossfade is npcMotion's own; this fade is for
   // everyone else, the lawn games' players among them)
-  if (mo) return;
+  if (mo || p.flow) return;
   if (!p.poses) {
     p.poses = new Float32Array(POSE_N * 2);
     p.fade = MOVE_BLEND;
@@ -1109,7 +1124,8 @@ export function sportPose(w: Person, out: PoseLike) {
 
 function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<typeof motionOf>) {
   const t = p.t;
-  const moving = w.gait > 0.15;
+  // (a body whose feet are its own bends its knees whatever it's doing)
+  const moving = w.gait > 0.15 && !p.flow;
   /** in the air: legs gathered under them by `tuck` (0 … 1), toes down */
   const airLegs = (tuck: number) => {
     for (const [l, s] of [
@@ -1150,6 +1166,18 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
   /** a lawn game's frame (lawnMoves.ts): the arms, the head, the knees
       (when they're not running), the body tipped forward */
   const lawn = (f: Float32Array) => {
+    if (p.flow) {
+      // (bent at the waist and turned on the hips; the legs are lawnBody's)
+      set(out.armR, f[Ch.RRx], -f[Ch.RRz], f[Ch.RBend], 0);
+      set(out.armL, f[Ch.LRx], f[Ch.LRz], f[Ch.LBend], 0);
+      out.bend = 0.92 * f[Ch.Lean];
+      out.twist = -f[Ch.Twist];
+      out.lean = 0.03;
+      out.lift = -0.015 - CROUCH * f[Ch.Crouch];
+      out.nod = f[Ch.Nod];
+      out.turn = 0.7 * f[Ch.Twist];
+      return;
+    }
     set(out.armR, f[Ch.RRx], -f[Ch.RRz], f[Ch.RBend], 0);
     set(out.armL, f[Ch.LRx], f[Ch.LRz], f[Ch.LBend], 0);
     const lean = 0.6 * f[Ch.Lean];
@@ -1162,7 +1190,10 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
     case 'ready': {
       // the stance is for standing in (or a shuffled step): walking back to
       // their spot, their arms swing as anyone's do, not held out in front
-      const walking = ease(Math.min(1, Math.max(0, (w.gait - 0.3) / 0.9)));
+      // (the volleyball's, with it in play: a shuffle's still the stance,
+      // and only a run has the arms going)
+      const walking = p.flow ? 1 - (1 - (p.run ?? 0)) * (1 - ease(p.easy ?? 0)) : ease(Math.min(1, Math.max(0, (w.gait - 0.3) / 0.9)));
+      if (p.flow) out.lift = -0.02;
       if (walking >= 1) break;
       const was = walking > 0 ? [out.armL.rx, out.armL.rz, out.armL.bend, out.armL.end, out.armR.rx, out.armR.rz, out.armR.bend, out.armR.end, out.lean, out.nod, out.turn] : null;
       if (mo) {
@@ -1181,6 +1212,10 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
         out.lean = back(out.lean, 8);
         out.nod = back(out.nod, 9);
         out.turn = back(out.turn, 10);
+        if (p.flow) {
+          out.lift = back2(out.lift, -0.02, walking);
+          out.bend = back2(out.bend ?? 0, 0, walking);
+        }
       }
       break;
     }
@@ -1284,6 +1319,10 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
     case 'slap':
     case 'dive':
     case 'underhand':
+    case 'floater':
+    case 'pump':
+    case 'clap':
+    case 'slump':
       lawnFrame(move, t, lawnF);
       lawn(lawnF);
       break;
@@ -1293,6 +1332,7 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       // ball struck SPIKE_HIT in, a landing with the knees giving
       lawnFrame('spike', t - SPIKE_HIT, lawnF);
       lawn(lawnF);
+      if (p.flow) break;
       if (t > 0 && t < 0.7) {
         out.lift += 0.75 * Math.sin((Math.PI * t) / 0.7);
         const air = ease(t / 0.12) * (1 - ease((t - 0.56) / 0.14));
@@ -1689,6 +1729,17 @@ function lifePose(w: Person, out: PoseLike, knees: (bend: number, lean: number, 
       break;
     }
     case 'pickup': {
+      if (p.flow) {
+        // (down into the knees and over at the waist; the hand's put on it: lawnBody.ts)
+        const k = bendK(t);
+        out.bend = 0.95 * k;
+        out.lean = 0.1 * k;
+        out.lift = -0.36 * k;
+        set(out.armR, 0.04 - 0.9 * k, -0.08, -0.15, 0);
+        set(out.armL, 0.04 - 0.35 * k, 0.08 + 0.2 * k, -0.15 - 0.5 * k, 0);
+        out.nod = 0.2 * k;
+        break;
+      }
       // a squat and a bend at the hips, a hand down to the grass (poseBack
       // keeps the feet where they were)
       const k = bendK(t);

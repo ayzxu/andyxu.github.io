@@ -897,7 +897,17 @@ describe('grass doubles: dives and hammered spikes', () => {
     volleyInside.place(-4, 2.6, 1.0, 0, 0, -4, 2);
     stepVolley(DT, you({ hit: true }));
     expect(volleyStats.dives).toBe(d0 + 1);
+    expect(arena.pose).toBe('dive');
+    expect(volley.down).toBe(false);
+    // off your feet at once, and on the ball as your arms get there: just off the grass
     const f = volleyInside.flight()!;
+    let low = f.h;
+    for (let k = 0; k < 15 && volleyInside.poss().team !== 0; k++) {
+      low = f.h;
+      stepVolley(DT, you());
+    }
+    expect(low).toBeLessThan(0.55);
+    expect(low).toBeGreaterThan(0.2);
     expect(f.live).toBe(true);
     expect(f.vh).toBeGreaterThan(0);
     expect(volleyInside.poss()).toMatchObject({ team: 0, touches: 1, last: volleyInside.you() });
@@ -918,6 +928,34 @@ describe('grass doubles: dives and hammered spikes', () => {
     expect(arena.run).toBeGreaterThan(5);
     expect(arena.jump).toBeGreaterThan(5);
     expect(volley.pull.vx).toBe(0);
+  });
+
+  it('one of you goes for it, never both: whoever is second leaves it', () => {
+    let both = 0;
+    let went = 0;
+    for (let seed = 1; seed <= 24; seed++) {
+      fresh(seed);
+      const c = court();
+      startVolley(c.x - c.ux * 6, c.z - c.uz * 6);
+      const [x, z] = volleyInside.world(-4, -1.6);
+      const you = (more: Partial<LawnYou> = {}): LawnYou => ({ ...makeYouFar(x, z), ...more });
+      const mate = volleyInside.players()[volleyInside.you() === 0 ? 1 : 0]!;
+      const [hx, hz] = volleyInside.world(-4.2, 3.6);
+      mate.home[0] = mate.x = hx;
+      mate.home[1] = mate.z = hz;
+      // theirs, dropping between you
+      volleyInside.place(-4, 0.9, 1.9, 0, 0, -2, 2);
+      for (let k = 0; k < 40; k++) {
+        stepVolley(DT, you({ hit: k === 8 || k === 14 }));
+        const yours = volleyInside.dive() > 0;
+        const theirs = mate.play!.move === 'dive';
+        if (yours || theirs) went++;
+        if (yours && theirs) both++;
+      }
+      endVolley();
+    }
+    expect(went).toBeGreaterThan(0);
+    expect(both).toBe(0);
   });
 
   it('no dive at one too far off, too high, on its way to you, or your own', () => {

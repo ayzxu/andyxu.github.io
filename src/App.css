@@ -5304,6 +5304,49 @@ button.chess-move-san.current {
   font-size: 22px;
 }
 
+/* volleyball: how long the rally's got to (it bumps up as it goes over
+   again), a match point, and what you did over the match */
+.campus-volley-rally {
+  color: #ffcf3a;
+  animation: campus-volley-bump 0.3s ease-out;
+}
+
+.campus-volley-point {
+  color: #ff8f7a;
+}
+
+.campus-volley-grade {
+  top: 38%;
+  font-size: 16px;
+}
+
+.campus-volley-stats {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: 4px 16px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  text-align: left;
+}
+
+.campus-volley-stats li:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+@keyframes campus-volley-bump {
+  from {
+    transform: scale(1.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-volley-rally {
+    animation: none;
+  }
+}
+
 /* A penalty shootout (PenaltyHud.tsx): each side's kicks as marks by its
    score, and along the bottom what to press, the power and the button */
 .campus-pen-side {

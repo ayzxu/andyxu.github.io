@@ -56,6 +56,7 @@ import { boardPush } from './venues';
 import { sim } from './sim';
 import { PHOTO_FOV, photo } from './photo';
 import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn } from './poseFlow';
+import { makeYourBody, offSteps, yourLegsTo } from './lawnBody';
 import { lieAlong, stepThrown, throwOff, thrownBody } from './thrown';
 import { flowBody, freshBody, makeBodyFlow, noteBody } from './bodyFlow';
 import { flowCamera, makeCameraFlow } from './cameraFlow';
@@ -171,8 +172,6 @@ const JET_CEILING = 180;
 const BODY = 0.25;
 /* Radians of turn per pixel of mouse (the window scales it by sensitivity) */
 const LOOK = 0.0042;
-/** both hands on one thing: each palm this far out from its middle (m) */
-const PALMS_APART = 0.09;
 
 /* --- The scene ------------------------------------------------------------------ */
 
@@ -1444,6 +1443,9 @@ function Runner({
   const anim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
   // in a game: easing from one pose into the next, landings in the knees
   const flow = useMemo(() => makeFlow(), []);
+  // the volleyball's footwork, and how much of a run it is (0 … 1)
+  const legsOn = useMemo(() => makeYourBody(), []);
+  const stepped = useRef(0);
   // and from one thing you're doing into another
   const doing = useMemo(() => makeBodyFlow(rig), [rig]);
   const throws = useRef({ n: 0, t: 9 });
@@ -1710,6 +1712,7 @@ function Runner({
         air: anim.current.air,
         up: s.airborne && arena.pose === 'dunk' ? s.y - floorAt(s.x, s.z, s.y + 0.3).y : 0,
         save: arena.save,
+        run: arena.steps ? stepped.current : undefined,
       });
       // (eased in from the pose before, rather than snapped to)
       flowIn.pose = arena.pose;
@@ -1750,14 +1753,27 @@ function Runner({
       }
       // (up off the floor, onto the rim, off it again: from where you were)
       flowRoot(rig, flow, f, dt);
+      // the volleyball: your feet where you put them, your weight into it, your eyes on the ball
+      if (arena.steps) {
+        rig.root.position.x += arena.nudge.x;
+        rig.root.position.z += arena.nudge.z;
+        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, still ? 0 : dt, (x, z) => standAt(x, z, feet).y);
+        const ft = legsOn.feet;
+        // (the arms swing with these feet, not the run's)
+        anim.current.phase = (Math.PI * 2 * (ft.phase + 0.25)) % (Math.PI * 2);
+        const go = -Math.sin(s.facing) * ft.vx - Math.cos(s.facing) * ft.vz;
+        stepped.current = THREE.MathUtils.smoothstep(go, 2.6, 4.8);
+      } else if (legsOn.on) offSteps(rig, legsOn);
       // a hand or the racket put on what the game says you're touching
       const tch = arena.touch;
       const g = grip.current;
       const on = tch.w > 0 && performance.now() - tch.at < 150;
       // (a palm comes to what it holds, and any hand lets go, over a few
       // frames; a racket's swing at a ball has its own time)
+      // (on the volleyball court it's quicker: a hard-hit ball's there and gone)
+      const quick = dt / (arena.steps ? 0.07 : 0.12);
       const go = g.w <= 0 || (on && (tch.hand !== g.hand || tch.racket !== g.racket)) ? 0 : g.w;
-      g.w = on ? (tch.racket ? Math.max(tch.w, go - dt / 0.12) : THREE.MathUtils.clamp(tch.w, go - dt / 0.12, go + dt / 0.12)) : Math.max(0, go - dt / 0.12);
+      g.w = on ? (tch.racket ? Math.max(tch.w, go - dt / 0.12) : THREE.MathUtils.clamp(tch.w, go - dt / 0.12, go + quick)) : Math.max(0, go - dt / 0.12);
       if (on) {
         g.hand = tch.hand;
         g.racket = tch.racket;
@@ -1782,7 +1798,7 @@ function Runner({
           if (g.hand === -side) continue;
           const tip = g.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
           // (both: a hand's width apart, either side of it)
-          const apart = g.hand === 0 ? -side * PALMS_APART : 0;
+          const apart = g.hand === 0 ? -side * tch.apart : 0;
           reachRig(rig.shoulder[i], rig.elbow[i], side, tip, hipsAt.set(g.x + Math.cos(s.facing) * apart, g.y, g.z - Math.sin(s.facing) * apart), g.w * g.w * (3 - 2 * g.w));
         }
       }
@@ -1832,6 +1848,7 @@ function Runner({
       arena.handsAt = performance.now();
     } else if (flow.live) {
       resetFlow(flow);
+      if (legsOn.on) offSteps(rig, legsOn);
       grip.current.w = 0;
     }
     const what = arena.on ? 'court' : fieldGoal.phase !== 'off' ? (fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter' ? 'line up' : 'kick') : `walk ${throws.current.n}`;
@@ -2017,13 +2034,19 @@ function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
   camera.position.set(x, y, z);
   arenaLook.set(...arenaFollow.l);
   camera.lookAt(arenaLook);
+  if (arena.punch && !still) camera.translateZ(-arena.punch);
   if (arena.shake > 0.001) {
+    // (a shiver, not a blur: a few quick swings, one running into the next)
     const j = still ? 0 : arena.shake;
-    camera.rotateZ((Math.random() - 0.5) * 0.05 * j);
-    camera.rotateX((Math.random() - 0.5) * 0.04 * j);
+    const t = now / 1000;
+    camera.rotateZ((Math.sin(t * 71) + 0.6 * Math.sin(t * 113 + 1)) * 0.011 * j);
+    camera.rotateX((Math.sin(t * 83 + 2) + 0.6 * Math.sin(t * 127)) * 0.009 * j);
     arena.shake *= Math.exp(-dt * 7);
   }
 }
+
+/** The most your legs speed you up or pull you up by, where your feet are planted (m/s²) */
+const LEGS = 28;
 
 /** How quickly a turn of the body gets going (rad/s²) */
 const TURN_GATHER = 150;
@@ -2565,8 +2588,19 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       } else {
         // (thrown: carried through the air as you were flung, then skidding to a stop)
         const grip = thrown ? (s.airborne ? 0.12 : 3.4) : s.airborne ? (flying ? 3.6 : 2.2) : steered ? 10 : mag > 0 ? 7 : 11;
-        s.vx += (tx - s.vx) * Math.min(1, dt * grip);
-        s.vz += (tz - s.vz) * Math.min(1, dt * grip);
+        let ax = (tx - s.vx) * Math.min(1, dt * grip);
+        let az = (tz - s.vz) * Math.min(1, dt * grip);
+        // (on the volleyball court your feet are really put down: no harder
+        // off the mark, or to a stop, than they can get under you)
+        // (a dive's not a step: thrown at it, and along the grass)
+        const hard = inArena && arena.steps && !s.airborne && arena.pose !== 'dive' ? LEGS * dt : Infinity;
+        const a = Math.hypot(ax, az);
+        if (a > hard) {
+          ax *= hard / a;
+          az *= hard / a;
+        }
+        s.vx += ax;
+        s.vz += az;
       }
       // strafing in the air speeds you up: swapping sides each hop the most
       hop.gaining = false;

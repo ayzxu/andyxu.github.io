@@ -17,6 +17,7 @@ import { pitchWorld } from './pitches';
 import { spike } from './spikeballGame';
 import { volley } from './volleyGame';
 import { Contrail } from './contrail';
+import { VolleyFx } from './VolleyFx';
 import { groundAt } from './world';
 
 /** The ring's colour by who's to play it */
@@ -152,7 +153,9 @@ function volleyKit(c: LawnCourt) {
     }
   }
   // the net: a sheet from the tape down a metre, sagging a touch in the middle
-  const steps = 12;
+  // (in squares small enough to shake when it's hit: VolleyFx.tsx)
+  const steps = 36;
+  const rows = 6;
   const pos: number[] = [];
   const uv: number[] = [];
   const idx: number[] = [];
@@ -161,11 +164,14 @@ function volleyKit(c: LawnCourt) {
     const [x, z] = pitchWorld(c, 0, v);
     const y = groundAt(x, z);
     const h = volleyNetAt(v);
-    pos.push(x, y + h, z, x, y + h - VOLLEY.netDepth, z);
-    uv.push(i / steps, 1, i / steps, 0);
-    if (i > 0) {
-      const o = (i - 1) * 2;
-      idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
+    for (let j = 0; j <= rows; j++) {
+      pos.push(x, y + h - (VOLLEY.netDepth * j) / rows, z);
+      uv.push(i / steps, 1 - j / rows);
+      if (i > 0 && j > 0) {
+        const b = i * (rows + 1) + j;
+        const a = b - (rows + 1);
+        idx.push(a - 1, a, b - 1, a, b, b - 1);
+      }
     }
   }
   const net = new THREE.BufferGeometry();
@@ -376,6 +382,7 @@ export function LawnProps() {
           <mesh geometry={kit.v.tape} material={kit.mats.tape} castShadow />
           <mesh geometry={kit.v.net} material={kit.mats.net} />
           <mesh geometry={kit.v.lines} material={kit.mats.line} receiveShadow />
+          {courts.volley && <VolleyFx court={courts.volley} net={kit.v.net} tape={kit.v.tape} />}
         </group>
       )}
       {kit.s && (

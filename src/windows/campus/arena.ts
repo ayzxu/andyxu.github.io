@@ -43,6 +43,10 @@ export type ArenaPose =
   | 'spike'
   | 'slap'
   | 'dive'
+  /** and after a point: a fist pumped, a few claps, bent over with the hands on the knees */
+  | 'pump'
+  | 'clap'
+  | 'slump'
   /** a penalty shootout (penalty.ts): in goal, set and thrown across it
       (keeping.ts); off round the pitch after a goal, arms out like wings;
       and hands on the head, after one that didn't go in */
@@ -98,6 +102,8 @@ export const arena = {
   cut: false,
   /** a jolt to the camera, decaying (a dunk, a smash) */
   shake: 0,
+  /** pushed in toward what it's looking at, this instant (m) */
+  punch: 0,
   /** top speed running, and with Shift held; jump speed (m/s up) */
   run: 6.4,
   sprint: 9,
@@ -147,11 +153,19 @@ export const arena = {
       ball (`racket`), or a palm (`hand` 1 left, −1 right, 0 both, side by
       side), at (x, y, z), `w` of the way from the pose; asked for each
       frame (game clock `at`) */
-  touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1 },
+  touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1, apart: 0.09 },
+  /** a game where you shuffle, back-pedal and lunge (volleyball): your feet
+      are put down and left there, whichever way you face (lawnBody.ts), your
+      eyes on `eyes`, and you're drawn `nudge` (m) from where you stand,
+      reaching for something a step away */
+  steps: false,
+  eyes: null as [number, number, number] | null,
+  nudge: { x: 0, z: 0 },
 };
 
-/** Your hand (or racket) on a thing at (x, y, z) this frame, `w` of the way */
-export function touchYou(x: number, y: number, z: number, w: number, racket: boolean, hand: 1 | -1 | 0 = -1) {
+/** Your hand (or racket) on a thing at (x, y, z) this frame, `w` of the way
+    (both hands: each `apart` metres off it, either side) */
+export function touchYou(x: number, y: number, z: number, w: number, racket: boolean, hand: 1 | -1 | 0 = -1, apart = 0.09) {
   const t = arena.touch;
   t.x = x;
   t.y = y;
@@ -159,6 +173,7 @@ export function touchYou(x: number, y: number, z: number, w: number, racket: boo
   t.w = w;
   t.racket = racket;
   t.hand = hand;
+  t.apart = apart;
   t.at = performance.now();
 }
 
@@ -168,6 +183,7 @@ export function leaveArena() {
   arena.flight = null;
   arena.pose = 'none';
   arena.shake = 0;
+  arena.punch = 0;
   arena.cam.fov = 0;
   arena.face = null;
   arena.racket = false;
@@ -180,6 +196,9 @@ export function leaveArena() {
   arena.save = null;
   arena.roll = 0;
   arena.touch.w = 0;
+  arena.steps = false;
+  arena.eyes = null;
+  arena.nudge.x = arena.nudge.z = 0;
 }
 
 /** A pose that plays once, over: back to none (the scene's clock keeps poseT) */

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import type { Person } from '../crowdSim';
 import { FORE, HIP, SHIN, SHOULDER, THIGH, UPPER, finishPlayer, limb, poseOf, type Limb, type Pose } from '../crowdPose';
-import { RACKET_REACH, SIMPLE_LEGS } from '../contact';
+import { RACKET_REACH, SIMPLE_LEGS, WAIST } from '../contact';
 import type { Arms } from '../npcMotion';
 
 /** The palm past the wrist (as npcMotion's reach counts it) */
@@ -15,6 +15,8 @@ const PALM = 0.07;
 const blankPose = (): Pose => ({ legL: limb(), legR: limb(), armL: limb(), armR: limb(), nod: 0, turn: 0, lean: 0, lift: 0 });
 
 export type Drawn = {
+  /** the middle of the head */
+  head: THREE.Vector3;
   /** the left and right palms, the right hand's racket face (its middle,
       and its frame, to measure against the face itself) */
   palm: [THREE.Vector3, THREE.Vector3];
@@ -49,10 +51,17 @@ export function drawn(w: Person, t: number, dt: number): Drawn {
   const at = { gx: 0, gz: 0 };
   if (w.play) finishPlayer(w, pose, dt, size, arms, SIMPLE_LEGS, at);
   const f = w.fall * w.fall * (3 - 2 * w.fall);
-  e.set(pose.lean - f * w.fallBack * (Math.PI / 2), w.yaw + w.spin, 0, 'YXZ');
+  e.set(pose.lean - f * w.fallBack * (Math.PI / 2), w.yaw + w.spin, pose.roll ?? 0, 'YXZ');
   q.setFromEuler(e);
   const base = new THREE.Matrix4().compose(new THREE.Vector3(w.x + at.gx, w.y + w.hop + (pose.lift * (1 - f) + 0.12 * f) * size, w.z + at.gz), q, new THREE.Vector3(size, size, size));
+  // (the trunk, bent and turned on the hips: the volleyball's)
+  e.set(pose.bend ?? 0, pose.twist ?? 0, pose.side ?? 0, 'YXZ');
+  const trunk = base
+    .clone()
+    .multiply(new THREE.Matrix4().makeRotationFromEuler(e).setPosition(0, HIP[1] + WAIST, 0))
+    .multiply(new THREE.Matrix4().makeTranslation(0, -HIP[1] - WAIST, 0));
   const out: Drawn = {
+    head: new THREE.Vector3(0, 1.6, 0.02).applyMatrix4(trunk),
     palm: [new THREE.Vector3(), new THREE.Vector3()],
     elbow: [new THREE.Vector3(), new THREE.Vector3()],
     face: new THREE.Vector3(),
@@ -64,7 +73,7 @@ export function drawn(w: Person, t: number, dt: number): Drawn {
   const b = new THREE.Matrix4();
   for (let side = 0; side < 2; side++) {
     const l: Limb = side ? pose.armR : pose.armL;
-    joint(a, base, side ? -arms.sx : arms.sx, SHOULDER[1], 0, l.rx, 0, l.rz);
+    joint(a, trunk, side ? -arms.sx : arms.sx, SHOULDER[1], 0, l.rx, 0, l.rz);
     joint(b, a, 0, -UPPER, 0, l.bend, 0, l.end);
     out.elbow[side].setFromMatrixPosition(b);
     joint(out.hand[side], b, 0, -FORE, 0, 0, 0, 0);

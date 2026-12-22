@@ -655,6 +655,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
       if (i >= MAX) continue;
       // (the little spikeball drawn a size up, so it can be followed in flight)
       tmp.m.compose(tmp.p.set(b.x, b.y, b.z), b.q, tmp.s.setScalar(b.kind === 'spike' ? b.r * SPIKE_SHOWN : b.r));
+      if (b.squash && Math.abs(b.squash.k) > 0.003) flatten(tmp.m, b.squash);
       m.setMatrixAt(i, tmp.m);
     }
     for (const k of KINDS) {
@@ -674,6 +675,21 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
       ))}
     </>
   );
+}
+
+/** A ball's matrix pressed flat along (x, y, z), and out as much the other
+    ways as it takes to be as big as it was */
+function flatten(m: THREE.Matrix4, { k, x, y, z }: { k: number; x: number; y: number; z: number }) {
+  const a = 1 - k;
+  const w = 1 / Math.sqrt(a);
+  const d = a - w;
+  const e = m.elements;
+  for (let c = 0; c < 12; c += 4) {
+    const on = d * (e[c] * x + e[c + 1] * y + e[c + 2] * z);
+    e[c] = e[c] * w + x * on;
+    e[c + 1] = e[c + 1] * w + y * on;
+    e[c + 2] = e[c + 2] * w + z * on;
+  }
 }
 
 /** Space held last frame (a skip is a fresh press) */
