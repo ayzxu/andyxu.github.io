@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CORNHOLE, LIFE_ROOM, LIFE_SLEEP, THING_MAX, boardFrame, groups, joinLife, lifeFixtures, lifeSpots, step, stepLife, things, type LifeKind, type LifeSpot } from '../campusLife';
 import { Act, blank, knockPerson, people, stepCrowd } from '../crowdSim';
@@ -9,8 +9,15 @@ import { buskSpots } from '../busking';
 import { inPatch, lawnCourts } from '../lawn';
 import { LIFE_T, free, poseBack, setMove, sportPose, type Move } from '../fieldPlay';
 import { initialPlayer } from '../runner';
+import { restoreRandom, seedRandom } from './seeded';
 
 const DT = 1 / 60;
+
+/* The groups roll real dice (a footbag's missed about one kick in eight, a
+   bag's thrown well or badly), and about once in 2,500 goes they're unlucky
+   enough to look broken. So each test has the same dice every time. */
+beforeEach(() => seedRandom(1));
+afterEach(restoreRandom);
 
 /** Points over a patch and its margin, every metre or so */
 function over(s: LifeSpot, margin: number, f: (x: number, z: number) => void) {
