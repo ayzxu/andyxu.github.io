@@ -1197,6 +1197,12 @@ export function solidAt(x: number, y: number, z: number): boolean {
   return y < groundAt(x, z) || y < blockTop(x, z) || buildingGrid.at(x, z).some((b) => y >= b.bottom && y <= topOf(b, x, z) && contains(b, x, z));
 }
 
+/** Whether a point in space is in something with sides to run into: a
+    building, or a tier or a ramp too far over it to be floor (ragdoll.ts) */
+export function wallAt(x: number, y: number, z: number): boolean {
+  return blockTop(x, z) > y + 0.2 || buildingGrid.at(x, z).some((b) => y >= b.bottom && y <= topOf(b, x, z) && contains(b, x, z));
+}
+
 /* --- Roads, paths and bridges ------------------------------------------------- */
 
 /** A stretch of road or path short enough to follow the hill: its ends, its
@@ -1527,7 +1533,7 @@ export function lotGeometry(palette: { parking: THREE.Color; plaza: THREE.Color 
 /* --- Where your feet go ------------------------------------------------------------- */
 
 /** How high a step can be: onto a kerb, or the end of a bridge */
-const STEP = 0.7;
+export const STEP = 0.7;
 
 /** How far in from a deck's lip its parapet's inner face is, metres
     (bridgeGeometry stands the parapet on the last 24 cm) */
@@ -1704,6 +1710,13 @@ export function postAt(x: number, z: number, r: number, y: number): Post | null 
     if (!p.broken && p.top > y + 0.15 && Math.hypot(p.x - x, p.z - z) < p.r + r) return p;
   }
   return null;
+}
+
+/** The posts still standing within `reach` of a point, into `out` */
+export function postsNear(x: number, z: number, reach: number, out: Post[]): Post[] {
+  out.length = 0;
+  for (const p of postGrid.around(x, z, reach)) if (!p.broken && Math.hypot(p.x - x, p.z - z) < reach + p.r && !out.includes(p)) out.push(p);
+  return out;
 }
 
 /** How far to move a body of radius r (feet at y) to step it clear of the

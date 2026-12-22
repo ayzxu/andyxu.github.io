@@ -16,14 +16,16 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Act, GROUP_ROOM, palette, people, populate, stepCrowd } from './crowdSim';
-import { HumanCrowd, Joint, loadHumans, type HumanSet } from './humans';
+import { Act, GROUP_ROOM, palette, people, populate, stepCrowd, type Person } from './crowdSim';
+import { HumanCrowd, Joint, loadHumans, type HumanSet, type Skeleton } from './humans';
 import type { PlayerState } from './runner';
 import { sim, stepOf } from './sim';
 import { joinGames, PLAY_ROOM } from './fieldPlay';
 import { BUSK_ROOM, joinBuskers } from './busking';
 import { joinLife, LIFE_ROOM } from './campusLife';
 import { roomToChat } from './elbowRoom';
+import { clearFalls, stepFalls, type Limp } from './falls';
+import { Part } from './ragdoll';
 import { boardRiders, carry, offRiders, RIDER_ROOM, riders } from './wheelRiders';
 import { joinSpike } from './spikeballGame';
 import { joinVolley } from './volleyGame';
@@ -193,6 +195,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
     boardRiders();
     ready.current = true;
     return () => {
+      clearFalls();
       people.length = 0;
       offRiders();
     };
@@ -209,6 +212,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
       j: new THREE.Matrix4(),
       m: new THREE.Matrix4(),
       q: new THREE.Quaternion(),
+      q2: new THREE.Quaternion(),
       e: new THREE.Euler(),
       v: new THREE.Vector3(),
       sc: new THREE.Vector3(),
@@ -226,6 +230,17 @@ export function Crowd({ player, walkers, near, still }: Props) {
     [],
   );
 
+  /** the figure someone's drawn as: its joints, and how big it is */
+  const lookOf = useMemo(() => {
+    const out = { sk: null as Skeleton | null, size: 1 };
+    return (w: Person) => {
+      out.sk = human ? human.models[Math.floor(w.look.body * human.models.length)].skeleton : null;
+      // (the figures are made at their own heights, so vary them less)
+      out.size = out.sk ? 1 + (w.look.size - 1) * 0.6 : w.look.size;
+      return out;
+    };
+  }, [human]);
+
   useFrame((_, delta) => {
     const s = player.current;
     if (!s || !ready.current) return;
@@ -239,6 +254,8 @@ export function Crowd({ player, walkers, near, still }: Props) {
       return dx * tmp.fwd.x + dz * tmp.fwd.z < -8 || Math.hypot(dx, dz) > 240;
     };
     if (dt > 0) stepCrowd(dt, s, unseen);
+    // whoever's been run over: ragdolls, till they're up again
+    if (dt > 0) stepFalls(dt, t, s, lookOf);
     // the basketball players: turns, nudges, landings, the ball in hand
     // (npcMotion.ts); held as they are while the world's stopped for a
     // photo, hands still on the ball (contact.ts asks for them each frame
@@ -265,12 +282,20 @@ export function Crowd({ player, walkers, near, still }: Props) {
       tmp.j.makeRotationFromEuler(tmp.e).setPosition(x, y, z);
       return out.multiplyMatrices(parent, tmp.j);
     };
+    /** the same for a part of them that may be a ragdoll's: turned as that has it, or part of the way there as they get up */
+    let limp: Limp | null = null;
+    const hung = (part: number, out: THREE.Matrix4, parent: THREE.Matrix4, x: number, y: number, z: number, rx: number, ry: number, rz: number, order: THREE.EulerOrder = 'XYZ') => {
+      if (!limp) return joint(out, parent, x, y, z, rx, ry, rz, order);
+      tmp.q.setFromEuler(tmp.e.set(rx, ry, rz, order)).slerp(tmp.q2.fromArray(limp.now.turns, part * 4), limp.weight);
+      tmp.j.makeRotationFromQuaternion(tmp.q).setPosition(x, y, z);
+      return out.multiplyMatrices(parent, tmp.j);
+    };
 
     /** the trunk, bent and turned on the hips (just the body, if it isn't) */
     const trunkOf = (hy: number) => {
       const { bend, twist, side } = pose;
-      if (!bend && !twist && !side) return tmp.base;
-      joint(tmp.torso, tmp.base, 0, hy + WAIST, 0, bend ?? 0, twist ?? 0, side ?? 0, 'YXZ');
+      if (!bend && !twist && !side && !limp) return tmp.base;
+      hung(Part.Chest, tmp.torso, tmp.base, 0, hy + WAIST, 0, bend ?? 0, twist ?? 0, side ?? 0, 'YXZ');
       return tmp.torso.multiply(tmp.local.makeTranslation(0, -hy - WAIST, 0));
     };
 
@@ -281,21 +306,20 @@ export function Crowd({ player, walkers, near, still }: Props) {
       if (w.aloft) carry(w);
       const far = Math.hypot(w.x - camX, w.z - camZ);
       if (far > DRAW) continue;
-      tmp.sphere.center.set(w.x, w.y + 1, w.z);
+      tmp.sphere.center.set(w.x, w.y + w.hop + (w.limp ? 0.3 : 1), w.z);
       if (!tmp.frustum.intersectsSphere(tmp.sphere)) continue;
       const L = w.look;
       const model = human ? Math.floor(L.body * human.models.length) : -1;
-      const sk = human ? human.models[model].skeleton : null;
+      const { sk, size } = lookOf(w);
       if (w.busk) w.busk.sk = sk;
       if (w.aloft) w.aloft.sk = sk;
       poseOf(w, t, pose, sk ? sk.hip[1] : HIP[1], sk ?? undefined);
-      // the figures are made at their own heights, so vary them less
-      const size = sk ? 1 + (L.size - 1) * 0.6 : L.size;
       // a basketball player's last touches: blended from what was shown,
       // hands on the ball, drawn where their nudge has glided to
       let gx = 0;
       let gz = 0;
-      if (w.play) {
+      limp = w.limp ?? null;
+      if (w.play && !limp) {
         const a = tmp.arms;
         if (sk) {
           a.sx = sk.shoulder[0];
@@ -374,6 +398,17 @@ export function Crowd({ player, walkers, near, still }: Props) {
         tmp.q.setFromEuler(tmp.e);
         tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + LYING * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
       }
+      if (limp) {
+        // a ragdoll: hung from its hips, wherever they are (and as they get
+        // up, from there to where getting up has them)
+        const hy = sk ? sk.hip[1] : HIP[1];
+        const hz = sk ? sk.hip[2] : 0;
+        const { now, weight: k } = limp;
+        tmp.v.set(0, hy, hz).applyMatrix4(tmp.base).lerp(tmp.sc.set(now.x, now.y, now.z), k);
+        tmp.q.setFromRotationMatrix(tmp.m.extractRotation(tmp.base)).slerp(tmp.q2.fromArray(now.turns, 0), k);
+        tmp.v.sub(tmp.sc.set(0, hy * size, hz * size).applyQuaternion(tmp.q));
+        tmp.base.compose(tmp.v, tmp.q, tmp.sc.setScalar(size));
+      }
       if (w.busk) {
         // for the instrument in their hands (Buskers.tsx)
         w.busk.frame.copy(tmp.base);
@@ -392,27 +427,27 @@ export function Crowd({ player, walkers, near, still }: Props) {
         for (let side = 0; side < 2; side++) {
           const l = side ? pose.legR : pose.legL;
           const x = side ? -hx : hx;
-          joint(tmp.a, tmp.base, x, hy, hz, l.rx, 0, l.rz);
+          hung(Part.ThighL + side, tmp.a, tmp.base, x, hy, hz, l.rx, 0, l.rz);
           human.joint(row, Joint.ThighL + side, tmp.a, x, hy, hz);
-          joint(tmp.b, tmp.a, 0, -sk.thigh, 0, l.bend, 0, 0);
+          hung(Part.ShinL + side, tmp.b, tmp.a, 0, -sk.thigh, 0, l.bend, 0, 0);
           human.joint(row, Joint.ShinL + side, tmp.b, x, hy - sk.thigh, hz);
-          joint(tmp.c, tmp.b, 0, -sk.shin, 0, l.end, 0, 0);
+          hung(Part.FootL + side, tmp.c, tmp.b, 0, -sk.shin, 0, l.end, 0, 0);
           human.joint(row, Joint.FootL + side, tmp.c, x, hy - sk.thigh - sk.shin, hz);
         }
         const [ax, ay, az] = sk.shoulder;
         for (let side = 0; side < 2; side++) {
           const l = side ? pose.armR : pose.armL;
           const x = side ? -ax : ax;
-          joint(tmp.a, trunk, x, ay, az, l.rx, 0, l.rz);
+          hung(Part.ArmL + side, tmp.a, trunk, x, ay, az, l.rx, 0, l.rz);
           human.joint(row, Joint.UpperL + side, tmp.a, x, ay, az);
-          joint(tmp.b, tmp.a, 0, -sk.upper, 0, l.bend, 0, l.end);
+          hung(Part.ForeL + side, tmp.b, tmp.a, 0, -sk.upper, 0, l.bend, 0, l.end);
           human.joint(row, Joint.ForeL + side, tmp.b, x, ay - sk.upper, az);
           joint(tmp.c, tmp.b, 0, -sk.fore, 0, 0, 0, 0);
           human.joint(row, Joint.HandL + side, tmp.c, x, ay - sk.upper - sk.fore, az);
           if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
         }
         const [nx, ny, nz] = sk.neck;
-        joint(tmp.a, trunk, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
+        hung(Part.Head, tmp.a, trunk, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
         human.joint(row, Joint.Head, tmp.a, nx, ny, nz);
         human.colours(row, skin, palette.hairs[L.hair], shirt, pants, Math.max(0, (L.girth - 0.92) / 0.22) ** 1.5 * 0.75);
         human.draw(model, far < near ? 0 : far < LOD_MID ? 1 : 2, row);
@@ -429,11 +464,11 @@ export function Crowd({ player, walkers, near, still }: Props) {
       for (let side = 0; side < 2; side++) {
         const l = side ? pose.legR : pose.legL;
         const i = n * 2 + side;
-        joint(tmp.a, tmp.base, side ? -HIP[0] : HIP[0], HIP[1], 0, l.rx, 0, l.rz);
+        hung(Part.ThighL + side, tmp.a, tmp.base, side ? -HIP[0] : HIP[0], HIP[1], 0, l.rx, 0, l.rz);
         put(kit.thighs, i, tmp.a, pants);
-        joint(tmp.b, tmp.a, 0, -THIGH, 0, l.bend, 0, 0);
+        hung(Part.ShinL + side, tmp.b, tmp.a, 0, -THIGH, 0, l.bend, 0, 0);
         put(kit.shins, i, tmp.b, L.shorts ? skin : pants);
-        joint(tmp.c, tmp.b, 0, -SHIN, 0, l.end, 0, 0);
+        hung(Part.FootL + side, tmp.c, tmp.b, 0, -SHIN, 0, l.end, 0, 0);
         put(kit.shoes, i, tmp.c, shoe);
       }
       const trunk = trunkOf(HIP[1]);
@@ -444,15 +479,15 @@ export function Crowd({ player, walkers, near, still }: Props) {
       for (let side = 0; side < 2; side++) {
         const l = side ? pose.armR : pose.armL;
         const i = n * 2 + side;
-        joint(tmp.a, trunk, side ? -sx : sx, SHOULDER[1], 0, l.rx, 0, l.rz);
+        hung(Part.ArmL + side, tmp.a, trunk, side ? -sx : sx, SHOULDER[1], 0, l.rx, 0, l.rz);
         put(kit.uppers, i, tmp.a, shirt);
-        joint(tmp.b, tmp.a, 0, -UPPER, 0, l.bend, 0, l.end);
+        hung(Part.ForeL + side, tmp.b, tmp.a, 0, -UPPER, 0, l.bend, 0, l.end);
         put(kit.fores, i, tmp.b, L.sleeves ? shirt : skin);
         joint(tmp.c, tmp.b, 0, -FORE, 0, 0, 0, 0);
         put(kit.hands, i, tmp.c, skin);
         if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
       }
-      joint(tmp.a, trunk, 0, NECK, 0, pose.nod, pose.turn, 0, 'YXZ');
+      hung(Part.Head, tmp.a, trunk, 0, NECK, 0, pose.nod, pose.turn, 0, 'YXZ');
       put(kit.head, n, tmp.a, skin);
       const style = L.style;
       put(kit.hair[style], hairN[style]++, tmp.a, style === 3 ? palette.shirts[L.hat] : palette.hairs[L.hair]);

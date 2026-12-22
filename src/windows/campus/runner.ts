@@ -1438,24 +1438,20 @@ export function poseJet(rig: Rig, w: number, fwd: number, side: number, vy: numb
 }
 
 /**
- * Thrown off the ride (thrown.ts): through the air every limb going its own
- * way, fast, nothing in step; down, sprawled flat (arms out over the head on
- * your front, wide on your back; nothing pointing into the ground); up,
- * through hands and knees with the feet brought under you. The scene tips
- * and places the body (thrownBody).
+ * Getting up after being thrown off the ride (thrown.ts): from sprawled flat
+ * (arms out over the head on your front, wide on your back; nothing pointing
+ * into the ground) up through hands and knees, or sat up, with the feet
+ * brought under you. The scene tips and places the body (thrownBody), and
+ * brings it out of the heap it lay in (fallRig.ts).
  */
-export function poseThrown(rig: Rig, th: Thrown, time: number) {
+export function poseThrown(rig: Rig, th: Thrown) {
   const b = thrownBody(th);
-  const s0 = th.seed * 6.28;
   const front = th.face === 1;
-  // how much of each: flailing (in the air, fading as you hit the ground),
-  // sprawled, and getting up (the legs folded under the hips, wherever they are)
-  const air = th.phase === 'air' ? 1 : th.phase === 'down' ? 1 - b.down : 0;
-  const rising = th.phase === 'up' ? 1 - b.down : 0;
-  // getting up, the feet are drawn in along the ground from where they
-  // lay (out ahead of the hips on your back, behind them on your front) to
-  // under the hips, and the legs solved to reach them: thigh and shin
-  // angles for a foot that far ahead and that far below, the knee forward
+  const rising = 1 - b.down;
+  // the feet are drawn in along the ground from where they lay (out ahead of
+  // the hips on your back, behind them on your front) to under the hips, and
+  // the legs solved to reach them: thigh and shin angles for a foot that far
+  // ahead and that far below, the knee forward
   const draw = ease01(front ? (b.up - 0.12) / 0.5 : b.up / 0.5);
   const ahead = (front ? -1 : 1) * 0.84 * (1 - draw);
   const below = b.hips - mix(Math.min(b.hips, LYING_ANKLE), FOOT, draw);
@@ -1465,34 +1461,29 @@ export function poseThrown(rig: Rig, th: Thrown, time: number) {
   const atKnee = Math.acos(Math.min(1, Math.max(-1, (THIGH * THIGH + SHIN * SHIN - reach * reach) / (2 * THIGH * SHIN))));
   // (against the world, from straight down, + behind you; the hip's own turn is that less the body's tip)
   const thigh = -(toFoot + atHip);
-  const legUp = { hx: thigh - b.tilt, kn: Math.PI - atKnee, an: -0.6 * (thigh + Math.PI - atKnee) };
-  // (and at the very end, back to however the run has your legs and arms)
-  const w = th.phase === 'up' ? 1 - ease01((b.up - 0.82) / 0.18) : 1;
+  // (at the very end, back to however the run has your legs and arms)
+  const w = 1 - ease01((b.up - 0.82) / 0.18);
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
-    const fa = { sx: -1.5 + 1.25 * Math.sin(time * 11.3 + i * 2.4 + s0), sz: side * (0.75 + 0.4 * Math.sin(time * 8.1 + i * 1.3 + s0)), el: -0.55 - 0.45 * Math.sin(time * 13.7 + i * 1.7), hx: -0.35 + 0.85 * Math.sin(time * 9.6 + i * 3.1 + s0), hz: side * 0.12, kn: 0.75 + 0.6 * Math.sin(time * 10.4 + i * 2), an: 0.3 };
-    // sprawled: on the front the arms lie out past the head, on the back wide to the sides; the legs a little apart
-    const fl = front ? { sx: -2.95, sz: side * 0.6, el: -0.35, hx: 0.05, hz: side * 0.16, kn: 0.12, an: 0.7 } : { sx: -0.12, sz: side * 1.15, el: -0.3, hx: -0.06, hz: side * 0.2, kn: 0.05, an: 0.2 };
-    // getting up: the feet under the hips, the hands down to the ground beside you till you're nearly up
+    // sprawled: on the front the arms lie out past the head, on the back wide to the sides
+    const fl = front ? { sx: -2.95, sz: side * 0.6, el: -0.35, hz: side * 0.16 } : { sx: -0.12, sz: side * 1.15, el: -0.3, hz: side * 0.2 };
+    // getting up: the hands down to the ground beside you till you're nearly up
     const push = 1 - ease01((b.up - 0.45) / 0.35);
-    const gu = { sx: (-b.tilt - 0.55) * push - 0.1, sz: side * (0.2 + 0.25 * push), el: -0.2 - 0.3 * push, hx: legUp.hx, hz: side * 0.1, kn: legUp.kn, an: legUp.an };
-    // (the legs go straight to where they're solved, getting up: an angle
-    // half way between lying and stood would put a foot in the ground)
-    const legs = (k0: string) => k0 === 'hx' || k0 === 'kn' || k0 === 'an';
-    const pick = (k: keyof typeof fa) => air * fa[k] + (1 - air) * (th.phase === 'up' && legs(k) ? gu[k] : fl[k] + (gu[k] - fl[k]) * rising);
     const sh = rig.shoulder[i].rotation;
-    sh.x = mix(sh.x, pick('sx'), w);
+    sh.x = mix(sh.x, mix(fl.sx, (-b.tilt - 0.55) * push - 0.1, rising), w);
     sh.y = mix(sh.y, 0, w);
-    sh.z = mix(sh.z, pick('sz'), w);
-    rig.elbow[i].rotation.x = mix(rig.elbow[i].rotation.x, pick('el'), w);
+    sh.z = mix(sh.z, mix(fl.sz, side * (0.2 + 0.25 * push), rising), w);
+    rig.elbow[i].rotation.x = mix(rig.elbow[i].rotation.x, mix(fl.el, -0.2 - 0.3 * push, rising), w);
+    // (the legs go straight to where they're solved: an angle half way
+    // between lying and stood would put a foot in the ground)
     const hp = rig.hip[i].rotation;
-    hp.x = mix(hp.x, pick('hx'), w);
-    hp.z = mix(hp.z, pick('hz'), w);
-    rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, pick('kn'), w);
-    rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, pick('an'), w);
+    hp.x = mix(hp.x, thigh - b.tilt, w);
+    hp.z = mix(hp.z, mix(fl.hz, side * 0.1, rising), w);
+    rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, Math.PI - atKnee, w);
+    rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, -0.6 * (thigh + Math.PI - atKnee), w);
   }
-  rig.spine.rotation.set(mix(rig.spine.rotation.x, air * 0.25 * Math.sin(time * 7.3 + s0) + 0.3 * rising * (1 - b.up), w), 0, air * 0.2 * Math.sin(time * 5.9 + s0));
-  rig.neck.rotation.x = mix(rig.neck.rotation.x, air * 0.3 * Math.sin(time * 6.1) - (front ? 0.35 : 0) * (1 - air) * (1 - rising), w);
+  rig.spine.rotation.set(mix(rig.spine.rotation.x, 0.3 * rising * (1 - b.up), w), 0, 0);
+  rig.neck.rotation.x = mix(rig.neck.rotation.x, -(front ? 0.35 : 0) * (1 - rising), w);
   // (the body hung on the root at the hips, not stood on it: the scene puts
   // the root where the hips are, thrownBody's `hips` over the ground)
   rig.body.position.y = 0;

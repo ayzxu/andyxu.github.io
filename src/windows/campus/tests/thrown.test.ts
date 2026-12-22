@@ -1,16 +1,31 @@
-/* A crash on two wheels throws you off: through the air tumbling, down,
-   then up. And nobody lying on the ground has a limb in it. */
+/* A crash on two wheels throws you off: a ragdoll, from however you were on
+   it, till you're getting up. And nobody lying on the ground has a limb in
+   it. */
 
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { along, initialRide, stepRide, type RideState } from '../drive';
 import { specFor, type Garage } from '../vehicle';
 import { buildRunner, initialPlayer, poseThrown } from '../runner';
-import { GET_UP, LIE, LYING, THROW_SPEED, stepThrown, throwOff, thrownBody, lieAlong } from '../thrown';
+import { THROW_SPEED, comeOff, headOf, heap, stepThrown, throwOff, thrownBody } from '../thrown';
+import { buildOfRig, keepOut, lieRig, stanceOfRig } from '../fallRig';
+import { spotAt, type Around } from '../ragdoll';
 import { propHands } from '../contact';
 import { HIP, LYING as LAID, SHIN, THIGH, fallenTilt, floorLimbs, limb, rise, type Pose } from '../crowdPose';
 
 const DT = 1 / 60;
+/** open ground, level, at 0 */
+const ground: Around = { floor: () => 0, wall: () => false, hulls: [], poles: [] };
+const step = (s: ReturnType<typeof initialPlayer>, eager = false, room = () => true) => stepThrown(s, DT, () => ground, room, eager);
+/** Thrown at 0, 0, going −z */
+function off(speed: number, how: 'wall' | 'bail', seed = 0.3) {
+  const s = initialPlayer();
+  s.mode = 'ride';
+  Object.assign(s.ride, { x: 0, z: 0, y: 0, heading: 0, speed: 3 });
+  throwOff(s, speed, 0, -1, how);
+  s.thrown!.seed = seed;
+  return s;
+}
 const go = { throttle: 1, brake: 0, steer: 0, drift: false };
 const garage = (body: Garage['body']): Garage => ({ body, wheels: 'standard', paint: 'cmu' });
 
@@ -46,168 +61,133 @@ describe('thrown off the ride', () => {
     expect(crashes('kart').length).toBe(0);
   });
 
-  it('off a wall: up and back the way you came, tumbling; down on your back; then on your feet', () => {
-    const s = initialPlayer();
-    Object.assign(s.ride, { x: s.x, z: s.z, y: s.y, heading: 0, speed: -4 });
-    s.mode = 'ride';
-    throwOff(s, 15, 0, -1, 'wall');
+  it('off a board: on you go the way you were going, down, and then on your feet', () => {
+    const s = off(9, 'bail');
     expect(s.mode).toBe('walk');
     expect(s.airborne).toBe(true);
-    expect(s.vy).toBeGreaterThan(5);
-    // (it was going −z: you come back +z)
-    expect(s.vz).toBeGreaterThan(3);
-    const th = s.thrown!;
-    expect(th.phase).toBe('air');
-    for (let k = 0; k < 30; k++) stepThrown(s, DT);
-    // heels over head
-    expect(th.spin).toBeLessThan(-2);
-    expect(thrownBody(th).hips).toBeCloseTo(0.95, 5);
-    // the ground
-    s.airborne = false;
-    s.vx = s.vz = 0;
-    expect(stepThrown(s, DT)).toBe('landed');
-    expect(th.phase).toBe('down');
-    for (let k = 0; k < 20; k++) stepThrown(s, DT);
-    const lying = thrownBody(th);
-    expect(lying.tilt).toBeCloseTo(-Math.PI / 2, 2);
-    expect(lying.hips).toBeCloseTo(LYING, 2);
-    // lying a while, then up, then yours again
-    for (let k = 0; k < (LIE + 0.1) / DT; k++) stepThrown(s, DT);
-    expect(th.phase).toBe('up');
-    const upRig = buildRunner();
-    let up = false;
-    for (let k = 0; k < (GET_UP + 0.2) / DT && !up; k++) {
-      up = stepThrown(s, DT) === 'up';
-      if (up) break;
-      // getting up, the hips are never lower than the legs under them reach
-      // (folded in a crouch at the most): the feet stay out of the ground
-      const b = thrownBody(th);
-      expect(b.hips).toBeGreaterThanOrEqual(LYING - 1e-9);
-      // the legs folded to fit under the hips: thigh forward and shin back
-      // by the same angle, so the foot's straight under the hip, on the ground
-      poseThrown(upRig, th, 0.5);
-      if (b.up < 0.8 && b.up > 0.35) {
-        for (let i = 0; i < 2; i++) {
-          const thigh = b.tilt + upRig.hip[i].rotation.x;
-          const shin = thigh + upRig.knee[i].rotation.x;
-          const footDown = 0.42 * Math.cos(thigh) + 0.44 * Math.cos(shin) + 0.09;
-          expect(Math.abs(footDown - b.hips), `feet ${footDown.toFixed(2)} under hips ${b.hips.toFixed(2)} up`).toBeLessThan(0.12);
-          expect(Math.abs(0.42 * Math.sin(thigh) + 0.44 * Math.sin(shin))).toBeLessThan(0.1);
-        }
-      }
+    const seen: string[] = [];
+    let far = 0;
+    let t = 0;
+    for (; s.thrown && t < 9; t += DT) {
+      const did = step(s);
+      if (did) seen.push(did);
+      far = Math.max(far, -s.z);
+      expect(s.y).toBeGreaterThanOrEqual(0);
     }
-    expect(up).toBe(true);
+    expect(seen).toEqual(['landed', 'up']);
+    // carried on a few metres, not across the campus
+    expect(far).toBeGreaterThan(3);
+    expect(far).toBeLessThan(16);
+    expect(t).toBeLessThan(5.5);
     expect(s.thrown).toBeNull();
+    expect(Math.hypot(s.vx, s.vz)).toBe(0);
   });
 
-  it('a bail carries you on, head first, onto your front', () => {
-    const s = initialPlayer();
-    Object.assign(s.ride, { x: s.x, z: s.z, y: s.y, heading: 0, speed: 3 });
-    s.mode = 'ride';
-    throwOff(s, 12, 0, -1, 'bail');
-    expect(s.vz).toBeLessThan(-5);
-    const th = s.thrown!;
-    for (let k = 0; k < 20; k++) stepThrown(s, DT);
-    expect(th.spin).toBeGreaterThan(1.5);
-    s.airborne = false;
-    stepThrown(s, DT);
-    for (let k = 0; k < 20; k++) stepThrown(s, DT);
-    expect(thrownBody(th).tilt).toBeCloseTo(Math.PI / 2, 2);
+  it('asking to be up gets you up sooner', () => {
+    const time = (eager: boolean) => {
+      const s = off(8, 'bail');
+      let t = 0;
+      for (; s.thrown && t < 9; t += DT) step(s, eager);
+      return t;
+    };
+    expect(time(true)).toBeLessThan(time(false) - 0.4);
   });
 
-  it('sprawled, no limb points into the ground; in the air they all go their own way', () => {
-    for (const how of ['wall', 'bail'] as const) {
-      const s = initialPlayer();
-      s.mode = 'ride';
-      throwOff(s, 14, 0, -1, how);
-      const th = s.thrown!;
-      const rig = buildRunner();
-      // in the air: the two arms (and the two legs) aren't in step
-      th.seed = 0.3;
-      let arms = 0;
-      let legs = 0;
-      for (let t = 0; t < 0.6; t += 0.05) {
-        poseThrown(rig, th, t);
-        arms = Math.max(arms, Math.abs(rig.shoulder[0].rotation.x - rig.shoulder[1].rotation.x));
-        legs = Math.max(legs, Math.abs(rig.hip[0].rotation.x - rig.hip[1].rotation.x));
-      }
-      expect(arms).toBeGreaterThan(1);
-      expect(legs).toBeGreaterThan(0.7);
-      s.airborne = false;
-      s.vx = s.vz = 0;
-      stepThrown(s, DT);
-      for (let k = 0; k < 20; k++) stepThrown(s, DT);
-      poseThrown(rig, th, 0.9);
-      for (let i = 0; i < 2; i++) {
-        const sh = rig.shoulder[i].rotation.x;
-        const hip = rig.hip[i].rotation.x;
-        const shin = hip + rig.knee[i].rotation.x;
-        if (how === 'bail') {
-          // on your front, the ground's before you: the arms lie out past the head (all but in line with the body), the legs straight or behind
-          expect(sh).toBeLessThan(-2.8);
-          expect(hip).toBeGreaterThanOrEqual(0);
-          expect(shin).toBeGreaterThanOrEqual(0);
-        } else {
-          // on your back, it's behind you: nothing back of the body
-          expect(sh).toBeLessThanOrEqual(0);
-          expect(hip).toBeLessThanOrEqual(0);
-          expect(shin).toBeLessThanOrEqual(0.02);
-        }
-      }
+  it('starts from how you were drawn on it, and is drawn as the ragdoll has it', () => {
+    const rig = buildRunner();
+    // sat on something, turned and leant
+    rig.root.position.set(0.2, 0.1, -0.3);
+    rig.root.rotation.set(0.1, 2, 0.2);
+    rig.pelvis.rotation.y = 0.2;
+    rig.spine.rotation.set(0.5, 0.1, -0.1);
+    rig.hip[0].rotation.set(-1.2, 0, 0.2);
+    rig.knee[0].rotation.x = 1.4;
+    rig.shoulder[1].rotation.set(-1.1, 0.2, -0.3);
+    rig.elbow[1].rotation.x = -0.5;
+    const where = () => {
+      rig.root.updateMatrixWorld(true);
+      return [rig.ankle[0], rig.ankle[1], rig.hands[0], rig.hands[1], rig.head].map((o) => o.getWorldPosition(new THREE.Vector3()));
+    };
+    const before = where();
+    const s = off(9, 'bail');
+    comeOff(s.thrown!, buildOfRig(rig), stanceOfRig(rig), 0);
+    lieRig(rig, s.thrown!.now, 1);
+    where().forEach((p, i) => expect(p.distanceTo(before[i]), `part ${i}`).toBeLessThan(0.003));
+    // and a frame on, everything's moved a frame's worth: no jump into another shape
+    step(s);
+    lieRig(rig, s.thrown!.now, 1);
+    where().forEach((p, i) => expect(p.distanceTo(before[i]), `part ${i}`).toBeLessThan(0.4));
+  });
+
+  it('gets up where there is room to stand', () => {
+    const s = off(8, 'bail');
+    // (no room within half a metre of the line you go along)
+    const room = (x: number) => x > 0.6;
+    for (let t = 0; s.thrown && t < 9; t += DT) stepThrown(s, DT, () => ground, room);
+    expect(s.thrown).toBeNull();
+    expect(s.x).toBeGreaterThan(0.6);
+    expect(s.x).toBeLessThan(2.6);
+  });
+
+  it('in your own eyes, they are in your head, over the ground', () => {
+    const s = off(9, 'bail');
+    let low = 9;
+    for (let t = 0; s.thrown && t < 9; t += DT) {
+      step(s);
+      const h = s.thrown && headOf(s.thrown);
+      if (h) low = Math.min(low, h.at[1]);
     }
+    expect(low).toBeGreaterThan(0.05);
+    expect(low).toBeLessThan(0.4);
   });
 });
 
-describe('thrown: nothing of you in the ground', () => {
-  it('lying there and getting up, your feet, hands and head stay out of it', () => {
+describe('getting up: nothing of you in the ground', () => {
+  it('your feet, hands and head stay out of it, all the way up', () => {
     for (const how of ['wall', 'bail'] as const) {
-      const s = initialPlayer();
-      s.mode = 'ride';
-      Object.assign(s.ride, { x: 0, z: 0, y: 0 });
-      throwOff(s, 12, 0, -1, how);
-      Object.assign(s, { x: 0, y: 0, z: 0, airborne: false, vx: 0, vz: 0 });
-      const th = s.thrown!;
-      th.seed = 0.3;
-      for (let k = 0; k < 8; k++) stepThrown(s, DT);
-      expect(th.phase).toBe('down');
-      const rig = buildRunner();
-      const v = new THREE.Vector3();
-      let lowest = 9;
-      let lowestAt = '';
-      let stood = 0;
-      let handsUp = 0;
-      for (let k = 0; k < 200 && s.thrown; k++) {
-        stepThrown(s, DT);
-        if (!s.thrown) break;
-        // (once it's settled onto the ground: the first moments it's still coming down)
-        if (th.phase === 'down' && th.t < 0.25) continue;
-        poseThrown(rig, th, k * DT);
-        // as the scene places it: the root at the hips, tipped over
-        const b = thrownBody(th);
-        rig.root.rotation.set(b.tilt, Math.PI, 0, 'YXZ');
-        rig.root.position.set(0, b.hips, 0);
-        // (and as the scene does, getting up: the hands put on the ground)
-        if (th.phase === 'up') propHands(rig, b.tilt, 0, b.up, 0, 0, 0);
-        rig.root.updateMatrixWorld(true);
-        if (th.phase === 'up' && b.up > 0.1 && b.up < 0.2) {
-          for (const h of rig.hands) handsUp = Math.max(handsUp, h.getWorldPosition(v).y);
-        }
-        const parts: [string, THREE.Object3D][] = [['ankle', rig.ankle[0]], ['ankle', rig.ankle[1]], ['hand', rig.hands[0]], ['hand', rig.hands[1]], ['knee', rig.knee[0]], ['knee', rig.knee[1]], ['elbow', rig.elbow[0]], ['elbow', rig.elbow[1]], ['neck', rig.neck]];
-        for (const [name, part] of parts) {
-          const y = part.getWorldPosition(v).y;
-          if (y < lowest) {
-            lowest = y;
-            lowestAt = `${name} ${th.phase} ${th.t.toFixed(2)} tilt ${b.tilt.toFixed(2)} hips ${b.hips.toFixed(2)}`;
+      for (const seed of [0.12, 0.3, 0.55, 0.8]) {
+        const s = off(10, how, seed);
+        const th = s.thrown!;
+        const rig = buildRunner();
+        const v = new THREE.Vector3();
+        let lowest = 9;
+        let lowestAt = '';
+        let stood = 0;
+        let was = 9;
+        let jolt = 0;
+        for (let k = 0; k < 600 && s.thrown; k++) {
+          step(s);
+          if (!s.thrown || th.phase !== 'up') continue;
+          rig.body.position.set(0, 0, 0);
+          rig.pelvis.quaternion.identity();
+          poseThrown(rig, th);
+          // as the scene places it: the root at the hips, tipped over
+          const b = thrownBody(th);
+          rig.root.rotation.set(b.tilt, th.facing + Math.PI, 0, 'YXZ');
+          rig.root.position.set(s.x, b.hips, s.z);
+          propHands(rig, b.tilt, th.facing, b.up, s.x, 0, s.z);
+          lieRig(rig, th.now, heap(th));
+          keepOut(rig, () => 0);
+          // (lifted by no more than a hop's worth, and smoothly)
+          const over = rig.root.position.y;
+          if (k && was < 9) jolt = Math.max(jolt, Math.abs(over - was));
+          was = over;
+          const parts: [string, THREE.Object3D][] = [['ankle', rig.ankle[0]], ['ankle', rig.ankle[1]], ['hand', rig.hands[0]], ['hand', rig.hands[1]], ['knee', rig.knee[0]], ['knee', rig.knee[1]], ['elbow', rig.elbow[0]], ['elbow', rig.elbow[1]], ['neck', rig.neck]];
+          for (const [name, part] of parts) {
+            const y = part.getWorldPosition(v).y;
+            if (y < lowest) {
+              lowest = y;
+              lowestAt = `${name} ${th.t.toFixed(2)} tilt ${b.tilt.toFixed(2)} hips ${b.hips.toFixed(2)}`;
+            }
           }
+          stood = Math.max(stood, rig.neck.getWorldPosition(v).y);
         }
-        if (th.phase === 'up') stood = Math.max(stood, rig.neck.getWorldPosition(v).y);
+        // (joints, not skin: a hand or a heel's a few centimetres thick about them)
+        expect(lowest, `${how} ${seed}: ${lowestAt}`).toBeGreaterThan(-0.03);
+        // and by the end you're stood at your full height
+        expect(stood, how).toBeGreaterThan(1.35);
+        expect(jolt, `${how} ${seed}`).toBeLessThan(0.06);
       }
-      // (joints, not skin: a hand or a heel's a few centimetres thick about them)
-      expect(lowest, `${how}: ${lowestAt}`).toBeGreaterThan(-0.02);
-      // and by the end you're stood at your full height
-      expect(stood, how).toBeGreaterThan(1.35);
-      // pushing off the ground, their palms are on it: not held in the air over it
-      expect(handsUp, how).toBeLessThan(0.13);
     }
   });
 });
@@ -340,19 +320,30 @@ describe('someone knocked flat', () => {
 });
 
 describe('thrown onto a slope', () => {
-  it('you lie along it: the head end up with the ground, on your front or your back, and level again as you stand', () => {
+  it('you lie along it, whichever way up you land: not level, not in it', () => {
     const slope = 0.24;
-    // on your front the head's the way you face: tipped that much less than flat
-    expect(lieAlong(Math.PI / 2, 1, slope, 1)).toBeCloseTo(Math.PI / 2 - slope, 9);
-    // on your back it's behind you: the same, the other way
-    expect(lieAlong(-Math.PI / 2, -1, slope, 1)).toBeCloseTo(-Math.PI / 2 + slope, 9);
-    // either way the head's end is `slope` above level: 1.6 m of body rises as the ground does
-    for (const face of [1, -1] as const) {
-      const tilt = lieAlong((face * Math.PI) / 2, face, slope, 1);
-      // (the body's axis, feet to head, against level: up toward the head)
-      expect(Math.PI / 2 - Math.abs(tilt)).toBeCloseTo(slope, 9);
+    const hill: Around = { ...ground, floor: (_x, z) => -z * Math.tan(slope) };
+    for (const seed of [0.1, 0.35, 0.6, 0.9]) {
+      const s = off(7, 'bail', seed);
+      let off0 = 9;
+      let low = 9;
+      for (let t = 0; s.thrown && t < 9; t += DT) {
+        stepThrown(s, DT, () => hill, () => true);
+        const d = s.thrown?.doll;
+        if (!d) continue;
+        for (let i = 0; i < 22; i++) {
+          const [x, y, z, r] = spotAt(d, i);
+          low = Math.min(low, (y - hill.floor(x, z, y)) * Math.cos(slope) - r);
+        }
+        // (lain still: chest and hips as far off the slope as each other)
+        const [h, c] = d.bodies;
+        if (d.settled) off0 = Math.abs(h.y - hill.floor(h.x, h.z, h.y) - (c.y - hill.floor(c.x, c.z, c.y)));
+      }
+      expect(s.thrown, `seed ${seed}`).toBeNull();
+      expect(off0, `seed ${seed}`).toBeLessThan(0.16);
+      expect(low, `seed ${seed}`).toBeGreaterThan(-0.05);
+      // and stood on it, where you got up
+      expect(s.y).toBeCloseTo(hill.floor(s.x, s.z, s.y), 1);
     }
-    // in the air, and stood, the slope's nothing to do with it
-    expect(lieAlong(1.1, 1, slope, 0)).toBe(1.1);
   });
 });
