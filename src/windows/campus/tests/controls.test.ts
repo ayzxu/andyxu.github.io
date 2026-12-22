@@ -39,7 +39,7 @@ describe('the controls page', () => {
 
   it('opens on what you are doing now, with nothing lost', () => {
     const all = controlsPage('walk', false, true).map((s) => s.id).sort();
-    for (const now of ['ride', 'hoops', 'tennis', 'kick', 'race', 'fly', 'jet'] as const) {
+    for (const now of ['ride', 'hoops', 'tennis', 'penalty', 'kick', 'race', 'fly', 'jet'] as const) {
       const page = controlsPage(now, false, true);
       expect(page[0].id).toBe(now);
       expect(page.map((s) => s.id).sort()).toEqual(all);

@@ -9,6 +9,7 @@ import { people, type Person } from '../crowdSim';
 import { DRIBBLE_TOP, player, setMove, sportPose, steer, type Move } from '../fieldPlay';
 import { finishPose, heldBy, holdHeld, motionOf, palmOf, reach, tickMotion, trackMotion, TURN, type Arms, type Limb, type PoseLike } from '../npcMotion';
 import { makeBall } from '../ballPhysics';
+import { notePalms } from '../contact';
 import { stepHoopers } from '../hoopers';
 import { match, players } from '../hoopsGame';
 import { sim } from '../sim';
@@ -401,6 +402,8 @@ describe('the ball in their hands, not floating by them', () => {
           if (!mo) continue;
           rawPose(w, o);
           finishPose(w, o, DT * sim.rate, w.look.size, ARMS);
+          // (as Crowd.tsx does: the ball's kept to where the arms were drawn)
+          notePalms(w, o, w.look.size, ARMS);
           const b = match.ball!;
           if (b.held !== w || w.react !== 0) continue;
           const gap = Math.min(
@@ -422,7 +425,7 @@ describe('the ball in their hands, not floating by them', () => {
       }
     }
     expect(slams).toBeGreaterThan(10);
-    expect(worstSlam).toBeLessThan(0.1);
+    expect(worstSlam).toBeLessThan(0.05);
     if (air) expect(worstAir).toBeLessThan(0.05);
   });
 });

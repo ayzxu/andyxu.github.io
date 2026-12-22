@@ -15,6 +15,7 @@ import { hitPerson, personAt, type Person } from './crowdSim';
 import { BOARD, HOOPS, RIM, type Hoop } from './venues';
 import { SNOW } from './materials';
 import { sfx } from './sfx';
+import { goalBy, goalLocal, goalWorld, hitGoal, type Goal, type InGoal } from './goal';
 
 /** volley: a volleyball; spike: a spikeball (roundnet) ball, small and soft */
 export type BallKind = 'basket' | 'soccer' | 'tennis' | 'volley' | 'spike';
@@ -115,6 +116,14 @@ export function spinAlong(b: Ball, vx: number, vz: number, w: number, side = 0) 
   b.wz = (-vx / v) * w;
 }
 
+/** Any number from 0 to 1 for a touch, the same for the same touch (not
+    Math.random's: those are the games' dice, and how a ball's drawn turning
+    is only how it looks) */
+export const quirk = (n: number) => {
+  const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453;
+  return x - Math.floor(x);
+};
+
 /** Send a ball off at (vx, vy, vz), touched by `by`, turning at `spin`
     (spinAlong's; left out, as it usually would) */
 export function launch(b: Ball, vx: number, vy: number, vz: number, by: Ball['by'], spin?: number) {
@@ -195,15 +204,42 @@ export function turnBall(b: Ball, dt: number) {
   b.q.premultiply(tmpQ.setFromAxisAngle(tmpV, w * dt)).normalize();
 }
 
+/** Never faster than SPIN_MOST */
+function capSpin(b: Ball) {
+  const w = Math.hypot(b.wx, b.wy, b.wz);
+  if (w <= SPIN_MOST) return;
+  b.wx *= SPIN_MOST / w;
+  b.wy *= SPIN_MOST / w;
+  b.wz *= SPIN_MOST / w;
+}
+
+/** Its spin on by dt toward (wx, 0, wz), at `rate` a second: toward none in
+    someone's grip (quick) or the air (slow) */
+export function easeSpin(b: Ball, dt: number, rate: number, wx = 0, wz = 0) {
+  const k = 1 - Math.exp(-rate * dt);
+  b.wx += (wx - b.wx) * k;
+  b.wy -= b.wy * k;
+  b.wz += (wz - b.wz) * k;
+  capSpin(b);
+}
+
+/** How soon a hand's grip stills it, the ground has it rolling, and the air slows it (a second) */
+const HELD_RATE = 22;
+const ROLL_RATE = 18;
+const AIR_RATE = 0.12;
+/** Held, gripped: still in a moment */
+export const stillBall = (b: Ball, dt: number) => easeSpin(b, dt, HELD_RATE);
+/** Rolling along level ground at (vx, vz): turning as fast as it's going, once it's gripped */
+export const rollBall = (b: Ball, vx: number, vz: number, dt: number) => easeSpin(b, dt, ROLL_RATE, vz / b.r, -vx / b.r);
+/** In the air: as it was sent off, near enough */
+export const flyBall = (b: Ball, dt: number) => easeSpin(b, dt, AIR_RATE);
+
 /** A ball in someone's hands, on by dt: bounced along, it rolls forward off
     the fingers, the way they face (fx, fz), more on the run; held, it's
     gripped, and still */
 export function turnHeld(b: Ball, dt: number, bounced: boolean, fx: number, fz: number, speed = 0) {
-  const k = 1 - Math.exp(-(bounced ? 10 : 24) * dt);
   const w = bounced ? 5 + 0.9 * speed : 0;
-  b.wx += (fz * w - b.wx) * k;
-  b.wy -= b.wy * k;
-  b.wz += (-fx * w - b.wz) * k;
+  easeSpin(b, dt, bounced ? 10 : 24, fz * w, -fx * w);
   turnBall(b, dt);
 }
 
@@ -213,12 +249,17 @@ export function gripBall(b: Ball, nx: number, ny: number, nz: number, vx: number
   b.wx += ((ny * vz - nz * vy) / b.r - b.wx) * k;
   b.wy += ((nz * vx - nx * vz) / b.r - b.wy) * k;
   b.wz += ((nx * vy - ny * vx) / b.r - b.wz) * k;
-  const w = Math.hypot(b.wx, b.wy, b.wz);
-  if (w > SPIN_MOST) {
-    b.wx *= SPIN_MOST / w;
-    b.wy *= SPIN_MOST / w;
-    b.wz *= SPIN_MOST / w;
-  }
+  capSpin(b);
+}
+
+/** Off level ground (a court, a net pulled tight), going on at (vx, vz):
+    `k` of the way to rolling, or to as fast as a ball's ever drawn turning.
+    (A small ball going quickly would roll far faster than that, and any
+    bounce at all would have it spinning flat out: a slice's backspin should
+    only be most of the way gone.) */
+export function gripFlat(b: Ball, vx: number, vz: number, k: number) {
+  const s = Math.min(1, (SPIN_MOST * b.r) / Math.max(1e-6, Math.hypot(vx, vz)));
+  gripBall(b, 0, 1, 0, vx * s, 0, vz * s, k);
 }
 
 /** Push a ball out along a unit normal (nx, ny, nz) to `gap`, bouncing it
@@ -306,6 +347,35 @@ function hoopHits(b: Ball, h: Hoop, prev: [number, number, number]) {
   }
 }
 
+/** Soccer balls lying in a net, or on their way into one */
+const inNet = new WeakSet<Ball>();
+const inGoal: InGoal = { s: 0, y: 0, d: 0, vs: 0, vy: 0, vd: 0, in: false };
+
+/** A loose soccer ball by a goal, just moved `h` seconds from `prev`: off
+    the bar, or into the net and held there; and a cheer if you put it in */
+function goalHits(b: Ball, g: Goal, prev: [number, number, number], h: number) {
+  const o = inGoal;
+  [o.s, o.d] = goalLocal(g, b.x, b.z);
+  o.y = b.y - g.y;
+  o.vs = b.vx * g.rx + b.vz * g.rz;
+  o.vd = b.vx * g.ox + b.vz * g.oz;
+  o.vy = b.vy;
+  const was = (o.in = inNet.has(b));
+  const { hit, hard } = hitGoal(g, o, b.r, h, goalLocal(g, prev[0], prev[2])[1]);
+  if (o.in !== was) {
+    if (o.in) inNet.add(b);
+    else inNet.delete(b);
+    if (o.in && b.by === 'you' && !b.held) sfx('cheer', g.x, g.y + 1.5, g.z, 0.6);
+  }
+  if (!hit && !o.in && (o.d > 0.2 || o.d < -3)) return;
+  [b.x, b.z] = goalWorld(g, o.s, o.d);
+  b.y = g.y + o.y;
+  b.vx = o.vs * g.rx + o.vd * g.ox;
+  b.vz = o.vs * g.rz + o.vd * g.oz;
+  b.vy = o.vy;
+  if (hit && hard > 1.5) sfx(hit === 'net' ? 'net' : 'doink', b.x, b.y, b.z, Math.min(1.3, hard / 12));
+}
+
 /**
  * Move every loose ball on by dt. `px, pz` is where you are: balls far from
  * you and at rest are left alone.
@@ -324,6 +394,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
     // (the hoops it could reach this frame, however fast it's going)
     const near = 4 + speed * dt;
     const hoops = b.kind === 'basket' ? HOOPS.filter((o) => Math.abs(o.x - b.x) < near && Math.abs(o.z - b.z) < near) : [];
+    const goal = b.kind === 'soccer' ? goalBy(b.x, b.z, 4 + speed * dt) : null;
     const e = BOUNCE[b.kind] * (1 - 0.45 * snowy);
     const [rollK, rollC] = ROLL[b.kind];
     let grounded = false;
@@ -375,6 +446,7 @@ export function stepBalls(dt: number, px: number, pz: number) {
         }
       }
       for (const o of hoops) hoopHits(b, o, prev);
+      if (goal) goalHits(b, goal, prev, h);
       // the floor (or a stand's tier, or a roof) under it
       // (from the higher of where it was and where it is: a fast drop would
       // otherwise look below a roof or a tier it went through in one step)

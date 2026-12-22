@@ -9,7 +9,7 @@ import { stepBalls } from '../ballPhysics';
 import { hoopsBody, hoopsKeep, inApron, match, startMatch, stepMatch, toWorld, type YouInput } from '../hoopsGame';
 import { HOOPS, type Hoop } from '../venues';
 import { floorAt } from '../world';
-import { arena, flightAt } from '../arena';
+import { arena, flightAt, flightOut } from '../arena';
 import { sim } from '../sim';
 
 export const DT = 1 / 60;
@@ -149,8 +149,7 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
     Object.assign(s, { x, y, z, vx: 0, vz: 0, vy: 0 });
     if (k >= 1) {
       arena.flight = null;
-      s.vy = -0.5;
-      s.facing = f.face + ((f.turned ?? 0) + f.spin) * Math.PI * 2;
+      [s.vy, s.facing] = flightOut(f);
     }
   } else {
     const dx = tx - s.x;

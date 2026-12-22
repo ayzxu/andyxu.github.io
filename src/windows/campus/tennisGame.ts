@@ -32,7 +32,7 @@ import { knockPerson, people, SHIRTS, type Person } from './crowdSim';
 import { floorAt, PITCHES } from './world';
 import { ENCLOSURES } from './venues';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
-import { balls, makeBall, type Ball } from './ballPhysics';
+import { balls, flyBall, gripFlat, makeBall, quirk, rollBall, spinAlong, stillBall, turnBall, type Ball } from './ballPhysics';
 import { SWING_LEAD as NPC_SWING, SWING_OVER, benched, cheerBench, free, player, setMove, startSwing, steer, unbench, yawTo } from './fieldPlay';
 import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
@@ -506,6 +506,8 @@ export function stepTennis(dt: number, you: TennisYou) {
       break;
     case 'over':
       oppTo(court.L + 0.6, 0, 2, dt);
+      // (the last ball bounces on till it's done: it used to stop where it was, in the air or not)
+      if (tennis.flight) stepFlight(dt, true);
       if (tennis.winner === 'them' && w.play!.move !== 'cheer' && Math.random() < dt * 0.5 && free(w)) {
         setMove(w, 'cheer');
         w.vy = 2.5;
@@ -513,6 +515,7 @@ export function stepTennis(dt: number, you: TennisYou) {
       }
       break;
   }
+  stepSpin(dt);
   // your racket through a serve you've just hit (a rally's shots: stepYou)
   if (tennis.phase !== 'rally' && yourHit.t < 0.25) {
     yourHit.t += dt;
@@ -741,6 +744,7 @@ function stepServe(dt: number, you: TennisYou) {
     b.x = you.x + fx * 0.35 + fz * out;
     b.z = you.z + fz * 0.35 - fx * out;
     b.y = you.y + toss.h;
+    if (toss.t >= 0 && toss.t < dt) spinAlong(b, fx, fz, SPIN_TOSS);
     // (in your left hand as it's lifted, and off it as it goes up)
     if (toss.t < 0) touchYou(b.x, b.y, b.z, 1, false, 1);
     else if (toss.t < 0.12) touchYou(b.x, b.y, b.z, 1 - toss.t / 0.12, false, 1);
@@ -799,6 +803,7 @@ function stepServe(dt: number, you: TennisYou) {
     b.x = w.x + Math.sin(w.yaw) * 0.3 + Math.cos(w.yaw) * out;
     b.z = w.z + Math.cos(w.yaw) * 0.3 - Math.sin(w.yaw) * out;
     b.y = w.y + toss.h;
+    if (toss.t >= 0 && toss.t < dt) spinAlong(b, Math.sin(w.yaw), Math.cos(w.yaw), SPIN_TOSS);
     // off the left hand, then the racket up to meet it
     const top = toss.h + Math.max(0, toss.vh) ** 2 / (2 * 9.81);
     const until = Math.max(0, toss.vh) / 9.81 + Math.sqrt((2 * Math.max(0, top - SERVE_CONTACT)) / 9.81);
@@ -901,8 +906,69 @@ function launchTo(by: Side, shot: Shot, u: number, v: number, h: number, tu: num
     T *= 1.1;
   }
   tennis.flight = { u, v, h, vu: du / T, vv: dv / T, vh, spin, shot, by, charge, bounces: 0, serve: serveShot, box };
+  spinOff(tennis.flight);
   tennis.lastShot = shot;
   tennis.landing = { u: tu, v: tv };
+}
+
+/* --- The ball's spin ------------------------------------------------------------------------- */
+
+/* Drawn from the spin that bends its flight (`Flight.spin`), so what you see
+   on the ball is what it's about to do: a drive dips and kicks on, turning
+   over the top; a slice floats and skids, turning back under itself; one hit
+   flat hardly turns. It's only for show, though: nothing in the flight comes
+   from the ball's own `wx`, `wy`, `wz`. */
+
+/** how fast it's drawn turning, for each unit of the spin on it (rad/s: +
+    over the top, the way it's going), and what the strings give any ball */
+const SPIN_SHOWN = 18;
+const SPIN_LEAST = 3;
+/** how far off true it may be: a sidespin of up to this much of it */
+const SPIN_OFF = 0.25;
+/** one tossed up to be served, off the fingers (rad/s) */
+const SPIN_TOSS = -2;
+/** how much of the way to rolling the court brings it, each bounce, and the grass outside */
+const COURT_GRIP = 0.5;
+const GRASS_GRIP = 0.6;
+
+/** A way along the court (its frame), in the world */
+function worldWay(u: number, v: number): [number, number] {
+  const [x0, z0] = toWorld(0, 0);
+  const [x, z] = toWorld(u, v);
+  return [x - x0, z - z0];
+}
+
+/** (every stroke so far: each a little different off the strings) */
+let strokes = 0;
+
+/** What the racket's just sent it off turning at */
+function spinOff(f: Flight) {
+  const n = ++strokes;
+  const [vx, vz] = worldWay(f.vu, f.vv);
+  const w = f.spin * SPIN_SHOWN + SPIN_LEAST;
+  spinAlong(tennis.ball!, vx, vz, w, (quirk(n) * 2 - 1) * SPIN_OFF * Math.abs(w));
+}
+
+/** What's stopped it (the net's cords, the chain-link) takes most of its spin, and turns back what's left */
+function spinCaught(b: Ball) {
+  b.wx *= -0.25;
+  b.wy *= -0.25;
+  b.wz *= -0.25;
+}
+
+/** On the ground, and not coming up off it */
+const settled = (f: Flight) => f.vh === 0 && f.h <= (outside(f) ? groundUnder(f) : 0) + R + 0.01;
+
+/** The ball turned on by dt: as it was sent off, rolling, tossed, or still in a hand */
+function stepSpin(dt: number) {
+  const b = tennis.ball;
+  if (!b) return;
+  const f = tennis.flight;
+  if (f) {
+    if (settled(f)) rollBall(b, ...worldWay(f.vu, f.vv), dt);
+    else flyBall(b, dt);
+  } else if (!tennis.toss || tennis.toss.t < 0) stillBall(b, dt);
+  turnBall(b, dt);
 }
 
 /** Where a ball's crossed a net between u0 and u (in the court's frame),
@@ -998,6 +1064,7 @@ function stepFlight(dt: number, dead = false) {
       f.vu *= -0.08;
       f.vv *= 0.3;
       f.vh = Math.min(f.vh, 0);
+      spinCaught(b);
       sfx('net', b.x, b.y, b.z, Math.min(1.4, Math.hypot(f.vu, f.vv) / 18 + 0.3));
       if (!dead && net === court.nets[0]) {
         if (f.serve) fault('Net');
@@ -1011,6 +1078,7 @@ function stepFlight(dt: number, dead = false) {
     if (offFence(f, u0, v0)) {
       const [x, z] = toWorld(f.u, f.v);
       sfx('tennisBounce', x, court.floor + f.h, z, 0.5);
+      spinCaught(b);
       if (!dead && tennis.phase === 'rally') fenced(f);
       dead = true;
     }
@@ -1019,12 +1087,16 @@ function stepFlight(dt: number, dead = false) {
     if (ground && f.h < ground + R && f.vh >= 0) f.h = ground + R;
     if (f.h <= ground + R && f.vh < 0) {
       f.h = ground + R;
-      if (ground) {
+      // (a dead one down and rolling isn't bouncing, on every step of the
+      // way: it used to be, which stopped it dead, clicking)
+      if (-f.vh < ROLLING && (dead || tennis.phase !== 'rally')) f.vh = 0;
+      else if (ground) {
         // off the court, over the fence: it just settles, in the grass
         f.vh = -f.vh * 0.5;
         if (f.vh < 0.6) f.vh = 0;
         f.vu *= 0.5;
         f.vv *= 0.5;
+        gripFlat(b, ...worldWay(f.vu, f.vv), GRASS_GRIP);
       } else bounce(f, dead);
       if (tennis.phase !== 'rally') dead = true;
     }
@@ -1034,9 +1106,6 @@ function stepFlight(dt: number, dead = false) {
   b.x = x;
   b.z = z;
   b.y = court.floor + f.h;
-  // spun as it goes
-  b.wx = f.vv * 3;
-  b.wz = -f.vu * 3 * Math.sign(f.spin || 1);
   // over the fence: if it's still live, the point's over
   if (!dead && outside(f) && tennis.phase === 'rally') fenced(f);
   // a dead ball slows: rolling, a lot, and in the air a little. Over the
@@ -1045,7 +1114,7 @@ function stepFlight(dt: number, dead = false) {
   // on down the bank for 30 to 40 m while the next point waited)
   if (dead || tennis.phase !== 'rally') {
     const out = outside(f);
-    const rolling = f.h <= (out ? groundUnder(f) : 0) + R + 0.01;
+    const rolling = settled(f);
     const k = Math.exp(-dt * (out ? (rolling ? 6 : 2.5) : rolling ? 3 : 0.6));
     f.vu *= k;
     f.vv *= k;
@@ -1053,6 +1122,9 @@ function stepFlight(dt: number, dead = false) {
     if (rolling && Math.hypot(f.vu, f.vv) < 0.15) f.vu = f.vv = 0;
   }
 }
+
+/** Coming down onto the ground slower than this, a dead ball's rolling along it (m/s) */
+const ROLLING = 0.3;
 
 function bounce(f: Flight, dead: boolean) {
   const b = tennis.ball!;
@@ -1063,6 +1135,7 @@ function bounce(f: Flight, dead: boolean) {
   f.vu *= keep * 0.82;
   f.vv *= keep * 0.82;
   if (f.vh < 0.6) f.vh = 0;
+  gripFlat(b, ...worldWay(f.vu, f.vv), COURT_GRIP);
   sfx('tennisBounce', b.x, b.y, b.z, Math.min(1, Math.abs(f.vu) / 25 + 0.2));
   if (dead || tennis.phase !== 'rally') return;
   f.bounces++;

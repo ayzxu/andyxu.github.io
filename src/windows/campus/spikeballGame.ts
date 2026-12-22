@@ -79,7 +79,7 @@
 
 import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
-import { balls, makeBall, type Ball } from './ballPhysics';
+import { balls, flyBall, gripBall, gripFlat, makeBall, quirk, rollBall, spinAlong, stillBall, turnBall, type Ball } from './ballPhysics';
 import { free, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END, LAWN_LEAD, SPIKE_HIT } from './lawnMoves';
 import { arena, leaveArena, setPose, type ArenaPose } from './arena';
@@ -153,6 +153,8 @@ const DINK = 5;
 const STEEP = 3.6;
 /** a ball coming up off the net slower than this has rolled off it */
 const ROLLED = 1.4;
+/** a ball coming down onto the grass slower than this is rolling along it */
+const ROLLING = 0.3;
 /** nobody comes nearer the middle than this (the rim and a stride) */
 export const CLEAR = SPIKE.rim + 0.4;
 /** where the server, the receiver and the other two stand to start a point */
@@ -866,6 +868,7 @@ function tossTo(h: Hand, b: Ball) {
   h.x0 = b.x;
   h.y0 = b.y;
   h.z0 = b.z;
+  spinAlong(b, to[0] - b.x, to[2] - b.z, SPIN_TOSS);
 }
 
 /** The server's got the ball: the serve can start (after a moment to settle) */
@@ -958,6 +961,8 @@ function contact(f: Fly, y0: number, real: boolean): Contact {
           f.vz += ux * kick;
         }
       }
+      // (and takes hold of it as it does)
+      if (real) gripBall(spike.ball!, nx, nv, nz, f.vx, f.vy, f.vz, 0.5);
       // out of the tube
       const out = TUBE + R + 0.002 - q;
       f.x += nx * out;
@@ -1015,6 +1020,12 @@ function contact(f: Fly, y0: number, real: boolean): Contact {
   if (f.y - R <= gr && f.vy <= 0) {
     f.y = gr + R;
     lastIn = -f.vy;
+    // (down and rolling, it isn't bouncing, on every step of the way: it
+    // used to be, which stopped it dead)
+    if (lastIn < ROLLING) {
+      f.vy = 0;
+      return 'ground';
+    }
     f.vy = -f.vy * 0.3;
     if (f.vy < 0.6) f.vy = 0;
     f.vx *= 0.5;
@@ -1077,7 +1088,10 @@ function stepBall(dt: number) {
     const y0 = f.y;
     advance(f, h);
     const c = contact(f, y0, true);
-    if (c) hit(c, f);
+    if (c) {
+      spinOffIt(c, f);
+      hit(c, f);
+    }
   }
   // a dead ball rolls to a stop on the grass
   const gr = groundAt(f.x, f.z);
@@ -1093,8 +1107,62 @@ function stepBall(dt: number) {
   b.x = f.x;
   b.y = f.y;
   b.z = f.z;
-  b.wx = f.vz * 6;
-  b.wz = -f.vx * 6;
+}
+
+/* --- The ball's spin -------------------------------------------------------------------------- */
+
+/* Only how it looks, and none of it the flight's: a smash is slapped down
+   over the top of the ball, a pop tumbles up off the forearms, a set comes
+   off the fingers turning back a little. The cut's the one part of it that
+   tells you something: it's drawn as spin about the way the ball's going,
+   which is what turns it as it comes off the net, so you can see it coming. */
+
+/** how fast each touch sends it turning (rad/s: + over the top, the way it's
+    going, − back toward whoever sent it), and how much of that again it may
+    have to one side */
+const SPIN = { serve: [15, 0.1], smash: [22, 0.12], bump: [7, 0.6], set: [-5, 0.2] } as const;
+/** a smash this fast has all of it (m/s); a dink, a good deal less */
+const SPIN_FULL = 11;
+/** the cut's, for each radian it'll turn */
+const SPIN_CUT = 12;
+/** one tossed up to serve, or across to the server */
+const SPIN_TOSS = -3;
+/** (every touch so far: each a little different off the hand) */
+let sent = 0;
+
+/** What the touch it's just had sends it off turning at */
+function spinOff(kind: keyof typeof SPIN) {
+  const f = g.fly!;
+  const b = spike.ball!;
+  const n = ++sent;
+  const [most, off] = SPIN[kind];
+  let w = most * (0.85 + 0.3 * quirk(n));
+  if (kind === 'smash') w *= clamp(Math.hypot(f.vx, f.vy, f.vz) / SPIN_FULL, 0.4, 1.15);
+  spinAlong(b, f.vx, f.vz, w, (quirk(n + 0.37) * 2 - 1) * off * Math.abs(w));
+  const v = Math.hypot(f.vx, f.vz) || 1;
+  b.wx += (f.vx / v) * f.spin * SPIN_CUT;
+  b.wz += (f.vz / v) * f.spin * SPIN_CUT;
+}
+
+/** What it's come off takes hold of it (the rim: as it's struck, in contact) */
+function spinOffIt(c: Exclude<Contact, null>, f: Fly) {
+  const b = spike.ball!;
+  if (c === 'net' || c === 'pocket') gripFlat(b, f.vx, f.vz, 0.45);
+  else if (c === 'frame') gripFlat(b, 0, 0, 0.6);
+  else if (c === 'ground' && lastIn >= ROLLING) gripFlat(b, f.vx, f.vz, 0.55);
+}
+
+/** The ball turned on by dt: as it was sent off, rolling, tossed, or still in someone's hands */
+function stepSpin(dt: number) {
+  const b = spike.ball;
+  if (!b) return;
+  const f = g.fly;
+  if (f) {
+    // (rolling, by the size it's drawn)
+    if (f.vy === 0 && f.y <= groundAt(f.x, f.z) + R + 0.002) rollBall(b, f.vx / SHOWN, f.vz / SHOWN, dt);
+    else flyBall(b, dt);
+  } else if (g.hand ? g.hand.stage !== 'toss' : !g.toss) stillBall(b, dt);
+  turnBall(b, dt);
 }
 
 /** What the ball touching something means: a sound, and, in a rally, the rules */
@@ -1191,6 +1259,7 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
       err = rand(AI.err[0], AI.err[1]) + o.stretch * 0.08;
     }
     launchSmash(P, speed, spin, err, posOf(k));
+    spinOff('smash');
     g.smashBy = k;
     g.smashQ = isYou(k) && speed !== DINK ? o.q : -1;
     g.toNet = true;
@@ -1208,6 +1277,7 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     const r = kind === 'set' ? 1.0 : 0.95;
     const err = isYou(k) ? 0.08 + 0.3 * o.stretch + 1.6 * (1 - o.q) ** 1.3 + (o.auto ? 0.25 : 0) : (0.12 + 0.15 * o.stretch) * (1 - 0.3 * o.q);
     launchPop(P, g.cx + ax * r, g.cz + az * r, 1.1, kind === 'set' ? 2.35 : 2.55, err);
+    spinOff(hb < 1.0 ? 'bump' : 'set');
     g.popQ = isYou(k) ? o.q : -1;
     g.toNet = false;
     sfx('slap', P.x, P.y, P.z, o.auto ? 0.3 : 0.45);
@@ -1628,6 +1698,7 @@ export function stepSpike(dt: number, you: LawnYou) {
       }
       break;
   }
+  stepSpin(dt);
   // the net springs back
   if (spike.dip !== 0 || g.dipV !== 0) {
     g.dipV += (-420 * spike.dip - 16 * g.dipV) * dt;
@@ -1842,6 +1913,7 @@ function stepServe(dt: number, you: LawnYou) {
         g.pending = null;
         g.toss = { h: 0.95, vh: 3.4, t: 0 };
         g.tossAt = [you.x, you.z];
+        spinAlong(b, -Math.sin(arena.yaw), -Math.cos(arena.yaw), SPIN_TOSS);
         setPose('toss');
         g.poseT = 0;
       }
@@ -1895,6 +1967,7 @@ function stepServe(dt: number, you: LawnYou) {
     }
     if ((ready && youReady && g.t > (g.again ? 0.6 : 0.9)) || g.t > 6) {
       g.toss = { h: 0.95, vh: 3.4, t: 0 };
+      spinAlong(b, Math.sin(w.yaw), Math.cos(w.yaw), SPIN_TOSS);
       setMove(w, 'underhand');
     }
     return;
@@ -1924,6 +1997,7 @@ function serve(k: number, q: number, aimX: number, aimY: number) {
   const speed = SERVE[0] + (SERVE[1] - SERVE[0]) * q + 0.5 * clamp(aimY, -1, 1);
   const err = 0.05 + (1 - q) * 0.3;
   launchSmash(P, speed, clamp(aimX, -1, 1) * 0.45, err, posOf(k));
+  spinOff('serve');
   spike.phase = 'rally';
   g.t = 0;
   g.toss = null;

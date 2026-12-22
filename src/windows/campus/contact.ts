@@ -161,8 +161,11 @@ export function toBody(w: Person, o: PoseLike, size: number, x: number, y: numbe
   const lz = dx * s + dz * c;
   const cl = Math.cos(o.lean);
   const sl = Math.sin(o.lean);
-  out[0] = lx;
-  out[1] = dy * cl + lz * sl;
+  const up = dy * cl + lz * sl;
+  // (tipped over to one side: a keeper in a dive)
+  const roll = w.play?.roll ?? 0;
+  out[0] = roll ? lx * Math.cos(roll) + up * Math.sin(roll) : lx;
+  out[1] = roll ? -lx * Math.sin(roll) + up * Math.cos(roll) : up;
   out[2] = -dy * sl + lz * cl;
   return out;
 }
@@ -354,8 +357,9 @@ function oneOn(o: PoseLike, arms: Arms, side: 1 | -1, bx: number, by: number, bz
 
 /* --- Where the hands were drawn ---------------------------------------------------------------- */
 
-/** Each player's palms (world) and which way they face, as last drawn, and when */
-type Palms = { frame: number; at: Float64Array };
+/** Each player's palms (world) and which way they face, as last drawn, and when;
+    the shoulders those arms were off (from where they stood), and how far they reach */
+type Palms = { frame: number; at: Float64Array; from: Float64Array; reach: number };
 const drawnPalms = new Map<Person, Palms>();
 const pb = [0, 0, 0];
 
@@ -385,12 +389,18 @@ function fromBody(w: Person, o: PoseLike, size: number, x: number, y: number, z:
 export function notePalms(w: Person, o: PoseLike, size: number, arms: Arms, ox = 0, oz = 0) {
   let p = drawnPalms.get(w);
   if (!p) {
-    p = { frame: 0, at: new Float64Array(12) };
+    p = { frame: 0, at: new Float64Array(12), from: new Float64Array(6), reach: 0 };
     drawnPalms.set(w, p);
   }
   p.frame = motionClock.frame;
+  p.reach = (arms.upper + arms.fore + PALM) * size;
   for (let k = 0; k < 2; k++) {
     const side: 1 | -1 = k === 0 ? 1 : -1;
+    // (the shoulder, from where they are: they'll have moved on by the time it's asked for)
+    fromBody(w, o, size, side * arms.sx, arms.sy, arms.sz, p.from, k * 3, ox, oz, false);
+    p.from[k * 3] -= w.x;
+    p.from[k * 3 + 1] -= w.y + w.hop;
+    p.from[k * 3 + 2] -= w.z;
     const l = k === 0 ? o.armL : o.armR;
     palmOf(l, side, arms, pb);
     fromBody(w, o, size, pb[0], pb[1], pb[2], p.at, k * 6, ox, oz, false);
@@ -413,6 +423,28 @@ export function inPalm(w: Person, side: 1 | -1, r: number, out: number[]): boole
   out[1] = p.at[i + 1] + p.at[i + 4] * r * 0.9;
   out[2] = p.at[i + 2] + p.at[i + 5] * r * 0.9;
   return true;
+}
+
+/**
+ * A ball of radius r on its way to `to` (world) in `w`'s hands (0 the left,
+ * 1 the right, or both), brought in to where the arms they were last drawn
+ * with can have it: no change if they haven't been drawn just now.
+ */
+export function withinArms(w: Person, has: 'both' | 'left' | 'right', r: number, to: [number, number, number]) {
+  const p = drawnPalms.get(w);
+  if (!p || p.frame < motionClock.frame - 2) return;
+  const [i, j] = has === 'both' ? [0, 3] : has === 'left' ? [0, 0] : [3, 3];
+  const x = w.x + (p.from[i] + p.from[j]) / 2;
+  const y = w.y + w.hop + (p.from[i + 1] + p.from[j + 1]) / 2;
+  const z = w.z + (p.from[i + 2] + p.from[j + 2]) / 2;
+  // (one hand's on the near side of it; two either side)
+  const most = p.reach * 0.97 + (has === 'both' ? 0 : r * 0.95);
+  const d = Math.hypot(to[0] - x, to[1] - y, to[2] - z);
+  if (d <= most) return;
+  const k = most / d;
+  to[0] = x + (to[0] - x) * k;
+  to[1] = y + (to[1] - y) * k;
+  to[2] = z + (to[2] - z) * k;
 }
 
 /* --- A leg to a point ------------------------------------------------------------------------ */

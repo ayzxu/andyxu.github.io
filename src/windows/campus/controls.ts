@@ -37,7 +37,7 @@ export const keyLabel = (code: string) =>
           : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -60,7 +60,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['P'], what: 'Photo mode' },
       { keys: ['`'], what: 'The look: 1984 or today (anywhere on the desktop, too)' },
       { keys: ['M'], what: 'Sound off or on' },
-      { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball' },
+      { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball. By a soccer goal: a penalty shootout' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
       { keys: ['C'], what: 'By the chess table: sit down and play. Click a piece on the board, then where it goes; Esc stands you up' },
       { keys: ['T'], what: 'On the stadium’s track: run Tartan Topple' },
@@ -153,6 +153,17 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['Space'], what: 'Jump' },
       { keys: ['Shift'], what: 'Sprint' },
       { keys: ['B'], what: 'Leave the game' },
+    ],
+  },
+  {
+    id: 'penalty',
+    title: 'Penalty shootout',
+    rows: [
+      { keys: ['←', '→', '↑', '↓'], what: 'Your kick: move the mark on the goal (WASD does too), right up to the shot' },
+      { keys: ['Space'], what: 'Run up (F, a click or the button does too)' },
+      { keys: ['Space'], what: 'Again, with the power in the green: shoot. Short of it is soft, past it goes high' },
+      { keys: ['←', '→'], what: 'Their kick: dive that way. With ↑, high; with ↓, low. Go too early and they’ll put it the other side' },
+      { keys: ['B'], what: 'Leave the shootout' },
     ],
   },
   {
@@ -313,6 +324,16 @@ const TOUCH: ControlSection[] = [
       { keys: ['Glide'], what: 'In the air: open the wings to glide' },
       { keys: ['Drag'], what: 'Gliding: drag the view down to dive, up to climb' },
       { keys: ['Jump'], what: 'Gliding: boost' },
+    ],
+  },
+  {
+    id: 'penalty',
+    title: 'Penalty shootout',
+    rows: [
+      { keys: ['Stick'], what: 'Your kick: move the mark on the goal' },
+      { keys: ['Run up'], what: 'Start your run at the ball' },
+      { keys: ['Shoot'], what: 'Stop the power in the green. Short of it is soft, past it goes high' },
+      { keys: ['Stick'], what: 'Their kick: push it the way to dive, up for high and down for low. Go too early and they’ll put it the other side' },
     ],
   },
   {

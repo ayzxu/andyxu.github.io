@@ -1,3 +1,4 @@
+import { penaltyNear } from '../penalty';
 import { describe, expect, it } from 'vitest';
 import { ACTIVITIES, activityFor, hoopsCourt, kickField, tennisCourt } from '../activities';
 import { CHESS_TABLE, FENCE_CENTRE, LANDMARKS, PITCHES, floorAt, groundAt, isFree } from '../world';
@@ -79,6 +80,9 @@ describe('Go to… for the things to do', () => {
 
     const kick = at('__kick');
     expect(fieldAt(kick.x, kick.z)).toBe(kickField());
+
+    const penalty = at('__penalty');
+    expect(penaltyNear(penalty.x, penalty.z)).not.toBe(null);
 
     const topple = at('__topple');
     expect(onTrack(topple.x, topple.z)).toBe(true);

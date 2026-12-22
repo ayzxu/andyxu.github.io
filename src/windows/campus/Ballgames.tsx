@@ -24,12 +24,14 @@ import { lawnInput } from './lawn';
 import { spike, spikeKeep, spikeNear, stepSpike, type LawnYou } from './spikeballGame';
 import { stepVolley, volley, volleyKeep, volleyNear } from './volleyGame';
 import { courtNear, endMatch, hoopsBody, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
+import { endPenalties, penalty, penaltyNear, stepPenalties } from './penalty';
+import { stepNets } from './goal';
 import type { PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim, stepOf } from './sim';
 
 /** By a court you could start a game on: which kind */
-export type NearCourt = 'hoops' | 'tennis' | 'volley' | 'spike' | null;
+export type NearCourt = 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | null;
 
 /** Your ball, while you have one */
 const yourBall: { ball: Ball | null; phase: number } = { ball: null, phase: 0 };
@@ -161,6 +163,12 @@ function ballTexture(kind: BallKind): THREE.CanvasTexture {
       g.arc(Math.random() * W, Math.random() * H, 1.6, 0, Math.PI * 2);
       g.fill();
     }
+    // two black stripes round it, and a spot at either end: all yellow, you
+    // couldn't tell it was turning
+    g.fillStyle = '#1d1c18';
+    for (const y of [H * 0.36, H * 0.64]) g.fillRect(0, y - 2.5, W, 5);
+    g.fillRect(0, 0, W, 11);
+    g.fillRect(0, H - 11, W, 11);
   } else {
     g.fillStyle = '#d4e33c';
     g.fillRect(0, 0, W, H);
@@ -286,7 +294,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     const press = !!game && s.throwAsk && walking;
     if (game) s.throwAsk = false;
     const near: NearCourt =
-      !walking || match.on || tennis.on || volley.on || spike.on
+      !walking || match.on || tennis.on || volley.on || spike.on || penalty.on
         ? null
         : courtNear(s.x, s.z)
           ? 'hoops'
@@ -296,7 +304,9 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
               ? 'volley'
               : spikeNear(s.x, s.z)
                 ? 'spike'
-                : null;
+                : penaltyNear(s.x, s.z)
+                  ? 'penalty'
+                  : null;
     if (near !== nearCourt.current) onNearCourt?.((nearCourt.current = near));
 
     /* tennis: put where the next point starts, F and Q the shots, the keys the aim */
@@ -347,6 +357,20 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         s.x = keep[0];
         s.z = keep[1];
       }
+    }
+
+    /* a penalty shootout: F (Space, a click, the button) runs up and shoots,
+       the keys aim it, or throw you across the goal; it says where you are */
+    if (penalty.on) {
+      const k = (code: string) => (s.keys.has(code) ? 1 : 0);
+      if (!walking) endPenalties();
+      else
+        stepPenalties(dt, {
+          press: s.throwAsk,
+          aimX: Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)),
+          aimY: Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)),
+        });
+      s.throwAsk = false;
     }
 
     /* the lawn games: grass volleyball on the Cut and spikeball beside it play
@@ -460,7 +484,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
 
     /* running into a ball: a basketball's picked up, anything else kicked */
     const me = s.mode === 'ride' ? { x: s.ride.x, y: s.ride.y, z: s.ride.z, vx: -Math.sin(s.ride.heading) * s.ride.speed, vz: -Math.cos(s.ride.heading) * s.ride.speed, r: 0.9 } : { x: s.x, y: s.y, z: s.z, vx: s.vx, vz: s.vz, r: 0.36 };
-    if (s.mode !== 'fly') {
+    if (s.mode !== 'fly' && !penalty.on) {
       for (const b of balls) {
         if (b.held || b === mine || b === game) continue;
         const dx = b.x - me.x;
@@ -599,6 +623,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     /* the games, then every loose ball */
     stepGames(dt, { x: me.x, z: me.z, holding: mine });
     stepBalls(dt, me.x, me.z);
+    stepNets(dt);
 
     /* baskets: yours get a "+2" over the rim */
     while (scored.length) {

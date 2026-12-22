@@ -3,9 +3,10 @@
    for a moment), crossovers that take the ball away from a defender, and
    swipes that work better from the side the ball's on. */
 import { afterAll, describe, expect, it } from 'vitest';
-import { armsAt, DUNKS, nextPackage, PACKAGES, pickDunk, type DunkId } from '../dunks';
+import { armsAt, bodyAt, CONTACT, dunkFlight, DUNKS, FEET, LIFT, nextPackage, PACKAGES, pickDunk, type DunkId } from '../dunks';
 import { endMatch, match, TARGET, toWorld, type YouInput } from '../hoopsGame';
-import { arena, HANG_REACH, POSE_FOR, setPose } from '../arena';
+import { arena, flightAt, HANG_REACH, POSE_FOR, setPose } from '../arena';
+import { placeHeldBall } from '../dribble';
 import { floorAt } from '../world';
 import type { Person } from '../crowdSim';
 import { sim } from '../sim';
@@ -111,6 +112,83 @@ describe('dunk styles and packages', () => {
       // π is straight up, π/2 is back behind)
       expect(rx).toBeGreaterThan(Math.PI * 0.25);
       expect(rx).toBeLessThan(Math.PI * 1.75);
+    }
+  });
+});
+
+describe('the way to the rim', () => {
+  const rim: [number, number, number] = [0, 3.05, 0];
+  it('a last stride on the floor, up as a jump goes, and onto the rim just past the top of it', () => {
+    for (const id of ALL) {
+      for (const dist of [1, 2.2, 3.6, 5.2]) {
+        const f = { ...dunkFlight(DUNKS[id], dist, 0, 0, rim, 1, 0, 5, dist > 3.8), spin: 0, face: 0 };
+        const step = f.T / 200;
+        let last = flightAt(f, 0);
+        let top = 0;
+        for (let i = 1; i <= 200; i++) {
+          const at = flightAt(f, i * step);
+          // (on the floor for the stride, then never a jump from one moment to the next)
+          if (i * step < f.T * LIFT) expect(at[1]).toBe(0);
+          expect(Math.abs(at[1] - last[1]) / step).toBeLessThan(10);
+          // in toward the rim all the way, no faster than a sprint and a bit
+          expect(at[0]).toBeLessThanOrEqual(last[0] + 1e-9);
+          expect((last[0] - at[0]) / step).toBeLessThan(12);
+          top = Math.max(top, at[1]);
+          last = at;
+        }
+        // the feet where the hands are over the rim as it goes down, and
+        // hardly any higher on the way (it was over the backboard, off a long one)
+        const [x, y] = flightAt(f, f.T * CONTACT);
+        expect(y).toBeCloseTo(rim[1] - FEET, 2);
+        expect(x).toBeGreaterThan(0.4);
+        expect(x).toBeLessThan(0.6);
+        expect(top - y).toBeLessThan(0.45);
+        expect(f.T).toBeLessThan(1.05);
+      }
+    }
+  });
+
+  it('the arms, the legs and the back go round without a snap', () => {
+    for (const id of ALL) {
+      const all = (k: number) => {
+        const a = armsAt(id, k);
+        const b = bodyAt(id, k);
+        return [...a.arms.flatMap((m) => [m.rx, m.rz, m.bend]), b.left.hip, b.left.knee, b.right.hip, b.right.knee, b.back, b.nod, b.pitch];
+      };
+      let last = all(0);
+      for (let k = 0.01; k <= 1; k += 0.01) {
+        const now = all(k);
+        for (let i = 0; i < now.length; i++) expect(Math.abs(now[i] - last[i]), `${id} ${i} at ${k.toFixed(2)}`).toBeLessThan(0.24);
+        last = now;
+      }
+    }
+  });
+
+  it('the ball goes down out of the hand, over the hole: it never jumps there', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const bot = yourBall(seed, seed % 2 ? 2 : 4.6);
+      match.pkg = PACKAGES[seed % PACKAGES.length].id;
+      stepBot(bot, { dunkPress: true, dunk: true, turbo: true });
+      const h = match.hoop!;
+      const b = match.ball!;
+      let last = [b.x, b.y, b.z];
+      let gone = false;
+      for (let t = 0; t < 2 && !gone; t += DT) {
+        const k = arena.flight ? arena.flight.t / arena.flight.T : 0;
+        stepBot(bot, { shoot: false, dunk: false });
+        if (match.swat) break;
+        // (as Ballgames does, with nobody drawn)
+        if (b.held === 'you') placeHeldBall(b, { ...bot.s, airborne: true }, DT);
+        const now = [b.x, b.y, b.z];
+        // (from the last of the cock on: over the front of the rim and down)
+        if (k > 0.7) expect(Math.hypot(now[0] - last[0], now[1] - last[1], now[2] - last[2])).toBeLessThan(0.3);
+        last = now;
+        gone = b.held === null;
+      }
+      if (!gone) continue;
+      expect(Math.hypot(b.x - h.x, b.z - h.z)).toBeLessThan(0.1);
+      expect(b.vy).toBeLessThan(-5);
+      expect(b.y).toBeGreaterThan(h.y - 0.15);
     }
   });
 });

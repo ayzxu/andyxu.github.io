@@ -11,13 +11,14 @@ import { Act, blank, people, type Person } from './crowdSim';
 import { floorAt, PITCHES, TRACK } from './world';
 import { pitchLocal, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { HOOPS, type Hoop } from './venues';
-import { ballClock, balls, launch, makeBall, returnHome, shotAt, turnHeld, type Ball } from './ballPhysics';
+import { ballClock, balls, flyBall, gripFlat, launch, makeBall, quirk, returnHome, shotAt, spinAlong, stillBall, turnBall, turnHeld, type Ball } from './ballPhysics';
 import { sfx } from './sfx';
-import { armsAt, HANG_ARMS, type Arm as DunkArm, type DunkId } from './dunks';
+import { armsAt, bodyAt, HANG_ARMS, NPC_DUNK, offRim, type Arm as DunkArm, type DunkId } from './dunks';
 import { CHANNELS, Ch, cheerFrame, fadeFor, lawnFrame, readyFrame, SPIKE_HIT } from './lawnMoves';
 import { motionOf } from './npcMotion';
 import { rackets, strikeWeight, touch } from './contact';
 import { sim } from './sim';
+import { SET, diveAt, savePose, sinkOf, type Dive } from './keeping';
 
 export type Move =
   | 'none'
@@ -67,7 +68,10 @@ export type Move =
   | 'hang'
   | 'shove'
   | 'swipe'
-  | 'pass';
+  | 'pass'
+  // a penalty shootout: a keeper set or diving, hands on the head after a miss
+  | 'save'
+  | 'rue';
 
 /** What a player's doing, on top of what crowd.ts knows */
 export type Play = {
@@ -88,6 +92,10 @@ export type Play = {
   bounce?: number;
   cross?: number;
   style?: DunkId;
+  /** in goal: the dive (keeping.ts), and how far it has them tipped over
+      (radians, + to their right) */
+  save?: Dive | null;
+  roll?: number;
   /** tennis: the stroke they're playing (the swing's clock is seconds from
       the strike: it starts before nought) */
   stroke?: Stroke;
@@ -602,6 +610,8 @@ function stepRallyBench(g: Rally, dt: number) {
   g.ball.held = 'script';
   // (in the hand that isn't holding the racket)
   holdAt(g.ball, hands(g.players[0], 0.3, 0.95, -0.2));
+  stillBall(g.ball, dt);
+  turnBall(g.ball, dt);
   touch(g.players[0], 'hold', g.ball.x, g.ball.y, g.ball.z, g.ball.r, 1);
 }
 
@@ -701,6 +711,14 @@ function rallyPath(g: Rally, from: 0 | 1, x0: number, y0: number, z0: number, se
   return { x0, y0, z0, bx, bz, x1, z1, t1, t2, vy1, vy2, net };
 }
 
+/** Off the racket along its path, turning: a serve and a drive over the top
+    (as in tennisGame.ts), and now and then a slice, back under itself. (Which
+    is only how it looks: from where it was hit, not off the games' dice.) */
+function spinRally(b: Ball, p: Path, serve: boolean) {
+  const n = quirk(p.x0 * 7.3 + p.z0);
+  spinAlong(b, p.bx - p.x0, p.bz - p.z0, serve ? 10 : n < 0.2 ? -14 : 17 + 9 * n, 5 * (n - 0.5));
+}
+
 function stepRally(g: Rally, dt: number) {
   const c = g.court;
   const L = c.len / 2;
@@ -758,6 +776,8 @@ function stepRally(g: Rally, dt: number) {
     const k = Math.min(1, g.t / 0.8);
     const at = hands(w, 0.35, 1.5, -0.15);
     holdAt(b, [at[0], at[1] + 1.4 * Math.sin(Math.PI * Math.min(1, k * 0.9)), at[2]]);
+    stillBall(b, dt);
+    turnBall(b, dt);
     // let go of from the left hand as it goes up; the racket's face meets
     // it on its way down
     if (g.t < 0.14) touch(w, 'hold', b.x, b.y, b.z, b.r, 1, 1 - g.t / 0.14);
@@ -765,6 +785,7 @@ function stepRally(g: Rally, dt: number) {
     if (g.t >= 0.8) {
       sfx('racket', b.x, b.y, b.z, 1.2);
       g.path = rallyPath(g, i, b.x, b.y + 0.3, b.z, true, g.limit <= 1);
+      spinRally(b, g.path, true);
       g.state = 'fly';
       g.t = 0;
       g.bounced = false;
@@ -796,12 +817,15 @@ function stepRally(g: Rally, dt: number) {
   } else {
     if (!g.bounced) {
       g.bounced = true;
+      gripFlat(b, (path.x1 - path.bx) / path.t2, (path.z1 - path.bz) / path.t2, 0.5);
       sfx('bounce', path.bx, b.y, path.bz, 0.5);
     }
     const t2 = t - path.t1;
     const k = Math.min(1, t2 / path.t2);
     holdAt(b, [path.bx + (path.x1 - path.bx) * k, b.r + floorAt(path.bx, path.bz).y + path.vy2 * t2 - (GRAVITY * t2 * t2) / 2, path.bz + (path.z1 - path.bz) * k]);
   }
+  flyBall(b, dt);
+  turnBall(b, dt);
   // the receiver runs to meet it and swings; the hitter drifts back to the middle
   const rp = recv.play!;
   const right = 0.55;
@@ -841,6 +865,7 @@ function stepRally(g: Rally, dt: number) {
     sfx('racket', b.x, b.y, b.z, 1);
     g.hitter = g.hitter === 0 ? 1 : 0;
     g.path = rallyPath(g, g.hitter, b.x, b.y, b.z, false, g.shots >= g.limit);
+    spinRally(b, g.path, false);
     g.t = 0;
     g.bounced = false;
   }
@@ -1205,6 +1230,40 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       cheerFrame(t, lawnF);
       lawn(lawnF);
       break;
+    case 'save': {
+      // a keeper, facing out: +s, across the goal, is on their left
+      const d = p.save ?? SET;
+      const s = savePose(d, t, 0.5 - 0.5 * Math.cos(sim.time * 7 + w.seed * 6));
+      const [l, r] = d.way < 0 ? [s.far, s.near] : [s.near, s.far];
+      set(out.armL, l.arm.rx, l.arm.rz, l.arm.bend, 0);
+      set(out.armR, r.arm.rx, -r.arm.rz, r.arm.bend, 0);
+      const a = diveAt(d, t);
+      // (flat on the ground while they're on it; the toes pointed, thrown out)
+      const flat = t < 0 ? 1 : 1 - Math.max(a.out, a.laid);
+      for (const [leg, q, side] of [
+        [out.legL, l.leg, 1],
+        [out.legR, r.leg, -1],
+      ] as const) {
+        leg.rx = q.rx;
+        leg.rz = side * q.rz;
+        leg.bend = q.bend;
+        leg.end = -(q.rx + q.bend) * flat + 0.5 * (1 - flat);
+      }
+      out.lean = s.lean;
+      out.nod = s.nod;
+      out.turn = 0;
+      out.lift = -sinkOf(s) * flat * (1 - a.rise);
+      break;
+    }
+    case 'rue': {
+      // hands on the head, elbows out
+      const k = ease(t / 0.35);
+      set(out.armL, -2.35 * k, 0.75 * k, -0.2 - 2.0 * k, 0);
+      set(out.armR, -2.35 * k, -0.75 * k, -0.2 - 2.0 * k, 0);
+      out.nod = 0.28 * k;
+      out.turn = 0;
+      break;
+    }
     case 'block':
       if (mo) {
         // up with both hands, reached full at the top, coming down after
@@ -1277,25 +1336,26 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       break;
     }
     case 'dunk': {
-      // the dunk's own arms (dunks.ts): 0.9 of the way through as the ball
-      // goes down half a second up, then the follow-through
-      const a = armsAt(p.style ?? 'power', Math.min(1, t / 0.556));
-      put(out.armL, a.arms[0], 1);
-      put(out.armR, a.arms[1], -1);
-      // just off the floor the legs are still long from the push, the toes
-      // last to leave; then they come up under them
-      const push = 1 - ease(t / 0.16);
-      for (const [l, sd] of [
-        [out.legL, 1],
-        [out.legR, -1],
+      // all of it dunks.ts's: the arms (npcMotion.ts has the hands on the
+      // ball, and on the rim after), the legs, the back
+      const id = p.style ?? 'power';
+      const k = Math.min(1, t / NPC_DUNK);
+      const a = armsAt(id, k);
+      // (off the rim, and on down: the arms come down with them)
+      put(out.armL, k < 1 ? a.arms[0] : offRim(a.arms[0], w.hop), 1);
+      put(out.armR, k < 1 ? a.arms[1] : offRim(a.arms[1], w.hop), -1);
+      const b = bodyAt(id, k);
+      for (const [l, leg, sd] of [
+        [out.legL, b.left, 1],
+        [out.legR, b.right, -1],
       ] as const) {
-        l.rx = -1.1 * a.tuck * (1 - push) + (sd === 1 ? -0.25 : 0.15) * push;
-        l.rz = sd * (0.06 + 0.3 * a.legsApart);
-        l.bend = 1.5 * a.tuck * (1 - push) + 0.15 * push;
-        l.end = 0.3 + 0.35 * push;
+        l.rx = leg.hip;
+        l.rz = sd * (0.05 + 0.3 * b.apart);
+        l.bend = leg.knee;
+        l.end = leg.ankle;
       }
-      out.lean = Math.max(out.lean, 0.15 * push);
-      out.nod = -0.3;
+      out.lean = b.back * 0.6 + b.pitch;
+      out.nod = b.nod;
       break;
     }
     case 'hang': {
@@ -1353,21 +1413,6 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
     }
     case 'shoot': {
       const air = w.hop > 0.02;
-      if (mo?.prev === 'dunk' && p.style) {
-        // down off a dunk: the follow-through's arms coming down, the legs
-        // reaching for the floor (npcMotion.ts takes the landing)
-        const a = armsAt(p.style, 1);
-        const k = ease(t / 0.45);
-        for (const [l, arm, sd] of [
-          [out.armL, a.arms[0], 1],
-          [out.armR, a.arms[1], -1],
-        ] as const) {
-          set(l, arm.rx + (-0.45 - arm.rx) * k, sd * (arm.rz + (0.3 - arm.rz) * k), arm.bend + (-0.5 - arm.bend) * k, 0);
-        }
-        if (air) airLegs(0.3 * (1 - k));
-        out.nod = -0.2;
-        break;
-      }
       if (t < 0.45) {
         // the gather: the ball brought up from the chest to over the eyes
         // (npcMotion.ts keeps the hands on it), off the floor already or

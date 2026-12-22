@@ -122,6 +122,11 @@ export function blendTime(to: string): number {
       return 0.15;
     case 'cheer':
       return 0.16;
+    case 'save':
+      return 0.12;
+    case 'soar':
+    case 'rue':
+      return 0.26;
     default:
       // back to the run (none)
       return 0.18;

@@ -27,8 +27,9 @@ import { PUSH_OFF, PUSH_ON, PUSH_STEP, SKATE_TUCK, STUMBLE, landCrouch, popPitch
 import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
-import { armsAt, HANG_ARMS, type Arm, type DunkId } from './dunks';
+import { armsAt, bodyAt, HANG_ARMS, LIFT, offRim, type Arm, type DunkId } from './dunks';
 import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
+import { SET, savePose, type Dive } from './keeping';
 import { restOnKnees, type KneeRest } from './kneeRest';
 import { blendTime } from './poseFlow';
 import { cadenceAt, hipHeight, legAt, standing as standOn, standingHeight, strideAt, type Leg, type LegSize } from './gait';
@@ -1739,6 +1740,10 @@ export type ArenaPoseOpts = {
   /** how fast you're going over the ground (m/s), and how far off it (0 … 1) */
   speed?: number;
   air?: number;
+  /** the feet's height off the floor, metres (coming down off a dunk) */
+  up?: number;
+  /** in goal: the dive (none: set on the line) */
+  save?: Dive | null;
 };
 
 /**
@@ -1811,13 +1816,6 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     leg(L, mix(-0.55, -0.1, ext), mix(0.95, 0.16, ext), mix(-0.25, 0.5, ext), air);
     leg(R, mix(-0.45, -0.02, ext), mix(0.85, 0.24, ext), mix(-0.25, 0.55, ext), air);
   };
-  const legs = (tuck: number, apart: number) => {
-    for (let i = 0; i < 2; i++) {
-      const side = i === 0 ? 1 : -1;
-      rig.hip[i].rotation.set(mix(rig.hip[i].rotation.x, -1.45 + (i ? 0.25 : 0), tuck), 0, side * mix(0.02, 0.4, apart));
-      rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, 2.1, tuck);
-    }
-  };
   /** a lawn game's frame (lawnMoves.ts): the arms (mixed with the run's by
       `arms`, 0 … 1), the body, and the legs: a crouch over whatever they're
       doing on the ground, tucked under in the air */
@@ -1873,21 +1871,25 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       break;
     }
     case 'dunk': {
+      // all of it dunks.ts's: the arms round to the rim (the scene bends
+      // them the last of the way, onto it), the legs, the back
+      const id = o.dunk ?? 'power';
       const k = o.k ?? 1;
-      const d = armsAt(o.dunk ?? 'power', k);
-      put(L, d.arms[0]);
-      put(R, d.arms[1]);
-      // off the left foot: the right knee drives up, the left leg pushes
-      // off long behind, toes last off the floor; then the dunk's own tuck
-      const drive = 1 - smooth(0.1, 0.45, k);
-      leg(R, -1.3, 1.75, 0.2, drive);
-      leg(L, 0.22, 0.2, 0.65, drive);
-      // (the tuck's for the air: once down on the floor again, the legs
-      // are the legs' own)
-      const up = k < 1 ? 1 : air;
-      legs(d.tuck * up, d.legsApart * up);
-      rig.spine.rotation.x += 0.12 * drive;
-      rig.neck.rotation.x = -0.25;
+      const d = armsAt(id, k);
+      const up = o.up ?? 0;
+      put(L, k < 1 ? d.arms[0] : offRim(d.arms[0], up));
+      put(R, k < 1 ? d.arms[1] : offRim(d.arms[1], up));
+      const b = bodyAt(id, k);
+      // (once down on the floor again, the legs are the legs' own)
+      const w = k < 1 ? 1 : air;
+      leg(L, b.left.hip, b.left.knee, b.left.ankle, w);
+      leg(R, b.right.hip, b.right.knee, b.right.ankle, w);
+      rig.hip[L].rotation.z = mix(rig.hip[L].rotation.z, 0.04 + 0.36 * b.apart, w);
+      rig.hip[R].rotation.z = mix(rig.hip[R].rotation.z, -0.04 - 0.36 * b.apart, w);
+      rig.spine.rotation.x += b.back * w;
+      rig.neck.rotation.x = b.nod;
+      // (the last stride's on the floor, down in the knees)
+      ground = k < 1 ? 1 - smooth(LIFT, LIFT + 0.05, k) : 0;
       break;
     }
     case 'hang': {
@@ -2051,6 +2053,45 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(L, mix(-0.2, -2.6 + pump, k), mix(0.1, 0.55, k), -0.35);
       set(R, mix(-0.2, -2.6 - pump, k), mix(-0.1, -0.55, k), -0.35);
       rig.neck.rotation.x = -0.3 * k;
+      break;
+    }
+    case 'save': {
+      // in goal, facing out: across it to a kicker's right is on your left
+      const d = o.save ?? SET;
+      const s = savePose(d, o.save ? t : -1, 0.5 - 0.5 * Math.cos(t * 7));
+      const [l, r] = d.way < 0 ? [s.far, s.near] : [s.near, s.far];
+      for (const [i, q] of [
+        [L, l],
+        [R, r],
+      ] as const) {
+        put(i, q.arm);
+        const { rx, rz, bend } = q.leg;
+        // (flat on the ground, or the toes pointed as you go)
+        leg(i, rx, bend, mix(-(rx + bend), 0.5, air), 1);
+        rig.hip[i].rotation.z = i === L ? rz : -rz;
+      }
+      rig.spine.rotation.x += s.lean;
+      rig.neck.rotation.x = s.nod;
+      ground = 1;
+      break;
+    }
+    case 'soar': {
+      // round the pitch like an aeroplane, banking a little each way
+      const k = smooth(0, 0.3, t);
+      const bank = Math.sin(t * 3.2) * 0.22;
+      set(L, mix(sh[L].rotation.x, -0.12, k), mix(sh[L].rotation.z, 1.42 + bank, k), mix(el[L].rotation.x, -0.06, k));
+      set(R, mix(sh[R].rotation.x, -0.12, k), mix(sh[R].rotation.z, -1.42 + bank, k), mix(el[R].rotation.x, -0.06, k));
+      rig.spine.rotation.z += bank * 0.5 * k;
+      rig.neck.rotation.x = -0.18 * k;
+      break;
+    }
+    case 'rue': {
+      // hands on the head, elbows out, looking at the ground
+      const k = smooth(0, 0.35, t);
+      set(L, mix(sh[L].rotation.x, -2.35, k), mix(sh[L].rotation.z, 0.75, k), mix(el[L].rotation.x, -2.2, k));
+      set(R, mix(sh[R].rotation.x, -2.35, k), mix(sh[R].rotation.z, -0.75, k), mix(el[R].rotation.x, -2.2, k));
+      rig.neck.rotation.x = 0.28 * k;
+      rig.spine.rotation.x += 0.08 * k;
       break;
     }
     case 'charge':
