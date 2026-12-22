@@ -6,7 +6,7 @@
 export type Prompt = { key?: string; text: string };
 
 /** What a part can start with that's a key (or the mouse's button) */
-const KEY = /^(?:[A-Z]|Shift|Esc|Space|Enter|Click)$/;
+const KEY = /^(?:[A-Z]|Shift|Tab|Esc|Space|Enter|Click)$/;
 /** Two that go together, as steering's do */
 const PAIR = /^([A-Z] [A-Z]) (.+)$/;
 

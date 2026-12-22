@@ -218,7 +218,7 @@ export function specFor(g: Garage): Spec {
       footprint: [[0.28, 0.27], [-0.28, 0.27]],
       track: 0,
       seat: [0, top + SKATE_HIPS, 0],
-      eye: [top + 1.56, 0.05],
+      eye: [top + 1.68, 0.05],
       skate: true,
     };
   }

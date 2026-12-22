@@ -17,7 +17,7 @@ import { smoothTerrain } from './terrain';
 import { clearRoadways, settleBridges } from './pathsTidy';
 import { baseFor, layoutPitches, pitchLocal, pitchPosts, pitchWorld, trackLoop, type Pitch } from './pitches';
 import { SKY, WATCHERS, WATCHER_RADIUS } from './skyStatue';
-import { PARK, PARK_NAME, inPark, layPark, parkDug, parkU, parkV, parkX, parkZ } from './skatepark';
+import { PARK, PARK_NAME, SLAB, inPark, layPark, parkDug, parkU, parkV, parkWalk, parkX, parkZ } from './skatepark';
 
 export type BuildingStyle = 'cmu' | 'stone' | 'house' | 'plain' | 'limestone' | 'aluminium' | 'zinc' | 'glass' | 'concrete' | 'stucco';
 export const STYLES: BuildingStyle[] = ['cmu', 'stone', 'house', 'plain', 'limestone', 'aluminium', 'zinc', 'glass', 'concrete', 'stucco'];
@@ -66,8 +66,8 @@ type RawWorld = {
     /** its roof's own colour, 0xRRGGBB (the worlds beyond the campus) */
     c?: number;
   }[];
-  /** b: a bridge, with its deck's height at either end in y */
-  paths: { k: 'road' | 'walk'; w: number; p: number[]; b?: 1; y?: [number, number]; n?: string }[];
+  /** b: a bridge, with its deck's height at either end in y; slab: it ends at the skate park's */
+  paths: { k: 'road' | 'walk'; w: number; p: number[]; b?: 1; y?: [number, number]; n?: string; slab?: boolean }[];
   areas: { k: AreaKind; p: number[]; n?: string }[];
   trees: number[];
   woodTrees: number[];
@@ -75,7 +75,14 @@ type RawWorld = {
   fence: number[] | null;
 };
 
-const data = raw as unknown as RawWorld;
+const data: RawWorld = {
+  ...(raw as unknown as RawWorld),
+  // (the footpath the skate park's laid over leads to it instead)
+  paths: (raw as unknown as RawWorld).paths.map((p) => {
+    const to = parkWalk(p.p);
+    return to === p.p ? p : { ...p, p: to, slab: true };
+  }),
+};
 
 /** decimetre pairs → metre [x, z] points */
 function points(flat: number[]): [number, number][] {
@@ -255,11 +262,12 @@ export const { pitches: PITCHES, track: TRACK } = layoutPitches(data.areas.filte
 
 /** The ground a pitch (or the track) needs flat: its rectangle, plus a metre */
 type Zone = Pick<Pitch, 'x' | 'z' | 'ux' | 'uz'> & { hu: number; hv: number };
+/** (the skate park's slab: skatepark.ts) */
+const PARK_ZONE: Zone = { ...PARK, hu: PARK.hu + 1, hv: PARK.hv + 1 };
 const ZONES: Zone[] = [
   ...PITCHES.filter((p) => p.kind !== 'baseball').map((p) => ({ ...p, hu: p.len / 2 + p.run[0] + 1, hv: p.wid / 2 + p.run[1] + 1 })),
   ...(TRACK ? [{ ...TRACK, hu: TRACK.straight / 2 + TRACK.radius + TRACK.lanes * TRACK.lane + 2, hv: TRACK.radius + TRACK.lanes * TRACK.lane + 2 }] : []),
-  // and the skate park's slab (skatepark.ts)
-  { ...PARK, hu: PARK.hu + 1, hv: PARK.hv + 1 },
+  PARK_ZONE,
 ];
 
 /** How far a point is outside a zone (0 inside it) */
@@ -272,7 +280,9 @@ function outside(zn: Zone, x: number, z: number) {
     a metre or two out, enough to tilt a tennis court like a ramp. Pitches
     side by side share one level (the middle of what's under them), and the
     ground eases back to the hills over the next 8 m. Within a few metres of
-    a building it's left alone, so no door ends up in a bank. */
+    a building it's left alone, so no door ends up in a bank; and the skate
+    park, on a lawn that falls six metres from one corner to the other, leaves
+    the roads and walks past it alone too, with a bank between them and it. */
 (function level() {
   const at = (x: number, z: number) => {
     const gx = Math.min(T.cols - 1.001, Math.max(0, (x - T.x0) / T.cell));
@@ -304,6 +314,17 @@ function outside(zn: Zone, x: number, z: number) {
     }
   const walls = data.buildings.map((b) => points(b.p));
   const FADE = 8;
+  /** the ways past the park (not the one that leads to it): their segments, and half their width */
+  const past = data.paths
+    .map((p) => ({ half: p.w / 2, pts: points(p.p) }))
+    .filter(({ pts }) => !pts.some(([x, z]) => inPark(x, z, 0.5)) && pts.some(([x, z]) => inPark(x, z, 60)))
+    .flatMap(({ half, pts }) => pts.slice(1).map(([bx, bz], i) => ({ ax: pts[i][0], az: pts[i][1], bx, bz, half })));
+  /** How much of the park's levelling a point near one of them gets: none at its edge, all of it 3.5 m off */
+  const clearOfWays = (x: number, z: number) => {
+    let d = Infinity;
+    for (const s of past) d = Math.min(d, toSegment(x, z, s.ax, s.az, s.bx, s.bz).d - s.half);
+    return Math.min(1, Math.max(0, (d - 0.5) / 3));
+  };
   /** Ground this far from a wall is levelled in full; nearer, less, and none
       within 1.5 m */
   const WALL_REACH = 4.5;
@@ -346,7 +367,10 @@ function outside(zn: Zone, x: number, z: number) {
         let w = 0;
         // flat a cell's width beyond the zone, so every ground triangle
         // under it is flat; then easing back
-        for (const zn of zones) w = Math.max(w, Math.min(1, 1 - (outside(zn, x, z) - T.cell) / FADE));
+        for (const zn of zones) {
+          const by = Math.min(1, 1 - (outside(zn, x, z) - T.cell) / FADE);
+          if (by > w) w = Math.max(w, zn === PARK_ZONE ? by * clearOfWays(x, z) : by);
+        }
         if (w <= 0) continue;
         let wall = Infinity;
         for (const [ax, az, bx, bz] of near.around(x, z, WALL_REACH)) wall = Math.min(wall, toSegment(x, z, ax, az, bx, bz).d);
@@ -1212,7 +1236,7 @@ function stripsOf(p: RawPath): Strip[] {
     return h;
   };
   const heightAt = (x: number, z: number) =>
-    (p.b ? Math.max(y0 + ((y1 - y0) * run) / (total || 1), groundAt(x, z)) : p.fill ? held(groundAt(x, z)) : groundAt(x, z)) + lift;
+    (p.b ? Math.max(y0 + ((y1 - y0) * run) / (total || 1), groundAt(x, z)) : p.fill ? held(groundAt(x, z)) : groundAt(x, z)) + (p.slab ? Math.min(lift, SLAB + 0.005 + (total - run) * 0.04) : lift);
   let prev = heightAt(...dense[0]);
   for (let i = 1; i < dense.length; i++) {
     const [ax, az] = dense[i - 1];

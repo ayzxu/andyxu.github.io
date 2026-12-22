@@ -6684,7 +6684,7 @@ button.chess-move-san.current {
   height: 40px;
 }
 
-/* the pad: the main button big in the corner, up to five round ones around
+/* the pad: the main button big in the corner, up to six round ones around
    it, nearest first */
 .is-touch .campus-pad {
   left: auto;
@@ -6746,6 +6746,11 @@ button.chess-move-san.current {
 .is-touch .campus-pad > :nth-child(6) {
   right: 10px;
   bottom: 149px;
+}
+
+.is-touch .campus-pad > :nth-child(7) {
+  right: 128px;
+  bottom: 68px;
 }
 
 .is-touch .campus-pad > [aria-pressed="true"] {

@@ -28,9 +28,11 @@
    or a tyre. The straight-sided things (the ledges, the pad, the plaza's
    side) are steps in that height. */
 
-/** Where the park is: its middle, its long axis, and half its size. `y` is
-    the height of its slab, which world.ts sets once it's levelled the lawn. */
-export const PARK = { x: -54, z: 137.5, ux: Math.cos(0.27), uz: Math.sin(0.27), hu: 24, hv: 16, y: 0 };
+/** Where the park is: its middle, its long axis, and half its size. It's laid
+    in Donner Ditch, the lawn beside the basketball court, square to the court
+    and level with it. `y` is the height of its slab, which world.ts sets once
+    it's levelled the lawn. */
+export const PARK = { x: 156, z: 96, ux: Math.cos(0.27), uz: Math.sin(0.27), hu: 24, hv: 16, y: 0 };
 
 /** How far the slab stands proud of the grass, metres */
 export const SLAB = 0.06;
@@ -57,6 +59,21 @@ const REACH_Z = PARK.hu * PARK.uz + PARK.hv * PARK.ux;
 export function inPark(x: number, z: number, margin = 0): boolean {
   if (Math.abs(x - PARK.x) > REACH_X + margin * 1.5 || Math.abs(z - PARK.z) > REACH_Z + margin * 1.5) return false;
   return Math.abs(parkU(x, z)) <= PARK.hu + margin && Math.abs(parkV(x, z)) <= PARK.hv + margin;
+}
+
+/** Where the walk from the courts comes onto the slab: on its south side,
+    between the low ledge and the spine */
+export const PARK_WAY_IN = { u: 7.5, v: PARK.hv };
+
+/** A way on the map (its points, in decimetres) as it is with the park here.
+    The lawn had a footpath round it, which the park's laid over: what's left
+    is the stem of it, from the courts, and that leads onto the slab. */
+export function parkWalk(p: number[]): number[] {
+  for (let i = 0; i + 1 < p.length; i += 2) {
+    if (!inPark(p[i] / 10, p[i + 1] / 10, 2.5)) continue;
+    return [...p.slice(0, i), Math.round(parkX(PARK_WAY_IN.u, PARK_WAY_IN.v) * 10), Math.round(parkZ(PARK_WAY_IN.u, PARK_WAY_IN.v) * 10)];
+  }
+  return p;
 }
 
 /* --- What it's made of ------------------------------------------------------------ */
@@ -379,12 +396,12 @@ export const PARK_LIGHTS: [number, number][] = [
   [-23.5, 15.5],
 ];
 
-/** Where the sign stands, just off the slab, facing the walk up from Hunt;
+/** Where the sign stands, just off the slab, beside the way in;
     and the benches round the edge, looking in: [u, v, the way they face] */
 export const PARK_SIGN = { u: 1.4, v: PARK.hv + 1.1, half: 2.6 };
 export const PARK_BENCHES: [number, number, 1 | -1][] = [
   [-4, PARK.hv + 0.9, -1],
-  [7.4, PARK.hv + 0.9, -1],
+  [14, PARK.hv + 0.9, -1],
   [0, -PARK.hv - 0.9, 1],
   [9, -PARK.hv - 0.9, 1],
 ];

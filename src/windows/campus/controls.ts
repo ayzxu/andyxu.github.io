@@ -6,6 +6,9 @@
 export const CONTROLS_KEY = 'KeyH';
 /** Puts the view in full screen, and takes it out again */
 export const FULL_KEY = 'KeyO';
+/** Gives the cursor back while the view has the mouse, and does nothing else
+    (otherwise it's the browser's: on to the next button) */
+export const CURSOR_KEY = 'Tab';
 
 /** Walking, riding and photo mode's camera move on these */
 export const MOVE_KEYS = new Set([
@@ -14,14 +17,16 @@ export const MOVE_KEYS = new Set([
 /** Photo mode's camera flies on these as well: up and down */
 export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC']);
 
-/** On a skateboard, a trick each: kickflip, heelflip, shove-it (CampusScene.tsx reads them) */
-export const SKATE_KEYS = new Set(['KeyQ', 'KeyR', 'KeyC']);
+/** On a skateboard, a trick each: kickflip, heelflip, shove-it; a hand to
+    the board, off it altogether, and over backwards and forwards
+    (CampusScene.tsx reads them) */
+export const SKATE_KEYS = new Set(['KeyQ', 'KeyR', 'KeyC', 'KeyF', 'KeyT', 'KeyZ', 'KeyX']);
 
 /** The other keys the view answers to (its key handler's cases), besides
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
-  'KeyT', 'KeyL', 'KeyU', 'KeyN',
+  'KeyT', 'KeyL', 'KeyU', 'KeyN', 'KeyZ',
 ] as const;
 
 /** By the stadium's track: run Tartan Topple, and leave it */
@@ -99,10 +104,13 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['W'], what: 'Push. On a ramp, hold it to pump for speed, and at the lip to fly off it' },
       { keys: ['S'], what: 'Drag a foot to slow down; with A or D at speed, a powerslide' },
       { keys: ['A', 'D'], what: 'Carve; stood still, turn on the spot; in the air, spin' },
-      { keys: ['Space', 'Shift'], what: 'Ollie. Held over a ramp, grab the board' },
+      { keys: ['Space', 'Shift'], what: 'Ollie' },
       { keys: ['Q'], what: 'Kickflip (or W, in the air)' },
       { keys: ['R'], what: 'Heelflip (or Space again, in the air)' },
       { keys: ['C'], what: 'Shove-it (or S, in the air). With a flip, a varial; twice, a 360' },
+      { keys: ['F'], what: 'In the air, hold: grab the board. On its own an indy; with W a nosegrab, S a tailgrab, A a method, D a stalefish' },
+      { keys: ['T'], what: 'Hold: a Christ air, off the board with your arms out. With W a superman, S a rocket air, A or D an airwalk. From the flat it pops you higher; on a ramp, hold it on the way up. The longer you hold, the more it’s worth, and you’re put back on in time' },
+      { keys: ['Z', 'X'], what: 'Backflip and frontflip, from the flat or in the air. Again on the way round, off something big, for a double. A backflip with one and a half spins is a McTwist' },
       { keys: ['Space'], what: 'Held as you come down on a rail, a ledge or a ramp’s lip: grind it. W or S as you land picks a nosegrind or a 5-0, steering a boardslide. Outside the park, run along a wall or a kerb' },
       { keys: ['S'], what: 'Held as you land: a manual, to join one trick to the next' },
       { keys: ['B'], what: 'In the park: a score run, 75 seconds' },
@@ -271,9 +279,12 @@ const TOUCH: ControlSection[] = [
     rows: [
       { keys: ['Skate'], what: 'In the Tartan Skatepark (Go to… Skatepark), on foot: get on a board, whatever ride is in your garage' },
       { keys: ['Stick'], what: 'Up to push, and to pump on a ramp; down to drag a foot, or down and sideways to powerslide; sideways to carve, or to spin in the air' },
-      { keys: ['Ollie'], what: 'Ollie; tapped again in the air, a heelflip. Held over a ramp, grab the board; held as you come down on a rail, a ledge or a ramp’s lip, grind it' },
+      { keys: ['Ollie'], what: 'Ollie; tapped again in the air, a heelflip. Held as you come down on a rail, a ledge or a ramp’s lip, grind it' },
       { keys: ['Flip'], what: 'Kickflip, from the ground or in the air' },
       { keys: ['Shuv'], what: 'Shove-it. With a flip, a varial; twice, a 360' },
+      { keys: ['Grab'], what: 'In the air, hold: grab the board. An indy, or push the stick for a nosegrab, tailgrab, method or stalefish' },
+      { keys: ['Air'], what: 'Hold: a Christ air, off the board with your arms out. Push the stick for a superman, a rocket air or an airwalk' },
+      { keys: ['Over'], what: 'Backflip, from the flat or in the air. Again on the way round, off something big, for a double' },
       { keys: ['Stick'], what: 'Down as you land: a manual, to join one trick to the next' },
       { keys: ['Run'], what: 'In the park: a score run, 75 seconds' },
     ],
@@ -419,7 +430,8 @@ function windowSection(canFull: boolean): ControlSection {
       canFull
         ? { keys: [keyLabel(FULL_KEY)], what: 'Full screen on or off' }
         : { keys: [keyLabel(FULL_KEY)], what: 'Full screen (this browser doesn’t allow it)' },
-      { keys: ['Esc'], what: 'Free the cursor. In full screen: pause' },
+      { keys: [keyLabel(CURSOR_KEY)], what: 'Free the cursor, to click the buttons. Click the view to look around again' },
+      { keys: ['Esc'], what: 'Free the cursor too. In full screen: pause; held, leave full screen' },
       { keys: [keyLabel('KeyX')], what: 'While Kit’s showing you round: skip the guide' },
     ],
   };

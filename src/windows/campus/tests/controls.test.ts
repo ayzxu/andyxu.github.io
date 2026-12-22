@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ACTION_KEYS, CONTROLS_KEY, controlsPage, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS } from '../controls';
+import { ACTION_KEYS, CONTROLS_KEY, CURSOR_KEY, controlsPage, FULL_KEY, keyLabel, MOVE_KEYS, PHOTO_KEYS } from '../controls';
 
 const windowSource = readFileSync(fileURLToPath(new URL('../CampusWindow.tsx', import.meta.url)), 'utf8');
 
@@ -35,6 +35,15 @@ describe('the controls page', () => {
       if (code.startsWith('Arrow')) continue; // (said in words: "or the arrow keys")
       expect(shown, code).toContain(keyLabel(code));
     }
+  });
+
+  it('has a key that only gives the cursor back, and the window minds it before what each game does with keys', () => {
+    expect(pageKeys(false)).toContain(CURSOR_KEY);
+    expect(pageKeys(true)).not.toContain(CURSOR_KEY);
+    const handler = windowSource.slice(windowSource.indexOf('const onKeyDown = (e: React.KeyboardEvent)'));
+    const at = handler.indexOf('e.code === CURSOR_KEY && document.pointerLockElement === root.current');
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(handler.indexOf('if (e.target !== e.currentTarget) return;'));
   });
 
   it('opens on what you are doing now, with nothing lost', () => {

@@ -12,6 +12,9 @@
    Come down sideways and you bail, and lose the line and your speed. Run
    into a wall, or the lip of a deck, and the board turns along it.
 
+   With more air under you there's more to do with it: grabs, Christ airs
+   and the rest, and going right over (skateAir.ts).
+
    The skate park's ramps, coping, ledges and rails are parkBoard.ts's; it
    hands what's done on them to the same line (`bonus`, `bank`).
 
@@ -22,6 +25,7 @@ import { sfx } from './sfx';
 import { BAIL_THROW } from './thrown';
 import type { RideInput, RideState } from './drive';
 import type { ParkBoard } from './parkBoard';
+import { HIGH_POP, airDown, askedLow, chestOn, holdNow, newAir, overDone, settleAir, stepAir, type Air } from './skateAir';
 
 /** What each is called, how long it takes, and what it's worth */
 export const TRICKS = {
@@ -53,6 +57,8 @@ const TOGETHER = 0.5;
     kart's hop: at that, the board was down before a flip could be seen.) */
 export const OLLIE = 4.9;
 export const SKATE_GRAVITY = 15;
+/** …and higher, for something that needs the time (skateAir.ts) */
+export const popSpeed = (sk: SkateState) => OLLIE * (sk.air.high ? HIGH_POP : 1);
 /** Seconds of crouching between the button and the pop: too short to wait
     for, long enough to see */
 export const WIND_UP = 0.07;
@@ -149,9 +155,11 @@ export type SkateState = {
   /** rolling on the back wheels: how far, for how long; and how far into it, 0…1 */
   manual: { d: number; t: number } | null;
   manualK: number;
-  /** a hand on the board, high over a ramp: 0…1, and seconds of it */
+  /** a hand on the board: 0…1, and seconds of it; and which, and
+      everything else done with some air (skateAir.ts) */
   grab: number;
   grabT: number;
+  air: Air;
   /** how far the knees are up, in the air: 0…1 */
   tuck: number;
   /** go, brake and the trick keys as they were last frame (a tap is a trick) */
@@ -200,6 +208,7 @@ export const initialSkate = (): SkateState => ({
   manualK: 0,
   grab: 0,
   grabT: 0,
+  air: newAir(),
   tuck: 0,
   up: false,
   down: false,
@@ -241,8 +250,8 @@ export const PAYS_OVER = 2.5;
 
 /** How far round from the way the board points you stand: square across
     it rolling (so half a turn onto switch is the same way round), nearly
-    along it pushing */
-export const skateYaw = (sk: SkateState) => sk.stance * (Math.PI / 2) * (1 - (sk.rev ? -0.78 : 0.78) * ease(sk.kick));
+    along it pushing; and chest on to it all, arms out, in a Christ air */
+export const skateYaw = (sk: SkateState) => sk.stance * (Math.PI / 2) * (1 - (sk.rev ? -0.78 : 0.78) * ease(sk.kick)) * (1 - 0.96 * chestOn(sk.air));
 
 /** How long a bail's stumble lasts, seconds */
 export const STUMBLE = 0.9;
@@ -327,8 +336,11 @@ export function popNow(r: RideState, input: RideInput | null, pressed: boolean, 
   // (just off the edge of something still counts as on it)
   const near = r.airborne && !sk.popped && sk.airT < LATE_POP;
   sk.early = Math.max(0, sk.early - dt);
-  if ((grounded || near) && sk.wind <= 0 && (pressed || fresh || (grounded && sk.early > 0)) && r.speed > -0.5) {
+  // (going over, or off the board, pops you too, and higher; but on a ramp it waits for the lip)
+  const big = grounded && askedLow(sk, input) && !sk.board?.steep && !sk.board?.rail;
+  if ((grounded || near) && sk.wind <= 0 && (pressed || fresh || big || (grounded && sk.early > 0)) && r.speed > -0.5) {
     sk.wind = WIND_UP;
+    sk.air.high = big;
     sk.early = 0;
     sk.pushing = false;
     if (fresh) {
@@ -366,19 +378,25 @@ export function stepSkate(r: RideState, input: RideInput | null, pressed: boolea
   const railed = !!board?.rail;
   if (!input) {
     // riderless, it's just a board
-    Object.assign(sk, { spin: 0, flip: 0, shuv: 0, trick: null, next: null, combo: [], bonus: [], line: null, pushing: false, grind: null, manual: null, slide: 0, drag: 0, grab: 0, wind: 0 });
+    Object.assign(sk, { spin: 0, flip: 0, shuv: 0, trick: null, next: null, combo: [], bonus: [], line: null, pushing: false, grind: null, manual: null, slide: 0, drag: 0, grab: 0, grabT: 0, air: newAir(), wind: 0 });
   } else if (r.airborne) {
     sk.pushing = false;
-    if (ask && ask !== sk.asked && sk.wind <= 0) begin(r, ask);
-    else if (up && !sk.up) begin(r, 'kickflip');
-    else if (down && !sk.down) begin(r, 'shuvit');
-    else if (pressed && sk.wind <= 0) {
+    // (hands full, or your feet off it: a flip of the board waits for that)
+    const busy = stepAir(r, input, dt);
+    if (ask && ask !== sk.asked && sk.wind <= 0) {
+      if (busy) {
+        sk.next = ask;
+        sk.nextT = 0;
+      } else begin(r, ask);
+    } else if (up && !sk.up && !busy) begin(r, 'kickflip');
+    else if (down && !sk.down && !busy) begin(r, 'shuvit');
+    else if (pressed && sk.wind <= 0 && !busy) {
       // (a moment before the ground, it's the next ollie: held over till you're on it)
       if (sk.landIn < (sk.trick ? 2 : 1) * EARLY_POP) sk.early = 0.3;
       else begin(r, 'heelflip');
     }
     if (sk.next && (sk.nextT += dt) > 0.5) sk.next = null;
-    if (sk.next && !sk.trick && sk.wind <= 0) begin(r, sk.next);
+    if (sk.next && !sk.trick && sk.wind <= 0 && !busy) begin(r, sk.next);
     // (over a ramp, parkBoard.ts brings you round to face back down it)
     if (!board?.lip) spinInAir(sk, input, dt);
     const tr = sk.trick;
@@ -402,6 +420,7 @@ export function stepSkate(r: RideState, input: RideInput | null, pressed: boolea
     }
   } else {
     sk.landIn = 0;
+    settleAir(sk, input, dt);
     if (sk.manual) stepManual(r, input, dt);
     // the line's open a moment longer (and as long as a manual or a grind holds it)
     if (sk.line && !sk.manual && !railed && !sk.grind && sk.wind <= 0 && (sk.line.t -= dt) <= 0) sk.line = null;
@@ -531,10 +550,11 @@ function lineText(done: Done[]): string {
 }
 
 /** What's been done since leaving the ground, for the line. `halves`: the
-    half turns round (less the one a ramp turns you by itself) */
-function doneInAir(sk: SkateState, halves: number): Done[] {
+    half turns round (less the one a ramp turns you by itself); `turns`:
+    times right over */
+function doneInAir(sk: SkateState, halves: number, turns: number): Done[] {
   const done: Done[] = [...sk.bonus, ...sk.combo.map((k) => ({ name: TRICKS[k].name, points: TRICKS[k].points }))];
-  if (halves) done.push({ name: spinName(halves), points: SPIN_POINTS * Math.abs(halves) });
+  done.push(...overDone(turns, halves, (n) => ({ name: spinName(n), points: SPIN_POINTS * Math.abs(n) })));
   return done;
 }
 
@@ -575,13 +595,15 @@ export function landSkate(r: RideState, ridden: boolean, impact = 5): boolean {
   const off = Math.abs(sk.spin - turned * Math.PI);
   // (only coming down sideways is a bail: a flip caught late still counts)
   const caught = !!tr && tr.t / TRICKS[tr.kind].T >= FLIP_ENOUGH;
-  const clean = !ridden || off <= SPIN_SLACK;
+  // (or halfway over)
+  const over = airDown(sk);
+  const clean = !ridden || (off <= SPIN_SLACK && over !== null);
   if (!clean) bail(r);
   else if (ridden) {
     // (near enough round counts: the feet catch it)
     if (tr && caught) sk.combo.push(tr.kind);
     if (lip ? turned % 2 === 0 : turned % 2) sk.stance = sk.stance === 1 ? -1 : 1;
-    const done = doneInAir(sk, lip ? (Math.abs(turned) > 1 ? turned : 0) : turned);
+    const done = doneInAir(sk, lip ? (Math.abs(turned) > 1 ? turned : 0) : turned, over ?? 0);
     if (done.length) bank(r, done);
     // the brake held (since before now) as it touches down: up on the back wheels
     if (sk.down && r.speed > MANUAL_LEAST && !sk.board?.steep) sk.manual = { d: 0, t: 0 };
@@ -641,7 +663,7 @@ function underWay(sk: SkateState): Done[] {
   if (sk.grind) now.push({ name: `Grind ${Math.round(sk.grind.d)} m`, points: GRIND_POINTS + GRIND_METRE * Math.round(sk.grind.d) });
   else {
     const turned = Math.round(sk.spin / Math.PI);
-    now.push(...doneInAir(sk, sk.board?.lip && Math.abs(turned) < 2 ? 0 : turned));
+    now.push(...doneInAir(sk, sk.board?.lip && Math.abs(turned) < 2 ? 0 : turned, Math.round(sk.air.goal / (2 * Math.PI))), ...holdNow(sk));
     if (sk.trick) now.push({ name: TRICKS[sk.trick.kind].name, points: TRICKS[sk.trick.kind].points });
     if (rail) now.push({ name: `${rail.name} ${Math.round(rail.d)} m`, points: railWorth(rail) });
     if (sk.manual && sk.manual.t > 0.25) now.push({ name: `Manual ${Math.round(sk.manual.d)} m`, points: MANUAL_POINTS + MANUAL_METRE * Math.round(sk.manual.d) });

@@ -35,7 +35,8 @@ import { outOfPosts } from './world';
 import type { Spec } from './vehicle';
 import type { RideInput, RideState } from './drive';
 import { BOWL, EDGES, GUARDS, PARK, QUARTERS, RAILS, fromLip, inPark, newSurf, parkU, parkV, parkX, parkZ, surf, type Surf } from './skatepark';
-import { DRAG, OLLIE, PAYS, PAYS_OVER, SKATE_GRAVITY, SLIDE_DRAG, SLIDE_ROUND, SPIN_RATE, TRICKS, bail, landSkate, popNow, pushPower, railWorth, stepSkate } from './skate';
+import { DRAG, PAYS, PAYS_OVER, SKATE_GRAVITY, SLIDE_DRAG, SLIDE_ROUND, SPIN_RATE, TRICKS, bail, landSkate, popNow, popSpeed, pushPower, railWorth, stepSkate } from './skate';
+import { footloose } from './skateAir';
 
 export type V3 = [number, number, number];
 
@@ -532,13 +533,14 @@ function railInWay(r: RideState, b: ParkBoard, u: number, y: number, v: number):
     the way up a wall it's kept for the lip, if that's near. */
 function pop(r: RideState, b: ParkBoard, input: RideInput) {
   const { f, n, vel } = b;
+  const up = popSpeed(r.skate);
   if (b.mode === 'rail') {
     offRail(r, b, 'pop', input);
     return;
   }
   if (b.mode === 'air') {
     // (just off an edge: it still counts)
-    vel[1] = Math.max(vel[1], 0) + OLLIE * 0.9;
+    vel[1] = Math.max(vel[1], 0) + up * 0.9;
     takeOff(b);
     r.airborne = true;
     return;
@@ -550,7 +552,7 @@ function pop(r: RideState, b: ParkBoard, input: RideInput) {
     r.skate.popped = false;
     return;
   }
-  set(vel, f[0] * v + n[0] * OLLIE * 0.45, f[1] * v + OLLIE * (0.55 + 0.45 * n[1]), f[2] * v + n[2] * OLLIE * 0.45);
+  set(vel, f[0] * v + n[0] * up * 0.45, f[1] * v + up * (0.55 + 0.45 * n[1]), f[2] * v + n[2] * up * 0.45);
   r.airborne = true;
   takeOff(b);
 }
@@ -780,11 +782,6 @@ function overWall(r: RideState, b: ParkBoard, input: RideInput, h: number) {
   }
   r.yawRate = (sk.spin - before) / h;
 
-  /* a hand down to the board, while the button's held (and there's time) */
-  const grab = input.drift && b.t > 0.16 && left > 0.16 && !sk.trick;
-  sk.grab += ((grab ? 1 : 0) - sk.grab) * Math.min(1, h * 13);
-  if (grab) sk.grabT += h;
-
   /* the board: its deck to the wall, laid back toward level at the top */
   surf(p[0] - lip.ou * Math.max(0, INSIDE - want), p[2] - lip.ov * Math.max(0, INSIDE - want), s2);
   if (s2.wall) normalOf(s2, tmpN);
@@ -831,7 +828,6 @@ function land(r: RideState, b: ParkBoard, s: Surf) {
     // named for what it was: how high, and which way round
     const high = b.top - lip.h;
     const turns = Math.round(spun / Math.PI);
-    if (sk.grabT > 0.18) sk.bonus.unshift({ name: grabName(sk.stance, r.steer), points: Math.round((150 + 300 * sk.grabT) / 10) * 10 });
     if (high > 0.45) sk.bonus.unshift({ name: turns === 0 ? 'Fakie air' : turns * sk.stance > 0 ? 'Backside air' : 'Frontside air', points: Math.round((100 + 220 * high) / 10) * 10 });
   }
   set(tmp, vel[0] + n[0] * into, vel[1] + n[1] * into, vel[2] + n[2] * into);
@@ -843,16 +839,12 @@ function land(r: RideState, b: ParkBoard, s: Surf) {
   r.speed = Math.min(TOP, v);
   r.airborne = false;
   r.yawRate = 0;
-  sk.grab = Math.min(sk.grab, 0.4);
   write(r, b);
   if (into > 2.5) sfx('rideLand', r.x, r.y, r.z, into / 10);
   landSkate(r, true, into);
   b.lip = null;
   b.popAtLip = false;
 }
-
-/** What a hand on the board's called: by which way you're facing and leaning */
-const grabName = (stance: 1 | -1, steer: number) => (Math.abs(steer) < 0.3 ? 'Indy' : steer * stance > 0 ? 'Melon' : 'Stalefish');
 
 /* --- Grinding ---------------------------------------------------------------------------------------- */
 
@@ -861,6 +853,8 @@ const STYLE_NAME = { grind: '50-50', slide: 'Boardslide', nose: 'Nosegrind', tai
 /** Onto the nearest edge, if there's one in reach that it's going along.
     `keen`: come at it on purpose, over a lip, so any angle will do. */
 function catchEdge(r: RideState, b: ParkBoard, input: RideInput, keen: boolean): boolean {
+  // (not with your feet off the board, or halfway over)
+  if (footloose(r.skate)) return false;
   const { p, vel } = b;
   const held = input.drift;
   const rolling = b.mode === 'roll';
@@ -904,7 +898,7 @@ function catchEdge(r: RideState, b: ParkBoard, input: RideInput, keen: boolean):
   // what was done on the way to it counts, once you're off it and down
   if (sk.trick && sk.trick.t / TRICKS[sk.trick.kind].T > 0.3) sk.combo.push(sk.trick.kind);
   for (const k of sk.combo) sk.bonus.push({ name: TRICKS[k].name, points: TRICKS[k].points });
-  Object.assign(sk, { combo: [], trick: null, next: null, flip: 0, shuv: 0, popped: false, grab: 0, grabT: 0, airT: 0, landT: 0, landK: 0.5, caught: 0 });
+  Object.assign(sk, { combo: [], trick: null, next: null, flip: 0, shuv: 0, popped: false, grabT: 0, airT: 0, landT: 0, landK: 0.5, caught: 0 });
   sk.spin = keen ? 0 : Math.abs(off) > 2.36 ? off : off;
   const y = e.a[1] + (e.b[1] - e.a[1]) * bestAt;
   b.rail = {
