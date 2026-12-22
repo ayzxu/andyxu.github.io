@@ -5,7 +5,7 @@ import { inPark } from '../skatepark';
 import { CAR_BODIES, CAR_SIZE, flatOut, sportsSpec, type CarBody } from '../sportsCars';
 import { ENTER_TIME, carSpot, enterCar, fits, sideOf } from '../carPark';
 import { DEFAULT_GARAGE, WHEEL_LABEL, barsFor, specFor, type Garage, type Spec, type Wheels } from '../vehicle';
-import { CAR_TYPES, RARE, SPORTS, bumpCar, carAt, cars, driveCars, newCar, placeCar, sportsBody, type Car } from '../trafficSim';
+import { CAR_TYPES, RARE, SPORTS, carAt, cars, driveCars, newCar, placeCar, sportsBody, type Car } from '../trafficSim';
 import { carSpec, carToTake, jack, leaveCar, resetJack, stepLeft, syncJack, takeCar } from '../carjack';
 import { Act, blank, people, populate } from '../crowdSim';
 import { LAMPS, LANDMARKS, PITCHES, clearOfBuildings, groundAt, isFree, postAt } from '../world';
@@ -288,18 +288,20 @@ describe('nothing gives way that should not, at any speed or frame rate', () => 
       const r = onField(spec, 38, flatOut('peregrine'));
       r.car!.turbo.spool = 1;
       let through = -99;
-      let bounced = false;
+      let slowest = 99;
       for (let i = 0; i < 0.8 * fps; i++) {
         stepRide(r, spec, boost, 1 / fps);
-        if (r.speed < 0) bounced = true;
-        if (!bounced) through = Math.max(through, (r.x - c.x) * field.ux + (r.z - c.z) * field.uz);
+        slowest = Math.min(slowest, r.speed);
+        through = Math.max(through, (r.x - c.x) * field.ux + (r.z - c.z) * field.uz);
       }
-      expect(bounced).toBe(true);
+      // (all but stopped by it: what it had, the other one has some of)
+      expect(slowest).toBeLessThan(12);
       expect(c.hazard).toBeGreaterThan(0);
       // its nose never got past the near side of it
       expect(through + CAR_SIZE.peregrine.len / 2).toBeLessThan(-CAR_TYPES[type].wid / 2 + 0.35);
       // and it's shoved, not fired into orbit
-      expect(Math.hypot(c.kx, c.kz)).toBeLessThan(9);
+      expect(Math.hypot(c.kx, c.kz)).toBeGreaterThan(5);
+      expect(Math.hypot(c.kx, c.kz)).toBeLessThan(26);
     }
   });
 
@@ -549,16 +551,20 @@ describe('in the traffic', () => {
   });
 
   it('is shoved no harder than it could be, by the fastest of them', () => {
-    const slow = newCar();
-    const fast = newCar();
-    slow.hazard = fast.hazard = 0;
-    bumpCar(slow, 38, 0);
-    bumpCar(fast, 92, 0);
-    expect(fast.kx).toBeCloseTo(slow.kx, 5);
-    // (and as ever, below that)
-    const c = newCar();
-    bumpCar(c, 20, 0);
-    expect(c.kx).toBeCloseTo(4.4, 5);
+    const shoved = (speed: number) => {
+      const spec = sportsSpec('peregrine');
+      cars.length = 0;
+      const c = newCar();
+      Object.assign(c, { x: field.x, z: field.z, y: groundAt(field.x, field.z), yaw: fieldWay });
+      cars.push(c);
+      const r = onField(spec, 5.5, speed);
+      for (let i = 0; i < 60 && !c.loose; i++) stepRide(r, spec, null, 1 / 120);
+      return Math.hypot(c.kx, c.kz);
+    };
+    expect(shoved(92)).toBeCloseTo(shoved(40), 1);
+    // (and by less, below that)
+    expect(shoved(12)).toBeLessThan(shoved(40) * 0.65);
+    expect(shoved(12)).toBeGreaterThan(5);
   });
 });
 

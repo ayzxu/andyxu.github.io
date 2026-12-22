@@ -38,7 +38,11 @@ export type Thrown = {
   speed: number;
   dx: number;
   dz: number;
-  how: 'wall' | 'bail';
+  how: 'wall' | 'bail' | 'blast';
+  /** blown up: how fast that sent you up (m/s) */
+  up: number;
+  /** and from where, if not from where you were sat (up out of the roof of a car) */
+  at: [number, number, number] | null;
   /** getting up: off your front (1) or your back (−1), the way you'll face,
       and from where to where (there's not always room to stand where you lay) */
   face: 1 | -1;
@@ -50,12 +54,12 @@ export type Thrown = {
 };
 
 /** Off the ride, now: thrown from where it is, at `speed` along (dx, dz) */
-export function throwOff(s: PlayerState, speed: number, dx: number, dz: number, how: 'wall' | 'bail') {
+export function throwOff(s: PlayerState, speed: number, dx: number, dz: number, how: Thrown['how']) {
   const r = s.ride;
   const sp = Math.min(Math.abs(speed), 26);
   const facing = Math.atan2(-dx, -dz);
   Object.assign(s, { mode: 'walk', x: r.x, z: r.z, y: r.y, onDeck: r.onDeck, vx: dx * sp, vz: dz * sp, vy: 0, speed: sp, airborne: true, jump: false, facing, boarding: null });
-  s.thrown = { phase: 'air', t: 0, doll: null, now: stance(), lain: 0, speed: sp, dx, dz, how, face: 1, facing, from: [s.x, s.z], to: [s.x, s.z], seed: Math.random() };
+  s.thrown = { phase: 'air', t: 0, doll: null, now: stance(), lain: 0, speed: sp, dx, dz, how, up: 0, at: null, face: 1, facing, from: [s.x, s.z], to: [s.x, s.z], seed: Math.random() };
   Object.assign(r, { drift: 0, tier: 0, driftTime: 0, boost: 0, held: false, thrown: 0 });
 }
 
@@ -67,9 +71,21 @@ const smooth = (a: number, b: number, x: number) => {
 /** Your body, let go of as it was held (`from`), thrown the way you came off */
 export function comeOff(th: Thrown, build: Build, from: Stance, floor: number) {
   const { speed, dx, dz } = th;
+  if (th.at) [from.x, from.y, from.z] = th.at;
   const doll = letGo(build, 1, from, 0, 0, 0, th.seed);
   const wall = th.how === 'wall';
   const side = th.seed < 0.5 ? -1 : 1;
+  if (th.how === 'blast') {
+    // blown up: every bit of you at once, the nearest of it most, and over you go
+    for (let i = 0; i < doll.bodies.length; i++) {
+      const h = smooth(0.1, 1.5, doll.bodies[i].y - floor);
+      push(doll, i, dx * speed * (1.1 - 0.25 * h) - dz * side * 0.4, th.up * (0.9 + 0.2 * h), dz * speed * (1.1 - 0.25 * h) + dx * side * 0.4);
+    }
+    tumble(doll, dz * 3.2 * side, side * 1.5, -dx * 3.2 * side);
+    th.doll = doll;
+    stanceOf(doll, th.now);
+    return;
+  }
   for (let i = 0; i < doll.bodies.length; i++) {
     // off a board, it's the feet that stop; over the bars, they catch on them
     const h = smooth(0.1, wall ? 1.2 : 1.45, doll.bodies[i].y - floor);

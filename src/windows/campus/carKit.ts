@@ -19,6 +19,7 @@
    car is a handful of draws, and a road full of them hardly more. */
 
 import * as THREE from 'three';
+import { bends } from './crumple';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type Knots = readonly (readonly [number, number])[];
@@ -489,6 +490,8 @@ export function carMaterial(paint: { colour: THREE.ColorRepresentation; metalnes
     envMapIntensity: 1.7,
   });
   m.onBeforeCompile = (shader) => {
+    // (dented, drawn many at a time: crumple.ts)
+    bends(shader);
     shader.uniforms.lamps = { value: lamps };
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -511,7 +514,15 @@ export function carMaterial(paint: { colour: THREE.ColorRepresentation; metalnes
         #endif
         vFinish = finish;
         float lit = finish.w < 0.5 ? 0.0 : finish.w < 1.5 ? 1.0 : finish.w < 2.5 ? lamps.x : finish.w < 3.5 ? lamps.y : finish.w < 4.5 ? lamps.z : lamps.w;
-        vLamp = color * lit;`,
+        vLamp = color * lit;
+        #ifdef USE_INSTANCING
+          // (burnt out: soot all over, and nothing on it lit or shiny)
+          if (lamps.x < -0.5) {
+            vColor.rgb = vec3(0.016, 0.013, 0.011) + 0.035 * vColor.rgb * vColor.rgb;
+            vFinish = vec4(0.0, 0.93, 0.1, 0.0);
+            vLamp = vec3(0.0);
+          }
+        #endif`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec4 vFinish;\nvarying vec3 vLamp;')

@@ -26,6 +26,10 @@ export type SfxKind =
   /** the ride into a wall, a car, a parked thing */
   | 'crash'
   | 'carHit'
+  /** a car: its engine catching fire, burning, and going up */
+  | 'ignite'
+  | 'burn'
+  | 'explode'
   /** the ride's hop, a mini-turbo charging up a tier, its boost, a landing */
   | 'hop'
   | 'turbo'

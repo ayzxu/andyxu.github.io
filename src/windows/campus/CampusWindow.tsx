@@ -815,7 +815,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         setMode('walk');
       }
       // bring the ride over if it's been left across campus
-      if (s.mode === 'walk' && Math.hypot(s.ride.x - s.x, s.ride.z - s.z) > 10) Object.assign(s.ride, parkBeside(s.x, s.z, s.facing, specFor(garage)));
+      if (s.mode === 'walk' && (s.ride.gone || Math.hypot(s.ride.x - s.x, s.ride.z - s.z) > 10)) Object.assign(s.ride, parkBeside(s.x, s.z, s.facing, specFor(garage)));
     }
   };
 

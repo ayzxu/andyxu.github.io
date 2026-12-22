@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { bendAt, bendable, bending, bent, bentShadow, type Bent } from './crumple';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { network, spotAround } from './routes';
 import { BUS, CAR_TYPES, PAINTS, SPORTS, TOO_FAST, cars, driveCars, newCar, placeCar, recycleCar, type Hazard } from './trafficSim';
@@ -63,7 +64,9 @@ function rakedCabin(): THREE.BufferGeometry {
     car's (`shaped`) bonnet slopes down to the nose and its boot a little to
     the tail, and its flanks tuck in toward the top. */
 function bodyGeometry(shaped: boolean): THREE.BufferGeometry {
-  const g = new RoundedBoxGeometry(1, 1, 1, 3, 0.14);
+  return shape(new RoundedBoxGeometry(1, 1, 1, 3, 0.14), shaped);
+}
+function shape(g: THREE.BufferGeometry, shaped: boolean): THREE.BufferGeometry {
   const pos = g.getAttribute('position') as THREE.BufferAttribute;
   const col = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
@@ -82,6 +85,27 @@ function bodyGeometry(shaped: boolean): THREE.BufferGeometry {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
   return g;
+}
+
+/** The same body with enough corners in it to show a dent: a block, rounded
+    off as the other is, cut up fine */
+function dentable(shaped: boolean): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(1, 1, 1, 12, 6, 24);
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  const R = 0.14;
+  const p = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  // (more of the cuts toward the edges, where it's round)
+  const out = (u: number) => 0.5 * Math.sign(u) * (1 - (1 - Math.min(1, Math.abs(u) * 2)) ** 1.35);
+  for (let i = 0; i < pos.count; i++) {
+    p.set(out(pos.getX(i)), out(pos.getY(i)), out(pos.getZ(i)));
+    c.copy(p).clampScalar(-0.5 + R, 0.5 - R);
+    p.sub(c);
+    if (p.lengthSq() > 1e-9) p.setLength(R);
+    p.add(c);
+    pos.setXYZ(i, p.x, p.y, p.z);
+  }
+  return shape(g, shaped);
 }
 
 /** A pair of lamps at one end of a unit car (scaled by the car's size) */
@@ -146,6 +170,11 @@ function beamTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** The most cars with dents in drawn at once, of each sort */
+const DENTED = 16;
+const DENTS = ['carDent', 'boxDent', 'carBurnt', 'boxBurnt'] as const;
+const LAMPS = ['head', 'tail', 'left', 'right'] as const;
+
 type Props = { player: React.RefObject<PlayerState>; light: React.RefObject<Lighting>; count: number; modern: boolean };
 
 export function Traffic({ player, light, count, modern }: Props) {
@@ -153,12 +182,15 @@ export function Traffic({ player, light, count, modern }: Props) {
   const parts = useMemo(() => {
     const beamMap = beamTexture();
     const mats = {
-      paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.45, envMapIntensity: 0.9 }),
-      glass: new THREE.MeshStandardMaterial({ color: '#1a232b', roughness: 0.12, metalness: 0.6, envMapIntensity: 1.2 }),
-      trim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 }),
+      paint: bending(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.45, envMapIntensity: 0.9 })),
+      // (and burnt out: nothing shines)
+      burnt: bending(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.1, envMapIntensity: 0.4 })),
+      glass: bending(new THREE.MeshStandardMaterial({ color: '#1a232b', roughness: 0.12, metalness: 0.6, envMapIntensity: 1.2 })),
+      trim: bending(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 })),
       rubber: new THREE.MeshStandardMaterial({ color: '#1b1b1d', roughness: 0.9 }),
       rim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.85, envMapIntensity: 1 }),
-      lamp: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      lamp: bending(new THREE.MeshBasicMaterial({ color: '#ffffff' })),
+      shadow: bentShadow(),
       beam: new THREE.MeshBasicMaterial({
         map: beamMap,
         color: '#fff1d6',
@@ -174,6 +206,10 @@ export function Traffic({ player, light, count, modern }: Props) {
     const geos = {
       car: bodyGeometry(true),
       box: bodyGeometry(false),
+      carDent: dentable(true),
+      boxDent: dentable(false),
+      carBurnt: dentable(true),
+      boxBurnt: dentable(false),
       raked: rakedCabin(),
       boxy: new RoundedBoxGeometry(1, 1, 1, 1, 0.06),
       // squashed flat when drawn, so only a little rounding (a lot would turn the top's normals sideways)
@@ -201,6 +237,10 @@ export function Traffic({ player, light, count, modern }: Props) {
     const meshes = {
       car: make(geos.car, mats.paint, count, true, true),
       box: make(geos.box, mats.paint, count, true, true),
+      carDent: make(geos.carDent, mats.paint, DENTED, true, true),
+      boxDent: make(geos.boxDent, mats.paint, DENTED, true, true),
+      carBurnt: make(geos.carBurnt, mats.burnt, DENTED, true, true),
+      boxBurnt: make(geos.boxBurnt, mats.burnt, DENTED, true, true),
       raked: make(geos.raked, mats.glass, count, true, false),
       boxy: make(geos.boxy, mats.glass, count, true, false),
       roof: make(geos.roof, mats.paint, count, false, true),
@@ -216,7 +256,13 @@ export function Traffic({ player, light, count, modern }: Props) {
     };
     for (const m of [meshes.head, meshes.tail, meshes.left, meshes.right, meshes.beams]) m.userData.noAO = true;
     meshes.beams.renderOrder = 2;
-    return { mats, geos, meshes, beamMap };
+    // what's been in a crash is bent (crumple.ts): each says how much
+    const bends: Partial<Record<keyof typeof meshes, Bent>> = {};
+    for (const k of ['carDent', 'boxDent', 'carBurnt', 'boxBurnt', 'raked', 'boxy', 'roof', 'trim', 'mirrors', 'head', 'tail', 'left', 'right'] as const) {
+      bends[k] = bendable(geos[k], meshes[k].instanceMatrix.count);
+      if (meshes[k].castShadow) meshes[k].customDepthMaterial = mats.shadow;
+    }
+    return { mats, geos, meshes, bends, beamMap };
   }, [count]);
   useEffect(
     () => () => {
@@ -288,6 +334,8 @@ export function Traffic({ player, light, count, modern }: Props) {
       sphere: new THREE.Sphere(),
       fwd: new THREE.Vector3(),
       blockers: [] as Hazard[],
+      dents: [0, 0, 0, 0],
+      burnt: new THREE.Color('#17130f'),
     }),
     [],
   );
@@ -308,9 +356,11 @@ export function Traffic({ player, light, count, modern }: Props) {
       if (fast) blockers.push({ x: px, z: pz, you: true, vx: -Math.sin(s.ride.heading) * fast, vz: -Math.cos(s.ride.heading) * fast });
       else if (s.mode !== 'fly') blockers.push({ x: px, z: pz, you: true });
       // and the ride, if it's been left in the road
-      if (s.mode !== 'ride') blockers.push({ x: s.ride.x, z: s.ride.z });
+      if (s.mode !== 'ride') {
+        if (!s.ride.gone) blockers.push({ x: s.ride.x, z: s.ride.z });
+      }
       // (or parked while you drive a car you took)
-      else if (jack.bike) blockers.push({ x: jack.bike.x, z: jack.bike.z });
+      else if (jack.bike && !jack.bike.gone) blockers.push({ x: jack.bike.x, z: jack.bike.z });
       hazardsFromPeople(blockers);
       for (const c of cars) c.far = Math.hypot(c.x - px, c.z - pz);
       // the car you're driving (and the one you left) go where their rides are
@@ -340,6 +390,11 @@ export function Traffic({ player, light, count, modern }: Props) {
           // well away and it's out of sight
           const left = c.parked && c.far > ABANDONED && unseen(c.x, c.z);
           if (!(closed || left || (budget > 0 && misses > 0 && c.far > RECYCLE))) continue;
+          // (what's left of your own: that's the last of it)
+          if (c.extra) {
+            cars.splice(cars.indexOf(c), 1);
+            break;
+          }
           if (recycleCar(c, px, pz, unseen)) {
             if (!closed) budget--;
           } else if (!closed && !left) misses--;
@@ -360,6 +415,8 @@ export function Traffic({ player, light, count, modern }: Props) {
     let n = 0;
     let nCar = 0;
     let nBox = 0;
+    const nDent = tmp.dents;
+    nDent.fill(0);
     let nRaked = 0;
     let nBoxy = 0;
     let nBeam = 0;
@@ -383,16 +440,29 @@ export function Traffic({ player, light, count, modern }: Props) {
       tmp.part.makeRotationFromEuler(tmp.e);
       tmp.body.makeTranslation(0, t.wheelR, 0).multiply(tmp.part).multiply(tmp.m.makeTranslation(0, -t.wheelR, 0));
       tmp.body.premultiply(tmp.base);
-      if (night > 0.05 && dist < BEAMS && (c.type < SPORTS || !c.parked)) put(M.beams, nBeam++, tmp.base, 0, 0.05, t.len / 2 - 0.3, t.wid * 2.3, 1, c.type >= SPORTS ? 22 : 15);
+      if (night > 0.05 && dist < BEAMS && !c.parked) put(M.beams, nBeam++, tmp.base, 0, 0.05, t.len / 2 - 0.3, t.wid * 2.3, 1, c.type >= SPORTS ? 22 : 15);
       if (c.type >= SPORTS) {
         // (yours, or the one you've just left, is drawn whole: TakenCar.tsx)
         if (c !== jack.car && c !== jack.left?.car) fleet.put(c, tmp.base, tmp.body, dist, night, blinkOn && (c.hazard > 0 || c.signal < 0), blinkOn && (c.hazard > 0 || c.signal > 0));
         continue;
       }
 
-      const paint = c.type === BUS ? paints.bus : paints.list[c.paint];
+      const h = c.harm && c.harm.version > 0 ? c.harm : null;
+      const dead = !!c.harm?.dead;
+      const crush = h?.crush ?? null;
+      const L = t.len / 2;
+      const W = t.wid / 2;
+      const B = parts.bends;
+      const paint = dead ? tmp.burnt : c.type === BUS ? paints.bus : paints.list[c.paint];
       const bodyY = t.clear + t.bodyH / 2;
-      if (t.boxy) {
+      const kind = (dead ? 2 : 0) + (t.boxy ? 1 : 0);
+      if (crush && nDent[kind] < DENTED) {
+        const which = DENTS[kind];
+        const i = nDent[kind]++;
+        put(M[which], i, tmp.body, 0, bodyY, 0, t.wid, t.bodyH, t.len);
+        M[which].setColorAt(i, paint);
+        bendAt(B[which]!, i, crush, bodyY, 0, L, W);
+      } else if (t.boxy) {
         put(M.box, nBox, tmp.body, 0, bodyY, 0, t.wid, t.bodyH, t.len);
         M.box.setColorAt(nBox++, paint);
       } else {
@@ -401,12 +471,20 @@ export function Traffic({ player, light, count, modern }: Props) {
       }
       const cabinY = t.clear + t.bodyH + t.cabinH / 2 - 0.02;
       const cabinZ = -t.cabinBack;
-      if (t.boxy) put(M.boxy, nBoxy++, tmp.body, 0, cabinY, cabinZ, t.wid * 0.94, t.cabinH, t.cabinLen);
-      else put(M.raked, nRaked++, tmp.body, 0, cabinY, cabinZ, t.wid * 0.9, t.cabinH, t.cabinLen);
+      if (t.boxy) {
+        bendAt(B.boxy!, nBoxy, crush, cabinY, cabinZ, L, W);
+        put(M.boxy, nBoxy++, tmp.body, 0, cabinY, cabinZ, t.wid * 0.94, t.cabinH, t.cabinLen);
+      } else {
+        bendAt(B.raked!, nRaked, crush, cabinY, cabinZ, L, W);
+        put(M.raked, nRaked++, tmp.body, 0, cabinY, cabinZ, t.wid * 0.9, t.cabinH, t.cabinLen);
+      }
       const roofW = t.boxy ? t.wid * 0.94 : t.wid * 0.9 * 0.86;
       const roofL = t.boxy ? t.cabinLen : t.cabinLen * 0.66;
       put(M.roof, n, tmp.body, 0, t.clear + t.bodyH + t.cabinH - 0.02, cabinZ - (t.boxy ? 0 : 0.04 * t.cabinLen), roofW, 0.07, roofL);
       M.roof.setColorAt(n, paint);
+      bendAt(B.roof!, n, crush, t.clear + t.bodyH + t.cabinH - 0.02, cabinZ - (t.boxy ? 0 : 0.04 * t.cabinLen), L, W);
+      bendAt(B.trim!, n, crush, t.clear, 0, L, W);
+      bendAt(B.mirrors!, n, crush, t.clear + t.bodyH + 0.05, cabinZ + t.cabinLen / 2 - (t.boxy ? 0.1 : 0.35), L, W);
       put(M.trim, n, tmp.body, 0, t.clear, 0, t.wid / 1.82, 1, t.len / 4.6);
       put(M.mirrors, n, tmp.body, 0, t.clear + t.bodyH + 0.05, cabinZ + t.cabinLen / 2 - (t.boxy ? 0.1 : 0.35), t.wid, 1, 1);
       M.mirrors.setColorAt(n, paint);
@@ -431,13 +509,16 @@ export function Traffic({ player, light, count, modern }: Props) {
       put(M.tail, n, tmp.body, 0, lampY, 0, t.wid, 1, t.len);
       put(M.left, n, tmp.body, 0, lampY, 0, t.wid, 1, t.len);
       put(M.right, n, tmp.body, 0, lampY, 0, t.wid, 1, t.len);
-      const head = 0.55 + night * 3.5;
+      for (const k of LAMPS) bendAt(B[k]!, n, crush, lampY, 0, L, W);
+      // (a wreck has none, and one with nobody in it has them off)
+      const head = dead ? 0.03 : 0.55 + (c.parked ? 0 : night * 3.5);
       M.head.setColorAt(n, tmp.c.setRGB(head, head * 0.96, head * 0.86));
-      const tail = 0.5 + night * 1.6 + (c.braking ? 2.2 : 0);
+      const tail = dead ? 0.03 : 0.5 + (c.parked ? 0 : night * 1.6 + (c.braking ? 2.2 : 0));
       M.tail.setColorAt(n, tmp.c.setRGB(tail, tail * 0.08, tail * 0.06));
       const hazard = c.hazard > 0;
-      M.left.setColorAt(n, blinkOn && (hazard || c.signal < 0) ? amber : amberOff);
-      M.right.setColorAt(n, blinkOn && (hazard || c.signal > 0) ? amber : amberOff);
+      const off = dead ? tmp.burnt : amberOff;
+      M.left.setColorAt(n, blinkOn && (hazard || c.signal < 0) ? amber : off);
+      M.right.setColorAt(n, blinkOn && (hazard || c.signal > 0) ? amber : off);
       n++;
     }
     fleet.end();
@@ -454,6 +535,8 @@ export function Traffic({ player, light, count, modern }: Props) {
     done(M.tyres, n * 4);
     done(M.rims, n * 4);
     done(M.beams, nBeam);
+    DENTS.forEach((k, i) => done(M[k], nDent[i]));
+    for (const b of Object.values(parts.bends)) bent(b);
     M.beams.visible = nBeam > 0;
   });
 

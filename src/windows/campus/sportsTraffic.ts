@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { carMaterial, glassMaterial } from './carKit';
+import { bendAt, bendable, bending, bent, bentShadow, type Bent } from './crumple';
 import { wheelGeometry } from './carWheels';
 import { roadCar } from './sportsCarModel';
 import { CAR_BODIES, CAR_SIZE, type CarBody } from './sportsCars';
@@ -29,18 +30,25 @@ type Model = {
   far: THREE.InstancedMesh;
   wheels: [THREE.InstancedMesh, THREE.InstancedMesh];
   lamps: [THREE.InstancedBufferAttribute, THREE.InstancedBufferAttribute];
+  /** how dented each is: near, far, its glass */
+  bends: [Bent, Bent, Bent];
+  /** the wheels' own say in it: only whether they're burnt */
+  soot: [THREE.InstancedBufferAttribute, THREE.InstancedBufferAttribute];
+  panes: number;
   n: number;
   crew: number;
   m: number;
 };
 
 const paints = LOUD_PAINTS.map((c) => new THREE.Color(c));
+const BURNT = new THREE.Color('#100d0b');
 
 export class SportsFleet {
   readonly group = new THREE.Group();
   private readonly models = new Map<CarBody, Model>();
   private readonly skin = carMaterial({ colour: '#ffffff', metalness: 0.3, roughness: 0.3 }, new THREE.Vector4());
-  private readonly glass = glassMaterial();
+  private readonly glass = bending(glassMaterial());
+  private readonly shadow = bentShadow();
   private readonly wheel = new THREE.Matrix4();
   private readonly turn = new THREE.Matrix4();
   private readonly e = new THREE.Euler();
@@ -71,18 +79,28 @@ export class SportsFleet {
     };
     const [near, nearLamps] = lit(g.near, MOST);
     const [far, farLamps] = lit(g.far, MOST);
+    const pane = new THREE.BufferGeometry();
+    pane.setIndex(g.glass.index);
+    for (const [k, a] of Object.entries(g.glass.attributes)) pane.setAttribute(k, a);
+    const bends: Model['bends'] = [bendable(near, MOST), bendable(far, MOST), bendable(pane, MOST)];
+    const front = lit(wheelGeometry(id, 'standard', 0), MOST * 2);
+    const back = lit(wheelGeometry(id, 'standard', 1), MOST * 2);
     m = {
       size: CAR_SIZE[id],
       near: make(near, this.skin, MOST),
-      glass: make(g.glass, this.glass, MOST, false),
+      glass: make(pane, this.glass, MOST, false),
       driver: make(lit(g.driver, MOST)[0], this.skin, MOST),
       far: make(far, this.skin, MOST),
-      wheels: [make(lit(wheelGeometry(id, 'standard', 0), MOST * 2)[0], this.skin, MOST * 2), make(lit(wheelGeometry(id, 'standard', 1), MOST * 2)[0], this.skin, MOST * 2)],
+      wheels: [make(front[0], this.skin, MOST * 2), make(back[0], this.skin, MOST * 2)],
+      soot: [front[1], back[1]],
       lamps: [nearLamps, farLamps],
+      bends,
+      panes: 0,
       n: 0,
       crew: 0,
       m: 0,
     };
+    m.near.customDepthMaterial = m.far.customDepthMaterial = this.shadow;
     m.glass.renderOrder = 1;
     m.glass.userData.noAO = true;
     this.models.set(id, m);
@@ -95,7 +113,7 @@ export class SportsFleet {
   }
 
   begin() {
-    for (const m of this.models.values()) m.n = m.crew = m.m = 0;
+    for (const m of this.models.values()) m.n = m.crew = m.m = m.panes = 0;
   }
 
   /** A car in view: `base` puts it on the road, `body` its body on its springs */
@@ -107,9 +125,12 @@ export class SportsFleet {
     if (i >= MOST) return;
     const mesh = close ? m.near : m.far;
     mesh.setMatrixAt(i, body);
-    mesh.setColorAt(i, paints[c.paint % paints.length]);
+    const dead = !!c.harm?.dead;
+    const crush = c.harm && c.harm.version > 0 ? c.harm.crush : null;
+    mesh.setColorAt(i, dead ? BURNT : paints[c.paint % paints.length]);
+    bendAt(m.bends[close ? 0 : 1], i, crush, 0, 0, m.size.len / 2, m.size.wid / 2);
     const on = c.parked ? 0 : 1;
-    const head = on * (LAMP.head[0] + (LAMP.head[1] - LAMP.head[0]) * night);
+    const head = dead ? -1 : on * (LAMP.head[0] + (LAMP.head[1] - LAMP.head[0]) * night);
     const tail = on * (LAMP.tail[0] + (LAMP.tail[1] - LAMP.tail[0]) * night + (c.braking ? LAMP.brake : 0));
     m.lamps[close ? 0 : 1].setXYZW(i, head, tail, left ? LAMP.flash : 0.1, right ? LAMP.flash : 0.1);
     if (!close) {
@@ -117,7 +138,11 @@ export class SportsFleet {
       return;
     }
     m.n++;
-    m.glass.setMatrixAt(i, body);
+    // (blown up, there's no glass left in it)
+    if (!dead) {
+      bendAt(m.bends[2], m.panes, crush, 0, 0, m.size.len / 2, m.size.wid / 2);
+      m.glass.setMatrixAt(m.panes++, body);
+    }
     if (!c.parked) m.driver.setMatrixAt(m.crew++, body);
     for (const end of [0, 1] as const) {
       const r = m.size.wheelR[end];
@@ -128,6 +153,10 @@ export class SportsFleet {
         this.turn.makeRotationFromEuler(this.e);
         this.e.set(0, (end ? 0 : c.steer) + (s ? Math.PI : 0), 0);
         this.wheel.makeRotationFromEuler(this.e).setPosition(side * m.size.track[end], r, ((end ? -1 : 1) * m.size.wheelbase) / 2);
+        if (m.soot[end].getX(i * 2 + s) !== (dead ? -1 : 0)) {
+          m.soot[end].setX(i * 2 + s, dead ? -1 : 0);
+          m.soot[end].needsUpdate = true;
+        }
         m.wheels[end].setMatrixAt(i * 2 + s, this.wheel.multiply(this.turn).premultiply(base));
       }
     }
@@ -143,7 +172,8 @@ export class SportsFleet {
         if (o.instanceColor) o.instanceColor.needsUpdate = true;
       };
       done(m.near, m.n);
-      done(m.glass, m.n);
+      done(m.glass, m.panes);
+      m.bends.forEach(bent);
       done(m.driver, m.crew);
       done(m.far, m.m);
       done(m.wheels[0], m.n * 2);
@@ -157,6 +187,7 @@ export class SportsFleet {
     for (const m of this.models.values()) for (const o of [m.near, m.glass, m.driver, m.far, ...m.wheels]) o.dispose();
     this.skin.dispose();
     this.glass.dispose();
+    this.shadow.dispose();
   }
 }
 

@@ -128,6 +128,8 @@ import { Ballgames, type NearCourt } from './Ballgames';
 import { CourtFx } from './CourtFx';
 import { stepTrial, trial, trialInput } from './trialState';
 import { carToTake, carView, jack, stepLeft } from './carjack';
+import { CarDamage } from './CarDamage';
+import { shake, stepBlasts } from './blasts';
 import {
   barkColour,
   isConifer,
@@ -338,6 +340,7 @@ export default function CampusScene({
       <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
       <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
       <Blood on={graphics.blood} />
+      <CarDamage player={player} light={light} spec={spec} modern={modern} />
       {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
       <HudFeed player={player} hud={hud} />
       <DashFeed player={player} />
@@ -379,8 +382,10 @@ function HudFeed({ player, hud }: { player: React.RefObject<PlayerState>; hud: R
     if (h.drift) {
       const r = s.ride;
       // (a skateboard's tricks have a line of their own: SkateHud.tsx)
-      const state = r.boost > 0 ? 'boost' : r.drift ? `tier${r.tier}` : '';
-      const text = r.boost > 0 ? 'Boost!' : r.drift ? DRIFT_LABEL[r.tier] : '';
+      // (on fire, there's only one thing worth saying)
+      const fire = !!r.harm && r.harm.fuse >= 0 && s.mode === 'ride';
+      const state = fire ? 'fire' : r.boost > 0 ? 'boost' : r.drift ? `tier${r.tier}` : '';
+      const text = fire ? (COARSE ? 'On fire: get out!' : 'On fire: E to get out!') : r.boost > 0 ? 'Boost!' : r.drift ? DRIFT_LABEL[r.tier] : '';
       if (state + text !== l.drift) {
         l.drift = state + text;
         h.drift.dataset.state = state;
@@ -2540,6 +2545,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       r.thrown = 0;
     }
     stepLeft(dt);
+    // what's on fire, and what goes up (you with it, if you're still in it)
+    if (stepBlasts(s, garageSpec, dt)) onThrown?.();
     stepTrial(s, dt);
     stepRun(skateRun, s.ride.skate, !!spec.skate && inPark(s.x, s.z, 6), dt);
 
@@ -3085,6 +3092,15 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       s.camOut = !near;
     }
     const swooping = easing && over.current.how === 'swoop';
+    // a blast shakes the ground, wherever you're watching it from
+    if (shake.k > 0 && !reducedMotion) {
+      const k = shake.k * shake.k;
+      const t = sim.time;
+      cam.translateX((Math.sin(t * 61) + Math.sin(t * 37 + 1)) * 0.09 * k);
+      cam.translateY((Math.sin(t * 53 + 2) + Math.sin(t * 43)) * 0.09 * k);
+      cam.rotateZ((Math.sin(t * 47) + Math.sin(t * 29 + 3)) * 0.016 * k);
+      cam.rotateX(Math.sin(t * 57 + 1) * 0.012 * k);
+    }
 
     // (sat at the chess table: a long lens, from overhead)
     const fov = arena.on && arena.cam.fov ? arena.cam.fov : s.mode === 'walk' && s.seat ? SEAT_FOV : graphics.fov + kick * effects;

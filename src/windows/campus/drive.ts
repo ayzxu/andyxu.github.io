@@ -14,13 +14,16 @@ import { sfx } from './sfx';
 import { THROW_SPEED } from './thrown';
 import type { PlayerState } from './runner';
 import { PARAPET, SMASH_SPEED, clearOfBuildings, floorAt, groundAt, isFree, lipStops, outOfPosts, overLip, postAt, smash, standAt, type Post } from './world';
-import { bumpCar, carAt, outOfCars, type Car } from './trafficSim';
+import { CAR_TYPES, HARDEST, SPORTS, carAt, hurtCar, massOf, outOfCars, rollingOf, sendOff, toughOf, type Car } from './trafficSim';
+import { CAR_BODIES, isCarBody } from './sportsCars';
+import { rebound, wayOut, type Rolling } from './rebound';
+import { BLACK, knock, newHarm, showCrash, type Harm } from './harm';
 import { bumpPeople } from './crowdSim';
 import type { Spec } from './vehicle';
 import { CAR_BOUNCE, carSlide, carTop, carYaw, initialCar, stepEngine, stepSprings, type CarState } from './carDrive';
 import { driftPays } from './turbo';
 import { ENTER_TIME, carSpot } from './carPark';
-import { DRAG, GRIND_DRAG, PAYS, PAYS_OVER, SKATE_GRAVITY, SLIDE_DRAG, SLIDE_ROUND, endGrind, grindOver, idleSkate, initialSkate, landSkate, popNow, popSpeed, pushPower, startGrind, stepSkate, type SkateState, type TrickAsk } from './skate';
+import { DRAG, GRIND_DRAG, PAYS, PAYS_OVER, SKATE_GRAVITY, SLIDE_DRAG, SLIDE_ROUND, bail, endGrind, grindOver, idleSkate, initialSkate, landSkate, popNow, popSpeed, pushPower, startGrind, stepSkate, type SkateState, type TrickAsk } from './skate';
 import { stepPark } from './parkBoard';
 
 export type RideState = {
@@ -69,6 +72,15 @@ export type RideState = {
   skate: SkateState;
   /** a sports car's engine, turbo and springs (carDrive.ts); none on anything else */
   car?: CarState;
+  /** knocked off its line by another car: sliding (m/s) and turning (rad/s)
+      over and above where it's going, till the tyres have it back */
+  kx: number;
+  kz: number;
+  kw: number;
+  /** a car: what running into things has done to it (harm.ts) */
+  harm?: Harm;
+  /** there's nothing left of it (blasts.ts): the next one you get on is new */
+  gone?: boolean;
 };
 
 /** `trick`: a skateboard trick's own key (or button), while it's down; `grab`,
@@ -135,8 +147,20 @@ export function initialRide(x: number, z: number, heading: number): RideState {
     thrownX: 0,
     thrownZ: 0,
     skate: initialSkate(),
+    kx: 0,
+    kz: 0,
+    kw: 0,
+    harm: undefined,
+    gone: false,
   };
 }
+
+/** What they weigh with you on them, kg */
+const RIDE_MASS: Record<string, number> = { sport: 290, scooter: 200, kart: 260, buggy: 150, skate: 90 };
+/** The kind of car a ride is (a type in the traffic's list), if it's a car */
+export const carTypeOf = (spec: Spec, own: Car | null) => (own ? own.type : isCarBody(spec.body) ? SPORTS + CAR_BODIES.indexOf(spec.body) : -1);
+/** How fast a car goes with its engine smoking black: it coughs */
+const LIMP = 0.72;
 
 /** The unit vector a heading points along, over the ground */
 export const along = (h: number) => ({ x: -Math.sin(h), z: -Math.cos(h) });
@@ -224,7 +248,9 @@ export function mount(s: PlayerState, spec: Spec) {
     syncRider(s);
     return;
   }
-  const far = Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH + (spec.car ? 1 : 0) || Math.abs(r.y - s.y) > 2.5;
+  const far = r.gone || !!r.harm?.dead || Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH + (spec.car ? 1 : 0) || Math.abs(r.y - s.y) > 2.5;
+  // (sent for, it comes back mended)
+  if (far) Object.assign(r, { gone: false, harm: undefined });
   s.boarding = startBoarding(s, far);
   if (spec.car) s.boarding.T = ENTER_TIME;
   if (far) {
@@ -394,7 +420,15 @@ export const driftLine = (into: number) => (into >= 0 ? 0.68 + 0.5 * into : 0.68
  * (one you've taken: carjack.ts), which it mustn't bump into.
  */
 export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: number, own: Car | null = null) {
-  if (dt <= 0) return;
+  if (dt <= 0 || r.gone) return;
+  // (something ran into the car you're in, or left rolling: it goes with it)
+  if (own?.loose) {
+    r.kx += own.kx;
+    r.kz += own.kz;
+    r.kw += own.kw;
+    own.kx = own.kz = own.kw = 0;
+    own.loose = false;
+  }
   // a sports car can cover five metres in a slow frame: that's several
   // short ones, so the road under it, what's in its way and how it handles
   // are the same however fast the screen's drawn
@@ -409,6 +443,13 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   if (!spec.car) r.car = undefined;
   const car = spec.car ? (r.car ??= initialCar()) : null;
   const began = r.speed;
+  const kind = carTypeOf(spec, own);
+  const of = own ? String(own.type) : spec.body;
+  if (kind < 0 || (r.harm && r.harm.of !== of)) r.harm = undefined;
+  // (the traffic's, it's the same one whoever's in it)
+  if (own) r.harm = own.harm ??= newHarm(of);
+  else if (kind >= 0) r.harm ??= newHarm(of);
+  const harm = r.harm;
   // on the skate park's concrete a skateboard goes by the lie of it (parkBoard.ts)
   if (spec.skate && stepPark(r, spec, input, REVERSE, dt)) return;
 
@@ -468,7 +509,9 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   const boosting = r.boost > 0;
   // a skateboard rolls with the hill, faster down one than a foot can push it
   const hill = spec.skate && grounded ? clamp(-Math.sin(r.pitch) * 30, 0, 7) : 0;
-  const top = (car ? carTop(car, spec) : spec.maxSpeed) + (boosting ? (spec.skate ? PAYS_OVER : BOOST_SPEED) : 0) + hill;
+  // (one that's nearly had it can't manage what it did)
+  const limp = harm && harm.hp < BLACK ? LIMP : 1;
+  const top = (car ? carTop(car, spec) : spec.maxSpeed) * limp + (boosting ? (spec.skate ? PAYS_OVER : BOOST_SPEED) : 0) + hill;
   r.braking = false;
   if (boosting) {
     r.boost = Math.max(0, r.boost - dt);
@@ -545,7 +588,8 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   r.yawRate += (yaw - r.yawRate) * Math.min(1, dt * 10);
   const wasHeading = r.heading;
   const wasSlide = r.slide;
-  r.heading += r.yawRate * dt;
+  r.heading += (r.yawRate + r.kw) * dt;
+  if (r.kw) r.kw = Math.sign(r.kw) * Math.max(0, Math.abs(r.kw) * Math.exp(-dt * 2.2) - 2.5 * dt);
 
   // in a drift the body swings round, nose into the corner
   const into = r.steer * r.drift;
@@ -574,17 +618,74 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
      Fence goes down instead. */
   const dir = along(r.heading);
   const body = along(r.heading + r.slide);
-  const dist = r.speed * dt;
-  const steps = Math.max(1, Math.ceil(Math.abs(dist) / 0.3));
-  /** a car run into this frame, shoved once the move's done */
-  let struck: Car | null = null;
+  /** a car in the way, and the part of the ride that met it: [the car, x, z, radius] */
+  let met: [Car, number, number, number] | null = null;
+  const [longest, widest] = kind >= 0 ? [CAR_TYPES[kind].len, CAR_TYPES[kind].wid] : [spec.footprint[0][0] - spec.footprint[spec.footprint.length - 1][0] + spec.footprint[0][1] * 2, spec.radius * 2];
+  /** what a knock of `dv` m/s from (dx, dz) of the middle of it does to it, if it's a car */
+  const hurt = (dv: number, dx: number, dz: number) => {
+    if (!harm) return;
+    showCrash(r.x + dx, r.y + 0.55, r.z + dz, dir.x * r.speed, dir.z * r.speed, dv);
+    knock(harm, dv, (dx * body.x + dz * body.z) / (longest / 2), (dz * body.x - dx * body.z) / (widest / 2), toughOf(kind));
+  };
+  /** the two of them knocked off each other. False if they're already going their own ways. */
+  const crash = ([c, cx, cz, rad]: [Car, number, number, number]): boolean => {
+    const t = CAR_TYPES[c.type];
+    const [nx, nz] = wayOut(c.x, c.z, c.yaw, t.len, t.wid, cx, cz);
+    const a: Rolling = { x: r.x, z: r.z, vx: dir.x * r.speed + r.kx, vz: dir.z * r.speed + r.kz, w: r.kw, mass: kind >= 0 ? massOf(kind) : (RIDE_MASS[spec.body] ?? 250), len: longest, wid: widest };
+    const b = rollingOf(c);
+    const px = cx - nx * rad;
+    const pz = cz - nz * rad;
+    const going = Math.hypot(a.vx, a.vz);
+    const hit = rebound(a, b, nx, nz, px, pz, HARDEST);
+    if (!hit) return false;
+    const [dv, theirs] = hit;
+    const wayX = dir.x * Math.sign(r.speed || 1);
+    const wayZ = dir.z * Math.sign(r.speed || 1);
+    r.speed = a.vx * dir.x + a.vz * dir.z;
+    r.kx = a.vx - dir.x * r.speed;
+    r.kz = a.vz - dir.z * r.speed;
+    // (two wheels don't spin round: they go over)
+    r.kw = spec.track === 0 ? 0 : Math.max(-4, Math.min(4, a.w));
+    r.bump = Math.max(r.bump, Math.min(1, dv / 11));
+    sendOff(c, b, theirs);
+    if (dv > 1.5) {
+      sfx('carHit', px, r.y + 0.6, pz, Math.min(1.8, Math.max(dv, theirs) / 9));
+      hurt(dv, px - r.x, pz - r.z);
+      hurtCar(c, theirs, px, pz);
+    }
+    if (dv > 3) Object.assign(r, { drift: 0, tier: 0, driftTime: 0, boost: 0 });
+    if (input && spec.track === 0 && !spec.roll && dv > THROW_SPEED * (spec.skate ? 0.7 : 1)) {
+      if (spec.skate) {
+        const left = r.speed;
+        r.speed = Math.max(going, 0.1);
+        bail(r);
+        r.speed = left * 0.5;
+      } else {
+        r.thrown = going;
+        r.thrownX = wayX;
+        r.thrownZ = wayZ;
+      }
+    }
+    return true;
+  };
   /* a car already overlapping (it turned into the ride, or was knocked
      onto it) doesn't hold it: the ride can drive out, and is shoved clear */
   const stuckIn = new Set<Car>();
   for (const [a, rad] of spec.footprint) {
     const car = carAt(r.x + body.x * a, r.z + body.z * a, rad, r.y, own);
-    if (car) stuckIn.add(car);
+    if (!car || stuckIn.has(car)) continue;
+    stuckIn.add(car);
+    // (run into by it)
+    if (car.loose || car.speed > 1) crash([car, r.x + body.x * a, r.z + body.z * a, rad]);
   }
+  const goX = dir.x * r.speed + r.kx;
+  const goZ = dir.z * r.speed + r.kz;
+  const pace = Math.hypot(goX, goZ);
+  const dist = pace * dt;
+  const steps = Math.max(1, Math.ceil(dist / 0.3));
+  // (which way it's really going, sideways if it's been knocked that way)
+  const wayX = pace > 1e-6 ? goX / pace : dir.x;
+  const wayZ = pace > 1e-6 ? goZ / pace : dir.z;
   // (on a deck, the parapet's a wall too: whatever's ridden stops short of it, not in it)
   const LIP_ROOM = Math.min(spec.radius, 0.4);
   const hit = (x: number, z: number): Post | 'wall' | null => {
@@ -595,20 +696,20 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       if (p) return p;
       const car = carAt(x + body.x * a, z + body.z * a, rad, r.y, own);
       if (car && !stuckIn.has(car)) {
-        struck ??= car;
+        met = [car, x + body.x * a, z + body.z * a, rad];
         return 'wall';
       }
     }
     return null;
   };
-  const hitSpeed = r.speed;
   const free = (x: number, z: number) => !hit(x, z);
   /** clear of walls, nose to tail pointing along `h`, and of the lip of a
       deck: the edges a skateboard grinds */
   const open = (x: number, z: number, h: number) => clearOfBuildings(x, z, spec.radius, r.y) && bodyClear(x, z, h) && !(r.onDeck && overLip(x, z, r.y, PARAPET + LIP_ROOM));
   for (let i = 0; i < steps; i++) {
-    const dx = (dir.x * dist) / steps;
-    const dz = (dir.z * dist) / steps;
+    const dx = (goX * dt) / steps;
+    const dz = (goZ * dt) / steps;
+    met = null;
     let what = hit(r.x + dx, r.z + dz);
     // ploughing through: each thing knocked down takes some speed with it
     while (what && what !== 'wall' && Math.abs(r.speed) >= SMASH_SPEED && smash(what, dir.x * r.speed, dir.z * r.speed)) {
@@ -616,7 +717,16 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       const kept = what.kind === 'tree' ? 0.74 : what.kind === 'lamp' ? 0.9 : 0.86;
       r.speed *= car ? 1 - (1 - kept) * 0.7 : kept;
       r.bump = Math.max(r.bump, what.kind === 'tree' ? 0.75 : 0.45);
+      hurt(Math.abs(r.speed) * (what.kind === 'tree' ? 0.34 : 0.17), what.x - r.x, what.z - r.z);
+      met = null;
       what = hit(r.x + dx, r.z + dz);
+    }
+    // another car: they go off each other (or if it's getting out of the way, on it goes)
+    const them = met as [Car, number, number, number] | null;
+    if (what && them) {
+      if (crash(them)) break;
+      stuckIn.add(them[0]);
+      what = null;
     }
     if (!what) {
       r.x += dx;
@@ -643,14 +753,25 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       // scrape along it, losing speed by how square-on you hit
       if (alongX) r.x += dx;
       else r.z += dz;
-      const square = alongX ? Math.abs(dir.z) : Math.abs(dir.x);
+      const square = alongX ? Math.abs(wayZ) : Math.abs(wayX);
+      if (alongX) r.kz = 0;
+      else r.kx = 0;
+      if (harm && harm.sore <= 0 && square * pace > 3) {
+        harm.sore = 0.4;
+        const reach = longest / 2;
+        hurt(square * pace * 0.55, alongX ? dir.x * reach * 0.6 : Math.sign(dx) * reach, alongX ? Math.sign(dz) * reach : dir.z * reach * 0.6);
+      }
       // (a car takes many of these steps a frame: its share of the time each)
       r.speed *= 1 - Math.min(0.6, square * (car ? (9 * dt) / steps : 4 * dt));
       r.bump = Math.max(r.bump, square * 0.35);
     } else {
       // head on: bounce back, and the drift is lost
-      r.bump = Math.min(1, Math.abs(r.speed) / 14);
-      if (Math.abs(r.speed) > 2.5) sfx('crash', r.x, r.y + 0.6, r.z, Math.abs(r.speed) / 14);
+      r.bump = Math.max(r.bump, Math.min(1, pace / 14));
+      if (pace > 2.5) sfx('crash', r.x, r.y + 0.6, r.z, pace / 14);
+      if (pace > 1.5) hurt(pace * 1.15, wayX * (longest / 2), wayZ * (longest / 2));
+      r.kx *= -0.3;
+      r.kz *= -0.3;
+      r.kw *= 0.5;
       // on two wheels, at any speed: over the bars (the scene throws you, thrown.ts).
       // (not a skateboard, in the air when it met the wall: it has no bars, and drops down it)
       if (input && spec.track === 0 && !spec.roll && !spec.skate && Math.abs(r.speed) > THROW_SPEED) {
@@ -666,9 +787,12 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
       break;
     }
   }
-  if (struck) {
-    bumpCar(struck, dir.x * hitSpeed, dir.z * hitSpeed);
-    if (Math.abs(hitSpeed) > 1.5) sfx('carHit', r.x, r.y + 0.6, r.z, Math.abs(hitSpeed) / 12);
+  // the tyres have it back
+  const loose = Math.hypot(r.kx, r.kz);
+  if (loose > 0 && !r.airborne) {
+    const keep = Math.max(0, loose - 12 * dt) / loose;
+    r.kx *= keep;
+    r.kz *= keep;
   }
   // turning on the spot can swing the nose into a trunk or a car: ease back out
   const clear = (x: number, z: number) => clearOfBuildings(x, z, spec.radius, r.y);
