@@ -479,7 +479,8 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   }
   b.arms.quick = 26;
   // (let go of, or taken hold of, on its own terms: a reach eased in is just followed)
-  b.arms.step(reached, dt, false, 0.16 + 9 * dt);
+  // (a dive's arms come through in no time: any flick of theirs is carried over sooner)
+  b.arms.step(reached, dt, false, diving ? 0.1 + 6 * dt : 0.16 + 9 * dt);
   j = 0;
   for (const l of [o.armL, o.armR]) {
     l.rx = b.arms.shown[j++];

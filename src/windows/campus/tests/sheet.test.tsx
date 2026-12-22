@@ -13,6 +13,7 @@ describe('the line of what matters now, as key caps', () => {
     expect(promptOf('Shift in the air to glide')).toEqual({ key: 'Shift', text: 'in the air to glide' });
     expect(promptOf('Esc pauses, held leaves full screen')).toEqual({ key: 'Esc', text: 'pauses, held leaves full screen' });
     expect(promptOf('Click to look around')).toEqual({ key: 'Click', text: 'to look around' });
+    expect(promptOf('A D spin')).toEqual({ key: 'A D', text: 'spin' });
   });
 
   it('leaves a sentence that only starts like one alone', () => {
