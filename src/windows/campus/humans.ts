@@ -291,6 +291,34 @@ export function hangOver(g: THREE.BufferGeometry): THREE.BufferGeometry {
   return g;
 }
 
+/** Only their arms and legs, for seeing them from their own eyes: a look down
+    is at your hands and your knees, not at the inside of your hood. (The
+    same figure, with fewer of its triangles: the caller's to dispose.) */
+export function limbsOf(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const bones = g.getAttribute('boneIndex').array;
+  const weights = g.getAttribute('boneWeight').array;
+  const part = g.getAttribute('partId').array;
+  // (a hem hangs on the thighs, but it's the top's)
+  const limb = (i: number) => {
+    let most = 4 * i;
+    for (let k = 4 * i; k < 4 * i + 4; k++) if (weights[k] > weights[most]) most = k;
+    const bone = bones[most];
+    return bone >= Joint.UpperL || (bone >= Joint.ThighL && part[i] !== 2);
+  };
+  const out = new THREE.BufferGeometry();
+  for (const [name, attr] of Object.entries(g.attributes)) out.setAttribute(name, attr);
+  const index = g.index!.array;
+  const kept: number[] = [];
+  for (const { start, count, materialIndex } of g.groups) {
+    const from = kept.length;
+    for (let t = start; t < start + count; t += 3) if (limb(index[t]) && limb(index[t + 1]) && limb(index[t + 2])) kept.push(index[t], index[t + 1], index[t + 2]);
+    out.addGroup(from, kept.length - from, materialIndex);
+  }
+  out.setIndex(kept);
+  out.boundingSphere = g.boundingSphere;
+  return out;
+}
+
 /* --- Under the clothes ------------------------------------------------------------ */
 
 /** How far inside a top the skin under it is kept (m), and the most it's taken in by */

@@ -276,6 +276,37 @@ export function wayTo(x: number, z: number, tx: number, tz: number): string {
   return `${d >= 950 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d / 10) * 10} m`} ${wind} of you`;
 }
 
-/** Everyone else on campus just now, for the map: Visitors.tsx keeps it
-    while the map's open */
-export const mapBlips = { open: false, others: [] as { x: number; z: number }[] };
+/** What the maps can't tell from you alone: everyone else on campus just now
+    (Visitors.tsx keeps that, while there's a map open to want it), and which
+    way the camera's looking (CampusScene.tsx; radians, as `facing`) */
+export const mapBlips = { open: 0, others: [] as { x: number; z: number }[], look: 0 };
+
+/* --- The one in the corner ------------------------------------------------------------- */
+
+/** You're this far down it: there's more to see ahead than behind */
+export const RADAR_DOWN = 0.64;
+/** Pixels a metre on one 200 wide, on foot and flat out, and the speeds
+    (m/s) that's between: the faster, the further ahead */
+export const RADAR_NEAR = 1;
+export const RADAR_FAR = 0.5;
+const RADAR_SLOW = 7;
+const RADAR_FAST = 50;
+export function radarZoom(speed: number): number {
+  const t = Math.min(1, Math.max(0, (speed - RADAR_SLOW) / (RADAR_FAST - RADAR_SLOW)));
+  return RADAR_NEAR + (RADAR_FAR - RADAR_NEAR) * t * (2 - t);
+}
+
+/** Where (dx, dz) metres from you is on it, in pixels from where you are:
+    whichever way you're looking is up */
+export const onRadar = (dx: number, dz: number, look: number, k: number): [number, number] => {
+  const [c, s] = [Math.cos(look), Math.sin(look)];
+  return [(dx * c - dz * s) * k, (dx * s + dz * c) * k];
+};
+
+/** Pulled in along the line to you till it's inside a radar `w` by `h`, `pad` from its edge */
+export function onEdge(x: number, y: number, w: number, h: number, pad: number): [number, number] {
+  const across = w / 2 - pad;
+  const room = y < 0 ? h * RADAR_DOWN - pad : h * (1 - RADAR_DOWN) - pad;
+  const f = Math.min(1, across / Math.max(1e-6, Math.abs(x)), room / Math.max(1e-6, Math.abs(y)));
+  return [x * f, y * f];
+}

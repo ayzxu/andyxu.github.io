@@ -105,6 +105,7 @@ import {
 } from './graphics';
 import { CONTROLS_KEY, CURSOR_KEY, FULL_KEY, keyLabel, MAP_KEY, MOVE_KEYS, MUTE_KEY, PHOTO_KEYS, SKATE_KEYS, SWAP_KEY, TOPPLE_KEY, type SectionId } from './controls';
 import { CampusMap, type Picked } from './CampusMap';
+import { MiniMap } from './MiniMap';
 import type { MapPlace } from './campusMap';
 import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, rideWords, seated as inWheelCar, standSpot, startFerris, subscribeFerris, wheel, type FerrisPhase } from './ferris';
 import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
@@ -1117,6 +1118,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     backToView();
   };
   const inGame = hooping || playingTennis || onLawn || takingPenalties;
+  /** The map in the corner: out of the way of a game, a photo, a full panel, and (where thumbs go) of a strip or a menu */
+  const radar =
+    graphics.radar && !shooting && !seated && mode !== 'fly' && !inGame && kicking === 'off' && !toppling && panel !== 'map' && !isSheetTab(panel) && !(touch && (panel === 'swap' || panel === 'menu'));
   const skating = mode === 'ride' && garage.body === 'skate' && !inCar && race === 'off';
 
   /* --- The buggy race ---------------------------------------------------------- */
@@ -2644,6 +2648,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                             format={(v) => (v ? `${v}%` : 'Off')}
                             onChange={(v) => setCampusGraphics({ fovEffects: v / 100 })}
                           />
+                          <Toggle label="Mini-map" checked={graphics.radar} onChange={(radar) => setCampusGraphics({ radar })} />
                           <Toggle label="View bobbing" checked={graphics.bobbing} onChange={(bobbing) => setCampusGraphics({ bobbing })} />
                           <Slider
                             label="Brightness"
@@ -2772,6 +2777,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           </p>
         )}
 
+        {radar && <MiniMap player={player} onOpen={openMap} />}
         {sporty && !panel && !shooting && <CarDash hud={hud} />}
         {mode === 'ride' && !sporty && !panel && !shooting && (
           <div className="campus-speedo" aria-hidden>

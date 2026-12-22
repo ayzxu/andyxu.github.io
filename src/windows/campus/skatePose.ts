@@ -620,11 +620,20 @@ const basis = new THREE.Matrix4();
 const DECK_LEAN = 0.35;
 
 /** How far round the board's been spun (off a ramp parkBoard.ts turns it itself) */
-const spunBy = (r: RideState) => (r.skate.board?.lip ? 0 : r.skate.spin);
+export const spunBy = (r: RideState) => (r.skate.board?.lip ? 0 : r.skate.spin);
 
 /** The way the whole board's turned, into `q`: on the ground as any ride
     is; in the skate park, by the way it points and its deck faces there */
 export function deckTurn(r: RideState, q: THREE.Quaternion) {
+  travelTurn(r, q);
+  // (spun inside of that, not before it: the lean's to the inside of the way
+  // they're going, whichever way round the board is when it comes down)
+  const spun = spunBy(r);
+  if (spun) q.multiply(turnQ.setFromAxisAngle(UP, spun));
+}
+
+/** …and as it'd be if it weren't spun: the way it's going */
+export function travelTurn(r: RideState, q: THREE.Quaternion) {
   const b = r.skate.board;
   if (b) {
     fwd.set(b.f[0] * PARK.ux - b.f[2] * PARK.uz, b.f[1], b.f[0] * PARK.uz + b.f[2] * PARK.ux);
@@ -635,10 +644,6 @@ export function deckTurn(r: RideState, q: THREE.Quaternion) {
     q.multiply(turnQ.setFromEuler(euler.set(0, r.slide, -b.lean * DECK_LEAN)));
   } else q.setFromEuler(euler.set(-r.pitch, r.heading + r.slide + Math.PI, -r.lean * DECK_LEAN, 'YXZ'));
   euler.order = 'XYZ';
-  // (spun inside of that, not before it: the lean's to the inside of the way
-  // they're going, whichever way round the board is when it comes down)
-  const spun = spunBy(r);
-  if (spun) q.multiply(turnQ.setFromAxisAngle(UP, spun));
 }
 
 const X = new THREE.Vector3(1, 0, 0);
