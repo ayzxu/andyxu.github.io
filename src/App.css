@@ -3542,6 +3542,207 @@ button.chess-move-san.current {
   display: none;
 }
 
+/* the key that does the same, on a button */
+.campus-content .mac-button > kbd {
+  display: inline-block;
+  min-width: 15px;
+  margin-left: 7px;
+  padding: 0 3px;
+  border: 1px solid currentColor;
+  font: inherit;
+  font-size: 0.78em;
+  line-height: 1.25;
+  text-align: center;
+  opacity: 0.6;
+}
+
+.campus-menu .mac-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.campus-menu-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* the row of rides, over the foot of the view: a pick away, whatever you're on */
+.campus-swap {
+  position: absolute;
+  bottom: 48px;
+  left: 10px;
+  z-index: 3;
+  display: flex;
+  /* (a second row goes on top: the first stays by the hints) */
+  flex-wrap: wrap-reverse;
+  gap: 6px;
+  /* (the speed's in the other corner) */
+  max-width: calc(100% - 290px);
+  animation: campus-swap 0.16s ease-out;
+}
+
+.campus-swap .mac-button > kbd {
+  margin: 0 7px 0 0;
+}
+
+.campus-swap .mac-button[aria-pressed="true"] {
+  background: #000000;
+  color: #ffffff;
+}
+
+@keyframes campus-swap {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* The map (CampusMap.tsx): over everything in the view but the window's own
+   title bar */
+.campus-map {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  background: #1b2127;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: campus-map 0.14s ease-out;
+  /* (what the names are written in) */
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+@keyframes campus-map {
+  from {
+    opacity: 0;
+  }
+}
+
+.campus-map canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.campus-map canvas + canvas {
+  cursor: grab;
+}
+
+.campus-map canvas + canvas:active {
+  cursor: grabbing;
+}
+
+/* 1984: the same map, in greys */
+.campus-map canvas {
+  filter: grayscale(1) contrast(1.12);
+}
+
+.campus-map-top {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.campus-map-top > * {
+  pointer-events: auto;
+}
+
+.campus-map-title {
+  margin: 0 auto 0 0;
+  padding: 5px 8px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.campus-map-zoom {
+  position: absolute;
+  right: 8px;
+  bottom: 40px;
+  display: grid;
+  gap: 6px;
+}
+
+.campus-map-zoom .mac-button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  min-width: 0;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.campus-map-card {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(340px, calc(100% - 84px));
+  padding: 10px 14px 12px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  box-shadow: 3px 3px 0 #000000;
+}
+
+.campus-map-card p {
+  margin: 0;
+}
+
+.campus-map-name {
+  font-size: 20px;
+  font-weight: bold;
+  line-height: 1.2;
+}
+
+.campus-map-far {
+  font-size: 16px;
+}
+
+.campus-map-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.campus-map-credit {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  margin: 0;
+  padding: 1px 6px;
+  background: #ffffff;
+  border: 1px solid #000000;
+  font-size: 15px;
+  line-height: 1.2;
+}
+
+.campus-map-credit a {
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-map,
+  .campus-swap {
+    animation: none;
+  }
+}
+
 /* The buttons, and under them whichever panel is open: one column, so the
    panel clears the buttons however many rows they wrap to */
 .campus-side {
@@ -6646,6 +6847,7 @@ button.chess-move-san.current {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   width: min(300px, 100%);
+  flex-shrink: 1;
 }
 
 .campus-menu .mac-button {
@@ -7185,4 +7387,82 @@ button.chess-move-san.current {
   top: calc(50% + (var(--touch-top) - var(--touch-bottom)) / 2);
   width: min(720px, calc(100% - var(--touch-left) - var(--touch-right) - 12px));
   height: min(500px, calc(100% - var(--touch-top) - var(--touch-bottom) - 12px));
+}
+
+/* the map on a phone: its bar clear of the notch, the card by the thumb */
+.is-touch .campus-map-top {
+  top: var(--touch-top);
+  left: var(--touch-left);
+  right: var(--touch-right);
+}
+
+.is-touch .campus-map-title {
+  display: none;
+}
+
+.is-touch .campus-map-top .campus-goto {
+  margin-right: auto;
+  min-width: 0;
+}
+
+.is-touch .campus-map-top .campus-goto select {
+  max-width: 100%;
+}
+
+.is-touch .campus-map-zoom {
+  right: var(--touch-right);
+  bottom: calc(var(--touch-bottom) + 24px);
+}
+
+.is-touch .campus-map-zoom .mac-button {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.is-touch .campus-map-card {
+  left: var(--touch-left);
+  bottom: calc(var(--touch-bottom) + 24px);
+  max-width: calc(100% - 84px);
+}
+
+.is-touch .campus-map-credit {
+  right: var(--touch-right);
+  bottom: var(--touch-bottom);
+}
+
+.is-touch .campus-map-hint {
+  left: var(--touch-left);
+  bottom: calc(var(--touch-bottom) + 24px);
+  max-width: calc(100% - 76px);
+}
+
+/* (riding, the speed's under the round buttons: what there is to do here goes beside it) */
+.is-touch .campus-hud:has(> .campus-speedo) .campus-touch-here {
+  margin-right: 90px;
+}
+
+.is-touch .campus-hud:has(> .campus-dash) .campus-touch-here {
+  margin-right: 170px;
+}
+
+/* (five round buttons across from the place's name, on the narrowest phone too) */
+.is-touch .campus-touch-bar {
+  gap: 4px;
+}
+
+.is-touch .campus-place {
+  max-width: min(46%, calc(100% - 210px));
+}
+
+.is-touch .campus-swap {
+  left: var(--touch-left);
+  right: var(--touch-right);
+  bottom: calc(var(--touch-bottom) + 24px);
+  justify-content: center;
+  max-width: none;
+}
+
+.is-touch .campus-swap .mac-button {
+  min-height: 44px;
 }

@@ -25,10 +25,11 @@ import { PARK } from './skatepark';
 import type { RideState } from './drive';
 
 /** What the ride's doing under them: the steering (left +), its speed, its
-    lean into a turn (radians, left), the world's up in the board's space,
+    lean into a turn (radians, left in the board's space, and along it if
+    it's been spun away from the way it's going), the world's up in that,
     how hard a curve presses them down (0…1) and how hard they're pumping */
-export type SkateFeel = { steer: number; speed: number; lean: number; up: readonly [number, number, number]; press: number; pump: number };
-export const LEVEL: SkateFeel = { steer: 0, speed: 0, lean: 0, up: [0, 1, 0], press: 0, pump: 0 };
+export type SkateFeel = { steer: number; speed: number; lean: number; along: number; up: readonly [number, number, number]; press: number; pump: number };
+export const LEVEL: SkateFeel = { steer: 0, speed: 0, lean: 0, along: 0, up: [0, 1, 0], press: 0, pump: 0 };
 
 /** Where the board is, against where it rests: to its left, up, ahead, and turned */
 export type DeckPose = { x: number; y: number; z: number; pitch: number; yaw: number; roll: number };
@@ -448,7 +449,7 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
   const [upX, upY, upZ] = feel.up;
   const lean = feel.lean * (1 - k * 0.5);
   const overX = Math.atan2(upX * own, 1 + (upY - 1) * own) + lean + 0.34 * sk.slide * (1 - air);
-  const overZ = Math.atan2(upZ * own, 1 + (upY - 1) * own) - 0.12 * drag - 0.1 * manual + 0.1 * smooth(4, 11, feel.speed) * (1 - air) * (1 - k);
+  const overZ = Math.atan2(upZ * own, 1 + (upY - 1) * own) + feel.along * (1 - k * 0.5) - 0.12 * drag - 0.1 * manual + 0.1 * smooth(4, 11, feel.speed) * (1 - air) * (1 - k);
 
   /* the hips */
   // (EASY's stood up on legs that are only just bent: everything else is asked for)
@@ -618,6 +619,9 @@ const basis = new THREE.Matrix4();
     is the body's */
 const DECK_LEAN = 0.35;
 
+/** How far round the board's been spun (off a ramp parkBoard.ts turns it itself) */
+const spunBy = (r: RideState) => (r.skate.board?.lip ? 0 : r.skate.spin);
+
 /** The way the whole board's turned, into `q`: on the ground as any ride
     is; in the skate park, by the way it points and its deck faces there */
 export function deckTurn(r: RideState, q: THREE.Quaternion) {
@@ -628,9 +632,13 @@ export function deckTurn(r: RideState, q: THREE.Quaternion) {
     leftward.crossVectors(upward, fwd).normalize();
     fwd.crossVectors(leftward, upward);
     q.setFromRotationMatrix(basis.makeBasis(leftward, upward, fwd));
-    q.multiply(turnQ.setFromEuler(euler.set(0, r.slide + r.skate.spin * (b.lip ? 0 : 1), -b.lean * DECK_LEAN)));
-  } else q.setFromEuler(euler.set(-r.pitch, r.heading + r.slide + Math.PI + r.skate.spin, -r.lean * DECK_LEAN, 'YXZ'));
+    q.multiply(turnQ.setFromEuler(euler.set(0, r.slide, -b.lean * DECK_LEAN)));
+  } else q.setFromEuler(euler.set(-r.pitch, r.heading + r.slide + Math.PI, -r.lean * DECK_LEAN, 'YXZ'));
   euler.order = 'XYZ';
+  // (spun inside of that, not before it: the lean's to the inside of the way
+  // they're going, whichever way round the board is when it comes down)
+  const spun = spunBy(r);
+  if (spun) q.multiply(turnQ.setFromAxisAngle(UP, spun));
 }
 
 const X = new THREE.Vector3(1, 0, 0);
@@ -659,7 +667,7 @@ export function bodyTurn(r: RideState, q: THREE.Quaternion, shift: THREE.Vector3
   }
 }
 
-const feelIs = { steer: 0, speed: 0, lean: 0, up: [0, 1, 0] as [number, number, number], press: 0, pump: 0 };
+const feelIs = { steer: 0, speed: 0, lean: 0, along: 0, up: [0, 1, 0] as [number, number, number], press: 0, pump: 0 };
 /** What the ride's doing under its skater, now */
 export function feelOf(r: RideState): SkateFeel {
   const b = r.skate.board;
@@ -670,7 +678,11 @@ export function feelOf(r: RideState): SkateFeel {
   feelIs.up[2] = upward.z;
   feelIs.steer = r.steer;
   feelIs.speed = Math.abs(r.speed);
-  feelIs.lean = (b ? b.lean : r.lean) * (1 - DECK_LEAN);
+  // (in the board's own space, which may be spun away from the way it's going)
+  const lean = (b ? b.lean : r.lean) * (1 - DECK_LEAN);
+  const spun = spunBy(r);
+  feelIs.lean = lean * Math.cos(spun);
+  feelIs.along = lean * Math.sin(spun);
   feelIs.press = b?.press ?? 0;
   feelIs.pump = b && b.mode === 'roll' ? b.pump : 0;
   return feelIs;

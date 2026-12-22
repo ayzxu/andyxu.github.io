@@ -22,6 +22,10 @@ export type Paint = 'cmu' | 'tartan' | 'midnight' | 'green' | 'gold' | 'bubblegu
 export type Garage = { body: Body; wheels: Wheels; paint: Paint };
 
 export const BODY_LABEL: Record<GarageBody, string> = { sport: 'Motorcycle', scooter: 'Scooter', kart: 'Kart', skate: 'Skateboard', bessemer: 'Bessemer', tanuki: 'Tanuki', razorbill: 'Razorbill', peregrine: 'Peregrine' };
+/** What there is to swap between, in the garage's order */
+export const GARAGE_BODIES = Object.keys(BODY_LABEL) as GarageBody[];
+/** The next one round from `body` */
+export const nextBody = (body: Body): GarageBody => GARAGE_BODIES[(GARAGE_BODIES.indexOf(body as GarageBody) + 1) % GARAGE_BODIES.length];
 export const WHEEL_LABEL: Record<Wheels, string> = { standard: 'Standard', slick: 'Slicks', monster: 'Monster', neon: 'Neon' };
 
 type PaintSpec = { label: string; colour: string; metalness: number; roughness: number; pattern?: 'tartan' | 'carbon' };

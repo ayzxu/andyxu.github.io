@@ -1188,7 +1188,7 @@ const contains = (b: Building, x: number, z: number) =>
   x >= b.box[0] && x <= b.box[2] && z >= b.box[1] && z <= b.box[3] && inRing(x, z, b.ring) && !b.holes.some((h) => inRing(x, z, h));
 
 /** The building a point stands in, if any (a courtyard doesn't count) */
-function buildingAt(x: number, z: number): Building | null {
+export function buildingAt(x: number, z: number): Building | null {
   return buildingGrid.at(x, z).find((b) => contains(b, x, z)) ?? null;
 }
 
@@ -1444,20 +1444,24 @@ export function bridgeGeometry(strips: Strip[] = STRIPS, origin: [number, number
   return g;
 }
 
-/** Every road and walk as a line to follow (for the people and the traffic):
-    whether it's a road, its half-width, whether it's a bridge, its points,
+/** Every road and walk as a line to follow (for the people, the traffic and
+    the map): whether it's a road, its name if it has one, its half-width, whether it's a bridge, its points,
     and its points' raw decimetre keys (equal where two lines meet) */
 export const ROUTE_LINES = data.paths.map((p) => ({
   road: p.k === 'road',
+  name: p.n,
   half: p.w / 2,
   bridge: !!p.b,
   pts: points(p.p),
   keys: Array.from({ length: p.p.length / 2 }, (_, i) => `${p.p[i * 2]},${p.p[i * 2 + 1]}`),
 }));
 
+/** The ground's kinds as the map has them, for drawing one (campusMap.ts) */
+export const AREAS = data.areas.map((a) => ({ kind: a.k, name: a.n, ring: points(a.p) }));
+
 /* --- Car parks and plazas: crisp shapes on the ground ---------------------------- */
 
-const LOTS = data.areas.filter((a) => a.k === 'parking' || a.k === 'plaza').map((a) => ({ k: a.k, ring: points(a.p) }));
+const LOTS = AREAS.filter((a) => a.kind === 'parking' || a.kind === 'plaza').map((a) => ({ k: a.kind, ring: a.ring }));
 const LOT_LIFT = 0.08;
 const lotGrid = grid<[number, number][]>(40);
 for (const { ring } of LOTS) {

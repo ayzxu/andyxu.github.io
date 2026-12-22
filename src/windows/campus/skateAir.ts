@@ -52,6 +52,8 @@ export const HIGH_POP = 1.36;
 const BIG_IN = 0.21;
 const BIG_BACK = 0.19;
 const BIG_LEFT = 0.23;
+/** …and how fast that turns round, changed your mind halfway: per second, per second */
+const BIG_TURN = 130;
 /** The least time in the air worth starting one for */
 const BIG_LEAST = 0.42;
 /** A hand's on the board from this long after take-off, till this long before landing */
@@ -63,8 +65,12 @@ const HAND_BACK = 0.19;
 /** Held this long it's called */
 const GRAB_CALLED = 0.18;
 const BIG_CALLED = 0.12;
-/** A direction pressed this soon after the button still says which one it is */
+/** A direction pressed this soon after the button still says which one it is… */
 const PICK = 0.05;
+/** …and this soon, that you'd meant another: back the way you came, and out
+    again into that one (it'd be a jump to go straight across) */
+const BIG_CHANGE = 0.25;
+const GRAB_CHANGE = GRAB_CALLED;
 /** How long a flip takes given all the time in the world, seconds; the
     fastest you go round, rad/s; and how long before the ground it's done */
 const FLIP_TIME = 0.74;
@@ -79,14 +85,17 @@ export type Air = {
   /** which grab; `sk.grab` is how far the hand's got, and `sk.grabT` for how long */
   grab: GrabKind;
   holding: boolean;
+  /** letting go of the one to take another instead */
+  other: boolean;
   /** how far the hand's got, evenly (`sk.grab` is that, eased) */
   hand: number;
   /** which of the big ones, whether it's being held, for how long, and how
-      far into it you are, 0…1 (the pose eases that) */
+      far into it you are, 0…1 (the pose eases that), and how fast that's going */
   big: BigKind;
   bigOn: boolean;
   bigT: number;
   bigK: number;
+  bigV: number;
   /** turned over: how far, how far it's going (both + backwards), how fast,
       and the seconds it's giving itself */
   over: number;
@@ -99,14 +108,14 @@ export type Air = {
   /** the keys as they were last frame */
   wasFlip: 0 | 1 | -1;
   wasBig: boolean;
-  /** go and brake, held since before leaving the ground: they're not a direction */
+  /** go and brake, held since before you crouched for it: they're not a direction */
   goHeld: boolean;
   brakeHeld: boolean;
   /** popped for one of these: higher */
   high: boolean;
 };
 export const newAir = (): Air => ({
-  grab: 'indy', holding: false, hand: 0, big: 'christ', bigOn: false, bigT: 0, bigK: 0, over: 0, goal: 0, v: 0, giving: 0,
+  grab: 'indy', holding: false, other: false, hand: 0, big: 'christ', bigOn: false, bigT: 0, bigK: 0, bigV: 0, over: 0, goal: 0, v: 0, giving: 0,
   ask: 0, askT: 0, wasFlip: 0, wasBig: false, goHeld: false, brakeHeld: false, high: false,
 });
 
@@ -131,7 +140,7 @@ export function curled(a: Air): number {
   return smooth(0.02, 0.22, gone) * smooth(0.02, 0.3, left);
 }
 
-/** A direction pressed since leaving the ground, if any */
+/** A direction pressed since you asked for it (or left the ground), if any */
 const way = (a: Air, input: RideInput) => (input.throttle > 0.5 && !a.goHeld ? 'up' : input.brake > 0.5 && !a.brakeHeld ? 'down' : input.steer > 0.4 ? 'left' : input.steer < -0.4 ? 'right' : '');
 const GRAB_BY: Record<string, GrabKind> = { '': 'indy', up: 'nose', down: 'tail', left: 'method', right: 'stale' };
 const BIG_BY: Record<string, BigKind> = { '': 'christ', up: 'superman', down: 'rocket', left: 'airwalk', right: 'airwalk' };
@@ -216,24 +225,39 @@ export function stepAir(r: RideState, input: RideInput, dt: number): boolean {
   if (a.bigOn) {
     a.bigT += dt;
     const to = way(a, input);
-    if (to && a.bigT < PICK) a.big = BIG_BY[to];
-    if (!input.big || left < BIG_LEFT) putBack(sk);
+    if (to && BIG_BY[to] !== a.big) {
+      if (a.bigT < PICK) a.big = BIG_BY[to];
+      // (nothing's counted for the one you didn't mean)
+      else if (a.bigT < BIG_CHANGE && left > BIG_LEAST + BIG_BACK) a.bigOn = false;
+    }
+    if (a.bigOn && (!input.big || left < BIG_LEFT)) putBack(sk);
   }
-  a.bigK = clamp01(a.bigK + (a.bigOn ? dt / BIG_IN : -dt / BIG_BACK));
+  const pace = a.bigOn ? 1 / BIG_IN : -1 / BIG_BACK;
+  a.bigV += Math.max(-BIG_TURN * dt, Math.min(BIG_TURN * dt, pace - a.bigV));
+  a.bigK = clamp01(a.bigK + a.bigV * dt);
+  if (a.bigK === (a.bigOn ? 1 : 0)) a.bigV = 0;
 
   /* a hand to it: its own key, or the ollie button once you're over a ramp */
   const hand = !!input.grab || (input.drift && !!sk.board?.lip);
   const can = free && a.bigK < 0.02 && !input.big && sk.airT > GRAB_AFTER && left > GRAB_LEFT;
-  if (hand && can && !a.holding && sk.grabT === 0) {
+  if (hand && can && !a.holding && sk.grabT === 0 && !(a.other && a.hand > 0.1)) {
     a.holding = true;
+    a.other = false;
     // (the last one's still being let go of: it stays that one)
     if (sk.grab < 0.3) a.grab = GRAB_BY[way(a, input)];
   }
   if (a.holding) {
     sk.grabT += dt;
     const to = way(a, input);
-    if (to && sk.grabT < PICK) a.grab = GRAB_BY[to];
-    if (!hand || !can) letGo(sk);
+    if (to && GRAB_BY[to] !== a.grab) {
+      if (sk.grabT < PICK && sk.grab < 0.3) a.grab = GRAB_BY[to];
+      else if (sk.grabT < GRAB_CHANGE && left > GRAB_LEFT + HAND_BACK + 0.1) {
+        a.other = true;
+        a.holding = false;
+        sk.grabT = 0;
+      }
+    }
+    if (a.holding && (!hand || !can)) letGo(sk);
   }
   a.hand = clamp01(a.hand + (a.holding ? dt / HAND_IN : -dt / HAND_BACK));
   sk.grab = smooth(0, 1, a.hand);
@@ -243,9 +267,13 @@ export function stepAir(r: RideState, input: RideInput, dt: number): boolean {
 /** On the ground (or a rail): whatever's left of it runs out */
 export function settleAir(sk: SkateState, input: RideInput | null, dt: number) {
   const a = sk.air;
-  a.goHeld = !!input && input.throttle > 0.5;
-  a.brakeHeld = !!input && input.brake > 0.5;
+  // (crouched to go up, they're pressed for the trick, as often as not with its own key)
+  const go = !!input && input.throttle > 0.5;
+  const brake = !!input && input.brake > 0.5;
+  a.goHeld = go && (sk.wind <= 0 || a.goHeld);
+  a.brakeHeld = brake && (sk.wind <= 0 || a.brakeHeld);
   a.bigK = Math.max(0, a.bigK - dt / BIG_BACK);
+  a.bigV = 0;
   a.hand = Math.max(0, a.hand - dt / HAND_BACK);
   sk.grab = smooth(0, 1, a.hand);
   a.over = Math.abs(a.over) < 0.004 ? 0 : a.over * Math.max(0, 1 - dt * 16);

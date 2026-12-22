@@ -162,6 +162,49 @@ describe('going right over', () => {
   });
 });
 
+describe('a direction pressed when people press it', () => {
+  /** Rolling (with `held` down), the key at 0, the direction `late` seconds after it */
+  const pressed = (key: Partial<RideInput>, dir: Partial<RideInput>, late: number, held: Partial<RideInput> = {}) => {
+    const r = onTheField();
+    for (let i = 0; i < 20; i++) stepRide(r, spec, { ...idle, ...held }, DT);
+    let t = 0;
+    let said = '';
+    jump(
+      r,
+      () => ({ ...idle, ...held, ...key, ...(t >= late ? dir : {}) }),
+      () => {
+        t += DT;
+        if (r.airborne && r.skate.landIn > 0.35) said = r.skate.air.bigOn ? r.skate.air.big : r.skate.air.holding ? r.skate.air.grab : said;
+      },
+    );
+    return [said, r.skate.call?.bail, r.skate.call?.text] as const;
+  };
+
+  it('with the key, as you crouch, or a beat late, is the trick you meant', () => {
+    for (const late of [0, 0.05, 0.12, 0.2, 0.28])
+      for (const kind of ['superman', 'rocket', 'airwalk'] as BigKind[]) {
+        const [said, bail, text] = pressed({ big: true }, WAYS[BIG_WAY[kind]], late);
+        expect(said, `${kind} ${late}`).toBe(kind);
+        expect(bail).toBe(false);
+        // (and only that one)
+        expect(text, `${kind} ${late}`).toMatch(new RegExp(`^${BIGS[kind].name}( \\+ \\d+)?$`));
+      }
+  });
+
+  it('for a grab too', () => {
+    for (const late of [0, 0.05, 0.09])
+      for (const kind of ['nose', 'tail', 'method', 'stale'] as GrabKind[]) {
+        const r = onTheField();
+        jump(r, (t) => (t < 0 ? { ...idle, drift: true } : { ...idle, grab: t > 0.05, ...(t > 0.05 + late ? WAYS[GRAB_WAY[kind]] : {}) }));
+        expect(r.skate.call?.text, `${kind} ${late}`).toMatch(new RegExp(`^${GRABS[kind].name}( \\+ 180)?$`));
+      }
+  });
+
+  it('and one held all along, to go, is only going', () => {
+    expect(pressed({ big: true }, {}, 0, { throttle: 1 })[0]).toBe('christ');
+  });
+});
+
 describe('the figure, doing them', () => {
   /** Drawn as Ride.tsx and CampusScene.tsx draw it */
   const rig = buildRunner();
@@ -196,6 +239,11 @@ describe('the figure, doing them', () => {
   const JUMPS: [string, () => RideState, (t: number) => RideInput][] = [
     ...(Object.keys(GRABS) as GrabKind[]).map((k): [string, () => RideState, (t: number) => RideInput] => [k, onTheField, popped({ grab: true, ...WAYS[GRAB_WAY[k]] })]),
     ...(Object.keys(BIGS) as BigKind[]).map((k): [string, () => RideState, (t: number) => RideInput] => [k, onTheField, (t) => ({ ...idle, big: true, ...(t >= 0 ? WAYS[BIG_WAY[k]] : {}) })]),
+    ...[0.12, 0.2].map((late): [string, () => RideState, (t: number) => RideInput] => [`superman ${late} late`, onTheField, (t) => ({ ...idle, big: true, throttle: t > late ? 1 : 0 })]),
+    ['airwalk late', onTheField, (t) => ({ ...idle, big: true, steer: t > 0.2 ? 1 : 0 })],
+    ['method late', onTheField, (t) => (t < 0 ? { ...idle, drift: true } : { ...idle, grab: t > 0.05, steer: t > 0.2 ? 1 : 0 })],
+    ['a spin begun late', onTheField, (t) => (t < 0 ? { ...idle, drift: true } : { ...idle, steer: t > 0.2 ? 1 : 0 })],
+    ['christ let go of early', onTheField, (t) => ({ ...idle, big: t < 0.17 })],
     ['back', onTheField, () => ({ ...idle, flip: 1 })],
     ['front', onTheField, () => ({ ...idle, flip: -1 })],
     ['christ off a ramp', atTheRamp, (t) => ({ ...idle, big: t > 0.1 })],
