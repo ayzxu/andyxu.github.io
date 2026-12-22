@@ -451,6 +451,8 @@ const HIT_SPOT = 1.0;
 /** the ball's height over the grass where you're best off spiking it (the top of your jump) */
 const YOU_SPIKE = 3.15;
 const NPC_SPIKE = 3.0;
+/** and where one of the others is, by how tall they are */
+const hitsAt = (i: number) => NPC_SPIKE * (S.slots[i].w?.look.size ?? 1);
 
 /* --- The game ------------------------------------------------------------------------------- */
 
@@ -1544,7 +1546,7 @@ function cheerWatcher() {
 }
 
 /** how high over their feet a serve's struck (m, size 1): as high as the hand goes, up on the toes */
-const SERVE_AT = 2.14;
+const SERVE_AT = 2.08;
 
 /* --- Serving ---------------------------------------------------------------------------------------- */
 
@@ -2877,7 +2879,7 @@ function replan() {
     const acc = youAre ? 60 : BURST;
     if (n === 1) return { i, kind: 'pass', r: meet(pu, pv, speed, reach, s, ...PASS_H, 99, acc), win: PASS_H, net: 99 };
     if (n === 2) return { i, kind: 'set', r: meet(pu, pv, speed, reach, s, ...SET_H, 99, acc), win: SET_H, net: 99 };
-    const top = youAre ? YOU_SPIKE : NPC_SPIKE;
+    const top = youAre ? YOU_SPIKE : hitsAt(i);
     const win: [number, number, number] = [top - 0.45, top + 0.15, top];
     const r = meet(pu, pv, speed, reach, s, ...win, 3.6, acc);
     if (r.ok) return { i, kind: 'spike', r, win, net: 3.6 };
@@ -3271,7 +3273,7 @@ function npcTouch(i: number, kind: Touch) {
     if (Math.random() < K.badSet) send(s * pick([rand(0.15, 0.4), rand(2.5, 3.6)]), tv + rand(-1, 1), 2.6, { top: rand(3.4, 4.2) });
     else {
       const err = K.set;
-      send(s * clamp(HIT_SPOT + rand(-err, err), 0.45, 2.5), clamp(tv + rand(-err, err), -HV + 0.4, HV - 0.4), youHit ? YOU_SPIKE : NPC_SPIKE, { top: rand(4.3, 4.6) });
+      send(s * clamp(HIT_SPOT + rand(-err, err), 0.45, 2.5), clamp(tv + rand(-err, err), -HV + 0.4, HV - 0.4), youHit ? YOU_SPIKE : hitsAt(partner(i)), { top: rand(4.3, 4.6) });
     }
     touchMove(w, 'set');
     sfx('volley', b.x, b.y, b.z, 0.3);
@@ -3687,7 +3689,7 @@ function yourSet(you: LawnYou, n: number, stretch: number, rel: number) {
   if (!yours('set', 'set', 0.3)) return;
   const [, mv] = posOf(partner(S.you));
   const err = (0.2 + stretch * 0.4 + (rel < 1.2 ? 0.4 : 0)) * trueness();
-  send(-clamp(HIT_SPOT + rand(-err, err), 0.45, 2.5), clamp(mv + rand(-err, err), -3, 3), NPC_SPIKE, { top: rand(4.3, 4.6) });
+  send(-clamp(HIT_SPOT + rand(-err, err), 0.45, 2.5), clamp(mv + rand(-err, err), -3, 3), hitsAt(partner(S.you)), { top: rand(4.3, 4.6) });
 }
 
 /** Bumped or set over the net: where you hold the keys, deep by default */

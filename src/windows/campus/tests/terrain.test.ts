@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import raw from '../../../data/campus.json';
 import { feetOn, foldAngle, smoothTerrain } from '../terrain';
+import { inPark } from '../skatepark';
 import { floorAt, groundAt, PITCHES } from '../world';
 
 const tiles = (() => {
@@ -83,7 +84,8 @@ describe('the campus ground', () => {
   it('is continuous underfoot: no step between two points 10 cm apart', () => {
     let worst = 0;
     for (let x = -600; x < 600; x += 7.3)
-      for (let z = -400; z < 500; z += 6.1) worst = Math.max(worst, Math.abs(groundAt(x + 0.1, z) - groundAt(x, z)), Math.abs(groundAt(x, z + 0.1) - groundAt(x, z)));
+      // (the skate park's bowl is steeper than any bank, and meant to be: skatepark.test.ts)
+      for (let z = -400; z < 500; z += 6.1) if (!inPark(x, z, 0.2)) worst = Math.max(worst, Math.abs(groundAt(x + 0.1, z) - groundAt(x, z)), Math.abs(groundAt(x, z + 0.1) - groundAt(x, z)));
     // the steepest banks run about 1 in 1
     expect(worst).toBeLessThan(0.15);
   });

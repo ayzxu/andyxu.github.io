@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { along, dismount, initialRide, mount, stepRide, type RideInput, type RideState } from '../drive';
 import { carTurn, initialCar, stepEngine } from '../carDrive';
+import { inPark } from '../skatepark';
 import { CAR_BODIES, CAR_SIZE, flatOut, sportsSpec, type CarBody } from '../sportsCars';
 import { ENTER_TIME, carSpot, enterCar, fits, sideOf } from '../carPark';
 import { DEFAULT_GARAGE, WHEEL_LABEL, barsFor, specFor, type Garage, type Spec, type Wheels } from '../vehicle';
@@ -233,6 +234,8 @@ const walls = (() => {
         if (!isFree(x, z, 2.6)) continue;
         let d = 0;
         while (d < 90 && clear(d)) d += 0.5;
+        // (nor the skate park's ledges and ramps: those a car goes up and over)
+        if (inPark(x + f.x * d, z + f.z * d, 2)) continue;
         if (d > 24 && d < 90 && Math.abs(groundAt(x + f.x * d, z + f.z * d) - groundAt(x, z)) < 2.5) {
           out.push({ x, z, h, d });
           break;

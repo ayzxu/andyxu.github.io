@@ -52,6 +52,8 @@ const WAISTED = 0.46;
 
 /** how quickly they lean to a ball (per second) */
 const LEAN_IN = 17;
+/** and how fast up to a ball that's a little over their reach, off the ground */
+const RISE_IN = 24;
 
 /** How far they're tipped by speeding up at `a` (m/s²): into it, never far */
 const tilt = (a: number) => 0.14 * Math.tanh((a * 0.013) / 0.14);
@@ -400,18 +402,28 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   if (tch && tch.kind !== 'foot' && !diving) {
     toBody(w, o, size, tch.x, tch.y, tch.z, at, drawAt.gx, drawAt.gz);
     if (!air) more = clamp(0.78 - at[1], 0, 0.36) * clamp(tch.w, 0, 1);
-    else if (tch.kind === 'palm' || tch.kind === 'wall') over = clamp(at[1] - arms.sy - (arms.upper + arms.fore + 0.07) * 0.97, 0, 0.3) * clamp(tch.w, 0, 1);
+    else if (tch.kind === 'palm' || tch.kind === 'wall') {
+      // (to where the palm goes, up behind the ball: the further out in front
+      // that is, the less of the arm's length is left to go up with)
+      toTorso(o, legs, at);
+      const r = tch.kind === 'palm' ? tch.r / size : 0;
+      const out = tch.kind === 'palm' ? Math.hypot(at[0] + arms.sx, at[2] - 0.6 * r - arms.sz) : 0;
+      const arm = (arms.upper + arms.fore + 0.07) * 0.97 + 0.5 * r;
+      // (asked for a little ahead of the arm, for the body to be there as it is)
+      over = clamp(at[1] + 0.4 * r - arms.sy - Math.sqrt(Math.max(0.09, arm * arm - out * out)), 0, 0.3) * clamp(tch.w * 1.5, 0, 1);
+    }
   }
   if (dt > 0) {
-    const e = Math.exp(-16 * dt);
+    let e = Math.exp(-16 * dt);
     let d = b.stoop - more;
     let j = b.stoopV + 16 * d;
     b.stoop = more + (d + j * dt) * e;
     b.stoopV = (b.stoopV - j * 16 * dt) * e;
+    e = Math.exp(-RISE_IN * dt);
     d = b.rise - over;
-    j = b.riseV + 16 * d;
+    j = b.riseV + RISE_IN * d;
     b.rise = over + (d + j * dt) * e;
-    b.riseV = (b.riseV - j * 16 * dt) * e;
+    b.riseV = (b.riseV - j * RISE_IN * dt) * e;
   }
   o.lift += b.rise;
   if (b.stoop > 0) {
