@@ -23,7 +23,7 @@ export class Flames {
     const profile: THREE.Vector2[] = [];
     for (let i = 0; i <= 14; i++) {
       const t = i / 14;
-      profile.push(new THREE.Vector2(Math.max(0.0001, 0.62 * Math.sqrt(Math.max(0, t < 0.18 ? 0.55 + 0.45 * Math.sin((t / 0.18) * Math.PI * 0.5) : 1)) * (t < 0.18 ? 1 : (1 - (t - 0.18) / 0.82) ** 0.8)), t));
+      profile.push(new THREE.Vector2(Math.max(0.0001, 0.62 * Math.sqrt(Math.max(0, t < 0.18 ? 0.55 + 0.45 * Math.sin((t / 0.18) * Math.PI * 0.5) : 1)) * (t < 0.18 ? 1 : Math.max(0, 1 - (t - 0.18) / 0.82) ** 0.8)), t));
     }
     const g = new THREE.LatheGeometry(profile, 12).rotateX(-Math.PI / 2);
     // (each layer of it: a pale one inside a coloured one)
@@ -53,7 +53,7 @@ export class Flames {
         varying float vAlong;
         varying float vFace;
         void main() {
-          float a = pow(vFace, 1.6) * pow(1.0 - vAlong, 0.9) * smoothstep(-0.02, 0.06, vAlong);
+          float a = pow(vFace, 1.6) * pow(clamp(1.0 - vAlong, 0.0, 1.0), 0.9) * smoothstep(-0.02, 0.06, vAlong);
           gl_FragColor = vec4(vHeat.rgb * a * vHeat.a, 1.0);
         }`,
     });
