@@ -1,6 +1,9 @@
 /* The controls page: opened with H or the ? button, it lists every key (or,
-   on a phone, every button), what you're doing now first */
+   on a phone, every button), what you're doing now first. A tab of the
+   sheet (Sheet.tsx): the things you can be doing down the side, the keys
+   for the one picked beside them. */
 import { controlsPage, type SectionId } from './controls';
+import { Rail } from './Rail';
 
 type Props = {
   now: SectionId;
@@ -14,38 +17,51 @@ type Props = {
 };
 
 export function ControlsPanel({ now, touch, canFull, full, onFull, onGuide, onDone }: Props) {
+  const page = controlsPage(now, touch, canFull);
   return (
-    <div className="campus-panel campus-controls" id="campus-controls" role="dialog" aria-label="Controls">
-      {controlsPage(now, touch, canFull).map((sec) => (
-        <section key={sec.id} aria-label={sec.title}>
-          <p className="campus-panel-title">{sec.title}</p>
-          <dl className="campus-keys">
-            {sec.rows.map((r, i) => (
-              <div key={i}>
-                <dt>
-                  {r.keys.map((k, j) => (
-                    <kbd key={j}>{k}</kbd>
-                  ))}
-                </dt>
-                <dd>{r.what}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ))}
-      {onGuide && (
-        <button type="button" className="mac-button" onClick={onGuide}>
-          Show me with Kit
+    <div className="campus-sheet-body campus-controls" id="campus-controls" role="tabpanel" aria-label="Controls">
+      <Rail
+        // (what you're doing changes under the page: it opens on that again)
+        key={now}
+        label="Controls for"
+        groups={page.map((sec) => ({
+          id: sec.id,
+          title: sec.title,
+          note: sec.id === now ? 'now' : undefined,
+          body: (
+            <>
+              <p className="campus-panel-title">{sec.title}</p>
+              <dl className="campus-keys">
+                {sec.rows.map((r, i) => (
+                  <div key={i}>
+                    <dt>
+                      {r.keys.map((k, j) => (
+                        <kbd key={j}>{k}</kbd>
+                      ))}
+                    </dt>
+                    <dd>{r.what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          ),
+        }))}
+      />
+      <div className="campus-sheet-foot">
+        {onGuide && (
+          <button type="button" className="mac-button" onClick={onGuide}>
+            Show me with Kit
+          </button>
+        )}
+        {canFull && (
+          <button type="button" className="mac-button" aria-pressed={full} onClick={onFull}>
+            {full ? 'Leave full screen' : 'Full screen'}
+          </button>
+        )}
+        <button type="button" className="mac-button default" onClick={onDone}>
+          Done
         </button>
-      )}
-      {canFull && (
-        <button type="button" className="mac-button" aria-pressed={full} onClick={onFull}>
-          {full ? 'Leave full screen' : 'Full screen'}
-        </button>
-      )}
-      <button type="button" className="mac-button default" onClick={onDone}>
-        Done
-      </button>
+      </div>
     </div>
   );
 }

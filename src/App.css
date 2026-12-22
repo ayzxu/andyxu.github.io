@@ -4089,7 +4089,7 @@ button.chess-move-san.current {
   text-align: center;
 }
 
-.campus-panel input[type="radio"] {
+:is(.campus-panel, .campus-sheet) input[type="radio"] {
   position: absolute;
   opacity: 0;
   width: 1px;
@@ -4098,7 +4098,7 @@ button.chess-move-san.current {
   pointer-events: none;
 }
 
-.campus-panel label:has(> input[type="radio"]:focus-visible) {
+:is(.campus-panel, .campus-sheet) label:has(> input[type="radio"]:focus-visible) {
   outline: 2px dotted #000000;
   outline-offset: 2px;
 }
@@ -4501,10 +4501,8 @@ button.chess-move-san.current {
   overscroll-behavior: contain;
 }
 
-.campus-settings,
 .campus-garage,
 .campus-closet,
-.campus-controls,
 .campus-tour {
   width: 300px;
   /* (wider than the column on a small window: it grows to the left) */
@@ -5721,7 +5719,8 @@ button.chess-move-san.current {
 }
 
 /* (a panel open: she waits behind it, rather than half under it) */
-.campus-hud:has(> .campus-side > .campus-panel) > .campus-guide {
+.campus-hud:has(> .campus-side > .campus-panel) > .campus-guide,
+.campus-hud:has(> .campus-sheet) > .campus-guide {
   display: none;
 }
 
@@ -5915,6 +5914,386 @@ button.chess-move-san.current {
     outline: 3px solid #f2b134;
     outline-offset: 3px;
   }
+}
+
+/* --- The sheet: controls, settings and what's under the hood, a tab each,
+   in one card in the middle of the view (Sheet.tsx) ----------------------- */
+.campus-sheet {
+  position: absolute;
+  z-index: 8;
+  top: 50%;
+  left: 50%;
+  width: min(720px, calc(100% - 20px));
+  height: min(500px, calc(100% - 20px));
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 2px solid #000000;
+  box-shadow: 4px 4px 0 #000000;
+  transform: translate(-50%, -50%);
+  animation: campus-sheet-in 0.16s ease-out both;
+}
+
+@keyframes campus-sheet-in {
+  from {
+    transform: translate(-50%, calc(-50% + 10px));
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-sheet {
+    animation: none;
+  }
+}
+
+/* (the buttons wait behind it: no slivers of them round its edge) */
+.campus-hud:has(> .campus-sheet) > .campus-side {
+  visibility: hidden;
+}
+
+/* (a title bar's stripes, the tabs set into it) */
+.campus-sheet-bar {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 2px solid #000000;
+  background: repeating-linear-gradient(#ffffff 0 2px, #000000 2px 3px);
+}
+
+.campus-sheet-tabs {
+  display: flex;
+  min-width: 0;
+}
+
+.campus-sheet-tabs button,
+.campus-sheet-close {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #ffffff;
+  color: #000000;
+  cursor: pointer;
+}
+
+.campus-sheet-tabs button {
+  padding: 10px 12px 9px;
+  border-right: 2px solid #000000;
+  font-family: "Press Start 2P", monospace;
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.campus-sheet-tabs button[aria-selected="true"] {
+  background: #000000;
+  color: #ffffff;
+}
+
+.campus-sheet-close {
+  width: 34px;
+  border-left: 2px solid #000000;
+  font-family: "VT323", monospace;
+  font-size: 26px;
+  line-height: 1;
+}
+
+.campus-sheet-tabs button:focus-visible,
+.campus-sheet-close:focus-visible,
+.campus-rail-list button:focus-visible {
+  outline: 2px dotted #000000;
+  outline-offset: -5px;
+}
+
+.campus-sheet-tabs button[aria-selected="true"]:focus-visible,
+.campus-rail-list button[aria-selected="true"]:focus-visible {
+  outline-color: #ffffff;
+}
+
+.campus-sheet-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.campus-sheet > .campus-pause {
+  padding: 10px 12px;
+  border-bottom: 2px solid #000000;
+}
+
+.campus-sheet-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 2px solid #000000;
+}
+
+/* The rail: headings down the left, the one picked beside them (Rail.tsx) */
+.campus-rail {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.campus-rail-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+  border-right: 2px solid #000000;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.campus-rail-list button {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: #000000;
+  font-family: "VT323", monospace;
+  font-size: 19px;
+  line-height: 1.15;
+  text-align: left;
+  cursor: pointer;
+}
+
+.campus-rail-list button:hover {
+  text-decoration: underline;
+}
+
+.campus-rail-list button[aria-selected="true"] {
+  background: #000000;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.campus-rail-list em {
+  flex: none;
+  padding: 2px 3px 1px;
+  border: 1px solid currentColor;
+  font-family: "Press Start 2P", monospace;
+  font-size: 6px;
+  font-style: normal;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.campus-rail-pane {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 16px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.campus-rail-pane[hidden] {
+  display: none;
+}
+
+.campus-rail-pane > .campus-panel-title:first-child {
+  margin-top: 0;
+}
+
+.campus-sheet .campus-keys {
+  gap: 6px;
+}
+
+.campus-sheet .campus-keys div {
+  grid-template-columns: 108px 1fr;
+  gap: 12px;
+}
+
+.campus-sheet .campus-keys dd {
+  font-size: 18px;
+}
+
+.campus-sheet .campus-keys kbd {
+  font-size: 17px;
+}
+
+/* dragging a slider, the sheet gets out of the way of what it changes: only
+   that slider stays, over the view */
+.campus-sheet:has(.settings-slider:active) {
+  visibility: hidden;
+}
+
+.campus-sheet .campus-slider:has(.settings-slider:active) {
+  visibility: visible;
+  background: #ffffff;
+  outline: 2px solid #000000;
+  outline-offset: 6px;
+}
+
+/* Under the hood (TechPanel.tsx) */
+.campus-tech-card {
+  display: grid;
+  gap: 5px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed #000000;
+}
+
+.campus-tech-card:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.campus-tech-card h3 {
+  margin: 0;
+  font-family: "Press Start 2P", monospace;
+  font-size: 10px;
+  font-weight: normal;
+  line-height: 1.5;
+}
+
+.campus-tech-card p {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.15;
+}
+
+.campus-tech-card b {
+  display: inline-block;
+  margin-right: 7px;
+  padding: 3px 4px 2px;
+  background: #000000;
+  color: #ffffff;
+  font-family: "Press Start 2P", monospace;
+  font-size: 6px;
+  font-weight: normal;
+  line-height: 1;
+  text-transform: uppercase;
+  vertical-align: 3px;
+}
+
+.campus-tech-card .campus-tech-try[hidden] {
+  display: none;
+}
+
+.campus-tech-card .campus-tech-try {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.campus-tech-card .campus-tech-from {
+  font-size: 14px;
+  color: #555555;
+}
+
+/* a short view (a phone on its side): less round the edges, more page */
+@container campus-hud (max-height: 440px) {
+  .campus-sheet-tabs button {
+    padding-top: 7px;
+    padding-bottom: 6px;
+  }
+
+  .campus-sheet-foot {
+    padding: 4px 8px;
+  }
+
+  .campus-sheet-foot .mac-button {
+    min-height: 28px;
+    height: 28px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .campus-rail-list {
+    padding: 3px 0;
+  }
+
+  .campus-rail-pane {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+}
+
+/* a narrow view: the headings in a row along the top instead */
+@container campus-hud (max-width: 560px) {
+  .campus-sheet-tabs button {
+    padding: 9px 7px 8px;
+    font-size: 8px;
+  }
+
+  .campus-rail {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .campus-rail-list {
+    flex-direction: row;
+    gap: 4px;
+    padding: 5px 6px;
+    border-right: 0;
+    border-bottom: 2px solid #000000;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .campus-rail-list button {
+    padding: 1px 7px;
+    border: 1px solid #000000;
+    white-space: nowrap;
+  }
+
+  .campus-rail-pane {
+    padding: 10px 12px 12px;
+  }
+
+  .campus-sheet .campus-keys div {
+    grid-template-columns: 92px 1fr;
+    gap: 8px;
+  }
+}
+
+/* The line of what matters now, as key caps (prompts.ts) */
+.campus-hint {
+  display: flex;
+  flex-wrap: wrap-reverse;
+  gap: 3px 6px;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.campus-hint > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  background: #ffffff;
+  border: 1px solid #000000;
+  box-shadow: 1px 1px 0 #000000;
+}
+
+.campus-hint > span:has(> kbd) {
+  padding-left: 2px;
+}
+
+.campus-hint kbd {
+  min-width: 18px;
+  padding: 0 5px;
+  background: #000000;
+  color: #ffffff;
+  font-family: "VT323", monospace;
+  font-size: 16px;
+  line-height: 1.1;
+  text-align: center;
 }
 
 /* --- The campus on a touch screen (CampusWindow: .is-touch) ------------------
@@ -6494,4 +6873,10 @@ button.chess-move-san.current {
   .is-touch .campus-topple.is-ready .campus-race-time {
     font-size: 22px;
   }
+}
+
+.is-touch .campus-sheet {
+  top: calc(50% + (var(--touch-top) - var(--touch-bottom)) / 2);
+  width: min(720px, calc(100% - var(--touch-left) - var(--touch-right) - 12px));
+  height: min(500px, calc(100% - var(--touch-top) - var(--touch-bottom) - 12px));
 }
