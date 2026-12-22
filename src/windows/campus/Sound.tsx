@@ -25,6 +25,7 @@ import type { Lighting } from './graphics';
 import type { PlayerState } from './runner';
 import { CAR_TONE, CarSound, playCar } from './carSound';
 import { isCarBody } from './sportsCars';
+import { SkateVoice, skateShot } from './skateSound';
 
 type SoundProps = {
   player: React.RefObject<PlayerState>;
@@ -257,6 +258,7 @@ class Soundscape {
   readonly synth = new Synth();
   private engine: Engine;
   private tyres: Tyres;
+  private board: SkateVoice;
   private jet: { voice: Voice; hiss: BiquadFilterNode; roar: GainNode };
   private wind: { voice: Voice; band: BiquadFilterNode; whistle: BiquadFilterNode; whistleGain: GainNode; gust: number };
   private night: { out: GainNode };
@@ -274,6 +276,7 @@ class Soundscape {
     const { ctx } = this.synth;
     this.engine = this.makeEngine();
     this.tyres = this.makeTyres();
+    this.board = new SkateVoice(this.synth);
 
     /* the jetpack: a roar of noise, brighter the harder it fires */
     {
@@ -503,7 +506,9 @@ class Soundscape {
     this.prev.thrust = s.jet.thrust;
 
     this.updateEngine(dt, t, s, spec, riding);
-    this.updateTyres(t, s, riding);
+    this.updateTyres(t, s, riding && spec.body !== 'skate');
+    const boarding = riding && spec.body === 'skate';
+    this.board.update(s.ride, boarding, boarding && !s.ride.skate.board && surfaceAt(s.ride.x, s.ride.y, s.ride.z) === 'grass', t);
 
     /* the jetpack */
     const thrust = s.jet.thrust;
@@ -852,6 +857,13 @@ class Soundscape {
         sy.tone(o, t, { type: 'sawtooth', f: 55, f2: 95, gain: 0.1, decay: 0.5, filter: 400 });
         sy.thud(o, t, 0.18, 160, 0.05);
         length = 0.8;
+        break;
+      case 'pop':
+      case 'flick':
+      case 'clack':
+      case 'clank':
+      case 'score':
+        length = skateShot(sy, o, t, ev.kind, k);
         break;
       case 'rideLand': {
         const g = clamp(k, 0.3, 1.6);

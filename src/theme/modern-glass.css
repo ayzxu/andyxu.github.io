@@ -658,6 +658,24 @@
   color: var(--m-label-2);
 }
 
+:root[data-theme="modern"] .campus-combo {
+  font-family: var(--m-font);
+  font-weight: 600;
+}
+
+:root[data-theme="modern"] .campus-combo b {
+  font-family: var(--m-font);
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+}
+
+:root[data-theme="modern"] .campus-skate-run .campus-race-where {
+  color: var(--m-label);
+  font-size: 19px;
+}
+
 :root[data-theme="modern"] .campus-fuel {
   border-radius: var(--m-radius-pill);
   padding: 6px 12px;

@@ -12,8 +12,9 @@ import { ENCLOSURES, HOOPS } from './venues';
 import { SPIKE, VOLLEY, lawnCourts } from './lawn';
 import { MIDWAY_ARRIVE, WHEEL } from './carnival';
 import { goalWorld, goals } from './goal';
+import { PARK_ARRIVE, PARK_NAME, parkX, parkZ } from './skatepark';
 
-export type ActivityId = '__chess' | '__carnival' | '__hoops' | '__tennis' | '__volley' | '__spike' | '__penalty' | '__kick' | '__topple' | '__ferris' | '__fence';
+export type ActivityId = '__chess' | '__carnival' | '__hoops' | '__tennis' | '__volley' | '__spike' | '__penalty' | '__kick' | '__topple' | '__skate' | '__ferris' | '__fence';
 
 export type Activity = {
   id: ActivityId;
@@ -171,6 +172,13 @@ export const ACTIVITIES: Activity[] = [
       const [tx, tz] = pitchWorld(TRACK, TRACK.straight / 2, out);
       return facing(x, z, tx, tz, -0.05);
     },
+  },
+  {
+    id: '__skate',
+    label: 'Skatepark',
+    place: PARK_NAME,
+    // on the open concrete between the bowl and the spine, the lot ahead of you
+    arrive: () => facing(parkX(PARK_ARRIVE.u, PARK_ARRIVE.v), parkZ(PARK_ARRIVE.u, PARK_ARRIVE.v), parkX(-2, -6), parkZ(-2, -6), -0.16),
   },
   {
     id: '__ferris',

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { initialRide, stepRide, type RideInput, type RideState } from '../drive';
 import * as THREE from 'three';
 import { OLLIE, PUSH_OFF, TRICKS, initialSkate, landCrouch, popPitch, pushPower, skateLine, skateYaw, stumbling, type SkateState } from '../skate';
-import { buildRunner, poseRider, poseSkater } from '../runner';
+import { LEVEL, poseSkater } from '../skatePose';
+import { buildRunner, poseRider } from '../runner';
 import { SKATE_HIPS, loadGarage, specFor, type Garage } from '../vehicle';
 import { PARAPET, PITCHES, floorAt, lipStops, overLip } from '../world';
 
@@ -29,7 +30,11 @@ function fly(r: RideState, input: (frame: number) => RideInput, s = spec) {
   return n;
 }
 
-const ollie = (r: RideState) => stepRide(r, spec, { ...idle, drift: true }, DT);
+/** Tap the button and hold it till it's popped: the knees bend for it first,
+    a moment (WIND_UP) */
+function ollie(r: RideState, input: RideInput = idle) {
+  for (let i = 0; i < 20 && !r.airborne; i++) stepRide(r, spec, { ...input, drift: true }, DT);
+}
 
 describe('the skateboard', () => {
   it('is a ride of its own: slower than a scooter, stood on, and saved with the garage', () => {
@@ -44,6 +49,8 @@ describe('the skateboard', () => {
 
   it('pops an ollie on the drift button, even stood still', () => {
     const r = onTheField(0);
+    stepRide(r, spec, { ...idle, drift: true }, DT);
+    expect(r.airborne).toBe(false);
     ollie(r);
     expect(r.airborne).toBe(true);
     expect(r.vy).toBeGreaterThan(OLLIE - 1);
@@ -61,13 +68,14 @@ describe('the skateboard', () => {
     expect(r.skate.total).toBe(TRICKS.kickflip.points);
     expect(r.boost).toBeGreaterThan(0);
     expect(r.skate.flip).toBe(0);
-    expect(skateLine(r.skate)).toEqual({ text: 'Kickflip · 300', state: 'landed' });
+    expect(skateLine(r.skate)).toEqual({ text: 'Kickflip', sum: '300', state: 'landed' });
   });
 
   it('does not flip when go was already held at the pop', () => {
     const r = onTheField();
     stepRide(r, spec, { ...idle, throttle: 1 }, DT);
-    stepRide(r, spec, { ...idle, throttle: 1, drift: true }, DT);
+    ollie(r, { ...idle, throttle: 1 });
+    expect(r.airborne).toBe(true);
     fly(r, () => ({ ...idle, throttle: 1, drift: true }));
     expect(r.skate.call).toBeNull();
   });
@@ -106,24 +114,24 @@ describe('the skateboard', () => {
   it('only bails coming down sideways, and loses its speed', () => {
     const r = onTheField();
     ollie(r);
-    fly(r, () => ({ ...idle, steer: 0.35 }));
+    fly(r, () => ({ ...idle, steer: 0.25 }));
     expect(r.skate.call).toMatchObject({ bail: true });
     expect(r.speed).toBeLessThan(3);
-    expect(skateLine(r.skate)).toEqual({ text: 'Bail', state: 'bail' });
+    expect(skateLine(r.skate)).toEqual({ text: 'Bail', sum: '', state: 'bail' });
     // (rolling gently, you only stumble; at speed the board stops and you don't: marked
     // for the scene to throw you, kept negative for a bail, the way you were going)
     expect(r.thrown).toBe(0);
     const fast = onTheField();
     fast.speed = 11;
     ollie(fast);
-    fly(fast, () => ({ ...idle, steer: 0.35 }));
+    fly(fast, () => ({ ...idle, steer: 0.25 }));
     expect(fast.skate.call).toMatchObject({ bail: true });
     expect(fast.thrown).toBeLessThan(-7);
     expect(fast.thrownX * -Math.sin(fast.heading) + fast.thrownZ * -Math.cos(fast.heading)).toBeGreaterThan(0.9);
     // a quarter of the way round is near enough straight
     const off = onTheField();
     ollie(off);
-    fly(off, () => ({ ...idle, steer: 0.18 }));
+    fly(off, () => ({ ...idle, steer: 0.12 }));
     expect(off.skate.call).toBeNull();
     expect(off.skate.stumble).toBe(0);
   });
@@ -221,7 +229,7 @@ describe('the skateboard', () => {
   it('bails landing sideways', () => {
     const r = onTheField();
     ollie(r);
-    fly(r, () => ({ ...idle, steer: 0.35 }));
+    fly(r, () => ({ ...idle, steer: 0.25 }));
     expect(r.skate.call).toMatchObject({ bail: true });
   });
 
@@ -309,7 +317,7 @@ describe('the skateboard', () => {
       rig.root.position.set(0, seatY, 0);
       rig.root.rotation.set(0, skateYaw(sk), 0);
       poseRider(rig, { phase: 0, time: 0, air: 0, bank: 0 }, 'skate', 0, 0, 0, 0);
-      poseSkater(rig, sk, 0, seatY);
+      poseSkater(rig, sk, LEVEL, seatY, 0);
       rig.root.updateMatrixWorld(true);
       return [0, 1].map((i) => rig.ankle[i].getWorldPosition(at).toArray());
     };
@@ -317,8 +325,9 @@ describe('the skateboard', () => {
     for (const stance of [1, -1] as const) {
       const back = stance > 0 ? 0 : 1;
       const rolling = pose({ ...initialSkate(), stance });
+      // (stood across it, the shoes in the middle of the deck: their ankles a little behind that)
       for (const foot of rolling) {
-        expect(foot[0]).toBeCloseTo(0, 2);
+        expect(foot[0]).toBeCloseTo(-0.045 * stance, 2);
         expect(foot[1]).toBeCloseTo(deck + 0.09, 2);
       }
       expect(rolling[back][2]).toBeCloseTo(-0.21, 2);
@@ -348,7 +357,7 @@ describe('the skateboard', () => {
     rig.root.position.set(0, seatY, 0);
     rig.root.rotation.set(0, skateYaw(sk), 0);
     poseRider(rig, { phase: 0, time: 0, air: 0, bank: 0 }, 'skate', 0, 0, 0, 0);
-    poseSkater(rig, sk, 0, seatY);
+    poseSkater(rig, sk, LEVEL, seatY, 0);
     rig.root.updateMatrixWorld(true);
     const at = new THREE.Vector3();
     expect(rig.ankle[1].getWorldPosition(at).y).toBeCloseTo(0.09, 2);
@@ -373,7 +382,7 @@ describe('the skateboard', () => {
 
     const b = onTheField();
     ollie(b);
-    fly(b, () => ({ ...idle, steer: 0.35 }));
+    fly(b, () => ({ ...idle, steer: 0.25 }));
     expect(stumbling(b.skate)).toBeGreaterThan(0.9);
     // no pushing till you've got your feet back
     stepRide(b, spec, { ...idle, throttle: 1 }, DT);

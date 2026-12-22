@@ -4589,6 +4589,85 @@ button.chess-move-san.current {
   line-height: 1.2;
 }
 
+/* On a skateboard: the line of tricks across the view, and what it comes to
+   (SkateHud.tsx). Bigger as it lands; and the score run's card is the race's */
+.campus-combo {
+  position: absolute;
+  bottom: 74px;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: min(760px, calc(100% - 40px));
+  transform: translateX(-50%);
+  color: #ffffff;
+  font-size: 17px;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow: 0 0 3px #000000, 0 1px 3px #000000, 0 2px 8px rgba(0, 0, 0, 0.6);
+  text-wrap: balance;
+  opacity: 0;
+  transition: opacity 0.35s;
+  pointer-events: none;
+}
+
+.campus-combo b {
+  font-family: "Press Start 2P", monospace;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.campus-combo:not([data-state=""]) {
+  opacity: 1;
+  transition-duration: 0.08s;
+}
+
+.campus-combo[data-state="landed"] b {
+  color: #ffc845;
+}
+
+.campus-combo[data-state="bail"] {
+  color: #ff6b7d;
+}
+
+.campus-combo.is-landed[data-state="landed"] {
+  animation: campus-combo-land 0.42s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+@keyframes campus-combo-land {
+  0% {
+    transform: translateX(-50%) scale(1.32);
+  }
+  100% {
+    transform: translateX(-50%) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-combo.is-landed[data-state="landed"] {
+    animation: none;
+  }
+}
+
+.campus-skate-run[hidden] {
+  display: none;
+}
+
+.campus-skate-run .campus-race-where {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+}
+
+.campus-race-time[data-low="yes"] {
+  color: #c41230;
+}
+
+.campus-skate-run .campus-race-hint:empty {
+  display: none;
+}
+
 /* On foot, a bunny-hop chain's speed (only while there is one) */
 .campus-hop[hidden] {
   display: none !important;
@@ -6398,6 +6477,17 @@ button.chess-move-san.current {
   left: var(--touch-left);
   max-width: min(260px, calc(100% - 150px));
   transform: none;
+}
+
+/* (above the thumbs) */
+.is-touch .campus-combo {
+  bottom: calc(var(--touch-bottom) + 174px);
+  width: min(420px, calc(100% - 32px));
+  font-size: 15px;
+}
+
+.is-touch .campus-combo b {
+  font-size: 17px;
 }
 
 /* the field goal's buttons: above the thumbs (on its side, between them) */

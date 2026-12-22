@@ -14,6 +14,9 @@ export const MOVE_KEYS = new Set([
 /** Photo mode's camera flies on these as well: up and down */
 export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC']);
 
+/** On a skateboard, a trick each: kickflip, heelflip, shove-it (CampusScene.tsx reads them) */
+export const SKATE_KEYS = new Set(['KeyQ', 'KeyR', 'KeyC']);
+
 /** The other keys the view answers to (its key handler's cases), besides
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
@@ -37,7 +40,7 @@ export const keyLabel = (code: string) =>
           : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'skate' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -85,8 +88,24 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['A', 'D'], what: 'Steer' },
       { keys: ['Shift'], what: 'Hold while steering to drift, let go to boost' },
       { keys: ['N'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
-      { keys: ['Shift'], what: 'On the skateboard: tap to ollie; in the air, tap W to kickflip, S to shove-it, Shift to heelflip, and (Shift let go) hold A or D to spin. Run into a wall or the lip of a deck to grind along it; steer away or ollie to come off' },
       { keys: ['E'], what: 'Get off, or out of a car' },
+    ],
+  },
+  {
+    id: 'skate',
+    title: 'Skateboarding',
+    rows: [
+      { keys: ['E'], what: 'In the Tartan Skatepark (Go to… Skatepark), on foot: get on a board, whatever ride is in your garage' },
+      { keys: ['W'], what: 'Push. On a ramp, hold it to pump for speed, and at the lip to fly off it' },
+      { keys: ['S'], what: 'Drag a foot to slow down; with A or D at speed, a powerslide' },
+      { keys: ['A', 'D'], what: 'Carve; stood still, turn on the spot; in the air, spin' },
+      { keys: ['Space', 'Shift'], what: 'Ollie. Held over a ramp, grab the board' },
+      { keys: ['Q'], what: 'Kickflip (or W, in the air)' },
+      { keys: ['R'], what: 'Heelflip (or Space again, in the air)' },
+      { keys: ['C'], what: 'Shove-it (or S, in the air). With a flip, a varial; twice, a 360' },
+      { keys: ['Space'], what: 'Held as you come down on a rail, a ledge or a ramp’s lip: grind it. W or S as you land picks a nosegrind or a 5-0, steering a boardslide. Outside the park, run along a wall or a kerb' },
+      { keys: ['S'], what: 'Held as you land: a manual, to join one trick to the next' },
+      { keys: ['B'], what: 'In the park: a score run, 75 seconds' },
     ],
   },
   {
@@ -243,8 +262,20 @@ const TOUCH: ControlSection[] = [
       { keys: ['Stick'], what: 'Push up to go, down to brake, sideways to steer' },
       { keys: ['Drift'], what: 'Hold while steering to drift, let go to boost' },
       { keys: ['Turbo'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
-      { keys: ['Drift'], what: 'On the skateboard: tap to ollie; in the air, flick the stick up to kickflip, down to shove-it, tap Drift to heelflip, and (Drift let go) hold it sideways to spin. Run into a wall or the lip of a deck to grind along it; steer away or ollie to come off' },
       { keys: ['Exit'], what: 'Get off, or out of a car' },
+    ],
+  },
+  {
+    id: 'skate',
+    title: 'Skateboarding',
+    rows: [
+      { keys: ['Skate'], what: 'In the Tartan Skatepark (Go to… Skatepark), on foot: get on a board, whatever ride is in your garage' },
+      { keys: ['Stick'], what: 'Up to push, and to pump on a ramp; down to drag a foot, or down and sideways to powerslide; sideways to carve, or to spin in the air' },
+      { keys: ['Ollie'], what: 'Ollie; tapped again in the air, a heelflip. Held over a ramp, grab the board; held as you come down on a rail, a ledge or a ramp’s lip, grind it' },
+      { keys: ['Flip'], what: 'Kickflip, from the ground or in the air' },
+      { keys: ['Shuv'], what: 'Shove-it. With a flip, a varial; twice, a 360' },
+      { keys: ['Stick'], what: 'Down as you land: a manual, to join one trick to the next' },
+      { keys: ['Run'], what: 'In the park: a score run, 75 seconds' },
     ],
   },
   {
