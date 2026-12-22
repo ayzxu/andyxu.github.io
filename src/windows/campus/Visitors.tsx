@@ -13,6 +13,7 @@ import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { WingTrail } from './wingTrail';
 import { standAt } from './world';
 import { CampusOnline, ONLINE_URL, stateOf } from './online';
+import { mapBlips } from './campusMap';
 import { seated } from './ferris';
 import type { HudEls } from './CampusScene';
 import { FLAG, LOOKS, ROOM_SIZE, S, STATE_LENGTH, type State } from './onlineProtocol';
@@ -124,11 +125,14 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
         map.delete(id);
       }
     }
+    // (on the map too, while it's open)
+    if (mapBlips.open) mapBlips.others.length = 0;
     const human = crowd?.human;
     human?.begin();
     for (const p of online.peers.values()) {
       let v = map.get(p.id);
       const visible = online.sample(p.id, theirs);
+      if (visible && mapBlips.open) mapBlips.others.push({ x: theirs[S.x], z: theirs[S.z] });
       if (!v) {
         if (!visible) continue;
         v = meet(p.id, p.look);

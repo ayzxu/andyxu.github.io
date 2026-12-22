@@ -19,18 +19,21 @@
 import * as THREE from 'three';
 import type { Rig } from './runner';
 import { PUSH_OFF, PUSH_ON, PUSH_STEP, SKATE_TUCK, STUMBLE, TRICKS, WIND_UP, landCrouch, popPitch, skateYaw, stumbling, type SkateState } from './skate';
+import { BIGS, GRABS, curled, offIt, type GrabKind } from './skateAir';
 import { SKATE_HIPS } from './vehicle';
 import { PARK } from './skatepark';
 import type { RideState } from './drive';
 
 /** What the ride's doing under them: the steering (left +), its speed, its
-    lean into a turn (radians, left), the world's up in the board's space,
+    lean into a turn (radians, left in the board's space, and along it if
+    it's been spun away from the way it's going), the world's up in that,
     how hard a curve presses them down (0…1) and how hard they're pumping */
-export type SkateFeel = { steer: number; speed: number; lean: number; up: readonly [number, number, number]; press: number; pump: number };
-export const LEVEL: SkateFeel = { steer: 0, speed: 0, lean: 0, up: [0, 1, 0], press: 0, pump: 0 };
+export type SkateFeel = { steer: number; speed: number; lean: number; along: number; up: readonly [number, number, number]; press: number; pump: number };
+export const LEVEL: SkateFeel = { steer: 0, speed: 0, lean: 0, along: 0, up: [0, 1, 0], press: 0, pump: 0 };
 
-/** Where the board is, against where it rests: up, and turned */
-export type DeckPose = { y: number; pitch: number; yaw: number; roll: number };
+/** Where the board is, against where it rests: to its left, up, ahead, and turned */
+export type DeckPose = { x: number; y: number; z: number; pitch: number; yaw: number; roll: number };
+export const newDeck = (): DeckPose => ({ x: 0, y: 0, z: 0, pitch: 0, yaw: 0, roll: 0 });
 
 /** From the middle of the deck to its trucks, metres */
 const TRUCK = 0.21;
@@ -41,6 +44,12 @@ const DECK_FRONT = 0.2;
 const DECK_BACK = -0.21;
 const POP_FRONT = 0.09;
 const POP_BACK = -0.31;
+/** How far the hips are below SKATE_HIPS stood easy on it: less than
+    nothing, so the knees are a third of a right angle off straight. (They
+    were at a right angle, near enough: sat in a chair that wasn't there.) */
+const EASY = -0.07;
+/** …and at the lowest: thighs level */
+const LOWEST = 0.45;
 /** The middle of a shoe's this far ahead of its ankle, metres: stood across
     the deck, it's the shoe that's in the middle of it */
 const SHOE = 0.045;
@@ -59,7 +68,7 @@ const smooth = (a: number, b: number, v: number) => {
 const between = (a: number, b: number, c: number, d: number, v: number) => smooth(a, b, v) * (1 - smooth(c, d, v));
 
 /** How far crouched for the pop, 0…1, and straightening out of it after */
-const wound = (sk: SkateState) => (sk.wind > 0 ? smooth(0, 0.8, 1 - sk.wind / WIND_UP) : sk.popped ? 1 - smooth(0, 0.07, sk.airT) : 0);
+const wound = (sk: SkateState) => (sk.wind > 0 ? smooth(0, 0.8, 1 - sk.wind / WIND_UP) : sk.popped ? 1 - smooth(0, 0.11, sk.airT) : 0);
 
 /** How far through the flip going on, 0…1 (1: there's none) */
 const through = (sk: SkateState) => (sk.trick ? Math.min(1, sk.trick.t / TRICKS[sk.trick.kind].T) : 1);
@@ -68,6 +77,7 @@ const through = (sk: SkateState) => (sk.trick ? Math.min(1, sk.trick.t / TRICKS[
 export function deckPose(sk: SkateState, out: DeckPose): DeckPose {
   const wob = stumbling(sk);
   const p = popPitch(sk);
+  out.x = out.z = 0;
   out.pitch = p;
   out.yaw = sk.shuv + 0.28 * wob * Math.sin((1 - wob) * 14);
   out.roll = sk.flip;
@@ -87,7 +97,62 @@ export function deckPose(sk: SkateState, out: DeckPose): DeckPose {
     out.y += (Math.abs(Math.sin(tip)) * TRUCK - (rail.style === 'slide' ? 0.075 : 0.05)) * on;
     out.roll += 0.05 * on * Math.sin(rail.d * 5.1);
   }
+  // held: brought up to the hand, and tipped toward it
+  const st = sk.stance;
+  const g = sk.grab;
+  if (g > 0.001) {
+    const kind = sk.air.grab;
+    if (kind === 'nose') out.pitch += 0.42 * g;
+    else if (kind === 'tail') out.pitch -= 0.4 * g;
+    else if (kind === 'indy') out.roll += 0.3 * st * g;
+    else if (kind === 'stale') out.roll -= 0.24 * st * g;
+    else {
+      // (a method: pulled up behind you, its underside showing)
+      out.x -= 0.41 * st * g;
+      out.roll -= 1.02 * st * g;
+    }
+    out.y += (kind === 'method' ? 0.46 : 0.05) * g;
+  }
+  // and off your feet, in a hand or two
+  const off = offIt(sk.air);
+  if (off > 0.001) {
+    const big = sk.air.big;
+    if (big === 'christ') {
+      // out at the end of the back arm, hung nose down, its underside behind you
+      // (it swings out to the side first, then up: not through your legs)
+      out.x += st * 0.84 * (1 - (1 - off) ** 2);
+      out.y += (SKATE_HIPS + 0.5) * off * off;
+      out.pitch -= 1.5 * off;
+    } else if (big === 'superman') {
+      // across in front of you, a hand to each end
+      out.y += (SKATE_HIPS + 0.16) * off;
+      out.z += 0.98 * off * (2 - off);
+      out.yaw += st * (Math.PI / 2) * off;
+      out.pitch += 0.3 * off;
+    } else if (big === 'airwalk') {
+      // up in front by the nose, clear of the feet
+      out.x += st * 0.24 * off;
+      out.y += 0.66 * off;
+      out.z += 0.14 * off;
+      out.pitch += 0.75 * off;
+      out.roll += 0.5 * st * off;
+    } else {
+      // stood on its tail, the nose up in both hands
+      out.x += st * 0.1 * off;
+      out.y += 0.34 * off;
+      out.z += 0.06 * off;
+      out.pitch += 0.95 * off;
+    }
+  }
   return out;
+}
+
+const deckQ = new THREE.Quaternion();
+/** A point on the board (from the middle of the top of it: to its left, up,
+    ahead), as `d` has it, in the board's space from the seat */
+function onDeck(d: DeckPose, x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+  deckQ.setFromEuler(euler.set(-d.pitch, d.yaw, d.roll));
+  return out.set(x, y, z).applyQuaternion(deckQ).add(shifted.set(d.x, d.y - SKATE_HIPS, d.z));
 }
 
 /* --- What each figure remembers from frame to frame ------------------------------------ */
@@ -96,6 +161,8 @@ export function deckPose(sk: SkateState, out: DeckPose): DeckPose {
 type Sway = [number, number];
 type Body = {
   primed: boolean;
+  /** which foot was forward: it changes over as they come down turned round */
+  stance: number;
   time: number;
   hips: Sway;
   hx: Sway;
@@ -107,7 +174,7 @@ type Body = {
   arms: Sway[];
 };
 const bodies = new WeakMap<Rig, Body>();
-const newBody = (): Body => ({ primed: false, time: 0, hips: [0, 0], hx: [0, 0], hz: [0, 0], bend: [0, 0], twist: [0, 0], tilt: [0, 0], arms: Array.from({ length: 6 }, () => [0, 0] as Sway) });
+const newBody = (): Body => ({ primed: false, stance: 1, time: 0, hips: [0, 0], hx: [0, 0], hz: [0, 0], bend: [0, 0], twist: [0, 0], tilt: [0, 0], arms: Array.from({ length: 6 }, () => [0, 0] as Sway) });
 
 /** Follow `to`: at `w` rad/s, `z` of critically damped. In steps of at most
     a sixtieth, so it swings the same at any frame rate. */
@@ -129,7 +196,13 @@ function sway(s: Sway, to: number, w: number, z: number, dt: number, primed: boo
 }
 
 /* scratch */
-const deckAt: DeckPose = { y: 0, pitch: 0, yaw: 0, roll: 0 };
+const deckAt: DeckPose = newDeck();
+const shifted = new THREE.Vector3();
+const kneeAt = new THREE.Vector3();
+const along = new THREE.Vector3();
+const bulge = new THREE.Vector3();
+const side3 = new THREE.Vector3();
+const turnM = new THREE.Matrix4();
 const feet: [number, number, number][] = [
   [0, 0, 0],
   [0, 0, 0],
@@ -146,29 +219,38 @@ const euler = new THREE.Euler();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Put a leg's ankle at (x, y, z) from its hip joint, in the pelvis's own
-    space, the knee bending forward, and the shoe the way `foot` has it. Out
-    of reach, it's straight at it. */
-function reachLeg(rig: Rig, i: number, x: number, y: number, z: number, foot: THREE.Quaternion) {
+    space, the shoe the way `foot` has it, and the knee toward `out` radians
+    round from straight ahead (+: to the left). Out of reach, it's straight
+    at it. */
+function reachLeg(rig: Rig, i: number, x: number, y: number, z: number, foot: THREE.Quaternion, out: number) {
   const thigh = -rig.knee[i].position.y;
   const shin = -rig.ankle[i].position.y;
-  const far = thigh + shin - 0.004;
-  const near = 0.2;
-  let L = Math.hypot(x, y, z) || 1e-3;
-  const to = clamp(L, near, far);
-  x *= to / L;
-  y *= to / L;
-  z *= to / L;
-  L = to;
-  const knee = Math.acos(clamp((L * L - thigh * thigh - shin * shin) / (2 * thigh * shin), -1, 1));
-  // the leg, bent that much and hung straight down, is M down and N back
-  const M = thigh + shin * Math.cos(knee);
-  const N = shin * Math.sin(knee);
-  const out = Math.asin(clamp(x / Math.max(M, Math.abs(x) + 1e-4), -1, 1));
-  const swing = Math.atan2(z, y) - Math.atan2(-N, -M * Math.cos(out));
-  rig.hip[i].rotation.set(swing, 0, out);
-  rig.knee[i].rotation.x = knee;
-  legQ.setFromEuler(euler.set(swing, 0, out)).multiply(turnQ.setFromEuler(euler.set(knee, 0, 0)));
+  along.set(x, y, z);
+  const L = clamp(along.length() || 1e-3, 0.2, thigh + shin - 0.004);
+  along.normalize();
+  // the knee: along the line from hip to ankle, and out from it that way
+  const a = (thigh * thigh + L * L - shin * shin) / (2 * L);
+  const h = Math.sqrt(Math.max(0, thigh * thigh - a * a));
+  bulge.set(Math.sin(out), 0, Math.cos(out));
+  bulge.addScaledVector(along, -bulge.dot(along)).normalize();
+  kneeAt.copy(along).multiplyScalar(a).addScaledVector(bulge, h);
+  // the thigh hangs down its own −y, and the shin folds back behind it
+  const up = kneeAt.multiplyScalar(-1 / thigh);
+  side3.crossVectors(up, bulge).normalize();
+  bulge.crossVectors(side3, up);
+  const bend = Math.PI - Math.acos(clamp((thigh * thigh + shin * shin - L * L) / (2 * thigh * shin), -1, 1));
+  legQ.setFromRotationMatrix(turnM.makeBasis(side3, up, bulge));
+  rig.hip[i].quaternion.copy(legQ);
+  rig.knee[i].rotation.x = bend;
+  legQ.multiply(turnQ.setFromEuler(euler.set(bend, 0, 0)));
   rig.ankle[i].quaternion.copy(legQ.invert().multiply(foot));
+}
+
+/** …or, by `w`, just so: swung, spread and bent, off the board */
+function hangLeg(rig: Rig, i: number, swing: number, spread: number, bend: number, toe: number, w: number) {
+  rig.hip[i].quaternion.slerp(legQ.setFromEuler(euler.set(swing, 0, spread)), w);
+  rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, bend, w);
+  rig.ankle[i].quaternion.slerp(footQ.setFromEuler(euler.set(toe, 0, 0)), w);
 }
 
 /** Back to feet that only bend one way, for every other pose (they each set
@@ -178,6 +260,7 @@ export function offBoard(rig: Rig) {
   if (!b?.primed) return;
   b.primed = false;
   for (const a of rig.ankle) a.rotation.set(a.rotation.x, 0, 0);
+  for (const h of rig.hip) h.rotation.y = 0;
   rig.pelvis.rotation.set(0, 0, 0);
 }
 
@@ -201,6 +284,16 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
   if (!B) bodies.set(rig, (B = newBody()));
   B.time += dt;
   const primed = B.primed && dt > 0;
+  if (B.stance !== sk.stance) {
+    // down the other way round: they haven't moved, but the board's space is
+    // turned about under them, and the arm that was in front is behind
+    B.stance = sk.stance;
+    for (const s of [B.hx, B.hz]) {
+      s[0] *= -1;
+      s[1] *= -1;
+    }
+    for (let i = 0; i < 3; i++) [B.arms[i], B.arms[i + 3]] = [B.arms[i + 3], B.arms[i]];
+  }
   const yaw = skateYaw(sk);
   const cos = Math.cos(yaw);
   const sin = Math.sin(yaw);
@@ -216,7 +309,9 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
   const deck = deckPose(sk, deckAt);
   /** the ground, and the top of the deck at its middle, below the seat */
   const ground = -seatY;
-  const top = -SKATE_HIPS + deck.y;
+  /** (how much of its height is only for a hand to have it: the feet have that from onDeck) */
+  const held = sk.grab > 0.001 || sk.air.bigK > 0.001 ? deck.y - SKATE_TUCK * sk.tuck : 0;
+  const top = -SKATE_HIPS + deck.y - held;
   const pitch = deck.pitch;
 
   /* what's going on, each 0…1 */
@@ -228,6 +323,11 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
   const rise = air * between(0, 0.09, 0.16, 0.42, sk.airT) * (sk.popped ? 1 : 0.5);
   const float = air * smooth(0.05, 0.3, sk.airT) * smooth(0, 0.2, sk.landIn);
   const flip = through(sk);
+  /** off the board, and curled up going over */
+  const off = offIt(sk.air);
+  const big = sk.air.big;
+  const curl = curled(sk.air);
+  const grab = sk.grab;
   const rail = sk.board?.rail ?? null;
   const onRail = rail ? smooth(0, 0.15, sk.landT) : 0;
   const manual = sk.manualK;
@@ -272,7 +372,7 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
   }
   const drive = sweep ? Math.sin(Math.PI * u) : 0;
   // the body drops into the plant and the toe-off, and stands up to roll
-  const dip = sweep ? 0.07 + 0.05 * Math.cos(2 * Math.PI * u) : lift ? mix(0.12, 0.02, e) : step ? mix(0.02, 0.12, e) : 0.02;
+  const dip = sweep ? 0.07 + 0.05 * Math.cos(2 * Math.PI * u) : lift ? mix(0.12, EASY, e) : step ? mix(EASY, 0.12, e) : EASY;
   // and the arms go against the leg: the pushing side's back as its foot reaches forward
   const reach = sweep ? mix(1, -1, u) : lift ? mix(-1, 0, e) : step ? e : 0;
 
@@ -329,6 +429,19 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
   // (a foot off the board, catching the balance)
   feet[front][1] += 0.09 * wob * Math.max(0, Math.sin(flail * 10));
 
+  /* held by a hand, the feet stay on it whichever way it's tipped; and for a
+     rocket air they're both down on the tail */
+  const stay = Math.max(grab, big === 'rocket' ? off : 0) * (flip < 1 ? 0 : 1);
+  if (stay > 0.001) {
+    for (let i = 0; i < 2; i++) {
+      const z = big === 'rocket' && off > 0 ? mix(rest(i), i === front ? -0.13 : -0.3, off) : rest(i);
+      onDeck(deck, -st * SHOE, sole, z, point);
+      feet[i][0] = mix(feet[i][0], point.x, stay);
+      feet[i][1] = mix(feet[i][1], point.y, stay);
+      feet[i][2] = mix(feet[i][2], point.z, stay);
+    }
+  }
+
   /* which way is up, to them: square to the board while a curve or a
      speed holds them to it, more and more the world's own up without; and
      over into a turn */
@@ -336,34 +449,40 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
   const [upX, upY, upZ] = feel.up;
   const lean = feel.lean * (1 - k * 0.5);
   const overX = Math.atan2(upX * own, 1 + (upY - 1) * own) + lean + 0.34 * sk.slide * (1 - air);
-  const overZ = Math.atan2(upZ * own, 1 + (upY - 1) * own) - 0.12 * drag - 0.1 * manual + 0.1 * smooth(4, 11, feel.speed) * (1 - air) * (1 - k);
+  const overZ = Math.atan2(upZ * own, 1 + (upY - 1) * own) + feel.along * (1 - k * 0.5) - 0.12 * drag - 0.1 * manual + 0.1 * smooth(4, 11, feel.speed) * (1 - air) * (1 - k);
 
   /* the hips */
+  // (EASY's stood up on legs that are only just bent: everything else is asked for)
   const sunk =
-    0.075 +
-    0.05 * carve +
-    0.035 * smooth(5, 11, feel.speed) +
-    0.27 * crouch +
-    0.05 * wob +
-    0.12 * onRail +
-    0.06 * manual +
-    0.17 * slid +
-    0.05 * drag +
-    0.09 * feel.press +
-    0.15 * feel.pump * smooth(0.45, 0.95, upY) +
-    0.1 * sk.grindK -
-    0.06 * rise;
-  // (the stroke, the tuck and the crouch for the pop keep time exactly; the rest gives)
-  const down = mix(sway(B.hips, sunk, 24, 0.72, dt, primed), dip, k) + 0.2 * wind + (0.27 + 0.08 * sk.grab) * sk.tuck + 0.12 * sk.grab;
-  const hy = -down + deck.y * (1 - k) * 0.55;
+    EASY +
+    0.09 * carve +
+    0.06 * smooth(5, 11, feel.speed) +
+    0.38 * crouch +
+    0.12 * wob +
+    0.24 * onRail +
+    0.14 * manual +
+    0.3 * slid +
+    0.1 * drag +
+    0.17 * feel.press +
+    0.22 * feel.pump * smooth(0.45, 0.95, upY) +
+    0.2 * sk.grindK;
+  // (the stroke, the tuck and the crouch for the pop keep time exactly; the
+  // rest gives; and however low it's asked to go, knees only fold so far)
+  const tucked = (0.36 + 0.1 * sk.grab) * sk.tuck + 0.1 * sk.grab + 0.1 * curl;
+  // (for a method they're stood straight up over their knees, and the board's brought to them)
+  const arched = sk.air.grab === 'method' ? grab : 0;
+  const down = (1 - 0.85 * arched) * Math.min(LOWEST, mix(sway(B.hips, sunk, 24, 0.72, dt, primed), dip, k) + 0.31 * wind + tucked);
+  const hy = mix(-down + (deck.y - held) * (1 - k) * 0.55, big === 'rocket' ? -0.16 : 0.05, off);
   const tall = SKATE_HIPS - down;
   const hx = sway(B.hx, mix(Math.sin(overX) * tall * 0.75 - st * 0.03 * (crouch + wind), st * 0.035, k) + 0.06 * wob * Math.sin(flail * 12), 20, 0.9, dt, primed);
   const hz = sway(B.hz, mix(Math.sin(overZ) * tall * 0.75 - 0.05 * wind - 0.05 * drag, m * 0.1, k) + 0.05 * wob * Math.sin(flail * 9), 20, 0.9, dt, primed);
 
   // into the rider's own space: turned by the stance
-  const bx = hx * cos - hz * sin;
-  const bz = hx * sin + hz * cos;
+  const bx = (hx * cos - hz * sin) * (1 - off);
+  // (a method's arched, hips forward of the board)
+  const bz = (hx * sin + hz * cos) * (1 - off) + 0.05 * arched;
   rig.body.position.set(bx, hy, bz);
+  const lying = big === 'superman' ? 1.28 * off : 0;
   rig.pelvis.rotation.set(0, 0, 0);
   backQ.setFromAxisAngle(UP, -yaw);
   for (let i = 0; i < 2; i++) {
@@ -372,14 +491,25 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
     // the shoe: flat on the deck however that's pitched, toes a little
     // toward the nose (the front one more); level and easy, off it
     const out = (i === front ? -0.38 : -0.08) * st * (1 - k) - (i === pusher ? 0 : 0.2 * st * k);
-    tipQ.setFromEuler(euler.set(-pitch * hold[i], 0, 0));
+    tipQ.setFromEuler(euler.set(-pitch * hold[i], 0, deck.roll * stay));
     footQ
       .copy(backQ)
       .multiply(tipQ)
       .multiply(turnQ.setFromAxisAngle(UP, yaw + out))
       .multiply(tipQ.setFromEuler(euler.set(toes[i] + (1 - hold[i]) * 0.12 * (flip < 1 ? 1 : 0), 0, 0)));
-    reachLeg(rig, i, fx * cos - fz * sin - bx - joint.x, fy - hy - joint.y, fx * sin + fz * cos - bz - joint.z, footQ);
+    reachLeg(rig, i, fx * cos - fz * sin - bx - joint.x, fy - hy - joint.y, fx * sin + fz * cos - bz - joint.z, footQ, (out + st * 0.05) * 0.7 * (1 - k) * (1 - arched) + (i === 0 ? 1 : -1) * (0.1 + 0.22 * Math.max(sk.tuck, wind, slid)) * (1 - k) * (1 - 1.4 * arched));
+    // off it: hung straight down, feet together; stretched out behind; or walking on nothing
+    if (off > 0.001 && big !== 'rocket') {
+      const s = i === 0 ? 1 : -1;
+      if (big === 'christ') hangLeg(rig, i, 0.05, -s * 0.045, 0.1, 0.8, off);
+      else if (big === 'superman') hangLeg(rig, i, 0.12 + s * 0.05, s * 0.05, 0.12, 0.9, off);
+      else {
+        const stride = (i === front ? -1 : 1) * Math.cos(sk.air.bigT * 11);
+        hangLeg(rig, i, -0.12 + 0.72 * stride, s * 0.08, 0.35 + 0.3 * Math.max(0, stride), 0.35, off);
+      }
+    }
   }
+  rig.pelvis.rotation.x = lying;
 
   /* the trunk: bent over whatever the knees are doing, half turned to where
      they're going (square to the board off the ground), and leaning as the
@@ -387,16 +517,20 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
      (or their back, riding switch) and its nose to one side. */
   const look = -yaw + sk.back * st * Math.PI;
   const bendTo =
-    mix(0.17 + 0.05 * carve + 0.12 * smooth(5, 11, feel.speed), 0.24 + 0.24 * drive, k) + 0.3 * wind + 0.3 * sk.tuck + 0.38 * crouch - 0.12 * rise + 0.2 * onRail + 0.22 * slid + 0.1 * feel.press + 0.28 * sk.grab + 0.18 * feel.pump * smooth(0.45, 0.95, upY) + st * overX * 0.55 + wob * (0.3 * Math.sin(flail * 9) - 0.18);
+    mix(0.17 + 0.05 * carve + 0.12 * smooth(5, 11, feel.speed), 0.24 + 0.24 * drive, k) + 0.3 * wind + 0.3 * sk.tuck + 0.38 * crouch - 0.12 * rise + 0.2 * onRail + 0.22 * slid + 0.1 * feel.press + 0.5 * curl + 0.18 * feel.pump * smooth(0.45, 0.95, upY) + st * overX * 0.55 + wob * (0.3 * Math.sin(flail * 9) - 0.18);
   const tiltTo = st * overZ * 0.55 * (1 - k) + 0.26 * wob * Math.sin(flail * 11) + 0.06 * (manual + onRail) * Math.sin(B.time * 5.3);
   // (wound up against the way they'll spin, and through it)
   const twistTo = look * mix(mix(0.36, 0.16, Math.max(float, onRail)), 0.26, k) + 0.25 * clamp(feel.steer, -1, 1) * (air ? 1 : 0.4) * (1 - k);
-  const bend = sway(B.bend, bendTo, 19, 0.75, dt, primed);
-  const tilt = sway(B.tilt, tiltTo, 15, 0.7, dt, primed);
-  const twist = sway(B.twist, twistTo, 13, 0.8, dt, primed);
+  // (reaching for the board, the shoulder on that side goes down to it; and it's quicker about it)
+  const [stoop, turnTo, dip3] = GRAB_REACH[sk.air.grab];
+  const hold2 = Math.max(grab, off);
+  const bend = sway(B.bend, mix(mix(bendTo, stoop + 0.2 * curl, grab), big === 'christ' ? -0.14 : big === 'superman' ? 1.2 : big === 'rocket' ? 0.95 : 0.12, off), 19 + 16 * hold2, 0.8, dt, primed);
+  const tilt = sway(B.tilt, mix(mix(tiltTo, st * dip3, grab), big === 'airwalk' ? st * 0.2 : 0, off), 15 + 20 * hold2, 0.8, dt, primed);
+  const twist = sway(B.twist, mix(twistTo, st * turnTo, grab) * (1 - off), 13 + 20 * hold2, 0.85, dt, primed);
   rig.spine.rotation.set(bend, twist, tilt);
   // (eyes up, on where they're going)
-  rig.neck.rotation.set(mix(-0.75 * bend + 0.02, -0.22, k) - 0.05 * crouch + 0.14 * wind, clamp(look * 0.94 - twist, -1.15, 1.15), -tilt * 0.6);
+  // (going over backwards, the head goes first; forwards, the chin's tucked in)
+  rig.neck.rotation.set(clamp(mix(-0.75 * bend + 0.02, -0.22, k) - 0.05 * crouch + 0.14 * wind - (sk.air.goal > 0 ? 0.45 : -0.35) * curl, -1.05, 0.6), clamp(look * 0.94 - twist, -1.15, 1.15), -tilt * 0.6);
 
   /* the arms: loose and a little out, rolling; down behind the pop and
      thrown up with it; out for balance in the air, on an edge and on two
@@ -423,7 +557,14 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
     const wave = Math.sin(beat * 4.7 + (lead ? 0 : 1.2));
     to(-0.12 + 0.1 * wave, (lead ? 1.05 : 1.2) + 0.12 * wave * side, -0.45, Math.max(onRail, manual * 0.95, sk.grindK * 0.8));
     to(lead ? -0.95 : 0.3, lead ? 0.55 : 0.95, lead ? -0.5 : -0.3, slid);
-    to(lead ? -0.2 : 0.3, lead ? 1.45 : 0.3, lead ? -0.35 : -0.1, sk.grab);
+    // (the arm that isn't holding on is thrown up and out)
+    const holds = GRABS[sk.air.grab].lead === lead;
+    to(holds ? 0.3 : -0.2, holds ? 0.3 : 1.45, holds ? -0.1 : -0.35, grab);
+    to(-0.95, 0.3, -1.5, curl * (1 - grab));
+    if (big === 'christ') to(0, 1.5, -0.04, off);
+    else if (big === 'superman') to(-2.9, 0.16, -0.12, off);
+    else if (big === 'airwalk') to(lead ? -0.6 : 0.5, lead ? 0.5 : 1.25, -0.3, off);
+    else to(-1.1, 0.25, -0.4, off);
     const swing = (i === pusher ? 1 : -1) * 0.75 * reach;
     to(0.05 + swing, 0.2, -0.55 - 0.25 * Math.max(0, -swing), k);
     if (wob > 0) to(x + 1.5 * Math.sin(flail * 14 + i * 2.2), z + 0.9, -0.25, wob);
@@ -431,17 +572,42 @@ export function poseSkater(rig: Rig, sk: SkateState, feel: SkateFeel, seatY: num
     // (the lead arm's a touch quicker than the other)
     const w = lead ? 17 : 14.5;
     rig.shoulder[i].rotation.set(sway(B.arms[s], x, w, 0.62, dt, primed), 0, side * clamp(sway(B.arms[s + 1], z, w, 0.62, dt, primed), 0.08, 1.6));
-    rig.elbow[i].rotation.x = Math.min(-0.05, sway(B.arms[s + 2], bent, w, 0.7, dt, primed));
+    rig.elbow[i].rotation.z = 0;
+    rig.elbow[i].rotation.x = Math.min(-0.05 + 0.03 * off, sway(B.arms[s + 2], bent, w, 0.7, dt, primed));
   }
   B.primed = true;
 }
 
-/** Where the hand goes on the board in a grab, in the board's space: the
-    toe side, between the feet */
-export function grabPoint(sk: SkateState, seatY: number, out: THREE.Vector3): THREE.Vector3 {
-  const d = deckPose(sk, deckAt);
-  return out.copy(point.set(sk.stance * 0.12, seatY - SKATE_HIPS + d.y + 0.01, -0.02));
+/** Where hand `i` (0 the left) is on the board, in the board's space from
+    the ground under it, into `out`: and how much it's there, 0…1 */
+export function handOn(sk: SkateState, seatY: number, i: number, out: THREE.Vector3): number {
+  const st = sk.stance;
+  const lead = i === (st > 0 ? 1 : 0);
+  const off = offIt(sk.air);
+  const big = sk.air.big;
+  let w = 0;
+  if (off > 0.001) {
+    if (lead ? big === 'christ' : big === 'airwalk') return 0;
+    w = off;
+    if (big === 'christ') point.set(-st * 0.1, 0, 0.07);
+    else if (big === 'superman') point.set(st * 0.1, 0, (i === 0 ? 1 : -1) * st * 0.2);
+    else if (big === 'airwalk') point.set(-st * 0.04, 0.01, 0.35);
+    else point.set((lead ? -1 : 1) * st * 0.05, 0.02, 0.37);
+  } else {
+    if (sk.grab < 0.01 || GRABS[sk.air.grab].lead !== lead) return 0;
+    w = sk.grab;
+    const [x, z] = GRAB_AT[sk.air.grab];
+    point.set(x * st, 0.01, z);
+  }
+  onDeck(deckPose(sk, deckAt), point.x, point.y, point.z, out);
+  out.y += seatY;
+  return w;
 }
+/** Where a hand takes hold of it: toward the toe side (+), and the nose */
+const GRAB_AT: Record<GrabKind, [number, number]> = { indy: [0.105, -0.06], nose: [0.02, 0.37], tail: [0.02, -0.37], method: [-0.105, 0.13], stale: [-0.105, -0.1] };
+/** What the trunk does to get it there: bent over, turned, and tipped to
+    one side (for a rider with their left foot back) */
+const GRAB_REACH: Record<GrabKind, [number, number, number]> = { indy: [0.84, -0.5, -0.5], nose: [0.8, 0.2, 0.3], tail: [0.8, -0.2, -0.2], method: [-0.52, -0.45, 0.26], stale: [0.98, -0.6, -0.6] };
 
 /* --- From the ride's own state ------------------------------------------------------------ */
 
@@ -453,6 +619,9 @@ const basis = new THREE.Matrix4();
     is the body's */
 const DECK_LEAN = 0.35;
 
+/** How far round the board's been spun (off a ramp parkBoard.ts turns it itself) */
+const spunBy = (r: RideState) => (r.skate.board?.lip ? 0 : r.skate.spin);
+
 /** The way the whole board's turned, into `q`: on the ground as any ride
     is; in the skate park, by the way it points and its deck faces there */
 export function deckTurn(r: RideState, q: THREE.Quaternion) {
@@ -463,12 +632,42 @@ export function deckTurn(r: RideState, q: THREE.Quaternion) {
     leftward.crossVectors(upward, fwd).normalize();
     fwd.crossVectors(leftward, upward);
     q.setFromRotationMatrix(basis.makeBasis(leftward, upward, fwd));
-    q.multiply(turnQ.setFromEuler(euler.set(0, r.slide + r.skate.spin * (b.lip ? 0 : 1), -b.lean * DECK_LEAN)));
-  } else q.setFromEuler(euler.set(-r.pitch, r.heading + r.slide + Math.PI + r.skate.spin, -r.lean * DECK_LEAN, 'YXZ'));
+    q.multiply(turnQ.setFromEuler(euler.set(0, r.slide, -b.lean * DECK_LEAN)));
+  } else q.setFromEuler(euler.set(-r.pitch, r.heading + r.slide + Math.PI, -r.lean * DECK_LEAN, 'YXZ'));
   euler.order = 'XYZ';
+  // (spun inside of that, not before it: the lean's to the inside of the way
+  // they're going, whichever way round the board is when it comes down)
+  const spun = spunBy(r);
+  if (spun) q.multiply(turnQ.setFromAxisAngle(UP, spun));
 }
 
-const feelIs = { steer: 0, speed: 0, lean: 0, up: [0, 1, 0] as [number, number, number], press: 0, pump: 0 };
+const X = new THREE.Vector3(1, 0, 0);
+const arc = new THREE.Quaternion();
+const none = new THREE.Quaternion();
+const pivot = new THREE.Vector3();
+/** How far over the board you turn about, going right over: your middle */
+const MIDDLE = 0.86;
+/** The way the board and whoever's on it are turned, all told, into `q`:
+    as deckTurn has it, brought upright for a Christ air whatever it was up
+    against, and over, for a flip. And what that moves it by, into `shift`
+    (a flip goes round their middle, not the board's). */
+export function bodyTurn(r: RideState, q: THREE.Quaternion, shift: THREE.Vector3) {
+  deckTurn(r, q);
+  shift.set(0, 0, 0);
+  const a = r.skate.air;
+  const upright = offIt(a) * BIGS[a.big].upright;
+  if (upright > 0.001) {
+    upward.set(0, 1, 0).applyQuaternion(q);
+    q.premultiply(arc.setFromUnitVectors(upward, UP).slerp(none, 1 - upright));
+  }
+  if (a.over) {
+    shift.set(0, MIDDLE, 0).applyQuaternion(q);
+    q.multiply(arc.setFromAxisAngle(X, -a.over));
+    shift.sub(pivot.set(0, MIDDLE, 0).applyQuaternion(q));
+  }
+}
+
+const feelIs = { steer: 0, speed: 0, lean: 0, along: 0, up: [0, 1, 0] as [number, number, number], press: 0, pump: 0 };
 /** What the ride's doing under its skater, now */
 export function feelOf(r: RideState): SkateFeel {
   const b = r.skate.board;
@@ -479,7 +678,11 @@ export function feelOf(r: RideState): SkateFeel {
   feelIs.up[2] = upward.z;
   feelIs.steer = r.steer;
   feelIs.speed = Math.abs(r.speed);
-  feelIs.lean = (b ? b.lean : r.lean) * (1 - DECK_LEAN);
+  // (in the board's own space, which may be spun away from the way it's going)
+  const lean = (b ? b.lean : r.lean) * (1 - DECK_LEAN);
+  const spun = spunBy(r);
+  feelIs.lean = lean * Math.cos(spun);
+  feelIs.along = lean * Math.sin(spun);
   feelIs.press = b?.press ?? 0;
   feelIs.pump = b && b.mode === 'roll' ? b.pump : 0;
   return feelIs;

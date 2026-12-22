@@ -20,7 +20,7 @@ import type { Spec } from './vehicle';
 import { CAR_BOUNCE, carSlide, carTop, carYaw, initialCar, stepEngine, stepSprings, type CarState } from './carDrive';
 import { driftPays } from './turbo';
 import { ENTER_TIME, carSpot } from './carPark';
-import { DRAG, GRIND_DRAG, OLLIE, PAYS, PAYS_OVER, SKATE_GRAVITY, SLIDE_DRAG, SLIDE_ROUND, endGrind, grindOver, idleSkate, initialSkate, landSkate, popNow, pushPower, startGrind, stepSkate, type SkateState, type TrickAsk } from './skate';
+import { DRAG, GRIND_DRAG, PAYS, PAYS_OVER, SKATE_GRAVITY, SLIDE_DRAG, SLIDE_ROUND, endGrind, grindOver, idleSkate, initialSkate, landSkate, popNow, popSpeed, pushPower, startGrind, stepSkate, type SkateState, type TrickAsk } from './skate';
 import { stepPark } from './parkBoard';
 
 export type RideState = {
@@ -71,8 +71,10 @@ export type RideState = {
   car?: CarState;
 };
 
-/** `trick`: a skateboard trick's own key (or button), while it's down */
-export type RideInput = { throttle: number; brake: number; steer: number; drift: boolean; trick?: TrickAsk | null; turbo?: boolean };
+/** `trick`: a skateboard trick's own key (or button), while it's down; `grab`,
+    `big` and `flip`: a hand to the board, off it altogether, and over
+    (1 back, −1 forward: skateAir.ts) */
+export type RideInput = { throttle: number; brake: number; steer: number; drift: boolean; trick?: TrickAsk | null; grab?: boolean; big?: boolean; flip?: 0 | 1 | -1; turbo?: boolean };
 
 /** Seconds of drifting for each mini-turbo, and seconds of boost each gives */
 export const DRIFT_TIERS = [0.65, 1.4, 2.3];
@@ -422,10 +424,10 @@ export function stepRide(r: RideState, spec: Spec, input: RideInput | null, dt: 
   // (a skateboard pops an ollie, higher, and from a standstill: skate.ts)
   if (spec.skate) {
     if (popNow(r, input, pressed, dt)) {
-      r.vy = Math.max(0, r.airborne ? r.vy : 0) + OLLIE;
+      r.vy = Math.max(0, r.airborne ? r.vy : 0) + popSpeed(r.skate);
       r.airborne = true;
       r.launched = false;
-      r.skate.landIn = (2 * OLLIE) / SKATE_GRAVITY;
+      r.skate.landIn = (2 * popSpeed(r.skate)) / SKATE_GRAVITY;
     }
   } else if (pressed && !car && !r.airborne && r.speed > 2) {
     r.vy = HOP;

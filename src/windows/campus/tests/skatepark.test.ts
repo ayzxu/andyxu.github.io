@@ -12,7 +12,7 @@ import {
 import { parkConcrete } from '../skateparkMesh';
 import { CHAIN_TIME, TRICKS, initialSkate, skateLine } from '../skate';
 import { RUN_TIME, freshRun, startRun, stepRun } from '../skateRun';
-import { deckPose, deckTurn, feelOf, poseSkater } from '../skatePose';
+import { deckPose, deckTurn, newDeck, feelOf, poseSkater } from '../skatePose';
 import { followBoard, makeSkateLook } from '../skateLook';
 import { buildRunner } from '../runner';
 import { SKATE_HIPS, specFor } from '../vehicle';
@@ -50,8 +50,11 @@ describe('the skate park, where it is', () => {
     for (const [x, z] of [...TREES, ...LAMPS]) expect(inPark(x, z, 1)).toBe(false);
     for (const b of BUILDINGS) for (const [x, z] of b.ring) expect(inPark(x, z, 1)).toBe(false);
     for (const p of PITCHES) expect(inPark(p.x, p.z, Math.min(p.len, p.wid) / 2)).toBe(false);
+    // (but for the walk that comes to it: the last of that is the way in)
+    const wayIn = ROUTE_LINES.filter((l) => l.pts.some(([x, z]) => inPark(x, z, 0.1)));
+    expect(wayIn).toHaveLength(1);
     for (const line of ROUTE_LINES)
-      for (let i = 1; i < line.pts.length; i++) {
+      for (let i = 1; i < line.pts.length - (line === wayIn[0] ? 1 : 0); i++) {
         const [a, b] = [line.pts[i - 1], line.pts[i]];
         const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2);
         for (let k = 0; k <= n; k++) if (inPark(a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n, line.half + 0.5)) expect.fail(`a path through it at ${a}`);
@@ -62,6 +65,30 @@ describe('the skate park, where it is', () => {
       expect(onGrass(x, z)).toBe(false);
     }
     for (const [u, v] of [[-24, -16], [24, -16], [24, 16], [-24, 16], [0, 16], [0, -16]]) expect(Math.abs(groundAt(parkX(u, v), parkZ(u, v)) - PARK.y)).toBeLessThan(0.12);
+  });
+
+  it('is in Donner Ditch, by the basketball court and level with it, and the walk from the courts leads onto it', () => {
+    const court = PITCHES.filter((p) => p.kind === 'basketball').sort((a, b) => Math.hypot(a.x - PARK.x, a.z - PARK.z) - Math.hypot(b.x - PARK.x, b.z - PARK.z))[0];
+    expect(Math.hypot(court.x - PARK.x, court.z - PARK.z)).toBeLessThan(45);
+    expect(Math.abs(groundAt(court.x, court.z) - PARK.y)).toBeLessThan(0.15);
+    // the walk: off the path by the court, onto the slab where there's nothing in the way, and no step up to it
+    const walk = ROUTE_LINES.find((l) => l.pts.some(([x, z]) => inPark(x, z, 0.1)))!;
+    const [x, z] = walk.pts[walk.pts.length - 1];
+    expect(Math.abs(parkV(x, z))).toBeCloseTo(PARK.hv, 0);
+    const [bx, bz] = walk.pts[walk.pts.length - 2];
+    const d = Math.hypot(bx - x, bz - z);
+    for (let k = -1; k <= 2; k += 0.1) expect(isFree(x - ((bx - x) / d) * k, z - ((bz - z) / d) * k, 0.4), `${k.toFixed(1)} m in`).toBe(true);
+    expect(Math.abs(floorAt(x + ((bx - x) / d) * 0.4, z + ((bz - z) / d) * 0.4).y - PARK.y)).toBeLessThan(0.03);
+    // it's a lawn that falls away: the banks round the park are ones you can walk up
+    let steepest = 0;
+    for (let u = -PARK.hu - 14; u <= PARK.hu + 14; u += 1)
+      for (let v = -PARK.hv - 14; v <= PARK.hv + 14; v += 1) {
+        const [px, pz] = [parkX(u, v), parkZ(u, v)];
+        if (inPark(px, pz, 0.5)) continue;
+        steepest = Math.max(steepest, Math.hypot(groundAt(px + 0.2, pz) - groundAt(px - 0.2, pz), groundAt(px, pz + 0.2) - groundAt(px, pz - 0.2)) / 0.4);
+      }
+    // (about 1 in 1 at the steepest, in the corner behind it)
+    expect(steepest).toBeLessThan(1.15);
   });
 
   it('is clear of the life on the lawns, has its own lights and benches, and somewhere to arrive', () => {
@@ -374,7 +401,7 @@ describe('the figure on the board, in the park', () => {
       last.copy(hips);
       if (r.skate.kick > 0.02) return;
       steep = Math.max(steep, 1 - up.y);
-      const d = deckPose(r.skate, { y: 0, pitch: 0, yaw: 0, roll: 0 });
+      const d = deckPose(r.skate, newDeck());
       for (const i of [0, 1]) {
         // (the middle of the shoe, between heel and toe)
         rig.soles[i * 2].getWorldPosition(foot).add(rig.soles[i * 2 + 1].getWorldPosition(new THREE.Vector3())).multiplyScalar(0.5);

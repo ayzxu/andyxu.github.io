@@ -6,6 +6,19 @@
 export const CONTROLS_KEY = 'KeyH';
 /** Puts the view in full screen, and takes it out again */
 export const FULL_KEY = 'KeyO';
+/** Gives the cursor back while the view has the mouse, and does nothing else
+    (otherwise it's the browser's: on to the next button) */
+export const CURSOR_KEY = 'Tab';
+/** Opens and closes the map */
+export const MAP_KEY = 'KeyM';
+/** Sound off and on */
+export const MUTE_KEY = 'KeyI';
+/** On to the next ride in the garage */
+export const SWAP_KEY = 'KeyY';
+
+/** What the map says along its foot */
+export const MAP_HINT = ['Drag to move it', 'Scroll to zoom', 'Click a place to go there', 'C centre on you', 'M close'];
+export const TOUCH_MAP_HINT = ['Drag to move it', 'Pinch to zoom', 'Tap a place to go there'];
 
 /** Walking, riding and photo mode's camera move on these */
 export const MOVE_KEYS = new Set([
@@ -14,14 +27,16 @@ export const MOVE_KEYS = new Set([
 /** Photo mode's camera flies on these as well: up and down */
 export const PHOTO_KEYS = new Set([...MOVE_KEYS, 'Space', 'KeyE', 'KeyQ', 'KeyC']);
 
-/** On a skateboard, a trick each: kickflip, heelflip, shove-it (CampusScene.tsx reads them) */
-export const SKATE_KEYS = new Set(['KeyQ', 'KeyR', 'KeyC']);
+/** On a skateboard, a trick each: kickflip, heelflip, shove-it; a hand to
+    the board, off it altogether, and over backwards and forwards
+    (CampusScene.tsx reads them) */
+export const SKATE_KEYS = new Set(['KeyQ', 'KeyR', 'KeyC', 'KeyF', 'KeyT', 'KeyZ', 'KeyX']);
 
 /** The other keys the view answers to (its key handler's cases), besides
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
-  'KeyT', 'KeyL', 'KeyU', 'KeyN',
+  'KeyT', 'KeyL', 'KeyU', 'KeyN', 'KeyZ', 'KeyI', 'KeyY',
 ] as const;
 
 /** By the stadium's track: run Tartan Topple, and leave it */
@@ -40,7 +55,7 @@ export const keyLabel = (code: string) =>
           : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'walk' | 'jet' | 'ride' | 'skate' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'map' | 'walk' | 'jet' | 'ride' | 'skate' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -58,11 +73,14 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['E'], what: 'With the skateboard, at a run (or in the air): drop it under you and roll away at the speed you were going' },
       { keys: ['J'], what: 'Jetpack on or off' },
       { keys: ['V'], what: 'View from behind or first person' },
-      { keys: ['G'], what: 'Garage' },
+      { keys: ['M'], what: 'The map: where you are, and the name of everything' },
+      { keys: ['Y'], what: 'Swap your ride for the next one: motorcycle, scooter, kart, skateboard, then the sports cars. On it or on foot' },
+      { keys: ['1–8'], what: 'Straight onto one of them' },
+      { keys: ['G'], what: 'Garage: its wheels and paint' },
       { keys: ['U'], what: 'Closet: your clothes, hair and colours' },
       { keys: ['P'], what: 'Photo mode' },
       { keys: ['`'], what: 'The look: 1984 or today (anywhere on the desktop, too)' },
-      { keys: ['M'], what: 'Sound off or on' },
+      { keys: ['I'], what: 'Sound off or on' },
       { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball. By a soccer goal: a penalty shootout' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
       { keys: ['C'], what: 'By the chess table: sit down and play. Click a piece on the board, then where it goes; Esc stands you up' },
@@ -88,6 +106,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['A', 'D'], what: 'Steer' },
       { keys: ['Shift'], what: 'Hold while steering to drift, let go to boost' },
       { keys: ['N'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
+      { keys: ['Y'], what: 'Swap to the next ride without getting off (or 1–8 for one of them)' },
       { keys: ['E'], what: 'Get off, or out of a car' },
     ],
   },
@@ -99,10 +118,13 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['W'], what: 'Push. On a ramp, hold it to pump for speed, and at the lip to fly off it' },
       { keys: ['S'], what: 'Drag a foot to slow down; with A or D at speed, a powerslide' },
       { keys: ['A', 'D'], what: 'Carve; stood still, turn on the spot; in the air, spin' },
-      { keys: ['Space', 'Shift'], what: 'Ollie. Held over a ramp, grab the board' },
+      { keys: ['Space', 'Shift'], what: 'Ollie' },
       { keys: ['Q'], what: 'Kickflip (or W, in the air)' },
       { keys: ['R'], what: 'Heelflip (or Space again, in the air)' },
       { keys: ['C'], what: 'Shove-it (or S, in the air). With a flip, a varial; twice, a 360' },
+      { keys: ['F'], what: 'In the air, hold: grab the board. On its own an indy; then W for a nosegrab, S a tailgrab, A a method, D a stalefish' },
+      { keys: ['T'], what: 'Hold: a Christ air, off the board with your arms out. Then W for a superman, S a rocket air, A or D an airwalk. From the flat it pops you higher; on a ramp, hold it on the way up. The longer you hold, the more it’s worth, and you’re put back on in time' },
+      { keys: ['Z', 'X'], what: 'Backflip and frontflip, from the flat or in the air. Again on the way round, off something big, for a double. A backflip with one and a half spins is a McTwist' },
       { keys: ['Space'], what: 'Held as you come down on a rail, a ledge or a ramp’s lip: grind it. W or S as you land picks a nosegrind or a 5-0, steering a boardslide. Outside the park, run along a wall or a kerb' },
       { keys: ['S'], what: 'Held as you land: a manual, to join one trick to the next' },
       { keys: ['B'], what: 'In the park: a score run, 75 seconds' },
@@ -262,6 +284,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Stick'], what: 'Push up to go, down to brake, sideways to steer' },
       { keys: ['Drift'], what: 'Hold while steering to drift, let go to boost' },
       { keys: ['Turbo'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
+      { keys: ['Swap'], what: 'The button at the top: another ride, without getting off' },
       { keys: ['Exit'], what: 'Get off, or out of a car' },
     ],
   },
@@ -271,9 +294,12 @@ const TOUCH: ControlSection[] = [
     rows: [
       { keys: ['Skate'], what: 'In the Tartan Skatepark (Go to… Skatepark), on foot: get on a board, whatever ride is in your garage' },
       { keys: ['Stick'], what: 'Up to push, and to pump on a ramp; down to drag a foot, or down and sideways to powerslide; sideways to carve, or to spin in the air' },
-      { keys: ['Ollie'], what: 'Ollie; tapped again in the air, a heelflip. Held over a ramp, grab the board; held as you come down on a rail, a ledge or a ramp’s lip, grind it' },
+      { keys: ['Ollie'], what: 'Ollie; tapped again in the air, a heelflip. Held as you come down on a rail, a ledge or a ramp’s lip, grind it' },
       { keys: ['Flip'], what: 'Kickflip, from the ground or in the air' },
       { keys: ['Shuv'], what: 'Shove-it. With a flip, a varial; twice, a 360' },
+      { keys: ['Grab'], what: 'In the air, hold: grab the board. An indy, or push the stick for a nosegrab, tailgrab, method or stalefish' },
+      { keys: ['Air'], what: 'Hold: a Christ air, off the board with your arms out. Push the stick for a superman, a rocket air or an airwalk' },
+      { keys: ['Over'], what: 'Backflip, from the flat or in the air. Again on the way round, off something big, for a double' },
       { keys: ['Stick'], what: 'Down as you land: a manual, to join one trick to the next' },
       { keys: ['Run'], what: 'In the park: a score run, 75 seconds' },
     ],
@@ -409,6 +435,29 @@ const TOUCH: ControlSection[] = [
   },
 ];
 
+const MAP: { keyboard: ControlSection; touch: ControlSection } = {
+  keyboard: {
+    id: 'map',
+    title: 'Map',
+    rows: [
+      { keys: ['M'], what: 'Open it, and close it' },
+      { keys: ['Drag'], what: 'Move it (W A S D or the arrow keys too)' },
+      { keys: ['Scroll'], what: 'Zoom (+ and − too)' },
+      { keys: ['Click'], what: 'A name, a pin, a building or bare ground: what it is and how far, and Go there (or Enter) takes you' },
+      { keys: ['C'], what: 'Back to where you are, the yellow arrow' },
+    ],
+  },
+  touch: {
+    id: 'map',
+    title: 'Map',
+    rows: [
+      { keys: ['Map'], what: 'The button at the top: where you are, the yellow arrow, and the name of everything' },
+      { keys: ['Drag'], what: 'Move it. Pinch to zoom' },
+      { keys: ['Tap'], what: 'A name, a pin, a building or bare ground: what it is and how far, and Go there takes you' },
+    ],
+  },
+};
+
 /** The window's own keys: the page, full screen, and the cursor */
 function windowSection(canFull: boolean): ControlSection {
   return {
@@ -419,7 +468,8 @@ function windowSection(canFull: boolean): ControlSection {
       canFull
         ? { keys: [keyLabel(FULL_KEY)], what: 'Full screen on or off' }
         : { keys: [keyLabel(FULL_KEY)], what: 'Full screen (this browser doesn’t allow it)' },
-      { keys: ['Esc'], what: 'Free the cursor. In full screen: pause' },
+      { keys: [keyLabel(CURSOR_KEY)], what: 'Free the cursor, to click the buttons. Click the view to look around again' },
+      { keys: ['Esc'], what: 'Free the cursor too. In full screen: pause; held, leave full screen' },
       { keys: [keyLabel('KeyX')], what: 'While Kit’s showing you round: skip the guide' },
     ],
   };
@@ -431,7 +481,7 @@ function touchWindow(canFull: boolean): ControlSection {
     id: 'window',
     title: 'Screen',
     rows: [
-      { keys: ['Menu'], what: 'The ☰ button at the top: Andy’s tour, Go to, the buggy race, the garage, the closet, settings, photos and the flyover' },
+      { keys: ['Menu'], what: 'The ☰ button at the top: Andy’s tour, Go to, the buggy race, the garage, the closet, settings, photos, the flyover and the sound' },
       canFull
         ? { keys: ['Full screen'], what: 'The corner button fills the screen, and gives it back' }
         : { keys: ['Turn sideways'], what: 'This browser doesn’t let a page fill the screen, so turn the phone for the most room' },
@@ -442,7 +492,7 @@ function touchWindow(canFull: boolean): ControlSection {
 /** The page's sections, what you're doing now first. On touch, the buttons
     and the stick; full screen only where the browser allows it. */
 export function controlsPage(now: SectionId, touch: boolean, canFull: boolean): ControlSection[] {
-  const list = touch ? [...TOUCH, touchWindow(canFull)] : [...KEYBOARD, windowSection(canFull)];
+  const list = touch ? [...TOUCH, MAP.touch, touchWindow(canFull)] : [...KEYBOARD, MAP.keyboard, windowSection(canFull)];
   const at = list.findIndex((s) => s.id === now);
   if (at > 0) list.unshift(...list.splice(at, 1));
   return list;

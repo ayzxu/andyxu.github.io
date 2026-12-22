@@ -18,7 +18,7 @@ import type { PlayerState } from './runner';
 import { sim } from './sim';
 import { jack } from './carjack';
 import { skateYaw } from './skate';
-import { deckPose, deckTurn, type DeckPose } from './skatePose';
+import { bodyTurn, deckPose, newDeck } from './skatePose';
 import { EDGES } from './skatepark';
 import { topple } from './toppleGame';
 import { rideShown } from './keepOff';
@@ -60,7 +60,8 @@ export function Ride({
   const clock = useRef(0);
   const deckY = useMemo(() => rig.deck?.position.y ?? 0, [rig]);
   const popped = useRef<Boarding | null>(null);
-  const deckAt = useRef<DeckPose>({ y: 0, pitch: 0, yaw: 0, roll: 0 });
+  const deckAt = useRef(newDeck());
+  const shift = useRef(new THREE.Vector3());
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -91,13 +92,14 @@ export function Ride({
     rig.root.rotation.set(-r.pitch, r.heading + r.slide + Math.PI + r.skate.spin, -r.lean, 'YXZ');
     if (rig.deck) {
       // (its own way round: up walls, and upside down for all it knows)
-      deckTurn(r, rig.root.quaternion);
+      bodyTurn(r, rig.root.quaternion, shift.current);
+      rig.root.position.add(shift.current);
       // a skateboard: whoever's on it stands side-on (less so, pushing),
       // and it flips and turns under their feet
       rig.seat.rotation.y = skateYaw(r.skate);
       const d = deckPose(r.skate, deckAt.current);
       rig.deck.rotation.set(-d.pitch, d.yaw, d.roll);
-      rig.deck.position.y = deckY + d.y;
+      rig.deck.position.set(d.x, deckY + d.y, d.z);
       // (along an edge, sparks off the trucks: steel on steel, or a scrape of dust off a ledge)
       const rail = r.skate.board?.rail;
       if (rail && s.mode === 'ride' && EDGES[rail.edge].kind !== 'ledge') {

@@ -85,7 +85,7 @@ import { aboard, CAR_FLOOR, CAR_HIPS, endFerris, facingFor, nearWheel, riderPose
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
 import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
-import { feelOf, grabPoint, headOver, offBoard, poseSkater } from './skatePose';
+import { feelOf, handOn, headOver, offBoard, poseSkater } from './skatePose';
 import { Skatepark } from './SkateparkScene';
 import { inPark } from './skatepark';
 import { PARK_BACK, PARK_DOWN, followBoard, makeSkateLook } from './skateLook';
@@ -1631,12 +1631,12 @@ function Runner({
       poseRider(rig, anim.current, on, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, on === 'skate' || on === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: drift.current, boost: s.ride.boost > 0, airborne: s.ride.airborne });
       if (on === 'skate') {
         poseSkater(rig, s.ride.skate, feelOf(s.ride), seat.current.position.y, dt);
-        const g = s.ride.skate.grab;
-        if (g > 0.01 && seat.current.parent) {
-          // (high over a ramp, the back hand down to the board)
-          const i = s.ride.skate.stance > 0 ? 0 : 1;
+        // (in the air, a hand to the board, or both)
+        for (let i = 0; i < 2 && seat.current.parent; i++) {
+          const w = handOn(s.ride.skate, seat.current.position.y, i, hipsAt);
+          if (w < 0.01) continue;
           rig.root.updateMatrixWorld(true);
-          reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, seat.current.parent.localToWorld(grabPoint(s.ride.skate, seat.current.position.y, hipsAt)), g);
+          reachRig(rig.shoulder[i], rig.elbow[i], i === 0 ? 1 : -1, -rig.hands[i].position.y, seat.current.parent.localToWorld(hipsAt), w);
         }
       }
       // both hands on the grips, wherever your weight's thrown and the bars are turned
@@ -2060,7 +2060,7 @@ function rideInput(s: PlayerState): RideInput {
   steer = THREE.MathUtils.clamp(steer - s.joy.x * 1.25, -1, 1);
   // (a skateboard's tricks have keys of their own as well: skate.ts)
   const trick = held(s, 'KeyQ') ? 'kickflip' : held(s, 'KeyR') ? 'heelflip' : held(s, 'KeyC') ? 'shuvit' : null;
-  return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift'), trick, turbo: held(s, 'KeyN', 'Turbo') };
+  return { throttle, brake, steer, drift: held(s, 'ShiftLeft', 'ShiftRight', 'Space', 'Drift'), trick, turbo: held(s, 'KeyN', 'Turbo'), grab: held(s, 'KeyF', 'Grab'), big: held(s, 'KeyT', 'Big'), flip: held(s, 'KeyZ', 'Over') ? 1 : held(s, 'KeyX') ? -1 : 0 };
 }
 
 /** A game's broadcast camera: on springs after where it asks (courtCam.ts),
