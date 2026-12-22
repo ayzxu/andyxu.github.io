@@ -226,6 +226,13 @@ export type RunnerAnim = {
       behind, so a dead stop or a standing start isn't a jump in the stride */
   pace?: number;
   swing?: number;
+  /** out on your own (not in a game's own stance): the hips turn with the stride */
+  loose?: boolean;
+  /** how hard they're speeding up or pulling up (m/s², smoothed), the speed
+      that's from, and how fast the lean into a turn's changing (rad/s) */
+  push?: number;
+  was?: number;
+  bankV?: number;
   /** the limbs' joints, last frame */
   limbs?: number[];
   /** kept from frame to frame: the ground under each foot against the
@@ -359,6 +366,8 @@ export function buildRunner(): Rig {
   /* Legs */
   const legs = [1, -1].map((side) => {
     const hip = group(side * 0.093, -0.01, 0);
+    // (turned under the pelvis first, then swung)
+    hip.rotation.order = 'YXZ';
     pelvis.add(hip);
     hip.add(mesh(limb(0.086, 0.06, THIGH, 0.006, 0.25), denim));
     const knee = group(0, -THIGH, 0);
@@ -734,8 +743,18 @@ export function animateRunner(
   const air = a.air;
 
   /* lean into turns, more the faster you go */
-  const targetBank = THREE.MathUtils.clamp(-turnRate * speed * 0.022, -0.32, 0.32);
-  a.bank += (targetBank - a.bank) * Math.min(1, dt * 8);
+  const targetBank = THREE.MathUtils.clamp(-turnRate * speed * 0.0125, -0.27, 0.27) * (1 - 0.6 * a.air);
+  // (it comes on and goes off again by degrees: weight, not a switch)
+  const bankV = a.bankV ?? 0;
+  a.bankV = bankV + (72 * (targetBank - a.bank) - 17 * bankV) * Math.min(dt, 0.04);
+  a.bank += a.bankV * Math.min(dt, 0.04);
+  /* and forward to get going, back to pull up */
+  if (dt > 0) {
+    const g = a.was === undefined || airborne ? 0 : THREE.MathUtils.clamp((speed - a.was) / dt, -24, 24);
+    a.push = (a.push ?? 0) + (g - (a.push ?? 0)) * Math.min(1, dt * 8);
+    a.was = speed;
+  }
+  const drive = THREE.MathUtils.clamp((a.push ?? 0) * 0.017, -0.2, 0.24);
   rig.root.rotation.z = a.bank;
   rig.root.updateMatrixWorld(true);
 
@@ -785,9 +804,11 @@ export function animateRunner(
   const lift = feet.lift + feet.dip;
 
   /* the rest of the gait, from walk to run to sprint */
-  const armAmp = mix(0.3, 0.72, run) + 0.12 * sprint;
-  const elbowBase = mix(0.28, 1.5, run) + 0.12 * sprint;
-  const lean = mix(0.04, 0.17, run) + 0.1 * sprint;
+  // (flat out, or getting there, the arms are driven; pulling up they hang back)
+  const effort = THREE.MathUtils.clamp((a.push ?? 0) / 12, -0.5, 1) * run;
+  const armAmp = mix(0.3, 0.62, run) + 0.24 * sprint + 0.12 * effort;
+  const elbowBase = mix(0.28, 1.45, run) + 0.14 * sprint;
+  const lean = mix(0.04, 0.15, run) + 0.1 * sprint;
 
   const hips = [0, 0];
   const knees = [0, 0];
@@ -812,8 +833,12 @@ export function animateRunner(
     const ankle = high + lift - g - leg.thigh * Math.cos(hips[i]) - leg.shin * Math.cos(hips[i] + knees[i]);
     low = Math.min(low, ankle - leg.foot * Math.cos(f) + Math.min(-leg.toe * Math.sin(f), leg.heel * Math.sin(f)));
     // arms swing against the legs
-    const ga = armAmp * Math.sin(pi);
-    const ge = -(elbowBase + 0.22 * run * smooth(-0.15, 1, -Math.sin(pi)));
+    // (from the shoulder, and mostly back: the elbow's driven behind you,
+    // and only the hand comes past the hip; it opens a little on the way
+    // down, and closes up in front)
+    const swung = Math.sin(pi - 0.12);
+    const ga = armAmp * swung + (0.34 + 0.04 * sprint) * run;
+    const ge = -(elbowBase + run * (0.42 * smooth(-0.1, 1, -swung) + 0.1 * smooth(0.2, 1, swung) - 0.22 * Math.max(0, Math.cos(pi - 0.12))));
     const ia = 0.04 * Math.sin(t * 0.8 + i * 2);
     const ie = -0.14;
     shoulders[i] = mix(ia, ga, move);
@@ -846,11 +871,16 @@ export function animateRunner(
   /* the weight goes from one foot to the other, walking (and the legs lean
      back to where the feet are) */
   const sway = (1 - run) * move * 0.016 * Math.sin(p);
+  // (out on your own, the hips turn with the leg that's swinging through)
+  const hipTurn = a.loose ? -move * mix(0.05, 0.11, run) * Math.sin(p) * (1 - air) : 0;
   for (let i = 0; i < 2; i++) {
-    rig.hip[i].rotation.set(hips[i], 0, (i === 0 ? 1 : -1) * 0.02 - sway / (leg.thigh + leg.shin));
+    // (the leg's kept straight on under hips that turn: the foot stays where it was put)
+    rig.hip[i].rotation.set(hips[i], -hipTurn, (i === 0 ? 1 : -1) * 0.02 - sway / (leg.thigh + leg.shin));
     rig.knee[i].rotation.x = knees[i];
     rig.ankle[i].rotation.x = ankles[i];
-    rig.shoulder[i].rotation.set(shoulders[i], 0, (i === 0 ? 1 : -1) * mix(0.09, 0.16, run));
+    // (the hand comes in toward the middle in front, and the elbow out a little behind)
+    const front = smooth(0.7, -1, Math.sin(p + i * Math.PI - 0.12)) * run * move * (1 - air);
+    rig.shoulder[i].rotation.set(shoulders[i], (i === 0 ? -1 : 1) * 0.42 * front, (i === 0 ? 1 : -1) * mix(0.09, 0.2 - 0.08 * front, run));
     rig.elbow[i].rotation.x = elbows[i];
   }
 
@@ -860,14 +890,14 @@ export function animateRunner(
 
   /* the shoulders turn against the legs (the hips stay square, or the
      planted foot would be dragged round with them) */
-  const twist = move * mix(0.1, 0.2, run) * Math.sin(p);
-  rig.pelvis.rotation.y = 0;
-  rig.spine.rotation.set(
-    mix(0.015 * Math.sin(t * 1.7), lean, move) + air * 0.12 - feet.dip * 1.3,
-    twist,
-    move * (1 - run) * 0.025 * Math.sin(p),
-  );
-  rig.neck.rotation.set(-lean * move * 0.75 + feet.dip * 0.9, -twist * 0.7 + (1 - move) * 0.18 * Math.sin(t * 0.33), 0);
+  const twist = move * (mix(0.1, 0.22, run) + 0.05 * sprint) * Math.sin(p - 0.1);
+  rig.pelvis.rotation.y = hipTurn;
+  // (and give with each foot as it comes down, a moment after it)
+  const give = run * move * 0.022 * Math.cos(2 * p - 0.9 * Math.PI) * (1 - air);
+  const bow = mix(0.015 * Math.sin(t * 1.7), lean, move) + drive + give + air * 0.12;
+  rig.spine.rotation.set(bow - feet.dip * 1.3, twist, move * mix(0.025, 0.035, run) * Math.sin(p));
+  // the head stays level and looks where they're going, whatever the rest is doing
+  rig.neck.rotation.set(-(bow - air * 0.12) * move * 0.8 + feet.dip * 0.9, -twist * 0.85 + (1 - move) * 0.18 * Math.sin(t * 0.33), -a.bank * 0.55 * move);
 
   // (between the ground and the air the legs are neither's: the soles say
   // how high the body is)

@@ -47,6 +47,8 @@ import {
 import { carAt, outOfCars } from './trafficSim';
 import { bumpPeople, outOfPeople } from './crowdSim';
 import { lookAround, mount } from './falls';
+import { footing, stepBody, stepFeet } from './onFoot';
+import { cadenceAt } from './gait';
 import { Traffic } from './Traffic';
 import { Crowd } from './Crowd';
 import { Shatter } from './Shatter';
@@ -1680,7 +1682,11 @@ function Runner({
     const feet = s.y;
     const before = anim.current.phase;
     // (in a game, the stride eased between speeds: see poseFlow)
-    const gait = s.mode !== 'walk' ? 0 : arena.on ? gaitSpeed(flow, s.speed, dt) : s.speed;
+    // (turning round while they're still going the old way, the feet only go
+    // as fast as they're going forward)
+    const forward = view === 'eyes' ? 1 : Math.max(0.25, Math.cos(s.facing - Math.atan2(-s.vx, -s.vz)));
+    const gait = s.mode !== 'walk' ? 0 : arena.on ? gaitSpeed(flow, s.speed, dt) : s.speed < 0.05 ? s.speed : s.speed * forward;
+    anim.current.loose = !arena.on;
     // (a game's landings are poseFlow's)
     anim.current.give = arena.on ? 0 : 1;
     // (stepping into the wheel's car, its floor's under you)
@@ -2463,6 +2469,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
   const kickLook = useRef(new THREE.Vector3());
   const since = useRef(1);
   /** view bobbing: the step's phase, and how much of it shows */
+  const feetNow = useRef(footing());
   const bob = useRef({ phase: 0, amount: 0 });
   const show = useRef({ angle: 0.9, time: 0 });
   // and the closet's, round you
@@ -2672,6 +2679,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       const top = inArena ? (sprint ? arena.sprint : arena.run) : (sprint ? SPRINT : RUN) * (flying ? 1.25 : 1);
       let tx = (-Math.sin(s.yaw) * fwd + Math.cos(s.yaw) * side) * top;
       let tz = (-Math.cos(s.yaw) * fwd - Math.sin(s.yaw) * side) * top;
+      const askX = tx;
+      const askZ = tz;
       // (a game running you to its ball: the keys aim, your legs go where it says)
       const steered = inArena && arena.steer.on;
       if (steered) {
@@ -2692,6 +2701,12 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         // a ragdoll: it goes where it goes, and you with it (below)
       } else {
         const grip = s.airborne ? (flying ? 3.6 : 2.2) : steered ? 10 : mag > 0 ? 7 : 11;
+        if (!s.airborne && !inArena) {
+          // on your own two feet, with some weight (onFoot.ts)
+          [s.vx, s.vz] = stepFeet(feetNow.current, s.vx, s.vz, tx, tz, eyes ? Math.atan2(-tx, -tz) : s.facing, dt);
+          tx = s.vx;
+          tz = s.vz;
+        } else feetNow.current.push = feetNow.current.round = 0;
         let ax = (tx - s.vx) * Math.min(1, dt * grip);
         let az = (tz - s.vz) * Math.min(1, dt * grip);
         // (on the volleyball court your feet are really put down: no harder
@@ -2790,7 +2805,9 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 13, TURN_GATHER_GAME);
       } else if (eyes && over.current.key === 'walk eyes' && !over.current.on) s.facing = s.yaw;
       else if (eyes || s.throwT < 0.3) turnTo(s.yaw, 18);
-      else if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 11);
+      else if (s.airborne) {
+        if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 11);
+      } else if (!thrown) s.facing += stepBody(s.facing, s.turnRate, s.vx, s.vz, askX, askZ, dt) * dt;
       if (thrown) {
         s.facing = thrown.facing;
         stepThrown(s, dt, (x, z, reach) => lookAround(x, z, reach, null), (x, z, y) => isFree(x, z, 0.38, y), eager);
@@ -2878,7 +2895,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       }
 
       // view bobbing: the camera keeps the runner's step (two steps a stride)
-      const cadence = s.airborne || s.speed < 0.05 ? 0 : Math.min(2.15, 0.85 + 0.12 * s.speed);
+      const cadence = s.airborne ? 0 : cadenceAt(s.speed);
       const b = bob.current;
       b.phase = (b.phase + Math.PI * 2 * cadence * dt) % (Math.PI * 2);
       const wantBob = bobbing && !s.airborne ? THREE.MathUtils.smoothstep(s.speed, 0.3, 5) : 0;
