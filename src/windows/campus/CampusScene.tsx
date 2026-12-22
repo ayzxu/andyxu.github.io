@@ -311,7 +311,7 @@ export default function CampusScene({
       <Carnival light={light} />
       <Ride player={player} garage={garage} seat={seat} modern={modern} light={light} />
       <TakenCar player={player} seat={seat} light={light} modern={modern} />
-      <CarFx player={player} light={light} modern={modern} effects={reducedMotion ? 0 : graphics.fovEffects} />
+      <CarFx player={player} light={light} modern={modern} effects={reducedMotion ? 0 : graphics.fovEffects} inside={graphics.view === 'eyes'} />
       <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} still={reducedMotion} />
       <Visitors player={player} hud={hud} />
       <Guide player={player} garage={garage} touch={touch} modern={modern} />

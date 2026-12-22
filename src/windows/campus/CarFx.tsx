@@ -40,7 +40,7 @@ const TIER = ['#ff8a1f', '#3fa9ff', '#ff8a1f', '#c74bff'].map((c) => new THREE.C
 /** Seconds a pop lasts */
 const POP_LASTS = 0.13;
 
-export function CarFx({ player, light, modern, effects }: { player: React.RefObject<PlayerState>; light: React.RefObject<Lighting>; modern: boolean; effects: number }) {
+export function CarFx({ player, light, modern, effects, inside }: { player: React.RefObject<PlayerState>; light: React.RefObject<Lighting>; modern: boolean; effects: number; inside: boolean }) {
   const { gl } = useThree();
   const fx = useMemo(
     () => ({
@@ -155,7 +155,8 @@ export function CarFx({ player, light, modern, effects }: { player: React.RefObj
     for (const t of trails) t.update(camera.position, 0.085, n.t);
     smoke.frame(n.t, 0.86 - 0.7 * night, gl.domElement.height);
     sparks.update(dt);
-    streaks.frame(camera, going ? rush(r, s.ride.car!) * Math.min(1, effects) : 0, Math.abs(r.speed), night, dt);
+    // (not from the driver's seat: they'd rush through the cabin)
+    streaks.frame(camera, going && !inside ? rush(r, s.ride.car!) * Math.min(1, effects) : 0, Math.abs(r.speed), night, dt);
   });
 
   return (
