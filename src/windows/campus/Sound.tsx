@@ -12,6 +12,8 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Synth, level, param, type Voice } from './audio';
+import { CrowdNoise } from './crowdNoise';
+import { stands } from './stands';
 import { sfxQueue, squeakFor, type SfxEvent, type SfxKind } from './sfx';
 import { cars, BUS, type Car } from './trafficSim';
 import { jack } from './carjack';
@@ -102,7 +104,7 @@ export function Sound({ player, garage, light, volume: campusVolume }: SoundProp
     const p = player.current;
     // a game's sounds are part of playing it: an iPhone on silent still plays
     // them (as it does a video), only while you're in one and it's audible
-    const game = !!s && (match.on || tennis.on) && vol.current > 0 && !document.hidden;
+    const game = !!s && (match.on || tennis.on || stands.on) && vol.current > 0 && !document.hidden;
     if (game !== playing.current) {
       playing.current = game;
       holdPlayback('games', game);
@@ -262,6 +264,7 @@ class Soundscape {
   private engine: Engine;
   private tyres: Tyres;
   private board: SkateVoice;
+  private fans: CrowdNoise | null = null;
   private jet: { voice: Voice; hiss: BiquadFilterNode; roar: GainNode };
   private wind: { voice: Voice; band: BiquadFilterNode; whistle: BiquadFilterNode; whistleGain: GainNode; gust: number };
   private night: { out: GainNode };
@@ -492,6 +495,10 @@ class Soundscape {
     this.camPrev.copy(this.cam);
     if (moved < 160) this.camSpeed += (moved - this.camSpeed) * Math.min(1, dt * 3);
     const height = this.cam.y - groundAt(this.cam.x, this.cam.z);
+
+    /* the crowd at a penalty shootout (made the first time there is one) */
+    if (stands.on) this.fans ??= new CrowdNoise(this.synth);
+    this.fans?.update(dt, t);
 
     /* what happened since last frame */
     for (let i = 0; i < sfxQueue.length && i < 16; i++) this.play(sfxQueue[i]);

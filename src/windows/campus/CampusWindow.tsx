@@ -575,6 +575,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const takingPenalties = useSyncExternalStore(subscribePenalty, () => penalty.on);
   /** what a shootout's button does now ('' : nothing) */
   const penaltyDoes = useSyncExternalStore(subscribePenalty, penaltyButton);
+  const penaltyKicking = useSyncExternalStore(subscribePenalty, () => penalty.on && penalty.turn === 'you' && !penalty.replay && (penalty.phase === 'set' || penalty.phase === 'run'));
   /** on the grass, in the volleyball or the spikeball */
   const onLawn = playingVolley || playingSpike;
   const [kicking, setKicking] = useState<KickPhase>('off');
@@ -1127,11 +1128,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
     backToView();
   };
-  /** The shootout's button: run up, then shoot */
+  /** The shootout's button: run up, then held for the power; and let go of */
   const pressPenalty = () => {
     player.current.throwAsk = true;
+    player.current.keys.add('Mouse0');
     focusView();
   };
+  const liftPenalty = () => player.current.keys.delete('Mouse0');
   /** A rematch, from the result's button */
   const again = (rematchIt: () => void) => () => {
     rematchIt();
@@ -1592,14 +1595,19 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       }
     }
     if (penalty.on && s.mode === 'walk') {
-      // a penalty shootout: Space (or F, Enter, a click) runs up, then
-      // shoots; the arrows or WASD aim, or dive (below); nothing else mid-kick
+      // a penalty shootout: Space (or F, Enter, a click) runs up, and held
+      // fills the power; C chips it and Shift stutters; the arrows or WASD
+      // aim, or dive and step along the line (below); nothing else mid-kick
       switch (e.code) {
         case 'Space':
         case 'Enter':
         case 'KeyF':
           e.preventDefault();
           if (!e.repeat) s.throwAsk = true;
+          s.keys.add(e.code);
+          return;
+        case 'KeyC':
+          s.keys.add('KeyC');
           return;
         case 'KeyE':
         case 'KeyJ':
@@ -2965,7 +2973,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {playingTennis && !shooting && <TennisHud touch={touch} onRematch={again(rematchTennis)} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={again(rematchVolley)} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onLeave={leaveHoops} onOver={freeCursor} />}
-        {takingPenalties && !shooting && <PenaltyHud touch={touch} onPress={pressPenalty} onRematch={again(rematchPenalties)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {takingPenalties && !shooting && <PenaltyHud touch={touch} onPress={pressPenalty} onLift={liftPenalty} onRematch={again(rematchPenalties)} onLeave={leaveHoops} onOver={freeCursor} />}
 
         {mode === 'walk' && jetOn && !panel && !shooting && (
           <div
@@ -3174,26 +3182,33 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     </button>
                   </>
                 ) : takingPenalties ? (
-                  // (in goal, it's the stick)
+                  // (in goal, it's the stick; the button waves your arms at them)
                   penaltyDoes && (
-                    <button
-                      type="button"
-                      className="mac-button campus-pad-main"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        pressPenalty();
-                      }}
-                    >
-                      {penaltyDoes === 'Shoot' ? (
-                        'Shoot'
-                      ) : (
+                    <>
+                      <button type="button" className="mac-button campus-pad-main" {...holdKey('KeyF', () => (player.current.throwAsk = true))}>
+                        {penaltyDoes === 'Run up' ? (
+                          <>
+                            Run
+                            <br />
+                            up
+                          </>
+                        ) : penaltyDoes === 'Time it' ? (
+                          'Tap!'
+                        ) : (
+                          penaltyDoes
+                        )}
+                      </button>
+                      {penaltyKicking && (
                         <>
-                          Run
-                          <br />
-                          up
+                          <button type="button" className="mac-button" {...holdKey('KeyC')}>
+                            Chip
+                          </button>
+                          <button type="button" className="mac-button" aria-label="Stutter" {...holdKey('ShiftLeft')}>
+                            Fake
+                          </button>
                         </>
                       )}
-                    </button>
+                    </>
                   )
                 ) : hooping ? (
                   <>

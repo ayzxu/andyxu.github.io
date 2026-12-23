@@ -1113,67 +1113,27 @@
   color: var(--m-label-2);
 }
 
-/* a penalty shootout: the marks, the power and what to do */
-:root[data-theme="modern"] .campus-pen-pips i {
-  border: 1.5px solid var(--m-label-2);
-  background: transparent;
+/* a penalty shootout: the broadcast's graphics, in this look's lettering */
+:root[data-theme="modern"] :is(.campus-pen-bug, .campus-pen-title, .campus-pen-strip, .campus-pen-card, .campus-pen-call, .campus-pen-now) {
+  font-family: var(--m-font);
 }
 
-:root[data-theme="modern"] .campus-pen-pips i[data-kick="goal"] {
-  border-color: #2fa55a;
-  background: #2fa55a;
+:root[data-theme="modern"] :is(.campus-pen-bug, .campus-pen-title, .campus-pen-strip, .campus-pen-card) {
+  border-radius: 8px;
+  overflow: hidden;
 }
 
-:root[data-theme="modern"] .campus-pen-pips i[data-kick="miss"] {
-  border-color: #e0344f;
+:root[data-theme="modern"] .campus-content:not(.is-touch) .campus-pen-bug {
+  top: calc(var(--m-titlebar-h) + 48px);
 }
 
-:root[data-theme="modern"] .campus-pen-pips i[data-kick="miss"]::after {
-  background: #e0344f;
+:root[data-theme="modern"] .campus-content:fullscreen:not(.is-touch) .campus-pen-bug {
+  top: 48px;
 }
 
 :root[data-theme="modern"] .campus-pen-now {
-  padding: 6px 14px;
-  border-radius: var(--m-radius-pill);
-  background: rgba(20, 22, 26, 0.72);
-  font-family: var(--m-font);
+  border-radius: 8px;
   font-size: var(--m-text-callout);
-  font-weight: 600;
-}
-
-:root[data-theme="modern"] .campus-pen-power {
-  height: 18px;
-  border: 0;
-  border-radius: 9px;
-  background: rgba(20, 22, 26, 0.6);
-  box-shadow: var(--lg-lift-small), inset 0 0 0 1px rgba(255, 255, 255, 0.22);
-}
-
-:root[data-theme="modern"] .campus-pen-sweet {
-  background: rgba(74, 222, 128, 0.42);
-}
-
-:root[data-theme="modern"] .campus-pen-perfect {
-  background: #34c46a;
-}
-
-:root[data-theme="modern"] .campus-pen-fill {
-  background: #ffffff;
-  opacity: 0.32;
-}
-
-:root[data-theme="modern"] .campus-pen-power[data-at="over"] .campus-pen-fill {
-  background: #ff5a4d;
-  opacity: 0.6;
-}
-
-:root[data-theme="modern"] .campus-pen-needle {
-  background: #ffffff;
-  box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
-}
-
-:root[data-theme="modern"] .campus-pen-power[data-set="yes"] .campus-pen-needle {
-  background: #ffd23f;
 }
 
 :root[data-theme="modern"] .campus-pen-record {

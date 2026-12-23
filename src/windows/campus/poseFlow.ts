@@ -131,9 +131,17 @@ export function blendTime(to: string): number {
     case 'slump':
       return 0.24;
     case 'save':
+    case 'slide':
+    case 'leap':
+    case 'roar':
+    case 'taunt':
       return 0.12;
     case 'soar':
     case 'rue':
+    case 'ear':
+    case 'arms':
+    case 'breath':
+    case 'trophy':
       return 0.26;
     default:
       // back to the run (none)

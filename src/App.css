@@ -5833,137 +5833,444 @@ button.chess-move-san.current {
   }
 }
 
-/* A penalty shootout (PenaltyHud.tsx): each side's kicks as marks by its
-   score, and along the bottom what to press, the power and the button */
-.campus-pen-side {
-  display: grid;
-  justify-items: start;
-  gap: 3px;
+/* A penalty shootout (PenaltyHud.tsx), dressed as a match on television:
+   the score along the top with each side's kicks, a title, name strips, the
+   taker's name with the power under it, and what's happened in big letters.
+   The same graphics in either look, but for the lettering */
+.campus-pen-bug,
+.campus-pen-title,
+.campus-pen-strip,
+.campus-pen-card,
+.campus-pen-call,
+.campus-pen-now {
+  --us: #c41230;
+  --them: #1d4fa8;
+  --ink: #0e1218;
+  color: #ffffff;
+  pointer-events: none;
 }
 
-.campus-hoops-team[data-side="them"] .campus-pen-side {
-  justify-items: end;
+.campus-pen-bug {
+  position: absolute;
+  z-index: 2;
+  top: 52px;
+  left: 50%;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: stretch;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.35));
+}
+
+.campus-pen-bug > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 0;
+  background: var(--ink);
+}
+
+.campus-pen-bug > div[data-side="them"] {
+  justify-content: flex-end;
+  padding: 0 0 0 10px;
+}
+
+.campus-pen-bug > div > b {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  min-width: 58px;
+  padding: 7px 9px;
+  box-sizing: border-box;
+  background: var(--us);
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.campus-pen-bug > div[data-side="them"] > b {
+  background: var(--them);
+}
+
+/* (whose kick it is) */
+.campus-pen-bug > div[data-up] {
+  box-shadow: inset 0 -3px 0 #ffc72c;
+}
+
+.campus-pen-score {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 74px;
+  padding: 4px 10px;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 23px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.campus-pen-score i {
+  font-size: 15px;
+  font-style: normal;
+  opacity: 0.5;
+}
+
+.campus-pen-bug small {
+  grid-column: 1 / -1;
+  justify-self: center;
+  padding: 3px 12px;
+  background: rgba(14, 18, 24, 0.82);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .campus-pen-pips {
   display: flex;
-  gap: 4px;
+  gap: 5px;
 }
 
 .campus-pen-pips i {
   position: relative;
-  width: 12px;
-  height: 12px;
+  width: 13px;
+  height: 13px;
   box-sizing: border-box;
-  border: 2px solid #000000;
+  border: 2px solid rgba(255, 255, 255, 0.42);
   border-radius: 50%;
-  background: #ffffff;
 }
 
 .campus-pen-pips i[data-kick="goal"] {
-  background: #1f8a3d;
+  border-color: #35c46a;
+  background: #35c46a;
+  animation: campus-pen-pip 0.35s ease-out;
 }
 
 .campus-pen-pips i[data-kick="miss"] {
-  background: #d8d6cf;
+  border-color: #ff4d5e;
 }
 
+.campus-pen-pips i[data-kick="miss"]::before,
 .campus-pen-pips i[data-kick="miss"]::after {
   content: "";
   position: absolute;
-  inset: 3px -2px;
-  background: #c41230;
+  inset: 3.5px 1px;
+  background: #ff4d5e;
   transform: rotate(-45deg);
 }
 
-.campus-pen-pips i[data-kick="next"] {
-  outline: 2px solid #f2b134;
-  outline-offset: 1px;
+.campus-pen-pips i[data-kick="miss"]::before {
+  transform: rotate(45deg);
 }
 
+.campus-pen-pips i[data-kick="next"] {
+  border-color: #ffc72c;
+}
+
+@keyframes campus-pen-pip {
+  0% {
+    transform: scale(0.4);
+  }
+  60% {
+    transform: scale(1.35);
+  }
+}
+
+/* the opening's title */
+.campus-pen-title {
+  position: absolute;
+  z-index: 2;
+  bottom: 13%;
+  left: 50%;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  transform: translateX(-50%);
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+  animation: campus-pen-open 0.5s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.campus-pen-title > * {
+  padding: 12px 20px;
+}
+
+.campus-pen-title span {
+  background: var(--us);
+  font-size: 24px;
+}
+
+.campus-pen-title span[data-side="them"] {
+  background: var(--them);
+}
+
+.campus-pen-title b {
+  display: grid;
+  place-items: center;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 20px;
+  letter-spacing: 0.02em;
+}
+
+.campus-pen-title small {
+  grid-column: 1 / -1;
+  padding: 6px 16px;
+  background: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-align: center;
+}
+
+@keyframes campus-pen-open {
+  from {
+    clip-path: inset(0 50% 0 50%);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+/* a name, under the face it belongs to */
+.campus-pen-strip {
+  position: absolute;
+  z-index: 2;
+  bottom: 12%;
+  left: 6%;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: stretch;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.4));
+  animation: campus-pen-slide 0.35s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.campus-pen-strip b {
+  display: grid;
+  grid-row: 1 / 3;
+  place-items: center;
+  min-width: 60px;
+  padding: 0 12px;
+  background: var(--us);
+  font-size: 32px;
+  font-weight: 800;
+}
+
+.campus-pen-strip[data-side="them"] b {
+  background: var(--them);
+  color: #ffc72c;
+}
+
+.campus-pen-strip span {
+  padding: 7px 22px 6px 14px;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.campus-pen-strip small {
+  padding: 4px 14px;
+  background: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@keyframes campus-pen-slide {
+  from {
+    opacity: 0;
+    transform: translateX(-26px);
+  }
+}
+
+/* what's just happened */
+.campus-pen-call {
+  position: absolute;
+  z-index: 3;
+  top: 33%;
+  left: 0;
+  right: 0;
+  margin: 0;
+  font-size: clamp(30px, 7.5vw, 74px);
+  font-style: italic;
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-wrap: balance;
+  text-transform: uppercase;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.55), 0 8px 26px rgba(0, 0, 0, 0.5);
+  animation: campus-pen-call 2.1s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.campus-pen-call[data-tone="bad"] {
+  font-size: clamp(24px, 5vw, 48px);
+  color: #ffd9d4;
+}
+
+.campus-pen-call[data-tone="info"] {
+  font-size: clamp(20px, 4vw, 36px);
+}
+
+@keyframes campus-pen-call {
+  0% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+  9% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+}
+
+/* over to a replay */
+.campus-pen-wipe {
+  position: absolute;
+  z-index: 4;
+  inset: -2% -60%;
+  background: linear-gradient(105deg, transparent 26%, #c41230 26% 40%, #ffffff 40% 43%, #0e1218 43% 60%, #ffffff 60% 62%, #c41230 62% 74%, transparent 74%);
+  pointer-events: none;
+  animation: campus-pen-wipe 0.48s linear both;
+}
+
+@keyframes campus-pen-wipe {
+  from {
+    transform: translateX(-30%);
+  }
+  to {
+    visibility: hidden;
+    transform: translateX(80%);
+  }
+}
+
+/* down in the corner the taker and the ball aren't in: what to press, and
+   who's taking it with the power under their name */
 .campus-pen-foot {
   position: absolute;
   z-index: 2;
-  bottom: 44px;
-  left: 50%;
-  /* (in a line along the bottom, clear of the ball; one over the other where
-     that won't fit) */
+  right: 18px;
+  bottom: 42px;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px 14px;
-  width: max-content;
-  max-width: calc(100% - 24px);
-  transform: translateX(-50%);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(440px, calc(100% - 36px));
   pointer-events: none;
-}
-
-.campus-pen-now {
-  margin: 0;
-  padding: 4px 12px;
-  background: #000000;
-  color: #ffffff;
-  font-size: 13px;
-  text-align: center;
-  text-wrap: balance;
 }
 
 .campus-pen-row {
   display: flex;
   align-items: center;
+  gap: 12px;
+}
+
+.campus-pen-card {
+  display: grid;
+  width: min(230px, 62vw);
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.4));
+}
+
+.campus-pen-who {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  padding-right: 12px;
+  background: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.campus-pen-who b {
+  min-width: 34px;
+  padding: 5px 6px;
+  box-sizing: border-box;
+  background: var(--us);
+  text-align: center;
+}
+
+.campus-pen-who em {
+  margin-left: auto;
+  padding: 1px 8px;
+  background: #ffc72c;
+  color: var(--ink);
+  font-size: 11px;
+  font-style: normal;
+  text-transform: uppercase;
 }
 
 .campus-pen-power {
   --power: 0%;
   position: relative;
   display: block;
-  width: min(320px, 60vw);
-  height: 20px;
-  box-sizing: border-box;
-  border: 2px solid #000000;
-  background: #ffffff;
-  box-shadow: 3px 3px 0 #000000;
+  height: 16px;
+  background: rgba(14, 18, 24, 0.72);
+  box-shadow: inset 0 0 0 2px var(--ink);
   overflow: hidden;
 }
 
 .campus-pen-power i {
   position: absolute;
-  inset-block: 0;
-}
-
-.campus-pen-sweet {
-  background: #8fd6a2;
-}
-
-.campus-pen-perfect {
-  background: #1f8a3d;
+  inset-block: 2px;
 }
 
 .campus-pen-fill {
-  left: 0;
-  width: var(--power);
-  background: #000000;
-  opacity: 0.35;
+  left: 2px;
+  width: calc(var(--power) - 2px);
+  background: linear-gradient(90deg, #ffe07a, #ffc72c);
+}
+
+.campus-pen-power[data-at="good"] .campus-pen-fill,
+.campus-pen-power[data-at="perfect"] .campus-pen-fill {
+  background: linear-gradient(90deg, #ffc72c, #35c46a);
 }
 
 .campus-pen-power[data-at="over"] .campus-pen-fill {
-  background: #c41230;
-  opacity: 0.6;
+  background: linear-gradient(90deg, #ffc72c, #ff4d3d);
+}
+
+.campus-pen-sweet {
+  background: rgba(53, 196, 106, 0.42);
+  box-shadow: inset 2px 0 0 #35c46a, inset -2px 0 0 #35c46a;
+}
+
+.campus-pen-perfect {
+  background: rgba(120, 255, 170, 0.62);
 }
 
 .campus-pen-needle {
   left: var(--power);
-  width: 4px;
+  width: 3px;
   margin-left: -2px;
-  background: #000000;
+  background: #ffffff;
 }
 
 .campus-pen-power[data-set="yes"] .campus-pen-needle {
-  width: 6px;
-  margin-left: -3px;
-  background: #c41230;
+  inset-block: 0 !important;
+  width: 5px;
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.campus-pen-now {
+  margin: 0;
+  padding: 7px 12px;
+  background: rgba(14, 18, 24, 0.78);
+  font-size: 13px;
+  font-weight: 600;
+  text-wrap: balance;
 }
 
 .campus-pen-button {
@@ -5971,15 +6278,84 @@ button.chess-move-san.current {
   pointer-events: auto;
 }
 
+.campus-pen-timing {
+  top: 58%;
+}
+
 .campus-pen-record {
   font-size: 13px;
 }
 
-/* (low down, so you can see who's celebrating) */
+/* (off to one side, so you can see who's celebrating) */
 .campus-pen-final {
   top: auto;
   bottom: 44px;
-  transform: translateX(-50%);
+  left: 20px;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-pen-wipe {
+    display: none;
+  }
+
+  .campus-pen-title,
+  .campus-pen-strip,
+  .campus-pen-pips i[data-kick="goal"] {
+    animation: none;
+  }
+
+  .campus-pen-call {
+    animation: campus-hoops-fade 2.1s linear forwards;
+  }
+}
+
+/* (a phone held up: the score narrower, the title in two lines) */
+@media (max-width: 560px) {
+  .campus-pen-bug > div {
+    gap: 6px;
+    padding-right: 7px;
+  }
+
+  .campus-pen-bug > div[data-side="them"] {
+    padding: 0 0 0 7px;
+  }
+
+  .campus-pen-bug > div > b {
+    min-width: 46px;
+    padding: 6px 5px;
+    font-size: 13px;
+  }
+
+  .campus-pen-score {
+    min-width: 58px;
+    padding: 3px 6px;
+    font-size: 19px;
+  }
+
+  .campus-pen-pips {
+    gap: 3px;
+  }
+
+  .campus-pen-pips i {
+    width: 10px;
+    height: 10px;
+    border-width: 1.5px;
+  }
+
+  .campus-pen-pips i[data-kick="miss"]::before,
+  .campus-pen-pips i[data-kick="miss"]::after {
+    inset: 2.75px 0.5px;
+  }
+
+  .campus-pen-title > * {
+    padding: 9px 12px;
+  }
+
+  .campus-pen-title span,
+  .campus-pen-title b {
+    font-size: 15px;
+  }
 }
 
 @media (max-width: 560px) {
@@ -7253,37 +7629,61 @@ button.chess-move-san.current {
   font-size: 18px;
 }
 
-/* a shootout's power and what to do, over the thumbs */
+/* a shootout: the score under the window's own buttons, and the power and
+   what to do over the thumbs */
+.is-touch .campus-pen-bug {
+  top: calc(var(--touch-top) + 62px);
+}
+
 .is-touch .campus-pen-foot {
-  bottom: calc(var(--touch-bottom) + 186px);
+  bottom: calc(var(--touch-bottom) + 178px);
+  left: 12px;
+  right: 12px;
+  align-items: center;
+  max-width: none;
+}
+
+.is-touch .campus-pen-now {
+  text-align: center;
+}
+
+.is-touch .campus-pen-card {
+  width: min(290px, 68vw);
+}
+
+.is-touch .campus-pen-strip {
+  bottom: calc(var(--touch-bottom) + 178px);
 }
 
 /* (a phone on its side: between the stick and the button) */
 @media (max-height: 500px) {
-  .is-touch .campus-pen-foot {
-    bottom: calc(var(--touch-bottom) + 8px);
-    max-width: calc(100% - 250px);
+  .is-touch .campus-pen-bug {
+    top: calc(var(--touch-top) + 4px);
   }
-}
 
-.is-touch .campus-pen .campus-hoops-team {
-  flex-direction: row;
-  gap: 8px;
-  padding: 5px 10px;
+  .is-touch .campus-pen-foot {
+    right: 148px;
+    bottom: calc(var(--touch-bottom) + 8px);
+    left: auto;
+    align-items: flex-end;
+    max-width: 240px;
+  }
+
+  .is-touch .campus-pen-card {
+    width: 220px;
+  }
+
+  .is-touch .campus-pen-strip {
+    bottom: calc(var(--touch-bottom) + 20px);
+    left: 50%;
+    margin-left: -110px;
+  }
 }
 
 .is-touch .campus-pen-final {
   bottom: calc(var(--touch-bottom) + 24px);
-}
-
-.is-touch .campus-pen-pips {
-  gap: 3px;
-  margin-block: 2px;
-}
-
-.is-touch .campus-pen-pips i {
-  width: 10px;
-  height: 10px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 /* turbo (and tennis power) under the score, with a dark chip behind its

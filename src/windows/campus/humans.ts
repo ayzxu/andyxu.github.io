@@ -8,6 +8,7 @@
    simple figures. */
 
 import * as THREE from 'three';
+import { CELLS, noPrints, paintOf, prints, type Kit } from './kits';
 import { fetchPeople } from './peopleFiles';
 
 /** The joints, in the order people.py weights them */
@@ -612,6 +613,10 @@ attribute vec3 heavy;
 attribute float row;
 varying vec3 vTint;
 varying float vPart;
+varying vec3 vKit;
+varying vec4 vRest;
+varying vec3 vSkinTone;
+varying vec3 vSock;
 mat4 boneAt(float k) {
   ivec2 at = ivec2(int(k + 0.5) * 3, int(row + 0.5));
   vec4 a = texelFetch(boneTex, at, 0);
@@ -634,26 +639,81 @@ int part = int(partId + 0.5);
 vec4 skinTone = personTexel(0);
 vTint = part == 0 ? skinTone.rgb : part == 4 ? vec3(1.0) : personTexel(part).rgb;
 vPart = partId;
+// a football kit (kits.ts): what's printed on it, and the socks, boots and
+// gloves, packed into the colours' spare numbers (all 0: their own clothes)
+vKit = vec3(personTexel(1).a, 0.0, 0.0);
+vRest = vec4(position, normal.z);
+vSkinTone = skinTone.rgb;
+vSock = vec3(0.0);
+if (vKit.x > 0.5) {
+  float feet = personTexel(2).a;
+  vec3 q = vec3(floor(feet / 16384.0), floor(mod(feet, 16384.0) / 128.0), mod(feet, 128.0)) / 127.0;
+  vSock = q * q;
+  float more = personTexel(3).a - 1.0;
+  float gloves = step(8.0, more);
+  float boots = (more - 8.0 * gloves) / 7.0;
+  if (part == 4) vTint = vec3(0.2 + 1.3 * boots);
+  if (part == 0 && gloves > 0.5) {
+    if (boneIndex.x > 11.5) vTint = vec3(0.92);
+    else if (boneIndex.x > 9.5) vTint = personTexel(2).rgb;
+  }
+}
 vec3 shaped = position + heavy * skinTone.a;`;
 
 /** hair and eyebrow cards are cut out by the texture's alpha */
 const CUT = 'if (vPart > 0.5 && vPart < 1.5 && texel.a < 0.5) discard;';
 
+/** a football kit's print sheet, shared by everyone (nothing on it until someone's in one) */
+const printed = { value: null as THREE.Texture | null };
+
+const KIT_PARS = /* glsl */ `
+varying vec3 vKit;
+varying vec4 vRest;
+varying vec3 vSkinTone;
+varying vec3 vSock;
+uniform sampler2D printTex;`;
+
+/** The kit, on whatever they were baked in: shorts to over the knee, the
+    knee, socks under it (heights up a figure stood at rest, m); and the
+    name and number across the back, or the word across the chest */
+const KIT = /* glsl */ `
+if (vKit.x > 0.5) {
+  float soft = fwidth(vRest.y) + 0.002;
+  if (vPart > 2.5 && vPart < 3.5) {
+    tint = mix(tint, vSkinTone, 1.0 - smoothstep(0.575 - soft, 0.575 + soft, vRest.y));
+    // (a band of the shirt's colour at the top of the sock would be lost at this size: plain)
+    tint = mix(tint, vSock, 1.0 - smoothstep(0.445 - soft, 0.445 + soft, vRest.y));
+  } else if (vPart > 1.5 && vPart < 2.5 && abs(vRest.w) > 0.25) {
+    float both = vKit.x - 0.5;
+    float front = floor(both / ${(CELLS * CELLS).toFixed(1)});
+    float cell = vRest.w < 0.0 ? floor(both - front * ${(CELLS * CELLS).toFixed(1)}) : front;
+    vec2 at = vec2(0.5 - sign(-vRest.w) * vRest.x / 0.44, (1.5 - vRest.y) / 0.46);
+    if (cell > 0.5 && at.x > 0.02 && at.x < 0.98 && at.y > 0.02 && at.y < 0.98) {
+      float lod = clamp(log2(soft * 556.0), 0.0, 4.0);
+      vec4 ink = textureLod(printTex, (vec2(mod(cell, ${CELLS.toFixed(1)}), floor(cell / ${CELLS.toFixed(1)})) + at) / ${CELLS.toFixed(1)}, lod);
+      tint = mix(tint, ink.rgb * 1.1, ink.a);
+    }
+  }
+}`;
+
 function bodyMaterial(atlas: THREE.Texture, bones: THREE.Texture, side: THREE.Side) {
   const m = new THREE.MeshStandardMaterial({ map: atlas, side, roughness: 0.8, envMapIntensity: 0.5 });
   m.onBeforeCompile = (shader) => {
     shader.uniforms.boneTex = { value: bones };
+    shader.uniforms.printTex = printed;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
       .replace('#include <beginnormal_vertex>', `${SKIN}\nvec3 objectNormal = mat3(skinM) * normal;`)
       .replace('#include <begin_vertex>', 'vec3 transformed = (skinM * vec4(shaped, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vTint;\nvarying float vPart;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vTint;\nvarying float vPart;\n${KIT_PARS}`)
       .replace(
         '#include <map_fragment>',
         `vec4 texel = texture2D(map, vMapUv);
         ${CUT}
-        diffuseColor.rgb *= 2.0 * texel.rgb * vTint;`,
+        vec3 tint = vTint;
+        ${KIT}
+        diffuseColor.rgb *= 2.0 * texel.rgb * tint;`,
       )
       // skin a little glossy, hair less, cloth matte
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPart < 0.5 ? 0.56 : vPart < 1.5 ? 0.62 : vPart < 3.5 ? 0.9 : 0.68;');
@@ -756,17 +816,25 @@ export class HumanCrowd {
   }
 
   /** Their colours (linear), and how heavy they are, 0 … 1 */
-  colours(row: number, skin: THREE.Color, hair: THREE.Color, top: THREE.Color, bottom: THREE.Color, heavy: number) {
+  colours(row: number, skin: THREE.Color, hair: THREE.Color, top: THREE.Color, bottom: THREE.Color, heavy: number, kit?: Kit | null) {
     const d = this.data;
+    const k = kit ? paintOf(kit) : null;
+    if (k) printed.value = prints();
+    else printed.value ??= noPrints();
     let o = (row * ROW + COLOURS) * 4;
-    for (const c of [skin, hair, top, bottom]) {
+    for (const c of k ? [skin, hair, k.top, k.shorts] : [skin, hair, top, bottom]) {
       d[o] = c.r;
       d[o + 1] = c.g;
       d[o + 2] = c.b;
       d[o + 3] = 0;
       o += 4;
     }
-    d[(row * ROW + COLOURS) * 4 + 3] = heavy;
+    o = (row * ROW + COLOURS) * 4;
+    d[o + 3] = heavy;
+    // (what's on it, and the feet and hands: SKIN has how they're read)
+    d[o + 7] = k ? k.print : 0;
+    d[o + 11] = k ? k.feet : 0;
+    d[o + 15] = k ? k.keeper : 0;
   }
 
   /** After writing them */

@@ -15,13 +15,21 @@ import type { Person } from './crowdSim';
     length and width) or, with `round`, a circle of radius `hu` */
 export type PlayArea = { x: number; z: number; ux: number; uz: number; hu: number; hv: number; round?: boolean };
 
-type Claim = { area: PlayArea; players: () => Iterable<Person | null | undefined> };
+type Claim = { area: PlayArea; players: () => Iterable<Person | null | undefined>; clear: boolean };
 
 const claims = new Map<string, Claim>();
 
-/** A game takes this ground (again, if it already had some: the new area replaces it) */
-export function claimArea(game: string, area: PlayArea, players: () => Iterable<Person | null | undefined>) {
-  claims.set(game, { area, players });
+/** A game takes this ground (again, if it already had some: the new area
+    replaces it). `clear`: with a cut to it, so nobody's seen walking off:
+    whoever's on it still isn't drawn there (a shootout, in its stadium) */
+export function claimArea(game: string, area: PlayArea, players: () => Iterable<Person | null | undefined>, clear = false) {
+  claims.set(game, { area, players, clear });
+}
+
+/** Whether what's at (x, z), if it isn't a game's own, is out of sight for now: on ground a game's cleared */
+export function clearedAt(x: number, z: number): boolean {
+  for (const c of claims.values()) if (c.clear && inArea(c.area, x, z)) return true;
+  return false;
 }
 
 /** The game's over: its ground is anyone's again */

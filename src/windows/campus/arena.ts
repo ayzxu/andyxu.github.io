@@ -6,6 +6,7 @@
    No THREE here beyond plain numbers, so the games stay testable. */
 
 import { dunkAt, LIFT, type DunkId, type DunkWay } from './dunks';
+import type { Party } from './celebrate';
 import type { Dive } from './keeping';
 
 export type ArenaPose =
@@ -52,7 +53,9 @@ export type ArenaPose =
       and hands on the head, after one that didn't go in */
   | 'save'
   | 'soar'
-  | 'rue';
+  | 'rue'
+  /** and the rest of how a footballer carries on (celebrate.ts) */
+  | Party;
 
 /** Hanging off the rim: how far the hands are over the feet */
 export const HANG_REACH = 2.12;

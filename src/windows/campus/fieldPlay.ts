@@ -19,6 +19,7 @@ import { CROUCH } from './footwork';
 import { motionOf } from './npcMotion';
 import { rackets, strikeWeight, touch } from './contact';
 import { sim } from './sim';
+import { partyAt, partyFrame, type Party } from './celebrate';
 import { SET, diveAt, savePose, sinkOf, type Dive } from './keeping';
 
 export type Move =
@@ -77,7 +78,10 @@ export type Move =
   | 'pass'
   // a penalty shootout: a keeper set or diving, hands on the head after a miss
   | 'save'
-  | 'rue';
+  | 'rue'
+  /** and the rest of how a footballer carries on (celebrate.ts) */
+  | 'soar'
+  | Party;
 
 /** What a player's doing, on top of what crowd.ts knows */
 export type Play = {
@@ -1053,6 +1057,7 @@ export const MOVE_BLEND = fadeFor(Infinity);
 const POSE_N = 20;
 const LIMBS = ['legL', 'legR', 'armL', 'armR'] as const;
 const lawnF = new Float32Array(CHANNELS);
+const partyF = partyFrame();
 const back2 = (now: number, was: number, k: number) => now + (was - now) * k;
 
 function poseOut(out: PoseLike, v: Float32Array, at: number) {
@@ -1288,6 +1293,43 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       out.nod = s.nod;
       out.turn = 0;
       out.lift = -sinkOf(s) * flat * (1 - a.rise);
+      break;
+    }
+    case 'slide':
+    case 'leap':
+    case 'ear':
+    case 'roar':
+    case 'taunt':
+    case 'arms':
+    case 'trophy':
+    case 'breath': {
+      // (a leap's height is their hop, and its turn their spin: whoever's game it is sees to both)
+      const f = partyAt(move, t, partyF, w.seed);
+      set(out.armL, f.armL.rx, f.armL.rz, f.armL.bend, 0);
+      set(out.armR, f.armR.rx, -f.armR.rz, f.armR.bend, 0);
+      const k = f.legs;
+      if (k > 0)
+        for (const [leg, q, side] of [
+          [out.legL, f.legL, 1],
+          [out.legR, f.legR, -1],
+        ] as const) {
+          leg.rx += (q.rx - leg.rx) * k;
+          leg.rz += (side * q.rz - leg.rz) * k;
+          leg.bend += (q.bend - leg.bend) * k;
+          leg.end += ((move === 'slide' ? 0.9 : -(q.rx + q.bend)) - leg.end) * k;
+        }
+      out.bend = f.lean;
+      out.nod = f.nod;
+      out.turn = 0;
+      if (move === 'slide' || move === 'roar') out.lift = f.lift;
+      break;
+    }
+    case 'soar': {
+      const k = ease(t / 0.3);
+      const bank = Math.sin(t * 3.2) * 0.22;
+      set(out.armL, -0.12 * k, (1.42 + bank) * k, -0.06, 0);
+      set(out.armR, -0.12 * k, (-1.42 + bank) * k, -0.06, 0);
+      out.nod = -0.18 * k;
       break;
     }
     case 'rue': {

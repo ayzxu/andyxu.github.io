@@ -30,6 +30,7 @@ import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, bodyAt, HANG_ARMS, LIFT, offRim, type Arm, type DunkId } from './dunks';
 import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
+import { partyAt, partyFrame } from './celebrate';
 import { SET, savePose, type Dive } from './keeping';
 import { restOnKnees, type KneeRest } from './kneeRest';
 import { blendTime } from './poseFlow';
@@ -1658,6 +1659,8 @@ const HOLD = { rx: -0.3, rz: 0.24, bend: -1.42 };
 const SET_R = { rx: -2.0, rz: 0.08, bend: -1.4 };
 const SET_L = { rx: -1.75, rz: -0.42, bend: -1.5 };
 
+const party = partyFrame();
+
 export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = {}) {
   const L = 0;
   const R = 1;
@@ -1976,6 +1979,32 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       set(R, mix(sh[R].rotation.x, -0.12, k), mix(sh[R].rotation.z, -1.42 + bank, k), mix(el[R].rotation.x, -0.06, k));
       rig.spine.rotation.z += bank * 0.5 * k;
       rig.neck.rotation.x = -0.18 * k;
+      break;
+    }
+    case 'slide':
+    case 'leap':
+    case 'ear':
+    case 'roar':
+    case 'taunt':
+    case 'arms':
+    case 'trophy':
+    case 'breath': {
+      // a footballer's (celebrate.ts); how far off the ground, or down on
+      // it, and which way round is penalty.ts's: it says where you are
+      const f = partyAt(pose, t, party);
+      put(L, f.armL);
+      put(R, f.armR);
+      for (const [i, q] of [
+        [L, f.legL],
+        [R, f.legR],
+      ] as const) {
+        // (flat on the ground, or the toes pointed: off it, or folded under you)
+        const flat = pose === 'slide' ? 0.9 : mix(-(q.rx + q.bend), 0.45, air);
+        leg(i, q.rx, q.bend, flat, f.legs);
+        rig.hip[i].rotation.z = mix(rig.hip[i].rotation.z, i === L ? q.rz : -q.rz, f.legs);
+      }
+      rig.spine.rotation.x += f.lean;
+      rig.neck.rotation.x = f.nod;
       break;
     }
     case 'rue': {
