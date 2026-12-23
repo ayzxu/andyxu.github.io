@@ -288,8 +288,10 @@ function turned(profile: [number, number][], depth: number, segments = 28): THRE
   return g;
 }
 
-/** How long the runner waits for its real body before the stand-in shows, ms */
-const STAND_IN_AFTER = 4000;
+/** How long the runner waits for its real body before the stand-in shows, ms
+    (from when it's made, which is some seconds before anyone sees it: the first
+    frame's shaders, and the loading screen's own wait for the people) */
+const STAND_IN_AFTER = 16000;
 
 export function buildRunner(): Rig {
   const geometries: THREE.BufferGeometry[] = [];

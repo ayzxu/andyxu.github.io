@@ -51,8 +51,13 @@ export const FIRST_FRAMES = 3;
 /** Frames after the people arrive before they count as on screen */
 export const PEOPLE_FRAMES = 3;
 /** The longest the screen waits for the people once the world is drawn
-    (ms); after that they walk in on their own */
-export const PEOPLE_WAIT = 1800;
+    (ms); after that they walk in on their own. (You're one of them: a little
+    longer here beats watching yourself turn from one body into another) */
+export const PEOPLE_WAIT = 6000;
+
+/** The longest it waits, opened out in a city, for the ground there to be
+    fetched and drawn (ms): before that you'd be standing on nothing */
+export const GROUND_WAIT = 25000;
 
 export interface BootState {
   stage: BootStage;
