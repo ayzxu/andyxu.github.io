@@ -66,6 +66,8 @@ export type PlayerState = {
   /** how far behind the runner the camera would like to be, and is */
   zoom: number;
   camDist: number;
+  /** how far out to your right it is (zoomed in, over your shoulder) */
+  camAside: number;
   /** and how far back it's asked to be, eased (speeding up, a zoom) */
   camWant: number;
   /** the chase camera's come right in to the runner's head (a tight spot):
@@ -137,6 +139,7 @@ export function initialPlayer(): PlayerState {
     pitch: -0.14,
     zoom: 5.2,
     camDist: 5.2,
+    camAside: 0,
     camWant: 5.2,
     camClose: false,
     camOut: false,

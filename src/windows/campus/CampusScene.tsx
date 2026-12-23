@@ -72,7 +72,7 @@ import { poseAtTable, seated } from './chessSeat';
 import { HumanCrowd, limbsOf, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
 import { airSteer, HOP_WINDOW, strafeGain } from './hop';
-import { ballClear, cameraFits, cameraRoom, CAM_CLEAR, nearFor, viewSides } from './camera';
+import { ballClear, cameraFits, cameraRoom, CAM_CLEAR, nearFor, shoulder, viewSides } from './camera';
 import { feetOn } from './terrain';
 import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from './glide';
 import { WingTrail } from './wingTrail';
@@ -2154,6 +2154,9 @@ const TURN_GATHER_GAME = 260;
 /** A sports car's camera shaking, just now */
 const trembling = { x: 0, y: 0, roll: 0 };
 
+/** As close as the camera comes behind you on a ride (any closer's a view of its back wheel) */
+const RIDE_ZOOM = 2.2;
+
 /** Which frame it is, and the last one the chase camera drew */
 const chasing = { frame: 0, last: -9 };
 
@@ -2163,8 +2166,9 @@ const chasing = { frame: 0, last: -9 };
  * keeps a ball of CAM_CLEAR clear round it (camera.ts), so neither it nor
  * its near plane ever ends up inside a wall, a roof or the hill; in a tight
  * spot it comes right in to the runner's head (and the runner hides).
+ * `aside`: how far out to the runner's right it is (over their shoulder).
  */
-function chase(camera: THREE.Camera, s: PlayerState, aimY: number, want: number, dt: number, settle: number) {
+function chase(camera: THREE.Camera, s: PlayerState, aimY: number, want: number, dt: number, settle: number, aside = 0) {
   // (back behind you after some other camera: from where it'd be, not from
   // wherever it was left)
   const fresh = chasing.last !== chasing.frame - 1;
@@ -2172,6 +2176,7 @@ function chase(camera: THREE.Camera, s: PlayerState, aimY: number, want: number,
   if (fresh) {
     s.camY = aimY;
     s.camWant = want;
+    s.camAside = aside;
   }
   // (the further it's fallen behind, the faster it follows, so a long drop
   // ends without a jolt)
@@ -2188,13 +2193,20 @@ function chase(camera: THREE.Camera, s: PlayerState, aimY: number, want: number,
     at.z = z;
     return cameraFits(at, sides, cam.fov, cam.aspect, solidAt);
   };
-  const room = cameraRoom(s.x, s.camY, s.z, dx, dy, dz, s.camWant, solidAt, CAM_CLEAR, fits);
+  // (out to the side first, as far as there's room there; then back from that)
+  const { x: rx, z: rz } = sides.right;
+  const beside = aside > 0.005 ? cameraRoom(s.x, s.camY, s.z, -rx, 0, -rz, aside, solidAt, CAM_CLEAR, fits) : 0;
+  s.camAside += (beside - s.camAside) * Math.min(1, dt * (beside < s.camAside ? 14 : 5));
+  while (s.camAside > 0 && !fits(s.x + rx * s.camAside, s.camY, s.z + rz * s.camAside)) s.camAside = Math.max(0, s.camAside - 0.05);
+  const ax = s.x + rx * s.camAside;
+  const az = s.z + rz * s.camAside;
+  const room = cameraRoom(ax, s.camY, az, dx, dy, dz, s.camWant, solidAt, CAM_CLEAR, fits);
   // in quickly, out again gently
   s.camDist = fresh ? room : s.camDist + (room - s.camDist) * Math.min(1, dt * (room < s.camDist ? 16 : 2.5));
   // (and at once, if where it is is in something)
-  while (s.camDist > 0 && !fits(s.x - dx * s.camDist, s.camY - dy * s.camDist, s.z - dz * s.camDist)) s.camDist = Math.max(0, s.camDist - 0.1);
-  s.camClose = s.camDist < 0.7;
-  camera.position.set(s.x - dx * s.camDist, s.camY - dy * s.camDist, s.z - dz * s.camDist);
+  while (s.camDist > 0 && !fits(ax - dx * s.camDist, s.camY - dy * s.camDist, az - dz * s.camDist)) s.camDist = Math.max(0, s.camDist - 0.1);
+  s.camClose = Math.hypot(s.camDist, s.camAside) < 0.7;
+  camera.position.set(ax - dx * s.camDist, s.camY - dy * s.camDist, az - dz * s.camDist);
   // looking at the aim (set straight, as lookAt can't from the aim itself)
   camera.rotation.set(s.pitch, s.yaw, 0, 'YXZ');
 }
@@ -2298,7 +2310,7 @@ function rideWheel(s: PlayerState, camera: THREE.Camera, dt: number, eyes: boole
       at.z = z;
       return cameraFits(at, sides, cam.fov, cam.aspect, solid);
     };
-    const want = pose ? s.zoom * 0.8 : s.zoom;
+    const want = Math.max(2.4, s.zoom) * (pose ? 0.8 : 1);
     const room = cameraRoom(eye.x, ay, eye.z, dx, dy, dz, want, solid, CAM_CLEAR, fits);
     // (in ahead of what's swinging round into the way, quickly rather than
     // at once: only a building has it in there and then)
@@ -2918,7 +2930,10 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       } else {
         // aim over the runner's head and back off along the view
         if (gl.on) chase(camera, s, s.y + 1.2, s.zoom + 1.2 + Math.min(gl.speed, 60) * 0.075, dt, 9);
-        else chase(camera, s, s.y + 1.75 - dip * 0.03, s.zoom + Math.min(s.speed, 24) * 0.1, dt, s.airborne ? 4 : 10);
+        else {
+          const near = shoulder(s.zoom, graphics.fov, (camera as THREE.PerspectiveCamera).aspect);
+          chase(camera, s, s.y + 1.75 - near.down - dip * 0.03, s.zoom + Math.min(s.speed, 24) * (0.1 - 0.05 * near.in), dt, s.airborne ? 4 : 10 + 4 * near.in, near.side);
+        }
         if (b.amount > 0.001) camera.rotateZ(sway * 0.005);
       }
       // banking into a glide's turns
@@ -2980,7 +2995,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       } else {
         // (further back and higher for a car, the more so the bigger it is)
         const view = jack.car ? carView(jack.car.type) : (spec.view ?? null);
-        chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, s.zoom * 0.88 + (view ? view.back : 0) + (fast ? fallBack(r, fast, reducedMotion) : Math.abs(r.speed) * 0.045) + 1.7 * over + PARK_BACK * skateLook.current.back, dt, r.airborne ? 5 : 12);
+        chase(camera, s, r.y + (view ? view.aim : 1.3) + 1.05 * over, Math.max(RIDE_ZOOM, s.zoom) * 0.88 + (view ? view.back : 0) + (fast ? fallBack(r, fast, reducedMotion) : Math.abs(r.speed) * 0.045) + 1.7 * over + PARK_BACK * skateLook.current.back, dt, r.airborne ? 5 : 12);
         camera.position.y += Math.sin(r.rolled * 2.3) * shake;
       }
       if (fast && !reducedMotion) {

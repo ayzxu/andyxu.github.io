@@ -103,6 +103,7 @@ import {
   type TimeOfDay,
   type View,
 } from './graphics';
+import { ZOOM_IN, ZOOM_OUT } from './camera';
 import { FPS_CAP_LABEL, type FpsCap } from './frameCap';
 import { useHdrCan, type HdrCan } from './hdr';
 import { CONTROLS_KEY, CURSOR_KEY, FULL_KEY, keyLabel, MAP_KEY, MOVE_KEYS, MUTE_KEY, PHOTO_KEYS, SKATE_KEYS, SWAP_KEY, TOPPLE_KEY, type SectionId } from './controls';
@@ -1762,7 +1763,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     const s = player.current;
     if (shooting) setPhotoZoom(photo.fov * Math.exp(e.deltaY * 0.001));
     else if (s.mode === 'fly') s.fly.radius = Math.max(180, Math.min(1100, s.fly.radius + e.deltaY * 0.6));
-    else s.zoom = Math.max(2.4, Math.min(14, s.zoom * Math.exp(e.deltaY * 0.0012)));
+    else s.zoom = Math.max(ZOOM_IN, Math.min(ZOOM_OUT, s.zoom * Math.exp(e.deltaY * 0.0014)));
   };
 
   /* --- Touch: a stick in the corner to run or ride (push it to the edge to
