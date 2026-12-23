@@ -42,7 +42,9 @@ import {
   terrainGeometry,
   STYLES,
   type Fall,
- lipStops } from './world';
+  lipStops,
+  CORE,
+} from './world';
 import { carAt, outOfCars } from './trafficSim';
 import { bumpPeople, outOfPeople } from './crowdSim';
 import { lookAround, mount } from './falls';
@@ -246,6 +248,9 @@ type SceneProps = {
   touch?: boolean;
 };
 
+/** Further off the campus than this (m), past where the haze ends, its ground, trees, lamps and grass aren't drawn */
+const SCENERY_REACH = 3600;
+
 export default function CampusScene({
   theme,
   graphics,
@@ -275,6 +280,7 @@ export default function CampusScene({
   // times a second; it only changes when you travel.
   const [climate, setClimate] = useState<Climate | undefined>(undefined);
   const climateClock = useRef(0);
+  const scenery = useRef<THREE.Group>(null);
   useFrame(({ camera }, delta) => {
     climateClock.current -= delta;
     if (climateClock.current > 0) return;
@@ -282,6 +288,9 @@ export default function CampusScene({
     // (where the eye is: in photo mode and from a shared view that's not where you stand)
     const here = regionAt(camera.position.x, camera.position.z)?.climate;
     if (here !== climate) setClimate(here);
+    // (in another city the camera can see for tens of kilometres, the campus's trees and grass with it)
+    const off = Math.hypot(Math.max(0, CORE.minX - camera.position.x, camera.position.x - CORE.maxX), Math.max(0, CORE.minZ - camera.position.z, camera.position.z - CORE.maxZ));
+    if (scenery.current) scenery.current.visible = off < SCENERY_REACH;
   });
   const season = seasonIn(seasonFor(graphics.season), climate);
   const [initial] = useState(() => lightingFor(modern ? graphics.time : 'afternoon', season));
@@ -312,15 +321,18 @@ export default function CampusScene({
         onThrown={onThrown}
       />
       <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} climate={climate} quality={quality} player={player} light={light} />
-      <Ground modern={modern} fine={quality.ao > 0} />
+      <group ref={scenery}>
+        <Ground modern={modern} fine={quality.ao > 0} />
+        <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
+        <Lamps modern={modern} light={light} player={player} />
+        {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
+      </group>
       <Sports />
       <Stadium modern={modern} light={light} />
       <Skatepark modern={modern} light={light} />
       <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
       <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} grass={quality.grass} still={reducedMotion} water={graphics.water} people={graphics.quality === 'balanced' ? 14 : graphics.quality === 'high' ? 30 : 48} fog={graphics.seaFog && modern} />
-      <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
-      <Lamps modern={modern} light={light} player={player} />
       <Landmarks fencePaint={fencePaint} />
       <ChessTable still={reducedMotion} />
       <Carnival light={light} />
@@ -346,7 +358,6 @@ export default function CampusScene({
       <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
       <Blood on={graphics.blood} />
       <CarDamage player={player} light={light} spec={spec} modern={modern} />
-      {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
       <HudFeed player={player} hud={hud} />
       <DashFeed player={player} />
       <Sound player={player} garage={garage} light={light} volume={volume} />

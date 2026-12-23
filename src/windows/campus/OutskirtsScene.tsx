@@ -32,7 +32,7 @@ import { palettes } from './palettes';
 import { BAY_FULL, bayLeaf, bayTree, buildBay, makeBay, type BayKit, type BayShown } from './bayScene';
 import { drawn as bayStrips } from './bayStreets';
 import { makeBayFar, standing, type BayFar } from './bayFar';
-import { makeSea, type BaySea } from './baySea';
+import { BEACH_EAST, beachSand, makeSea, type BaySea } from './baySea';
 import { makeBayLife, type BayLife } from './bayLife';
 import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, SNOW, snowPatch, type GrassField } from './materials';
 import { CORE } from './world';
@@ -584,9 +584,10 @@ export function Outskirts({
       seen?.dispose();
     } else picture = seen ?? coverTexture(chunk, materials.colours);
     const ground = new THREE.MeshStandardMaterial({ map: picture, roughness: 1 });
-    if (air && painted) photoPatch(ground, 'city-ground-photo', { texture: painted, x0: chunk.x0, z0: chunk.z0, size: chunk.size });
+    const beach = isBay && chunk.x0 - chunk.world.def.dx < BEACH_EAST ? beachSand(chunk.world.def.dx, chunk.world.sea ?? 0) : '';
+    if (air && painted) photoPatch(ground, 'city-ground-photo', { texture: painted, x0: chunk.x0, z0: chunk.z0, size: chunk.size }, beach);
     else if (modern) mottlePatch(ground, 'city-ground');
-    snowPatch(ground, air ? 'city-ground-photo-snow' : modern ? 'city-ground-snow' : 'outskirts-ground-snow');
+    snowPatch(ground, air ? (beach ? 'city-ground-beach-snow' : 'city-ground-photo-snow') : modern ? 'city-ground-snow' : 'outskirts-ground-snow');
     into.own.push(ground);
     if (!air) into.own.push(picture);
     return [

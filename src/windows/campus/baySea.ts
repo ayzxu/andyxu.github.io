@@ -231,7 +231,7 @@ function seaMaterial(setting: WaterSetting, uniforms: Record<string, { value: un
         vec3 sFine = texture2D(uChop, vec2(vSea.x * 0.7, vSea.z) / 3.1 + vec2(uTime * 0.05, 0.0)).rgb * 2.0 - 1.0;
         float sWeb = smoothstep(0.05, 0.42, abs(sFine.z) * 0.6 + sA.z * 0.5 + 0.12);
         // (few of them inside the Gate: only where a gust's on the water)
-        float sBlow = smoothstep(0.46, 0.68, sGust + 0.12 * vOpen) * mix(0.16, 0.5, vOpen);
+        float sBlow = smoothstep(0.46, 0.68, sGust + 0.12 * vOpen) * mix(0.24, 0.6, vOpen);
         float sRag = 0.55 * (0.5 - 0.5 * sFine.z) + 0.25 * sD.z;
         sFoam = max(sCap(vSea.xz + 3.7, 6.5, sBlow * 0.7, sRag), sCap(vSea.xz * vec2(0.93, 1.0), 15.0, sBlow, sRag)) * (1.0 - smoothstep(350.0, 1100.0, sAway)) * 0.85;
         // a line of it along the shore, and on the ocean side the breakers coming in
@@ -398,3 +398,19 @@ export function makeSea(world: World, setting: WaterSetting): BaySea {
     },
   };
 }
+
+/** Ocean Beach's back edge, by the Great Highway: no sand east of this (the city's own x) */
+export const BEACH_EAST = -7990;
+/** The ocean's sand, for the ground's shader (photoPatch, cityGround.ts):
+    warm where it's dry, rippled by the wind, dark and smooth where the last
+    wave left it wet */
+export const beachSand = (dx: number, sea: number) => `
+        float sBack = ${f(dx - 8166)} + (vCityAt.y - 400.0) * 0.068;
+        float sDry = (1.0 - smoothstep(sBack - 16.0, sBack + 3.0 * pNoise(vCityAt * 0.2), vCityAt.x)) * smoothstep(-900.0, -700.0, vCityAt.y);
+        if (sDry > 0.0) {
+          float sHigh = vCityUp - ${f(sea)};
+          float sRipple = sin(vCityAt.x * 5.2 + 3.0 * pNoise(vCityAt * 0.35) + vCityAt.y * 0.7) * 0.5 + 0.5;
+          vec3 sSand = vec3(0.56, 0.455, 0.315) * (0.86 + 0.2 * pNoise(vCityAt * 0.045) + 0.1 * pNoise(vCityAt * 3.1) + 0.07 * sRipple * (1.0 - smoothstep(12.0, 45.0, pDist)));
+          sSand = mix(sSand, vec3(0.225, 0.185, 0.14), 1.0 - smoothstep(0.35, 1.3, sHigh + 0.5 * pNoise(vCityAt * 0.06)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, sSand, sDry * 0.8);
+        }`;

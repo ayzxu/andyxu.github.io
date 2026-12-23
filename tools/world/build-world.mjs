@@ -969,6 +969,15 @@ if (lidar) {
     }
     for (const s of r.at) if (!s.under) s.y = s.h;
   }
+  // (under a suspension bridge's cables the laser sees the cable, not the
+  // pavement: that's at the height of the road it runs beside)
+  for (const r of all) {
+    if (!r.name || !loc.steel?.includes(r.name)) continue;
+    for (const s of r.at) {
+      const beside = [...near(s.x, s.z)].filter((o) => o.r.width > r.width + 2 && Number.isFinite(o.h) && Math.hypot(o.x - s.x, o.z - s.z) < (r.width + o.r.width) / 2 + 9).map((o) => o.h);
+      if (beside.length) s.y = beside.sort((a, b) => a - b)[beside.length >> 1];
+    }
+  }
   // the ends: down on the street where a street carries on from there; one height where decks meet
   const meets = new Map();
   for (const r of all) for (const k of [0, 1]) meets.set(r.ends[k], [...(meets.get(r.ends[k]) ?? []), k ? r.at[r.at.length - 1] : r.at[0]]);

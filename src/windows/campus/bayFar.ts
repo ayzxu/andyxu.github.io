@@ -134,19 +134,21 @@ function woodsMaterial(mono: boolean) {
 
 /** A crown from far off: a squat bud, widest below its middle */
 function crownGeometry() {
-  const rings: [number, number][] = [[-1, 0.42], [-0.25, 1], [0.55, 0.72]];
+  // (a few pixels across, and a hundred thousand of them: a dozen faces)
+  const rings: [number, number][] = [[-1, 0.5], [0.05, 1]];
   const pos: number[] = [];
   const index: number[] = [];
-  const n = 5;
+  const n = 4;
   for (const [y, r] of rings) for (let i = 0; i < n; i++) pos.push(Math.cos((i / n) * Math.PI * 2 + y) * r, y, Math.sin((i / n) * Math.PI * 2 + y) * r);
   pos.push(0, 1, 0);
-  for (let k = 0; k < 2; k++)
+  const top = rings.length - 1;
+  for (let k = 0; k < top; k++)
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       const [a, b, c, d] = [k * n + i, k * n + j, (k + 1) * n + i, (k + 1) * n + j];
       index.push(a, c, b, b, c, d);
     }
-  for (let i = 0; i < n; i++) index.push(2 * n + i, 3 * n, 2 * n + ((i + 1) % n));
+  for (let i = 0; i < n; i++) index.push(top * n + i, rings.length * n, top * n + ((i + 1) % n));
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setIndex(index);
@@ -456,6 +458,8 @@ export function makeBayFar(world: World, look: BayLook, detail: boolean, mono: b
               g.boundingSphere = new THREE.Sphere(new THREE.Vector3(x, Number.isFinite(lo) ? (lo + hi) / 2 : 60, z), Math.hypot(side * 0.72, Number.isFinite(lo) ? (hi - lo) / 2 : 90));
               const mesh = new THREE.Mesh(g, material);
               mesh.position.set(gx, 0, gz);
+              // (too far off for the occlusion pass, which would draw them all again)
+              mesh.userData.noAO = true;
               mesh.updateMatrix();
               mesh.matrixAutoUpdate = false;
               group.add(mesh);

@@ -509,7 +509,7 @@ export function mottlePatch(material: THREE.MeshStandardMaterial, key: string) {
     air (660 m from the street, where it would lie on the road as a blur). The
     photograph is sharpened a little (each pixel pushed away from its
     neighbours' average) and its flat midday light lifted, as the eye would. */
-export function photoPatch(material: THREE.MeshStandardMaterial, key: string, paint: { texture: THREE.Texture; x0: number; z0: number; size: number }) {
+export function photoPatch(material: THREE.MeshStandardMaterial, key: string, paint: { texture: THREE.Texture; x0: number; z0: number; size: number }, sand = '') {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uPaint = { value: paint.texture };
     shader.uniforms.uChunk = { value: new THREE.Vector3(paint.x0, paint.z0, paint.size) };
@@ -562,7 +562,8 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
           // (grass takes the photograph's own green; paving keeps its own colour, whatever hangs over it)
           pPainted = mix(pPainted, diffuseColor.rgb, 0.08 + 0.26 * pTurf);
           diffuseColor.rgb = mix(diffuseColor.rgb, pPainted, pNear);
-        }`,
+        }
+        ${sand}`,
       );
   };
   material.customProgramCacheKey = () => key;

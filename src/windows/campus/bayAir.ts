@@ -62,7 +62,7 @@ const cover = (x: number, z: number, inland: number, shore: number) => {
 /** The same lumps the sheets are cut by, near enough */
 const lump = (x: number, z: number, t: number) => 0.5 + 0.25 * Math.sin(x * 0.0021 + t * 0.004) + 0.25 * Math.sin(z * 0.0027 - x * 0.0011 + t * 0.003);
 
-/** How deep in the fog a place is, 0…1 (x in the campus's frame, `dx` the city's shift) */
+/** How much of the sun the fog takes at a place, in it or under it, 0…1 (x in the campus's frame, `dx` the city's shift) */
 export function fogAt(x: number, y: number, z: number, t: number, time: TimeOfDay, dx: number): number {
   const f = FOG[time];
   const k = cover(x - dx, z, f.inland, f.shore);
@@ -208,7 +208,8 @@ export class BayFogPass extends Pass {
               float lumps = big * 0.4 + mid * 0.36 + small * 0.24;
               float top = uTop * (0.35 + 0.65 * k) * clamp(2.9 * lumps - 0.42, 0.12, 1.5);
               float under = top - p.y;
-              float thick = smoothstep(-4.0, 34.0, under) * smoothstep(0.0, 0.42, k + (mid - 0.5) * 0.3) * uThick * 0.0125;
+              // (it's cloud more than fog: under it, on the ground, you can see down the street)
+              float thick = smoothstep(-4.0, 34.0, under) * mix(0.16, 1.0, smoothstep(6.0, 58.0, p.y)) * smoothstep(0.0, 0.42, k + (mid - 0.5) * 0.3) * uThick * 0.0125;
               if (thick > 1e-5) {
                 float gone = exp(-thick * (next - before));
                 // the sun gets in from the top, and the sky from all round
