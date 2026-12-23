@@ -76,7 +76,7 @@ export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
     let i = made.get(key);
     if (i !== undefined) return i;
     made.set(key, (i = pos.length / 3));
-    pos.push(x - chunk.x0, y ?? (sea === null ? groundAt(x, z) : shoreAt(x, z, QUAD, sea)), z - chunk.z0);
+    pos.push(x - chunk.x0, y ?? (sea === null ? groundAt(x, z) : bedAt(shoreAt(x, z, QUAD, sea), sea)), z - chunk.z0);
     uv.push((x - chunk.x0) / chunk.size, (z - chunk.z0) / chunk.size);
     // the slope, from the ground a few metres either side (the same
     // across a chunk's edge, so no seam shows in the light)
@@ -125,6 +125,10 @@ export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
   g.setIndex(index);
   return g;
 }
+
+/** The sea's bed as it's drawn: the map has it a metre down wherever there's
+    water, which a trough between two waves would lay bare, so it falls away faster */
+const bedAt = (y: number, sea: number) => (y < sea - 0.4 ? y - 5 * Math.min(1, (sea - 0.4 - y) / 0.5) : y);
 
 /** The ground by the sea. The map has each cell of it wet or dry, so its edge
     goes in steps; within a few cells of the water the heights are averaged

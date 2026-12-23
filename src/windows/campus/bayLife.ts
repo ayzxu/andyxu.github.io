@@ -20,6 +20,7 @@ import { Parts } from './bayParts';
 import { SWELL_GLSL, seaAt } from './baySea';
 import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { sfx } from './sfx';
+import { APART, berthsAt, edges, hullOf, inside, share, type Berth } from './bayBerths';
 import { floorAt, groundAt, type Building } from './world';
 import type { Chunk, Feature, World } from './outskirts';
 
@@ -39,13 +40,6 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
-/** A share, 0…1, from a number, the same every time */
-const share = (seed: number, salt = 0) => {
-  let h = Math.imul((seed | 0) ^ (salt * 0x9e3779b1), 2654435761);
-  h = Math.imul(h ^ (h >>> 15), 2246822519);
-  return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
-};
-
 /* --- Things ---------------------------------------------------------------------------- */
 
 /** What people hold, sit on and stand by */
@@ -193,8 +187,7 @@ type Cast = { id: number; x: number; y: number; z: number; yaw: number; pitch?: 
 
 type CourtSpot = { x: number; z: number; ux: number; uz: number; long: number; wide: number; sport: Sport; seed: number; y: number };
 type Angler = { id: number; x: number; y: number; z: number; yaw: number; sits: boolean };
-type Berth = { x: number; z: number; yaw: number; kind: 'moored' | 'cruiser' | 'crab' | 'skiff'; seed: number; scale: number };
-type Near = { courts: CourtSpot[]; anglers: Angler[]; berths: Berth[]; lions: { x: number; z: number; yaw: number }[]; laid: THREE.Mesh[] };
+type Near = { courts: CourtSpot[]; anglers: Angler[]; berths: Berth[]; lions: { x: number; z: number; yaw: number }[]; laid: THREE.Mesh[]; /** the outlines of its piers and docks */ docks: Building['ring'][] };
 
 const FISHING = /municipal pier|torpedo wharf|^pier 7$|^pier 14$|fishing pier|moore road pier|black point pier/i;
 
@@ -223,33 +216,6 @@ function courtOf(f: Feature): CourtSpot | null {
   // (one court, not a whole bank of them drawn as one)
   if (pickle ? best < 11 || best > 24 : best < 20 || best > 42 || hi - lo > 21) return null;
   return { x, z, ux, uz, long: best, wide: hi - lo, sport: pickle ? 'pickleball' : 'tennis', seed: Math.round(x * 3 + z * 7) | 0, y: 0 };
-}
-
-const inside = (ring: [number, number][], x: number, z: number) => {
-  let hit = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [a, b] = ring[i];
-    const [c, d] = ring[j];
-    if (b > z !== d > z && x < ((c - a) * (z - b)) / (d - b) + a) hit = !hit;
-  }
-  return hit;
-};
-
-function edges(b: Building, fn: (x: number, z: number, ux: number, uz: number, nx: number, nz: number, len: number) => void) {
-  let area = 0;
-  const r = b.ring;
-  r.forEach(([x, z], i) => {
-    const [c, d] = r[(i + 1) % r.length];
-    area += x * d - c * z;
-  });
-  const s = area > 0 ? 1 : -1;
-  r.forEach(([x, z], i) => {
-    const [c, d] = r[(i + 1) % r.length];
-    const len = Math.hypot(c - x, d - z);
-    if (len < 1) return;
-    const [ux, uz] = [(c - x) / len, (d - z) / len];
-    fn(x, z, ux, uz, s * uz, -s * ux, len);
-  });
 }
 
 /** A court as it's painted, sharp enough to stand on: its picture, and how many metres that covers */
@@ -918,20 +884,14 @@ export function makeBayLife(world: World, { detail, people }: { detail: boolean;
         // a dock: a boat to every slip along it
         if (b.top - level > 3.4) continue;
         const wharf = Math.hypot(b.ring[0][0] - dx - 60, b.ring[0][1] - dz + 3300) < 260;
-        edges(b, (x, z, ux, uz, nx, nz, len) => {
-          if (len < 14) return;
-          for (let d = 3.2; d < len - 2.4; d += 5.1) {
-            const seed = Math.round((x + ux * d) * 3 + (z + uz * d) * 5) & 0xffff;
-            if (share(seed, 1) < 0.2) continue;
-            const [cx, cz] = [x + ux * d + nx * 6.6, z + uz * d + nz * 6.6];
-            if (![0, 5, -5].every((o) => wet(cx + nx * o, cz + nz * o)) || !wet(cx + ux * 2, cz + uz * 2) || !wet(cx - ux * 2, cz - uz * 2)) continue;
-            if (berths.some((o) => Math.hypot(o.x - cx, o.z - cz) < 4.4)) continue;
-            const r = share(seed, 2);
-            berths.push({ x: cx, z: cz, yaw: Math.atan2(nx, nz) + (share(seed, 3) < 0.7 ? 0 : Math.PI), kind: wharf && r < 0.7 ? 'crab' : r < 0.68 ? 'moored' : r < 0.9 ? 'cruiser' : 'skiff', seed, scale: 0.78 + 0.28 * share(seed, 4) });
-          }
-        });
+        berths.push(...berthsAt(b, wet, wharf, berths));
       }
-      if (laid.length || anglers.length || berths.length || lions.length) near.set(chunk.key, { courts, anglers, berths, lions, laid });
+      // (a dock can reach over from the next chunk: whichever of the two comes second sees to it)
+      const docks = piers.map((b) => b.ring);
+      const clear = (b: Berth, rings: Building['ring'][]) => !hullOf(b).some(([x, z]) => rings.some((r) => inside(r, x, z)));
+      const kept = berths.filter((b) => [...near.values()].every((n) => clear(b, n.docks) && !n.berths.some((o) => Math.hypot(o.x - b.x, o.z - b.z) < APART)));
+      if (docks.length) for (const n of near.values()) n.berths = n.berths.filter((b) => clear(b, docks));
+      if (laid.length || anglers.length || docks.length || lions.length) near.set(chunk.key, { courts, anglers, berths: kept, lions, laid, docks });
     },
     leave(key) {
       for (const m of near.get(key)?.laid ?? []) {

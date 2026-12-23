@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WORLDS, chunkFromRaw, resetOutskirts, setWorlds, worldFromManifest, type Chunk, type World } from '../outskirts';
 import { floorAt, groundAt, standAt } from '../world';
 import { planChunk } from '../city';
+import { chunkTerrain } from '../outskirtsGeometry';
 import { newSheets, raise } from '../bayCity';
 import { bayIcons } from '../bayIcons';
 import { drawn, pavements, streetsOf } from '../bayStreets';
+import { berthsAt, edges, hullOf, inside, type Berth } from '../bayBerths';
 import { COURSES, fixOf } from '../bayBoats';
 import { CAR_LINES, carAt } from '../bayCars';
 import { COURTS, newRally, stepRally } from '../bayCourts';
@@ -54,6 +56,46 @@ describe('San Francisco', () => {
     }
     const s = world.spawn!;
     expect(standAt(s.x, s.z).y).toBeGreaterThan(20);
+  });
+
+  it('ties boats up at most of Pier 39\'s fingers, and none of them through a dock', () => {
+    const { world, chunks } = open();
+    const docks = chunks.find((k) => k.key.endsWith('2_-14'))!.buildings.filter((b) => b.kind === 'pier');
+    const wet = (x: number, z: number) => groundAt(x, z) < world.sea! - 0.6 && !docks.some((d) => inside(d.ring, x, z));
+    const boats: Berth[] = [];
+    for (const d of docks) if (d.top - world.sea! < 3.4) boats.push(...berthsAt(d, wet, false, boats));
+    // (a finger has a boat beside it, or its neighbour's; a few slips are empty, and the short floats are the sea lions')
+    const fingers = docks.filter((d) => {
+      const sides: number[] = [];
+      edges(d, (_x, _z, _ux, _uz, _nx, _nz, len) => sides.push(len));
+      return d.ring.length === 4 && Math.max(...sides) > 8 && Math.max(...sides) < 24;
+    });
+    const used = fingers.filter((d) => boats.some((b) => Math.hypot(b.x - d.centre[0], b.z - d.centre[1]) < 5));
+    expect(fingers.length).toBeGreaterThan(10);
+    expect(used.length / fingers.length).toBeGreaterThan(0.6);
+    for (const b of boats) {
+      expect(hullOf(b).every(([x, z]) => wet(x, z))).toBe(true);
+      expect(boats.every((o) => o === b || Math.hypot(o.x - b.x, o.z - b.z) >= 3.6)).toBe(true);
+    }
+  });
+
+  it('draws no seabed near enough the top for a wave to bare it, and all of the shore', () => {
+    const { world, chunks } = open();
+    const c = chunks.find((k) => k.key.endsWith('2_-14'))!;
+    const pos = chunkTerrain(c)!.getAttribute('position');
+    let [ashore, wet] = [0, 0];
+    for (let i = 0; i < pos.count; i++) {
+      const [x, y, z] = [pos.getX(i) + c.x0, pos.getY(i), pos.getZ(i) + c.z0];
+      if (y > world.sea! + 0.5) ashore++;
+      // (off the shore, that is: at the water's edge it slopes)
+      const open = [-24, 0, 24].every((i) => [-24, 0, 24].every((j) => groundAt(x + i, z + j) < world.sea! - 0.8));
+      if (open) wet++;
+      if (open) expect(y).toBeLessThan(world.sea! - 3);
+      // (it's only as drawn: you stand where you did)
+      expect(standAt(x, z).y).toBeGreaterThan(world.sea! - 1.3);
+    }
+    expect(ashore).toBeGreaterThan(5);
+    expect(wet).toBeGreaterThan(20);
   });
 
   it('has the haze gold toward the evening sun and dim with your back to it', () => {

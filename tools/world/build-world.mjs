@@ -486,8 +486,10 @@ for (const [n, file] of osmFiles.entries()) {
   const addPier = (tags, line, closed) => {
     let ring = cleanRing(line);
     if (!closed) {
-      // (a narrow one is mapped as a line: as wide as it says, or a walkway's width)
-      const half = (parseFloat(tags.width) || 3) / 2;
+      // (a narrow one is mapped as a line: as wide as it says, or a walkway's
+      // width; a short one is a finger between two boats, hardly wider than a step)
+      const long = line.reduce((d, p, i) => (i ? d + Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) : 0), 0);
+      const half = (parseFloat(tags.width) || (long < 24 ? 1.3 : 3)) / 2;
       const side = (s) => line.map(([x, z], i) => {
         const [ax, az] = line[Math.max(0, i - 1)];
         const [bx, bz] = line[Math.min(line.length - 1, i + 1)];
@@ -496,7 +498,7 @@ for (const [n, file] of osmFiles.entries()) {
       });
       ring = cleanRing([...side(1), ...side(-1).reverse()]);
     }
-    if (ring.length < 3 || Math.abs(signedArea(ring)) < 12) return;
+    if (ring.length < 3 || Math.abs(signedArea(ring)) < (closed ? 12 : 5)) return;
     const [cx, cz] = centre(ring);
     if (wanted(cx, cz)) piers.push({ ring: orient(ring, true), n: tags.name, cx, cz, rock: tags.man_made === 'breakwater' });
   };
