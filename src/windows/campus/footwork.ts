@@ -54,15 +54,16 @@ export const CROUCH = 0.27;
 export type Stand = {
   x: number;
   z: number;
-  /** the way it's facing (the crowd's yaw) */
+  /** the way its hips are facing (the crowd's yaw) */
   yaw: number;
   size: number;
   /** half the width it's stood at (m, size 1) */
   half: number;
   /** off the ground: the feet go with the body */
   air: boolean;
-  /** how far behind (x, z) its hips are (m), and its legs (m, size 1): a run's stride is theirs */
-  back?: number;
+  /** where the middle of its hips is (if it's not right over (x, z)), and its legs (m, size 1): a run's stride is theirs */
+  hipX?: number;
+  hipZ?: number;
   thigh?: number;
   shin?: number;
 };
@@ -186,7 +187,7 @@ function plant(f: Feet, b: Stand, half: number) {
 const QUICKEST = 2.45;
 /** The furthest one foot goes over the ground while it's down (m, size 1): ahead, going back, and across (any further and they'd cross) */
 const FORWARD = 0.62;
-const BACKWARD = 0.44;
+const BACKWARD = 0.54;
 /** How far a leg goes for its foot, from under the hips (m, size 1): out in front, behind, out to its own side and in across the middle; and how it gives at the end of that */
 const FRONT = 0.4;
 const BEHIND = 0.46;
@@ -262,8 +263,8 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
     f.vx = f.vz = f.ax = f.az = f.bx = f.bz = f.turn = f.run = f.runV = 0;
     f.w = f.on = b.air ? 0 : 1;
     plant(f, b, b.half);
-    f.hx = b.x - Math.sin(b.yaw) * (b.back ?? 0);
-    f.hz = b.z - Math.cos(b.yaw) * (b.back ?? 0);
+    f.hx = b.hipX ?? b.x;
+    f.hz = b.hipZ ?? b.z;
     place(f, b);
     return;
   }
@@ -325,8 +326,8 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
       f.down[i] = true;
     }
     f.rest = true;
-    f.hx = b.x - sin * (b.back ?? 0);
-    f.hz = b.z - cos * (b.back ?? 0);
+    f.hx = b.hipX ?? b.x;
+    f.hz = b.hipZ ?? b.z;
     place(f, b);
     return;
   }
@@ -397,8 +398,8 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
   const brace = 0.004 * Math.min(1, 24 / Math.max(1, Math.hypot(f.ax, f.az)));
   const push = 0.7 * clamp(ahead, 0, 1) * smooth(0.5, 2.4, v);
   const strike = -0.2 * clamp(ahead, 0, 1) * smooth(0.6, 2, v);
-  const hipX = b.x - sin * (b.back ?? 0);
-  const hipZ = b.z - cos * (b.back ?? 0);
+  const hipX = b.hipX ?? b.x;
+  const hipZ = b.hipZ ?? b.z;
   /** the furthest a foot goes from under the hips this frame (m) */
   const swing = (SWING + 1.4 * v) * size * dt;
   for (let i = 0; i < 2; i++) {
@@ -449,7 +450,7 @@ export function stepFeet(f: Feet, b: Stand, dt: number) {
       let x = f.fx[i] + (b.x + Math.cos(yaw) * s * half + f.vx * on - f.ax * brace - f.fx[i]) * g;
       let z = f.fz[i] + (b.z - Math.sin(yaw) * s * half + f.vz * on - f.az * brace - f.fz[i]) * g;
       // up and over: higher the faster (a shuffle's hardly off the grass), or the further it's got to go
-      const lift = (0.034 + (0.008 + 0.014 * clamp(ahead, 0, 1)) * Math.min(v, 3.5)) * Math.max(smooth(0.1, 0.9, v), smooth(0.02, 0.16, f.need[i]));
+      const lift = (0.034 + (0.008 + 0.014 * Math.abs(ahead)) * Math.min(v, 3.5)) * Math.max(smooth(0.1, 0.9, v), smooth(0.02, 0.16, f.need[i]));
       let up = lift * 16 * u * u * (1 - u) * (1 - u);
       tip = mix(push, strike, smooth(0.05, 0.95, u));
       if (stride) {
