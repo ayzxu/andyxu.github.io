@@ -171,7 +171,8 @@ describe('2-on-2: the ball’s spin', () => {
       const bot = startBotGame(seed % 3, 400 + seed);
       let flight = match.flight;
       let still = 0;
-      for (let t = 0; t < 60; t += DT) {
+      // (a minute of play, not counting what's shown again)
+      for (let t = 0; t < 60; t += match.replay ? 0 : DT) {
         const b = match.ball!;
         const q = b.q.clone();
         const was = b.held;
@@ -185,7 +186,9 @@ describe('2-on-2: the ball’s spin', () => {
         const f = match.flight;
         // (just away)
         if (f && f !== flight && f.t < DT && b.held === null && !match.swat) {
-          if (f.kind === 'shot' && match.shot && !match.shot.dunk) {
+          // (off nothing yet: laid up from right under the rim it's on the iron in
+          // the same frame, and through a crowd it can be off somebody)
+          if (f.kind === 'shot' && match.shot && !match.shot.dunk && match.shot.dist > 1 && b.touchT < b.byT) {
             seen.shot++;
             expect(along()).toBeLessThan(match.shot.dist < 2.2 ? -6 : -13);
             expect(along()).toBeGreaterThan(SHOT_SPIN - 1);

@@ -44,7 +44,8 @@ import {
   type Fall,
  lipStops } from './world';
 import { carAt, outOfCars } from './trafficSim';
-import { bumpPeople, outOfPeople } from './crowdSim';
+import { bumpPeople, outOfPeople, stopBy } from './crowdSim';
+import { standsFirm } from './hoopsGame';
 import { lookAround, mount } from './falls';
 import { footing, stepBody, stepFeet } from './onFoot';
 import { cadenceAt } from './gait';
@@ -2144,12 +2145,14 @@ function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
 }
 
 /** The most your legs speed you up or pull you up by, where your feet are planted (m/s²) */
-const LEGS = 28;
+const LEGS = 20;
 
 /** How quickly a turn of the body gets going (rad/s²) */
 const TURN_GATHER = 150;
 /** and in a game, where there's a ball to get round to */
 const TURN_GATHER_GAME = 260;
+/** and the quickest you turn on the volleyball court, stepping round (rad/s) */
+const TURN_STEPS = 8.5;
 
 /** A sports car's camera shaking, just now */
 const trembling = { x: 0, y: 0, roll: 0 };
@@ -2796,10 +2799,13 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // barging into someone running knocks them aside (flat out, over),
       // and slows you
       const pace = Math.hypot(s.vx, s.vz);
-      if (pace > 3.5 && !thrown && bumpPeople(s.x, s.z, BODY + 0.04, s.y, s.vx, s.vz, pace > 9, 'you')) {
+      if (pace > 3.5 && !thrown && bumpPeople(s.x, s.z, BODY + 0.04, s.y, s.vx, s.vz, pace > 9, 'you', inArena ? standsFirm : undefined)) {
         s.vx *= 0.7;
         s.vz *= 0.7;
       }
+      // (in a game, whoever's in it with you stands their ground, and stops you)
+      const stopped = inArena && pace > 1 ? stopBy(s.x, s.z, BODY + 0.04, s.y, s.vx, s.vz, standsFirm) : null;
+      if (stopped) [s.vx, s.vz] = stopped;
       // and out of anyone (or any trunk or car you've landed against)
       const clear = (x: number, z: number) => clearOfBuildings(x, z, 0.38, s.y);
       if (!thrown) for (const out of [outOfPosts(s.x, s.z, BODY, s.y), outOfPeople(s.x, s.z, BODY, s.y), outOfCars(s.x, s.z, BODY, s.y, clear)]) {
@@ -2814,13 +2820,15 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // where a snowball's just gone)
       const before = s.facing;
       // (up to speed over a few frames, and slowing as it gets there)
-      const turnTo = (to: number, rate: number, gather = TURN_GATHER) => {
-        const w = wrap(to - s.facing) * Math.min(rate, 1 / Math.max(dt, 1e-4));
+      const turnTo = (to: number, rate: number, gather = TURN_GATHER, most = Infinity) => {
+        const w = THREE.MathUtils.clamp(wrap(to - s.facing) * Math.min(rate, 1 / Math.max(dt, 1e-4)), -most, most);
         s.facing += (Math.abs(w) < Math.abs(s.turnRate) && w * s.turnRate > 0 ? w : s.turnRate + THREE.MathUtils.clamp(w - s.turnRate, -gather * dt, gather * dt)) * dt;
       };
-      if (inArena && arena.face !== null) turnTo(arena.face, 14, TURN_GATHER_GAME);
+      // (where your feet are really put down, no quicker than they can step round)
+      const [turns, gathers, most] = arena.steps ? [11, TURN_GATHER, TURN_STEPS] : [14, TURN_GATHER_GAME, Infinity];
+      if (inArena && arena.face !== null) turnTo(arena.face, turns, gathers, most);
       else if (inArena) {
-        if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 13, TURN_GATHER_GAME);
+        if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), turns, gathers, most);
       } else if (eyes && over.current.key === 'walk eyes' && !over.current.on) s.facing = s.yaw;
       else if (eyes || s.throwT < 0.3) turnTo(s.yaw, 18);
       else if (s.airborne) {

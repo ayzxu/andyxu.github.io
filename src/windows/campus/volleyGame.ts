@@ -573,10 +573,6 @@ const S = {
   tossAt: null as [number, number] | null,
   /** the server (one of the crowd) is going to toss it up high, and go up after it */
   leap: false,
-  /** your last swing was a good one: worth seeing again, if it's down */
-  big: false,
-  /** points since you were last shown one again */
-  sinceShown: 9,
   /** your press, waiting for the ball */
   press: null as { alt: boolean; t: number } | null,
   /** seconds since you last touched it */
@@ -910,8 +906,6 @@ function newMatch(serveTeam: Team) {
   Object.assign(volley.stats, { kills: 0, aces: 0, blocks: 0, digs: 0, perfect: 0, rally: 0 });
   volley.grade = null;
   volley.rally = 0;
-  S.big = false;
-  S.sinceShown = 9;
   syncScore();
 }
 
@@ -1207,7 +1201,7 @@ export function stepVolley(dt: number, you: LawnYou) {
     arena.eyes = eyesOn;
     yourFacing(me, dt);
     updateCue(me);
-    leadYou(me);
+    leadYou(me, dt);
   }
   drawBall(dt);
   if (volley.on) tape.record(S.clock, you.x, you.y, you.z, you.facing, Math.hypot(you.vx, you.vz), you.airborne);
@@ -1402,7 +1396,14 @@ function run(w: Person, vel: Vel, tx: number, tz: number, speed: number, dt: num
   }
   vel.vx += ax;
   vel.vz += az;
-  const sp = Math.hypot(vel.vx, vel.vz);
+  let sp = Math.hypot(vel.vx, vel.vz);
+  // (off the ground there's nothing to push off: they go no faster till they're down)
+  if (sp > cur && (w.hop > 0.03 || flying(w))) {
+    const k = Math.max(cur, 0.4) / Math.max(sp, 0.4);
+    vel.vx *= k;
+    vel.vz *= k;
+    sp *= k;
+  }
   if (sp * dt >= d && sp < 2.5) {
     // (on it)
     w.home[0] = tx;
@@ -1747,7 +1748,7 @@ function yourLeap(dt: number, you: LawnYou) {
       volley.stats.perfect++;
       say('Perfect jump serve!', 'good');
     } else if (air) spikeGrade(q, rel);
-    if (air) S.hitT = S.clock;
+    S.hitT = S.clock;
     return;
   }
   if (b.y < groundAt(b.x, b.z) + 1.0 && toss.vh < 0) {
@@ -2239,13 +2240,18 @@ function drawBall(dt: number) {
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
+/** How hard you set off back to your place (m/s²) */
+const SETS_OFF = 11;
+
 /**
  * You between points (and before the serve), if you're leaving the keys
  * alone: led at a jog back to your place, slowing as you get there (the
  * scene runs your legs at `lead`). Hold a key and you go where you like.
  */
-function leadYou(you: LawnYou) {
+function leadYou(you: LawnYou, dt: number) {
   const L = volley.lead;
+  // (from however fast you're already going)
+  const [fromX, fromZ] = L.vx || L.vz ? [L.vx, L.vz] : [you.vx, you.vz];
   L.vx = L.vz = 0;
   const steering = Math.abs(you.aimX) + Math.abs(you.aimY) > 0.15;
   const serving = volley.phase === 'serve' && !S.toss;
@@ -2261,8 +2267,12 @@ function leadYou(you: LawnYou) {
   const sp = Math.min(JOG, Math.sqrt(2 * 5 * d));
   const [x0, z0] = toWorld(S.yu, S.yv);
   const [x1, z1] = toWorld(S.yu + (du / d) * sp, S.yv + (dv / d) * sp);
-  L.vx = x1 - x0;
-  L.vz = z1 - z0;
+  // up to it as anyone gets going, not all at once
+  const ax = x1 - x0 - fromX;
+  const az = z1 - z0 - fromZ;
+  const k = Math.min(1, (SETS_OFF * dt) / Math.max(1e-6, Math.hypot(ax, az)));
+  L.vx = fromX + ax * k;
+  L.vz = fromZ + az * k;
 }
 
 /** A serve from where the ball is, to the far half: aimed (deep or short,
@@ -2303,7 +2313,6 @@ function serveFrom(i: number, q: number, aimX: number, aimY: number, jump: boole
   sfx('volley', b.x, b.y, b.z, 0.9 + (jump ? 0.45 : 0));
   if (i === S.you) {
     volleyStats.yourTouches++;
-    S.big = jump && q > 0.8;
     if (jump) punchIn(0.15 + 0.4 * q);
   }
   changed();
@@ -2404,6 +2413,8 @@ function touchBy(i: number, kind: Touch): boolean {
   }
   S.last = i;
   S.lastTeam = team;
+  // (your last hit's no winner once your side has touched it again, or theirs twice)
+  if (S.replayAt < 0 && (team === 0 || S.touches > 1) && kind !== 'serve') S.hitT = -1;
   const f = S.f!;
   f.by = i;
   f.kind = kind;
@@ -2581,17 +2592,6 @@ function landed() {
       else if (f.kind === 'tip') why = 'Tipped in';
     } else why = f.netted ? 'Into the net' : f.kind === 'serve' ? 'Serve into the net' : 'Dropped';
     pointTo(won, why);
-    // hammered, or stuffed at the net, and down in their court untouched: worth seeing again
-    // (a block isn't a touch of the three: it's whose hands it came off)
-    // (and a big one, every so often; and always the one that wins it)
-    const big = S.big && S.sinceShown >= 3;
-    const mine = (f.kind === 'spike' || f.kind === 'serve') && S.last === S.you;
-    const yours = f.kind === 'block' ? f.by === S.you : mine && (slam || big || S.winner === 0);
-    if (won === 0 && S.lastTeam === 0 && yours && S.hitT >= 0 && S.clock - S.hitT < 2 && volley.on && !noReplays()) {
-      S.landT = S.clock;
-      S.replayAt = S.clock + REPLAY_AFTER;
-      S.sinceShown = 0;
-    }
   } else pointTo(other(S.lastTeam), f.kind === 'serve' ? 'Serve out' : 'Out');
 }
 
@@ -2603,7 +2603,6 @@ function pointTo(team: Team, why: string) {
   if (volley.phase !== 'rally') return;
   const f = S.f!;
   f.live = false;
-  S.sinceShown++;
   S.score[team]++;
   volleyStats.points++;
   volleyStats.rallies++;
@@ -2618,6 +2617,13 @@ function pointTo(team: Team, why: string) {
   }
   const [a, c] = team === 0 ? [S.score[0], S.score[1]] : [S.score[1], S.score[0]];
   if ((a >= VOLLEY_TO && a - c >= 2) || a >= VOLLEY_CAP) S.winner = team;
+  // one of yours that won it, a spike, a block stuffed down or a serve: seen
+  // again, every time (down untouched, or off their hands and away: touchBy
+  // has let go of it once anyone's made something of it)
+  if (team === 0 && S.hitT >= 0 && S.clock - S.hitT < HIGHLIGHT && volley.on && !noReplays()) {
+    S.landT = S.clock;
+    S.replayAt = S.clock + REPLAY_AFTER;
+  }
   // (the ball runs on, dead, from where it is)
   beat(false);
   S.five.on = false;
@@ -3770,7 +3776,6 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
   } else if (!standing && q < 0.2 && Math.random() < 0.3) send(0.3, f.v, netTop(f.v) - 0.5, { T: Math.max(0.08, Math.abs(f.u) / spd) });
   else send(tu, tv, R, { T: Math.hypot(tu - f.u, tv - f.v) / spd, clear: 0.06 });
   f.kind = 'spike';
-  S.big = !standing && q > 0.8;
   if (!standing) punchIn(0.12 + 0.5 * q);
   if (perfect) {
     volley.stats.perfect++;
@@ -3802,6 +3807,8 @@ const attacking = () => volley.phase === 'rally' && !!S.f?.live && S.next.team =
 /** A run of yours has gone on this long (s) before you turn to it, and this long going back: till then it's a shuffle, or a back-pedal */
 const TURN_IN = 0.1;
 const TURN_BACK = 0.3;
+/** Going up to hit, you're square to the net from this long before the ball's there (s): the last two steps of the run in, and the jump */
+const SQUARE_UP = 0.95;
 
 /** Face the ball while it's on your side and live; jogging back between
     points, the way you're going; otherwise the net. And running any distance
@@ -3821,8 +3828,11 @@ function yourFacing(you: LawnYou, dt: number) {
   }
   const b = volley.ball!;
   const lead = Math.hypot(volley.lead.vx, volley.lead.vz);
-  // (going up to hit, it's the net you're square to, wherever the ball is over you: no spinning round in the air to look for it)
-  if (volley.phase === 'rally' && f.live && ((you.airborne && attacking()) || (S.myT < 0.6 && arena.pose === 'spike'))) arena.face = arena.yaw;
+  // (going up to hit, it's the net you're square to, wherever the ball is over you: from the last steps in,
+  // so there's no spinning round in the air to look for it)
+  const cue = volley.cue;
+  const upNext = attacking() && !!cue && cue.who === 'you' && S.cueKind === 'spike' && cue.T - cue.t < SQUARE_UP;
+  if (volley.phase === 'rally' && f.live && ((you.airborne && attacking()) || upNext || (S.myT < 0.6 && arena.pose === 'spike'))) arena.face = arena.yaw;
   else if (volley.phase === 'rally' && f.live && f.u < 1 && Math.hypot(b.x - you.x, b.z - you.z) > 0.4) arena.face = Math.atan2(-(b.x - you.x), -(b.z - you.z));
   else if (volley.phase !== 'rally' && (lead > 2.2 || Math.hypot(you.vx, you.vz) > 3)) arena.face = null;
   else arena.face = arena.yaw;
@@ -4068,7 +4078,8 @@ const camStep = new Float64Array(3);
 
 /* --- The replay -------------------------------------------------------------------------------- */
 
-/* A hammered kill of yours, or a block of yours stuffed straight down, is
+/* A point of yours won outright (a spike, a block stuffed straight down, an
+   ace; down in their court, or off their hands and out), every one, is
    shown again (replay.ts keeps the last few
    seconds as they're played): once the ball's down and gone up off the
    grass, back to a moment before you went up for it, slowed (slowest as
@@ -4080,6 +4091,8 @@ const camStep = new Float64Array(3);
     and how slow as it's struck */
 const REPLAY_LEAD = 1.15;
 const REPLAY_AFTER = 0.85;
+/** and how long after you hit it a point can still be that hit's (s): a hard one shanked off a digger's arms takes a while to come down */
+const HIGHLIGHT = 3.2;
 const REPLAY_RATE = 0.62;
 const REPLAY_SLOW = 0.26;
 /** how long before the ball gets there your hands are up in a block shown again (s) */

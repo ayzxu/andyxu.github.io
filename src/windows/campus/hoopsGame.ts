@@ -132,6 +132,17 @@ const SLOW_AFTER = 0.22;
 const STUCK = 8;
 /** stripped or swatted, how long before you can grab it back */
 const SHUT = 0.45;
+/** F on defence, a hand after the ball: how likely it is to get it, right up
+    to them (by how far off you are, and which side of them the ball's on:
+    reachOdds). Each one that doesn't, they've seen coming: the next is worth
+    this much of it, till you've left off for a while (s) */
+const SWIPE = 0.2;
+const SWIPE_FROM = 1.6;
+const SWIPE_TIRED = 0.5;
+const SWIPE_REST = 2.4;
+/** a shove: how near it reaches, and how often someone with the ball rides it out */
+const SHOVE_FROM = 1.35;
+const RIDES_IT = 0.7;
 /** just caught it: this long before one of them will reach in for it */
 const GRACE = 0.6;
 /** the court camera's field of view, on a wide screen and a tall one */
@@ -231,6 +242,8 @@ type Match = {
   spots: Map<Person, [number, number]>;
   think: number;
   stealT: number;
+  /** swipes of yours, one after another, that got nothing */
+  reached: number;
   /** F still down from a swipe or a shove: the ball that knocks loose can
       land in your hands with it held, and that's not a shot (let go first) */
   fHeld: boolean;
@@ -339,6 +352,7 @@ export const match: Match = {
   spots: new Map(),
   think: 0,
   stealT: 0,
+  reached: 0,
   fHeld: false,
   canDunk: 0,
   dunkBuf: Infinity,
@@ -488,6 +502,15 @@ export function hoopsKeep(x: number, z: number): [number, number] | null {
     stand their ground: you lean on a defender, you don't run them over) */
 const BODY = 0.56;
 const YOUR_SHARE = 0.7;
+/** (and less still of theirs, if they've the ball: planted over it, they're not walked back, or off the court) */
+const HOLDS_GROUND = 0.06;
+/** Whether you, running into `w`, knock them about (CampusScene.tsx, bumpPeople).
+    With the ball, you can barge a defender out of your way; without it,
+    nobody in the game goes over, or drops it, for being run into: it's
+    taken with a hand (F), or not at all. */
+const barges = (w: Person) => match.on && match.holder === 'you' && match.opp.includes(w);
+/** Someone in a game: they stand their ground when you run into them (but for one you may barge) */
+export const standsFirm = (w: Person) => !!w.play && !barges(w);
 /** someone stood on the floor in the way (not up in the air, hung on the rim or going over) */
 const inTheWay = (w: Person) => !hanging(w) && w.hop < 0.35 && w.fall === 0 && w.react !== Act.Knocked && w.react !== Act.Down;
 /**
@@ -508,8 +531,10 @@ export function hoopsBody(x: number, z: number, up: number): [number, number] | 
     if (d >= BODY) continue;
     // (right on top of each other: out toward the top of the key)
     const [ux, uz] = d > 1e-3 ? [ax / d, az / d] : [match.hoop!.nx, match.hoop!.nz];
-    dx += ux * (BODY - d) * YOUR_SHARE;
-    dz += uz * (BODY - d) * YOUR_SHARE;
+    // (planted over the ball, they don't give: it's nearly all yours)
+    const yours = (BODY - d) * (w === match.holder && match.phase === 'live' ? 1 - HOLDS_GROUND : YOUR_SHARE);
+    dx += ux * yours;
+    dz += uz * yours;
   }
   return dx || dz ? [dx, dz] : null;
 }
@@ -1012,7 +1037,7 @@ export function stepMatch(dt: number, you: YouInput) {
   // a replay (it cuts in between frames): nothing's live till it's over
   if (rp.at >= 0 && rp.clock >= rp.at) {
     rp.at = -1;
-    if (match.phase === 'scored') startReplay();
+    if (match.phase === (rp.what === 'block' ? 'live' : 'scored')) startReplay();
   }
   if (tape.st.on) {
     stepReplay(dt, you);
@@ -1027,6 +1052,7 @@ export function stepMatch(dt: number, you: YouInput) {
   // ball's yours
   if (!you.shoot) match.fHeld = false;
   match.sinceDef += dt;
+  if (match.sinceDef > SWIPE_REST) match.reached = 0;
   match.dunkBuf = you.dunkPress ? 0 : match.dunkBuf + dt;
   match.canDunk = 0;
   for (const w of players()) w.play!.t += dt;
@@ -1078,7 +1104,8 @@ export function stepMatch(dt: number, you: YouInput) {
       const c = match.celebrate;
       stepLoiter(dt, you);
       if (c) stepCelebrate(you);
-      const skip = match.t > SKIP_AFTER && (you.press || you.pass || !!you.skip || !!you.dunkPress);
+      // (not while there's a replay on its way: a key still being hit from the play isn't a wish not to see it)
+      const skip = rp.at < 0 && match.t > SKIP_AFTER && (you.press || you.pass || !!you.skip || !!you.dunkPress);
       if (match.t > (c ? (c.big ? CELEBRATE : CELEBRATE_SHORT) : 1.9) || skip) {
         // from the scorer, swing back to the court
         if (c?.cut) easeBack();
@@ -1163,7 +1190,9 @@ export function stepMatch(dt: number, you: YouInput) {
         if (d < BODY) {
           const [ux, uz] = d > 1e-3 ? [ax / d, az / d] : [-match.hoop!.nx, -match.hoop!.nz];
           // (most of what's left: your share was taken before this frame's step, hoopsBody)
-          shift(w, ux * (BODY - d) * youIn, uz * (BODY - d) * youIn);
+          const give = (BODY - d) * (w === match.holder && match.phase === 'live' ? HOLDS_GROUND : youIn);
+          // (and never over the line with it: that's for them to do)
+          if (w !== match.holder || inBounds(w.x + ux * give, w.z + uz * give, 0.3)) shift(w, ux * give, uz * give);
         }
       }
       for (let j = i + 1; j < ps.length; j++) {
@@ -1518,10 +1547,16 @@ function stepLive(dt: number, you: YouInput) {
           const d = Math.hypot(hx - you.x, hz - you.z);
           // at the ball from the side it's on: a good chance; reaching
           // across them for it, not much
-          if (d < 1.6 && Math.random() < 0.3 * (1.7 - d) * reachOdds(holder, you.x, you.z, you)) {
+          if (d < SWIPE_FROM && Math.random() < SWIPE * (SWIPE_FROM + 0.1 - d) * reachOdds(holder, you.x, you.z, you) * SWIPE_TIRED ** match.reached) {
+            match.reached = 0;
             stolen(holder, 'you', you);
             return;
-          } else if (d < 2.6) say('Reach', 'info');
+          } else if (d < 2.6) {
+            say(match.reached ? 'Reaching again' : 'Reach', 'info');
+            match.reached++;
+            // (seen coming: it's switched to the hand away from you)
+            if (d < SWIPE_FROM) awayFrom(holder, you.x, you.z);
+          }
         }
       }
     }
@@ -1669,6 +1704,12 @@ const busy = (w: Person) => {
   const p = w.play!;
   return p.move === 'block' || p.move === 'cheer' || p.move === 'dunk' || ((p.move === 'swipe' || p.move === 'shove' || p.move === 'pass') && p.t < 0.5);
 };
+/** One of them, dribbling, switches it to the hand away from (x, z), if it's on that side */
+function awayFrom(w: Person, x: number, z: number) {
+  const p = w.play!;
+  const yaw = w.yaw + w.spin;
+  if (p.move === 'dribble' && (p.cross ?? -1) < 0 && w.hop <= 0.05 && !match.gather && handSide(w.x, w.z, Math.sin(yaw), Math.cos(yaw), x, z) === (p.hand ?? 1)) p.cross = 0;
+}
 /** how hard it is to get the ball off someone: at it from the side it's on
     (easy), from the other (hard), or mid-crossover (it's out in front) */
 function reachOdds(holder: Who, fromX: number, fromZ: number, you: YouInput): number {
@@ -1726,10 +1767,8 @@ function jumpShot(you: YouInput) {
   arena.face = null;
   release('you', x, y, z, error, 0.98, dist, you, false);
   if (match.shot && perfect) match.shot.perfect = true;
-  rp.from = rp.clock - 0.95;
+  rolling('you', 'shot', rp.clock - 0.95, you.x, you.z);
   rp.key = rp.clock;
-  rp.sx = you.x;
-  rp.sz = you.z;
   if (match.flight?.kind === 'shot' && !match.swat) say(perfect ? 'Perfect release' : top > 0.6 ? 'Good look' : 'Off the timing', perfect ? 'good' : 'info');
 }
 
@@ -1758,9 +1797,7 @@ function startDunk(you: YouInput, dist: number) {
   const f = dunkFlight(d, you.x, you.y, you.z, [h.x, h.y, h.z], ax / al, az / al, speed, far);
   arena.flight = { ...f, spin: d.spin * (Math.random() < 0.5 ? 1 : -1), face: yawTo2(you.x, you.z, h.x, h.z) };
   match.dunking = { t: 0, at: f.T * CONTACT, dist, style };
-  rp.from = rp.clock - 0.9;
-  rp.sx = you.x;
-  rp.sz = you.z;
+  rolling('you', 'dunk', rp.clock - 0.9, you.x, you.z);
   setPose('dunk');
   arena.poseT = 0;
   sfx('jump', you.x, you.y, you.z, 1.4);
@@ -1801,7 +1838,7 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   match.held = 0;
   match.flight = { kind: 'shot', t: 0, from: by };
   match.shot = { by, side, dist: 0, counts: !match.clear, dunk: true, style };
-  if (by === 'you') rp.key = rp.clock;
+  if (rp.who === by && rp.what === 'dunk') rp.key = rp.clock;
   arena.shake = by === 'you' ? 1.3 : 0.6;
   sfx('rim', h.x, h.y, h.z, 1.6);
   sfx('doink', h.x, h.y, h.z, 0.5);
@@ -2176,6 +2213,8 @@ function stepWindup(dt: number, you: YouInput) {
   if (match.hot === w) error *= 0.35;
   else if (match.cold.has(w)) error *= COLD_AIM;
   error /= catchUp(side);
+  rolling(w, 'shot', rp.clock - T - 0.55, w.x, w.z);
+  rp.key = rp.clock;
   release(w, b.x, b.y, b.z, error, wu.layup ? 1.1 : rand(0.9, 1.0), dist, you, false);
 }
 
@@ -2198,6 +2237,8 @@ function npcDunk(w: Person) {
   match.gather = { t: 0, from: [match.ball!.x, match.ball!.y, match.ball!.z] };
   w.play!.style = style;
   setMove(w, 'dunk');
+  // (off a lob, from as it was thrown up)
+  rolling(w, 'dunk', rp.clock - (match.held < 0.1 ? 1.3 : 0.8), w.x, w.z);
   w.home[2] = yawTo(w.x, w.z, h.x, h.z);
 }
 
@@ -2493,6 +2534,12 @@ function hitAway(s: NonNullable<Match['swat']>, you: YouInput) {
     return;
   }
   match.spike = { by: s.w, t: 0 };
+  if (s.w === 'you' && !noReplays()) {
+    rolling('you', 'block', rp.clock - 1.05, x, z);
+    rp.key = rp.clock;
+    rp.made = rp.clock + Math.max(0.05, (y - frame.floor) / SPIKE_DOWN);
+    rp.at = rp.clock + REPLAY_BLOCK;
+  }
   arena.shake = 1.3;
   sfx('slap', x, y, z, 1.6);
   sfx('steal', x, y, z, 1.4);
@@ -2672,7 +2719,7 @@ function stolen(from: Who, by: Who, you: YouInput) {
 /** Your shove (F with turbo): the nearest of theirs in reach goes down */
 function shoveFrom(you: YouInput) {
   let best: Person | null = null;
-  let bd = 1.7;
+  let bd = SHOVE_FROM;
   for (const w of match.opp) {
     const d = Math.hypot(w.x - you.x, w.z - you.z);
     if (d < bd && free(w)) {
@@ -2687,7 +2734,7 @@ function shoveFrom(you: YouInput) {
   const dz = best.z - you.z;
   const l = Math.hypot(dx, dz) || 1;
   // someone with the ball's braced for it: now and then they ride it out
-  if (match.holder === best && Math.random() < 0.38) {
+  if (match.holder === best && Math.random() < RIDES_IT) {
     // (a nudge, not a knock: knocked, they'd lose it)
     best.vx += (dx / l) * 2.2;
     best.vz += (dz / l) * 2.2;
@@ -2855,10 +2902,11 @@ function scoredOn(b: Ball) {
   // the full scene for a dunk, a three, a streak or the game; a quick one otherwise
   const big = !!shot?.dunk || points === 3 || won || match.hot === by;
   match.celebrate = { who: by ?? (side === 'us' ? 'you' : match.opp[0]), swing: Math.random() < 0.5 ? 1 : -1, cut: false, jumps: 0, pal: false, big };
-  // a dunk of yours, or a shot let go just right: worth seeing again, once
-  // it's through the net (and the scene after it waits till that's been shown)
-  if (by === 'you' && shot && (shot.dunk || shot.perfect) && rp.key >= 0 && rp.clock - rp.from < 3.4 && !noReplays()) {
-    rp.dunk = shot.dunk;
+  // one worth seeing again, once it's through the net (and the scene after
+  // it waits till that's been shown): any dunk, the winner, and of your
+  // side's shots any three, or one of yours let go just right
+  const worth = !!shot && (shot.dunk || won || (side === 'us' && points === 3) || (by === 'you' && !!shot.perfect));
+  if (worth && by && rp.who === by && rp.key >= 0 && rp.clock - rp.from < REPLAY_LONGEST && !noReplays()) {
     rp.made = rp.clock;
     rp.at = rp.clock + REPLAY_AFTER;
     match.t = Math.min(match.t, CELEBRATE_CUT - REPLAY_AFTER - 0.05);
@@ -2909,17 +2957,23 @@ function stepCelebrate(you: YouInput) {
 
 /* --- The replay ------------------------------------------------------------------------------ */
 
-/* A dunk of yours, or a jump shot let go right at the top that goes in, is
+/* Any dunk, whoever's; a jump shot of yours let go right at the top, and any
+   three of yours or your teammate's; the basket that wins it; and a block of
+   yours spiked into the floor: all of those, every time, are
    shown again (replay.ts keeps the last few seconds as they're played):
    once it's through the net, back to a moment before you went up, slowed
    (slowest as the ball leaves your hands or goes down through the rim), a
-   dunk from low by the baseline, a shot from behind your shoulder. Nothing's
+   dunk from low by the baseline, a shot from behind the shoulder, a block from the side. Nothing's
    live while it runs; F, Q or Space skips it, and the basket's own scene
    follows. */
 
 /** how long after it's through the net the game runs on before it's shown
     (so that's on it too), how fast it plays, and how slow at its moments */
 const REPLAY_AFTER = 0.7;
+/** (a block's while it's still coming up off the floor, before anyone can have it) */
+const REPLAY_BLOCK = 0.66;
+/** and how long before a play's basket it can have started, and still be shown (s): what the tape's sure to have */
+const REPLAY_LONGEST = 5.6;
 const REPLAY_RATE = 0.6;
 const REPLAY_SLOW = 0.27;
 
@@ -2938,8 +2992,10 @@ const rp = {
   key: -1,
   made: 0,
   at: -1,
-  dunk: false,
-  /** where you let it go from, or took off from (world) */
+  what: 'shot' as 'shot' | 'dunk' | 'block',
+  /** whose play it is */
+  who: 'you' as Who,
+  /** where they let it go from, or took off from (world) */
   sx: 0,
   sz: 0,
   /** which of its sounds have been heard again */
@@ -2950,6 +3006,20 @@ const rp = {
   look: [0, 0, 0] as [number, number, number],
 };
 
+/** A play begins that might be worth seeing again: whose, since when, and from where */
+function rolling(who: Who, what: typeof rp.what, from: number, x: number, z: number) {
+  rp.at = -1;
+  rp.who = who;
+  rp.what = what;
+  rp.from = from;
+  rp.key = -1;
+  rp.sx = x;
+  rp.sz = z;
+}
+
+/** Whoever it's about, as the tape has them now */
+const star = (): { x: number; y: number; z: number } | null => (rp.who === 'you' ? arena.puppet : { x: rp.who.x, y: rp.who.y + rp.who.hop, z: rp.who.z });
+
 function startReplay() {
   if (rp.key < 0 || !tape.start(rp.from)) return;
   // (not enough of it kept to show you going up)
@@ -2958,14 +3028,21 @@ function startReplay() {
     return;
   }
   rp.heard = 0;
-  const me = arena.puppet!;
+  const me = star()!;
   const [a, b] = toLocal(rp.sx, rp.sz);
-  if (rp.dunk) {
+  if (rp.what === 'block') {
+    // from the side of it, low: the ball between the two of them, and the floor it's going into
+    const [ya, yb] = toLocal(me.x, me.z);
+    const l = Math.hypot(a - ya, b - yb) || 1;
+    const s = yb >= 0 ? -1 : 1;
+    rp.ca = a - ((b - yb) / l) * 3.9 * s + 0.6;
+    rp.cb = b + ((a - ya) / l) * 3.9 * s;
+  } else if (rp.what === 'dunk') {
     // low by the baseline, on the far side of the rim from where you took off
     rp.ca = 1.7;
     rp.cb = (b >= 0 ? -1 : 1) * 4.8;
   } else {
-    // behind your shoulder, out from the rim through you and round a little
+    // behind the shoulder, out from the rim through them and round a little
     const l = Math.hypot(a, b) || 1;
     const r = (b >= 0 ? 1 : -1) * 0.4;
     const ua = (a / l) * Math.cos(r) - (b / l) * Math.sin(r);
@@ -3010,34 +3087,38 @@ function stepReplay(dt: number, you: YouInput) {
   const h = match.hoop!;
   const b = match.ball!;
   turnBall(b, dt);
-  // (whoever went up in front of you, a hand after it as they had)
-  const me = arena.puppet;
-  if (me && t < rp.key + CONTEST) {
-    for (const w of match.opp) {
+  // (whoever went up in front of them, a hand after it as they had)
+  const me = star();
+  if (me && rp.what !== 'block' && t < rp.key + CONTEST) {
+    for (const w of sideOf(rp.who) === 'us' ? match.opp : [match.mate!]) {
       if (w.play!.move !== 'block' || Math.hypot(w.x - me.x, w.z - me.z) > 2.2) continue;
       goForBall(w, you, smooth(w.play!.t / CONTEST) * strikeWeight(t - rp.key, 9, CONTEST));
     }
   }
   if (rp.heard < 1 && t >= rp.key) {
     rp.heard = 1;
-    if (rp.dunk) {
+    if (rp.what === 'dunk') {
       sfx('rim', h.x, h.y, h.z, 1.6);
+      arena.shake = Math.max(arena.shake, 0.9);
+    } else if (rp.what === 'block') {
+      sfx('slap', b.x, b.y, b.z, 1.6);
       arena.shake = Math.max(arena.shake, 0.9);
     } else sfx('throw', b.x, b.y, b.z, 0.8);
   }
   if (rp.heard < 2 && t >= rp.made) {
     rp.heard = 2;
-    sfx('swish', h.x, h.y, h.z, 1);
+    if (rp.what === 'block') sfx('hoopsBounce', b.x, b.y, b.z, 1.4);
+    else sfx('swish', h.x, h.y, h.z, 1);
   }
   // slowest at its moments: the ball leaving your hands, or going down through the rim
   const dip = (at: number, before: number, after: number) => smooth(1 - clamp((t < at ? (at - t - before) / 0.2 : (t - at - after) / 0.2), 0, 1));
-  const near = rp.dunk ? dip(rp.key, 0.28, 0.12) : Math.max(dip(rp.key, 0.2, 0.05), dip(rp.made, 0.22, 0.1));
+  const near = rp.what !== 'shot' ? dip(rp.key, rp.what === 'block' ? 0.16 : 0.28, 0.12) : Math.max(dip(rp.key, 0.2, 0.05), dip(rp.made, 0.22, 0.1));
   sim.rate = REPLAY_RATE + (REPLAY_SLOW - REPLAY_RATE) * near;
   replayCamera(dt / Math.max(sim.rate, 0.05));
 }
 
 function replayCamera(real: number) {
-  const me = arena.puppet;
+  const me = star();
   if (!me) return;
   const h = match.hoop!;
   const b = match.ball!;
@@ -3048,8 +3129,16 @@ function replayCamera(real: number) {
   let tz: number;
   let fov: number;
   let high: number;
-  if (rp.dunk) {
-    // on you as you take off, and up to the rim with you
+  if (rp.what === 'block') {
+    // on the two of them going up, then with the ball, down into the floor and off it
+    const w = smooth(clamp((st.t - rp.key + 0.02) / 0.25, 0, 1));
+    tx = (me.x + rp.sx) / 2 + (b.x - (me.x + rp.sx) / 2) * 0.5 * w;
+    ty = me.y + 1.7 + (Math.min(b.y, frame.floor + 3.2) - me.y - 1.7) * 0.5 * w;
+    tz = (me.z + rp.sz) / 2 + (b.z - (me.z + rp.sz) / 2) * 0.5 * w;
+    fov = 50 + 6 * w;
+    high = 1.1;
+  } else if (rp.what === 'dunk') {
+    // on them as they take off, and up to the rim with them
     const w = smooth(clamp((st.t - rp.from - 0.5) / 0.7, 0, 1));
     tx = me.x + (h.x - me.x) * 0.5 * w;
     ty = me.y + 1.4 + (h.y - 0.5 - me.y - 1.4) * 0.6 * w;
@@ -3057,7 +3146,7 @@ function replayCamera(real: number) {
     fov = 50 - 6 * w;
     high = 0.75;
   } else {
-    // on you as you go up; then with the ball, on to the rim
+    // on them as they go up; then with the ball, on to the rim
     const w = smooth(clamp((st.t - rp.key + 0.05) / 0.3, 0, 1));
     const rim = smooth(clamp((st.t - rp.key) / Math.max(0.3, rp.made - rp.key), 0, 1));
     // (never craning right up after it: the rim stays in the picture)
