@@ -95,6 +95,7 @@ import { aboard, CAR_FLOOR, CAR_HIPS, endFerris, facingFor, nearWheel, riderPose
 import { WHEEL } from './carnival';
 import { onSnow, SNOW_MARK } from './snowy';
 import { along, boardingAt, stepRide, syncRider, type RideInput } from './drive';
+import { replays } from './replay';
 import { feelOf, handOn, headOver, offBoard, poseSkater } from './skatePose';
 import { Skatepark } from './SkateparkScene';
 import { inPark } from './skatepark';
@@ -358,6 +359,7 @@ export default function CampusScene({
       <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
       <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
       <Blood on={graphics.blood} />
+      <Replays on={graphics.replays} />
       <CarDamage player={player} light={light} spec={spec} modern={modern} />
       <HudFeed player={player} hud={hud} />
       <DashFeed player={player} />
@@ -486,6 +488,14 @@ function Anisotropy({ level, modern, garage }: { level: number; modern: boolean;
       }
     });
   }, [level, modern, garage, scene, gl]);
+  return null;
+}
+
+/** Whether the games show their best plays again (a setting) */
+function Replays({ on }: { on: boolean }) {
+  useEffect(() => {
+    replays.on = on;
+  }, [on]);
   return null;
 }
 
@@ -1852,9 +1862,11 @@ function Runner({
       flowRoot(rig, flow, f, dt);
       // the volleyball: your feet where you put them, your weight into it, your eyes on the ball
       if (arena.steps) {
+        // (in its own time, reduced motion or not: `still` is for the view and the scenery. With no time
+        // going by a foot can't take a step, and both are left behind and brought up again together)
         rig.root.position.x += arena.nudge.x;
         rig.root.position.z += arena.nudge.z;
-        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, still ? 0 : dt, (x, z) => standAt(x, z, feet).y);
+        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, dt, (x, z) => standAt(x, z, feet).y);
         const ft = legsOn.feet;
         // (the arms swing with these feet, not the run's)
         anim.current.phase = (Math.PI * 2 * (ft.phase + 0.25)) % (Math.PI * 2);

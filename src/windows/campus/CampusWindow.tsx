@@ -2645,6 +2645,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                           <Segmented<WaterSetting> label="Bay water" value={graphics.water} options={WATER_LABEL} onChange={(water) => setCampusGraphics({ water })} />
                           <Toggle label="San Francisco fog" checked={graphics.seaFog} onChange={(seaFog) => setCampusGraphics({ seaFog })} />
                           <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
+                          <Toggle label="Highlight replays" checked={graphics.replays} onChange={(replays) => setCampusGraphics({ replays })} />
                           <Hdr on={graphics.hdr} modern={modern} />
                           <Segmented<`${FpsCap}`>
                             label="FPS cap"
