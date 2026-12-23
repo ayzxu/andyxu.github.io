@@ -15,9 +15,11 @@ the sea (from the coastline, as natural=water), building parts, and piers.
 
 (c) OpenStreetMap contributors, Overture Maps Foundation; ODbL."""
 
+import html
 import json
 import math
 import os
+import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -47,6 +49,75 @@ TABLES = {
 SHOPFRONT = {"restaurant", "casual_eatery", "bar", "food_and_beverage_store", "fashion_and_apparel_store", "coffee_shop", "cafe", "hardware_home_and_garden_store", "flowers_and_gifts_store", "bank_or_credit_union", "laundry_service", "electronics_store", "specialty_store", "convenience_store", "second_hand_store", "books_music_and_video_store", "sporting_goods_store", "arts_crafts_and_hobby_store", "fast_food_restaurant", "pharmacy_and_drug_store", "personal_care_and_beauty_store", "smoothie_juice_bar", "lounge", "animal_and_pet_store", "shopping", "non_alcoholic_beverage_venue", "art_gallery", "dance_club"}
 OFFICES = {"corporate_or_business_office", "financial_service", "professional_service", "legal_service", "attorney_or_law_firm", "technical_service", "b2b_service", "media_service", "b2b_office_and_professional_service"}
 PAD = 0.004
+
+# The shops themselves: what's written over each one's door, by what it is. A business open to the public,
+# at a street address, that somebody has been to (a company register's entries are often someone's home).
+KINDS = ["cafe", "food", "bar", "market", "bakery", "books", "laundry", "flower", "wear", "hardware", "gallery", "salon", "bank", "drug", "home", "gift", "gym", "hotel", "stage", "pet", "tech", "sport", "post", "craft", "liquor", "shop"]
+TRADES = {
+    "restaurant": "food", "casual_eatery": "food", "fast_food_restaurant": "food", "food_and_drink": "food", "coffee_shop": "cafe", "cafe": "cafe", "smoothie_juice_bar": "cafe", "non_alcoholic_beverage_venue": "cafe",
+    "bar": "bar", "lounge": "bar", "brewery": "bar", "alcoholic_beverage_venue": "bar", "dance_club": "bar", "nightlife_venue": "bar", "food_and_beverage_store": "market", "convenience_store": "market", "market": "market",
+    "books_music_and_video_store": "books", "laundry_service": "laundry", "flowers_and_gifts_store": "gift", "fashion_and_apparel_store": "wear", "second_hand_store": "wear", "hardware_home_and_garden_store": "home",
+    "art_gallery": "gallery", "personal_care_and_beauty_store": "salon", "personal_or_beauty_service": "salon", "bank_or_credit_union": "bank", "pharmacy_and_drug_store": "drug", "electronics_store": "tech", "office_supply_store": "tech",
+    "sporting_goods_store": "sport", "arts_crafts_and_hobby_store": "craft", "toys_and_games_store": "craft", "musical_instrument_and_pro_audio_store": "craft", "animal_and_pet_store": "pet", "gym": "gym", "fitness_studio": "gym",
+    "hotel": "hotel", "movie_theater": "stage", "theatre_venue": "stage", "music_venue": "stage", "comedy_club": "stage", "performing_arts_venue": "stage", "specialty_store": "shop", "shopping": "shop", "discount_store": "shop",
+    "department_store": "shop", "shipping_or_delivery_service": "post",
+}
+# (these have to say what they are, or they may be somebody working at home)
+MUST_SAY = {
+    "salon": r"salon|barber|nail|spa\b|hair|beauty|lash|brow|wax|tattoo|cuts|skin|sephora|ulta",
+    "gallery": r"galler|galerie|\bart\b|arts\b|museum",
+    "gym": r"gym|fitness|yoga|pilates|crossfit|boxing|cycle|climb|barre|train|\bymca\b|equinox|orange ?theory|martial|jitsu|karate|studio",
+    "post": r"\bups\b|fedex|post office|postal|\bmail|usps",
+    "stage": r"theat|cinema|hall|club|stage|playhouse|ballroom|opera|movie|comedy|lounge|room|auditorium|center|music|fillmore|warfield|masonic",
+}
+
+
+# (a trade that goes out to its customers has no shop, and its address is often where somebody lives)
+AT_HOME = r"construct|contract|\bservices?\b|photograph|repair|upholster|cleaning|consult|\bdesigns?\b|interiors?\b|electric\b|plumbing|roofing|carpet|flooring|painting|landscap|garden(?:er|ing)|remodel|handyman|moving|movers|hauling|install|solutions|systems|enterprise|associates|partners|management|productions?|media|studio of|notary|tutor|lessons|therapy|therapist|coach|personal train|massage|events?\b|\bdj\b|limo|delivery"
+
+
+def shop_name(raw):
+    """What would be on the sign: no company's suffix, no branch, nothing too long to letter"""
+    n = html.unescape(raw).replace("\u200b", "").strip()
+    n = re.sub(r"[\U0001F000-\U0001FFFF\u2600-\u27BF\uFE0F]", "", n)
+    n = re.split(r"\s+(?:[-–—|:•]|d\.?b\.?a\.?)\s+|\s*[(\[/]|\s+@\s*|,\s", n)[0]
+    n = re.sub(r"[\s,]+(?:l\.?l\.?c|inc|corp|co|ltd|incorporated|corporation|company)\.?$", "", n, flags=re.I)
+    n = re.sub(r"\s+(?:in |of )?(?:san francisco|sf|s\.f\.)(?:,? ca)?$", "", n, flags=re.I) if len(n) > 14 else n
+    n = re.split(r"\s+at\s+(?:the\s+)?[A-Z]", n)[0] if len(n) > 18 else n
+    n = re.sub(r"\s+", " ", n).strip(" .,-–&")
+    if not 2 <= len(n) <= 30 or re.search(r"www\.|\.com|\.net|http|\bapt\b|\d{5}|closed|\btest\b|unknown|vacant|for lease|\?\?|\batm\b|donation|stylist|hair by|\bby [A-Z]|\bpop.?up\b|catering|wholesale", n, re.I):
+        return None
+    if n.isupper() and len(n) > 5:
+        n = " ".join(w if len(w) <= 2 or not re.search(r"[AEIOUY]", w) else w.capitalize() for w in n.split(" "))
+    return n[0].upper() + n[1:]
+
+
+def shop_of(x):
+    """[kind, name, how sure] for a shop that would have its name over the door, or None"""
+    kind = TRADES.get(x["basic_category"])
+    raw = NAME(x)
+    if not kind or not raw or x.get("operating_status") in ("permanently_closed", "temporarily_closed") or (x["confidence"] or 0) < 0.75:
+        return None
+    if not any(s["dataset"] in ("meta", "Foursquare", "Microsoft", "AllThePlaces", "Uberall", "PinMeTo") for s in x["sources"]):
+        return None
+    street = ((x["addresses"] or [{}])[0] or {}).get("freeform") or ""
+    if not re.match(r"\d", street) or re.search(r"\b(?:apt|unit|rm|room|fl|floor)\b|#", street, re.I):
+        return None
+    name = shop_name(raw)
+    if not name:
+        return None
+    if re.search(AT_HOME, f"{name} {raw}", re.I) and not x.get("brand"):
+        return None
+    tax = (x.get("taxonomy") or {}).get("primary") or ""
+    said = f"{name} {raw} {tax}".lower()
+    if kind in MUST_SAY and not re.search(MUST_SAY[kind], said if kind != "salon" else f"{name} {raw}".lower()):
+        return None
+    for want, instead in ((r"bakery|bakeshop|patisserie|pastr|donut|doughnut|bagel", "bakery"), (r"florist|flower|floral", "flower"), (r"liquor|wine|spirits", "liquor"), (r"hardware|paint|lumber|plumb|\bace\b", "hardware")):
+        if kind in ("market", "gift", "home", "cafe", "food", "shop") and re.search(want, said) and not (kind == "food" and instead == "liquor"):
+            kind = instead
+    sure = x["confidence"] + (0.3 if x.get("brand") else 0) + (0.1 if x.get("operating_status") == "open" else 0) + (0.05 if x.get("websites") else 0)
+    return [KINDS.index(kind), name, round(sure, 2)]
+
 
 
 def fetch(loc, raw):
@@ -167,6 +238,16 @@ def main():
             g = geom(x)
             trade.append([round(g.x, 6), round(g.y, 6), kind])
     (HERE / "cache" / ident / "trade.json").write_text(json.dumps(trade, separators=(",", ":")))
+    # the shops by name: [lon, lat, kind, name, how sure], surest first
+    shops = []
+    for x in rows("place"):
+        s = shop_of(x)
+        if s:
+            g = geom(x)
+            shops.append([round(g.x, 6), round(g.y, 6), *s])
+    shops.sort(key=lambda s: (-s[4], s[3], s[0]))
+    (HERE / "cache" / ident / "shops.json").write_text(json.dumps(shops, separators=(",", ":"), ensure_ascii=False))
+    print(f"  {len(shops)} shops with a name over the door", flush=True)
 
     for x in rows("building"):
         if x.get("is_underground"):

@@ -197,7 +197,9 @@ const GRAVITY = 20;
 /* The jetpack: upward push (against GRAVITY), the fastest climb, seconds of
    fuel, and how high above the ground it will take you */
 const JET_THRUST = 31;
-const JET_CLIMB = 9;
+const JET_CLIMB = 16;
+/** how much faster than on foot you steer it */
+const JET_FASTER = 2.2;
 const JET_FUEL = 16;
 const JET_CEILING = 180;
 /* The runner's body, for bumping into trunks, lamp posts, people and cars */
@@ -2764,9 +2766,9 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         // no higher than the jetpack's ceiling, and a good bit over it
         if (s.y > groundAt(s.x, s.z) + JET_CEILING * 2 && s.vy > 0) s.vy = 0;
       }
-      // on the jetpack you can steer in the air, and a bit faster
+      // on the jetpack you can steer in the air, and a good deal faster
       const flying = jet.equipped && s.airborne && !thrown;
-      const top = inArena ? (sprint ? arena.sprint : arena.run) : (sprint ? SPRINT : RUN) * (flying ? 1.25 : 1);
+      const top = inArena ? (sprint ? arena.sprint : arena.run) : (sprint ? SPRINT : RUN) * (flying ? JET_FASTER : 1);
       let tx = (-Math.sin(s.yaw) * fwd + Math.cos(s.yaw) * side) * top;
       let tz = (-Math.cos(s.yaw) * fwd - Math.sin(s.yaw) * side) * top;
       const askX = tx;

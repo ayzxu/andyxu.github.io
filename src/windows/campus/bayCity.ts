@@ -21,6 +21,7 @@
    to with its stoops, sills, brackets, awnings and ironwork. No canvas in
    here: bayMesh.ts is what it's drawn with, bayLook.ts paints that. */
 
+import { EATS, FRONT, SHOP_KINDS, boardFor, faceOf, plateOf, shareOut, type Shop } from './bayShops';
 import { areaOf, edgeOf, hashOf, inRing, pick, roofColour, share, type Planned } from './city';
 import {
   LAYER, PART, Sheet, blend, dim, iron, lid, moulding, moved, paint, paints, part, photoLid, plain, slab, spot, units, wallOf,
@@ -298,62 +299,97 @@ function windows(c: Ctx, e: Wall, y: number, fh: number, style: Style, seed: num
   for (let j = 0; j < n; j++) put(((j + 0.5) * e.len) / n, size.wide, j);
 }
 
-const SHOPS: Part[] = ['cafe', 'market', 'books', 'plain', 'bar', 'plain', 'cafe', 'shut'];
-const SIGNS: Part[] = ['s_cafe', 's_market', 's_books', 's_taqueria', 's_laundry', 's_bakery', 's_flowers', 's_pizza', 's_noodles', 's_records', 's_hardware', 's_gallery'];
-const CHINA_SIGNS: Part[] = ['s_tea', 's_dimsum', 's_herbs', 's_jewel', 's_noodles', 's_bakery', 's_tea', 's_gallery'];
+const shopsIn = (b: Building): Shop[] => (b.shops ?? []).map((s) => ({ ...s, kind: SHOP_KINDS[s.kind] ?? 'shop' }));
+/** Shops, each with the wall it's nearest to */
+function shopsBy(list: Shop[], walls: Wall[]): Shop[][] {
+  const out: Shop[][] = walls.map(() => []);
+  for (const shop of list) {
+    const { x, z } = shop;
+    let [best, near] = [-1, 6];
+    walls.forEach((e, i) => {
+      const s = Math.max(0, Math.min(e.len, (x - e.ax) * e.tx + (z - e.az) * e.tz));
+      const d = Math.hypot(e.ax + e.tx * s - x, e.az + e.tz * s - z) + (e.len < 2.4 ? 3 : 0);
+      if (d < near) [best, near] = [i, d];
+    });
+    if (best >= 0) out[best].push(shop);
+  }
+  return out;
+}
 
-/** Shops at the pavement: a front each, a sign over it, an awning over some */
-function shops(c: Ctx, e: Wall, y0: number, y1: number, style: { trim: Paint; accent: Paint; base: Paint; baseWall: Layer }, seed: number, china: boolean) {
+/** Shop windows along the pavement: each shop's own, with its name over it, and plain glass where nobody's known to be */
+function shops(c: Ctx, e: Wall, y0: number, y1: number, style: { trim: Paint; accent: Paint; base: Paint; baseWall: Layer }, seed: number, china: boolean, here: Shop[]) {
   const { S, near } = c;
   const high = y1 - y0;
-  const n = Math.max(1, Math.round(e.len / 4.6));
+  const along = (p: Shop) => (p.x - e.ax) * e.tx + (p.z - e.az) * e.tz;
+  const list = [...here].sort((a, b) => along(a) - along(b));
+  const n = Math.max(1, Math.round(e.len / 4.6), Math.min(list.length, Math.floor(e.len / 2.6)));
   const each = e.len / n;
+  const whose = shareOut(list.map(along), n, each);
+  const glass = Math.min(3.1, high - 0.75);
+  if (glass < 1.9 || each < 1.95) return;
+  // (the ground may lie above the lowest of it here)
+  const floorAt = (s: number) => {
+    const [gx, , gz] = spot(e, s, 0, 0.6);
+    return Math.max(y0, Math.min(y0 + 1.2, groundAt(gx, gz)));
+  };
   for (let j = 0; j < n; j++) {
-    const s = (j + 0.5) * each;
+    const shop = list[whose[j]];
     const k = seed + j * 131;
     const w = Math.min(4.6, each - 0.35);
-    if (w < 1.6) continue;
-    const front = china ? some<Part>(['import', 'market', 'plain', 'import'], k, 60) : some(SHOPS, k, 60);
-    const glass = Math.min(3.1, high - 0.75);
-    if (glass < 1.9) continue;
-    const accent = china ? some(LACQUER, k, 61) : some(ACCENT, k, 61);
-    // (the ground may lie above the lowest of it here)
-    const [gx, , gz] = spot(e, s, 0, 0.6);
-    const floor = Math.max(y0, Math.min(y0 + 1.2, groundAt(gx, gz)));
+    const floor = floorAt((j + 0.5) * each);
     const top = Math.min(y1 - 0.05, floor + glass + 0.66);
-    part(S, e, front, s, floor, blend(style.trim, accent, 0.35), 0.75 + 0.25 * share(k, 62), w, Math.min(glass, top - floor - 0.1), 0.05, k);
-    const sign = china ? some(CHINA_SIGNS, k, 63) : some(SIGNS, k, 63);
-    if (share(k, 64) < 0.86 && top - floor - glass > 0.4) part(S, e, sign, s, floor + glass + 0.02, china ? some(LACQUER, k, 65) : accent, 0.6, Math.min(w, 4), 0.6, 0.12, k);
+    const front = !shop ? 'blank' : china && FRONT[shop.kind] === 'goods' ? 'import' : FRONT[shop.kind];
+    const frame = shop ? blend(style.trim, plateOf(faceOf(shop, china)), 0.45) : style.trim;
+    part(S, e, front, (j + 0.5) * each, floor, frame, shop ? 0.75 + 0.25 * share(k, 62) : 0.12, w, Math.min(glass, top - floor - 0.1), 0.05, k);
+  }
+  // over them: a board the width of the shop, its name on it
+  for (let a = 0; a < n; ) {
+    let b = a;
+    while (b + 1 < n && whose[b + 1] === whose[a]) b++;
+    const shop = list[whose[a]];
+    const [s0, s1] = [a * each + 0.16, (b + 1) * each - 0.16];
+    const mid = (s0 + s1) / 2;
+    const k = seed + a * 131;
+    a = b + 1;
+    if (!shop) continue;
+    const face = faceOf(shop, china);
+    const plate = plateOf(face);
+    // (level all along, clear of the ground's highest)
+    const floor = Math.max(floorAt(s0 + 0.4), floorAt(mid), floorAt(s1 - 0.4));
+    const foot = Math.min(floor + glass + 0.03, y1 - 0.62);
+    const tall = Math.min(0.62, y1 - 0.04 - foot);
+    if (tall < 0.3 || foot < floor + 1.9) continue;
+    slab(S, e, s0, s1, 0.02, 0.13, foot, foot + tall, 'smooth', plate);
     if (!near) continue;
-    if (share(k, 66) < 0.42) {
+    const wide = Math.min(s1 - s0 - 0.1, boardFor(shop.name, tall * 0.92));
+    const board = (q: Wall, s: number, y: number, w: number, h: number, out: number) => S.signs.push({ words: shop.name, face, at: [spot(q, s + w / 2, y, out), spot(q, s - w / 2, y, out), spot(q, s - w / 2, y + h, out), spot(q, s + w / 2, y + h, out)], wide: w, high: h });
+    board(e, mid, foot + tall * 0.04, wide, tall * 0.92, 0.14);
+    const awn = share(k, 66) < (EATS.has(shop.kind) ? 0.55 : 0.3) && s1 - s0 < 12;
+    if (awn) {
       // an awning, on its frame
-      const col = some(AWNING, k, 67);
-      const [a, b] = [s - w / 2, s + w / 2];
-      const [hi, lo, out] = [floor + glass + 0.05, floor + glass - 0.62, 1.15];
+      const col = share(k, 67) < 0.5 ? some(AWNING, k, 67) : dim(plate, 0.9);
+      const [hi, lo, out] = [foot + 0.02, foot - 0.64, 1.15];
       const l = LAYER.smooth;
-      S.walls.quad(spot(e, b, lo, out), spot(e, a, lo, out), spot(e, a, hi, 0.08), spot(e, b, hi, 0.08), 0, 0, w / 4, 0.3, col, l.index);
-      S.walls.quad(spot(e, a, lo, out), spot(e, b, lo, out), spot(e, b, hi, 0.08), spot(e, a, hi, 0.08), 0, 0, w / 4, 0.3, dim(col, 0.6), l.index);
-      S.walls.quad(spot(e, b, lo - 0.22, out), spot(e, a, lo - 0.22, out), spot(e, a, lo, out), spot(e, b, lo, out), 0, 0, w / 4, 0.1, dim(col, 1.1), l.index);
-      for (const [q, r] of [[a, b], [b, a]]) {
+      const w = s1 - s0;
+      S.walls.quad(spot(e, s1, lo, out), spot(e, s0, lo, out), spot(e, s0, hi, 0.08), spot(e, s1, hi, 0.08), 0, 0, w / 4, 0.3, col, l.index);
+      S.walls.quad(spot(e, s0, lo, out), spot(e, s1, lo, out), spot(e, s1, hi, 0.08), spot(e, s0, hi, 0.08), 0, 0, w / 4, 0.3, dim(col, 0.6), l.index);
+      S.walls.quad(spot(e, s1, lo - 0.22, out), spot(e, s0, lo - 0.22, out), spot(e, s0, lo, out), spot(e, s1, lo, out), 0, 0, w / 4, 0.1, dim(col, 1.1), l.index);
+      S.walls.quad(spot(e, s0, lo - 0.22, out), spot(e, s1, lo - 0.22, out), spot(e, s1, lo, out), spot(e, s0, lo, out), 0, 0, w / 4, 0.1, dim(col, 0.6), l.index);
+      for (const [q, r] of [[s0, s1], [s1, s0]]) {
         const pts: V3[] = q < r ? [spot(e, q, lo, 0.08), spot(e, q, hi, 0.08), spot(e, q, lo, out)] : [spot(e, q, lo, 0.08), spot(e, q, lo, out), spot(e, q, hi, 0.08)];
         S.walls.shape(pts, e.nx, e.nz, 'smooth', col);
+        S.walls.shape([...pts].reverse(), e.nx, e.nz, 'smooth', dim(col, 0.6));
       }
-    } else if (share(k, 68) < 0.5) {
-      // a sign hung out over the pavement, to be read along the street
-      const name = china ? some<Part>(['b_tea', 'b_food'], k, 69) : some<Part>(['b_open', 'b_food', 'b_open'], k, 69);
-      const size = PART[name];
-      const [y, o] = [floor + glass + 0.35, 0.25];
-      const at = s + w * 0.42;
-      const side = (flip: number) => {
-        const [bx, , bz] = spot(e, at - 0.06 * flip, 0, flip > 0 ? o : o + size.wide);
-        return wallOf(bx, bz, bx + e.nx * size.wide * flip, bz + e.nz * size.wide * flip);
-      };
-      for (const f of [1, -1]) {
-        const q = side(f);
-        // (each face looks along the street: both ways)
-        part(S, q, name, size.wide / 2, y, china ? some(LACQUER, k, 70) : accent, 0.9, size.wide, size.high, 0.005, k);
+    } else if (share(k, 68) < 0.5 && wide / tall < 5.2 && y1 - foot > 0.4) {
+      // its name again on a board hung out over the pavement, to be read along the street
+      const [w, h] = [Math.min(1.5, wide * 0.6), Math.min(1.5, wide * 0.6) * ((tall * 0.92) / wide)];
+      const [y, o] = [foot - h - 0.12, 0.25];
+      const at = s1 - 0.12;
+      for (const flip of [1, -1]) {
+        const [bx, , bz] = spot(e, at - 0.05 * flip, 0, flip > 0 ? o : o + w);
+        board(wallOf(bx, bz, bx + e.nx * w * flip, bz + e.nz * w * flip), w / 2, y, w, h, 0.008);
       }
-      slab(S, e, at - 0.055, at + 0.055, o - 0.03, o + size.wide + 0.03, y - 0.04, y + size.high + 0.04, 'smooth', BLACK);
+      slab(S, e, at - 0.045, at + 0.045, o - 0.03, o + w + 0.03, y - 0.03, y + h + 0.03, 'smooth', BLACK);
     }
   }
 }
@@ -434,7 +470,7 @@ function bayPlan(style: Style, len: number, seed: number): { s: number; wide: nu
 }
 
 /** A front, from the pavement to its cornice */
-function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: boolean, shop: boolean) {
+function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: boolean, /** the shops along it (none known of: only the glass), or null for a house's ground floor */ shop: Shop[] | null) {
   const { S, near } = c;
   const { b, seed } = p;
   const e = f.wall;
@@ -444,6 +480,7 @@ function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: 
   if (high < 1.8) {
     // (all but buried by the hill: only its wall)
     for (const w of wallsAlong(f.line)) plain(S, w, 0, w.len, Math.min(b.foot, y0 - 0.6), eave + style.parapet, style.wall, style.body);
+    if (style.parapet > 0.05) for (const w of wallsAlong([...f.line].reverse())) plain(S, w, 0, w.len, eave - 0.1, eave + style.parapet, style.wall, dim(style.body, 0.85));
     return;
   }
   // its floors
@@ -468,10 +505,11 @@ function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: 
   else for (const w of lowerWalls) plain(S, w, 0, w.len, y1, top, style.baseWall, style.base, 0, 1, seed);
   // the false front's back, seen from the hill above
   if (style.parapet > 0.25 && !b.roofs.some((r) => r.kind)) for (const w of wallsAlong([...lower].reverse())) plain(S, w, 0, w.len, eave - 0.1, top, style.wall, dim(style.body, 0.85));
-  // the bays' undersides, drawn in to the wall
+  // the bays' roofs, and their undersides drawn in to the wall
   for (const { s, wide } of plan) {
     const { out, splay } = style.bay!;
     const [a, z] = [s - wide / 2, s + wide / 2];
+    S.walls.quad(spot(e, z - splay, top - 0.02, out), spot(e, a + splay, top - 0.02, out), spot(e, a, top - 0.02, 0), spot(e, z, top - 0.02, 0), 0, 0, wide / 4, out / 4, dim(style.trim, 0.8), LAYER.smooth.index);
     const drop = style.era === 'new' || style.era === 'plain' ? 0 : 0.42;
     const l = LAYER.smooth;
     const col = drop ? style.trim : dim(style.body, 0.7);
@@ -521,7 +559,10 @@ function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: 
 
   // the ground floor
   if (shop) {
-    for (const w of lowerWalls) if (w.len > 2) shops(c, w, y0, y1, style, seed, style.era === 'chinatown');
+    const theirs = shopsBy(shop, lowerWalls);
+    // (their boards go under what the bays above come down to)
+    const under = plan.length && style.era !== 'new' && style.era !== 'plain' ? y1 - 0.43 : y1;
+    lowerWalls.forEach((w, i) => w.len > 2 && shops(c, w, y0, under, style, seed + i * 7, style.era === 'chinatown', theirs[i]));
     return;
   }
   const g = lowerWalls.reduce((a, w) => (w.len > a.len && w.nx * e.nx + w.nz * e.nz > 0.9 ? w : a), lowerWalls[0]);
@@ -649,15 +690,18 @@ function sides(c: Ctx, p: Planned, fronts: Front[], eave: number, layer: Layer, 
       const e = edgeOf(ring, i);
       if (e.len < 0.05) continue;
       const hid = ri === 0 && b.party?.[i] ? b.base + b.party[i] : -Infinity;
-      if (hid > eave - 0.4) continue;
-      const y0 = Math.max(foot, hid - 0.3);
+      // (up against next door: no windows, but a wall all the same, since there may be a slot between the two to look down)
+      if (hid > eave - 0.4) {
+        plain(S, e, 0, e.len, foot, eave, layer, colour, 0, 0.86, seed);
+        continue;
+      }
       const g = Math.max(hid, raised ? b.bottom : Math.max(b.base, groundAt((e.ax + e.bx) / 2 + e.nx * 0.7, (e.az + e.bz) / 2 + e.nz * 0.7)));
       const floors = Math.round((eave - g) / fh);
       if (!module || e.len < 2.5 || floors < 1 || eave - g < 2.4) {
-        plain(S, e, 0, e.len, y0, eave, layer, colour, 0, 0.86, seed);
+        plain(S, e, 0, e.len, foot, eave, layer, colour, 0, 0.86, seed);
         continue;
       }
-      plain(S, e, 0, e.len, y0, g + 0.02, layer, colour, 0, 0.86, seed);
+      plain(S, e, 0, e.len, foot, g + 0.02, layer, colour, 0, 0.86, seed);
       units(S, e, 0, e.len, g, eave, module, colour, floors, 0, 1, seed + i * 3);
     }
   });
@@ -694,6 +738,25 @@ function flatRoof(c: Ctx, p: Planned, y: number, big = false) {
   if (c.near && p.kind !== 'minor' && p.area > 40) clutter(c, p, y, big);
 }
 
+type Wing = Building['roofs'][number];
+/** A wing of a roof no bigger than the walls under it: it's measured as a
+    rectangle, and an outline that isn't one would leave its gable standing in the air */
+function trimmed(w: Wing, ring: V2[]): Wing {
+  const over = (a: number, q: number) => inRing(w.cx + w.ux * a - w.uz * q, w.cz + w.uz * a + w.ux * q, ring);
+  const SPREAD = [-0.75, -0.4, 0, 0.4, 0.75];
+  /** how far out this way the walls go, for at least two of five places across */
+  const reach = (most: number, at: (d: number, k: number) => boolean) => {
+    let d = most;
+    while (d > most * 0.35 && SPREAD.filter((k) => at(d - 0.3, k)).length < 2) d -= 0.3;
+    return d > most * 0.35 ? d : most;
+  };
+  const [a1, a0] = [reach(w.long, (d, k) => over(d, k * w.short)), reach(w.long, (d, k) => over(-d, k * w.short))];
+  const [q1, q0] = [reach(w.short, (d, k) => over(k * w.long, d)), reach(w.short, (d, k) => over(k * w.long, -d))];
+  if (a1 + a0 > 2 * w.long - 0.5 && q1 + q0 > 2 * w.short - 0.5) return w;
+  const [a, q] = [(a1 - a0) / 2, (q1 - q0) / 2];
+  return { ...w, cx: w.cx + w.ux * a - w.uz * q, cz: w.cz + w.uz * a + w.ux * q, long: (a1 + a0) / 2, short: (q1 + q0) / 2 };
+}
+
 /** A pitched roof, wing by wing, and its gables */
 function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
   const { S, near } = c;
@@ -701,11 +764,12 @@ function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
   const clay = style.era === 'post' ? share(seed, 110) < 0.9 : style.era === 'villa' ? share(seed, 110) < 0.45 : style.era === 'marina' && share(seed, 110) < 0.7;
   const layer: Layer = clay ? 'tiles' : SHINGLED;
   const roof = clay ? some(CLAY, seed, 111) : roofPaint(b, seed, true);
-  for (const w of b.roofs) {
-    if (w.kind === 0) {
-      flatRoof(c, p, w.ridge);
+  for (const wing of b.roofs) {
+    if (wing.kind === 0) {
+      flatRoof(c, p, wing.ridge);
       continue;
     }
+    const w = trimmed(wing, b.ring);
     const k = (w.ridge - w.eave) / Math.max(0.5, w.short);
     // (between party walls it stops at them; in the open it reaches past its walls)
     const free = !b.party?.some((v) => v > 2);
@@ -715,7 +779,12 @@ function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
     const at = (a: number, q: number, y: number): V3 => [w.cx + w.ux * a - w.uz * q, y, w.cz + w.uz * a + w.ux * q];
     const gabled = w.kind === 2;
     const end = gabled ? L : Math.max(0, w.long - w.short);
-    const slope = (a: V3, q: V3, r: V3, s: V3, tx: number, tz: number) => S.walls.shape([a, q, r, s].filter((v, i, l) => !i || Math.hypot(v[0] - l[i - 1][0], v[1] - l[i - 1][1], v[2] - l[i - 1][2]) > 1e-3), tx, tz, layer, roof, seed);
+    const slope = (a: V3, q: V3, r: V3, s: V3, tx: number, tz: number) => {
+      const pts = [a, q, r, s].filter((v, i, l) => !i || Math.hypot(v[0] - l[i - 1][0], v[1] - l[i - 1][1], v[2] - l[i - 1][2]) > 1e-3);
+      S.walls.shape(pts, tx, tz, layer, roof, seed);
+      // (and its underside: from the pavement you look up into the eaves)
+      S.walls.shape([...pts].reverse(), tx, tz, 'smooth', dim(style.trim, 0.72), seed);
+    };
     slope(at(-L, D, low), at(L, D, low), at(end, 0, w.ridge), at(-end, 0, w.ridge), w.ux, w.uz);
     slope(at(L, -D, low), at(-L, -D, low), at(-end, 0, w.ridge), at(end, 0, w.ridge), -w.ux, -w.uz);
     if (!gabled) {
@@ -727,6 +796,8 @@ function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
         const scaly = facing && (style.era === 'queen' || style.era === 'stick');
         const tri: V3[] = [at(s * w.long, s * w.short, w.eave), at(s * w.long, -s * w.short, w.eave), at(s * w.long, 0, w.ridge)];
         S.walls.shape(tri, -w.uz * s, w.ux * s, scaly ? 'scales' : style.wall, scaly ? blend(style.body, style.accent, 0.25) : style.body, seed);
+        // (and its inside, where the walls under it stop short)
+        S.walls.shape([...tri].reverse(), -w.uz * s, w.ux * s, 'smooth', dim(style.trim, 0.72), seed);
         const g: Wall = (() => {
           const [a, z] = [at(s * w.long, s * -w.short, 0), at(s * w.long, s * w.short, 0)];
           return wallOf(a[0], a[2], z[0], z[2]);
@@ -742,13 +813,15 @@ function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
           for (const q of [1, -1]) {
             const [a0, a1] = [at(s * L, q * D, low - 0.28), at(s * L, 0, w.ridge - 0.28)];
             const [b0, b1] = [at(s * L, q * D, low), at(s * L, 0, w.ridge)];
-            if (q * s > 0) S.walls.quad(a0, a1, b1, b0, 0, 0, 1, 0.1, style.trim, l.index);
-            else S.walls.quad(a1, a0, b0, b1, 0, 0, 1, 0.1, style.trim, l.index);
+            S.walls.quad(a0, a1, b1, b0, 0, 0, 1, 0.1, style.trim, l.index);
+            S.walls.quad(a1, a0, b0, b1, 0, 0, 1, 0.1, style.trim, l.index);
           }
         }
       }
     // the walls' tops, and the underside of the eaves
     if (near) lid(S, b.ring, b.holes, w.eave - 0.02, false, 'smooth', dim(style.trim, 0.75));
+    // (and a flat roof under it all, for any corner of the outline it doesn't reach)
+    lid(S, b.ring, b.holes, w.eave - 0.01, true, 'roof', roof, seed);
     if (near && share(seed, 112) < 0.4) {
       const a = (share(seed, 113) - 0.5) * w.long * 1.2;
       const [x, , z] = at(a, w.short * 0.3, 0);
@@ -794,8 +867,9 @@ function house(c: Ctx, p: Planned) {
   const style = styleOf(p, era, storeys);
   if (lady) Object.assign(style, lady);
   if (b.roofs.some((r) => r.kind)) style.parapet = Math.min(style.parapet, 0.02);
-  const shop = !!b.shopfront || p.kind === 'shop';
-  fronts.forEach((f, i) => facade(c, p, f, style, eave, i === 0, shop && (i === 0 || share(seed, 6 + i) < 0.7)));
+  // (a shop's windows where there's a shop on that street; and on a building that's all shop, whoever has it)
+  const theirs = shopsBy(shopsIn(b), fronts.map((f) => f.wall));
+  fronts.forEach((f, i) => facade(c, p, f, style, eave, i === 0, theirs[i].length || (p.kind === 'shop' && i === 0) ? theirs[i] : null));
   // (a timber house's sides are plain boards, painted when they can be seen)
   const wall: Layer = style.wall === 'brick' ? 'brick' : style.wall === 'boards' ? 'boards' : 'stucco';
   const side = blend(style.body, paint('#cfc9bc'), 0.35);
@@ -867,7 +941,11 @@ function massing(c: Ctx, p: Planned) {
   const y1 = upper ? base + (raised ? 0 : (high * gh) / (gh + upper * m.fh)) : eave;
   const street = new Set<number>();
   for (const f of fronts) for (let k = 0; k < f.count; k++) street.add((f.from + k) % b.ring.length);
-  const shopping = !raised && (b.shopfront || p.kind === 'shop') && y1 - base > 3;
+  // each street wall's shops
+  const streetWalls = [...street];
+  const theirs = !raised && y1 - base > 3 ? shopsBy(shopsIn(b), streetWalls.map((i) => edgeOf(b.ring, i))) : [];
+  const shopsAt = (i: number) => theirs[streetWalls.indexOf(i)] ?? [];
+  const allShop = !raised && y1 - base > 3 && p.kind === 'shop';
   const top = eave + (b.under && raised ? Math.min(0.6, m.parapet) : m.parapet);
   [b.ring, ...b.holes].forEach((ring, ri) => {
     for (let i = 0; i < ring.length; i++) {
@@ -875,7 +953,11 @@ function massing(c: Ctx, p: Planned) {
       if (e.len < 0.05) continue;
       const facing = ri === 0 && street.has(i);
       const hid = ri === 0 && b.party?.[i] ? b.base + b.party[i] : -Infinity;
-      if (!raised && hid < base) plain(S, e, 0, e.len, b.foot, base, m.wall, dim(m.base, 0.85), 0, 1, seed);
+      if (!raised) plain(S, e, 0, e.len, b.foot, base, m.wall, dim(m.base, 0.85), 0, 1, seed);
+      // (its parapet's inside, over the roof)
+      if (top > eave + 0.05) plain(S, wallOf(e.bx, e.bz, e.ax, e.az), 0, e.len, eave - 0.1, top, m.wall, dim(m.body, 0.85));
+      // (what's up against next door still has a wall: there may be a slot between the two)
+      if (hid > base) plain(S, e, 0, e.len, base, Math.min(top, hid > top - 0.5 ? top : hid - 0.3), m.wall, dim(m.body, 0.92), 0, 1, seed);
       if (hid > top - 0.5) continue;
       const blank = !facing && !raised && (hid > base + 1 || share(seed, 150 + i) < 0.35) && b.party !== undefined && upper < 14;
       const lo = Math.max(base, hid - 0.3);
@@ -891,9 +973,10 @@ function massing(c: Ctx, p: Planned) {
         continue;
       }
       if (!raised && y1 > lo) {
-        if (shopping && facing && e.len > 3 && (upper < 9 || share(seed, 154 + (i >> 1)) < 0.3)) {
+        const here = facing && e.len > 2.4 ? shopsAt(i) : [];
+        if (here.length || (allShop && facing && e.len > 3 && upper < 9)) {
           plain(S, e, 0, e.len, base, y1, m.wall === 'stone' ? 'smooth' : m.wall, m.base, 0, 0.88, seed);
-          shops(c, e, base, y1, { trim: m.trim, accent: some(ACCENT, seed, 152), base: m.base, baseWall: 'smooth' }, seed + i * 17, root.quarter === 'c');
+          shops(c, e, base, y1, { trim: m.trim, accent: some(ACCENT, seed, 152), base: m.base, baseWall: 'smooth' }, seed + i * 17, root.quarter === 'c', here);
         } else if (e.len < 2.2 || lo > base + 1) plain(S, e, 0, e.len, lo, y1, m.wall, m.base, 0, 0.88, seed);
         else if (m.mass === 'shed') {
           plain(S, e, 0, e.len, base, y1, m.wall, m.base, 0, 0.88, seed);
@@ -908,8 +991,6 @@ function massing(c: Ctx, p: Planned) {
         else units(S, e, 0, e.len, from, eave, m.upper, m.body, left, 0, 1, seed);
       }
       plain(S, e, 0, e.len, eave, top, m.wall, m.mass === 'glass' ? m.trim : m.body, 0, 1, seed);
-      // (its inside, over the roof)
-      plain(S, wallOf(e.bx, e.bz, e.ax, e.az), 0, e.len, eave - 0.1, top, m.wall, dim(m.body, 0.85));
     }
   });
   if (m.cornice === 'grand' && !raised) {
@@ -942,7 +1023,7 @@ function shed(c: Ctx, p: Planned) {
   const raised = b.bottom > b.base + 0.5;
   for (let i = 0; i < b.ring.length; i++) {
     const e = edgeOf(b.ring, i);
-    if (e.len < 0.05 || (b.party?.[i] && b.base + b.party[i] > b.eave - 0.3)) continue;
+    if (e.len < 0.05) continue;
     plain(S, e, 0, e.len, raised ? b.bottom : b.foot, b.eave, wall, colour, 0, 0.85, seed);
     if (i === p.front && e.len > 2.6 && b.eave - b.base > 2.3 && !raised) part(S, e, 'garageBoards', e.len / 2, Math.max(b.base, footing(e)), some(TRIM, seed, 163), 0, Math.min(2.6, e.len - 0.3), 2.1, 0.03, seed);
   }
@@ -1001,7 +1082,7 @@ export type Own = { building(c: Ctx, p: Planned): boolean; /** a pier, a rock: n
 export type BayCtx = Ctx;
 
 export function newSheets(origin: V2, mono: boolean): Sheets {
-  return { walls: new Sheet(origin, mono), kit: new Sheet(origin, mono), iron: new Sheet(origin, mono), roof: new Sheet(origin, mono), marks: new Sheet(origin, mono) };
+  return { walls: new Sheet(origin, mono), kit: new Sheet(origin, mono), iron: new Sheet(origin, mono), roof: new Sheet(origin, mono), marks: new Sheet(origin, mono), signs: [] };
 }
 
 /** One building, into the sheets */

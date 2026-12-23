@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WORLDS, chunkFromRaw, resetOutskirts, setWorlds, worldFromManifest, type Chunk, type World } from '../outskirts';
-import { floorAt, groundAt, standAt } from '../world';
+import { floorAt, groundAt, standAt, type Strip } from '../world';
 import { planChunk } from '../city';
 import { chunkTerrain } from '../outskirtsGeometry';
 import { newSheets, raise } from '../bayCity';
@@ -14,6 +14,7 @@ import { CAR_LINES, carAt } from '../bayCars';
 import { COURTS, newRally, stepRally } from '../bayCourts';
 import { bayLight, fogAt, hazeToward } from '../bayAir';
 import { streetLights } from '../bayLamps';
+import { SHOP_KINDS, layOut, shareOut } from '../bayShops';
 import { BAY_PROPS, standing, type BayProp, type Stand } from '../bayProps';
 import { seaAt } from '../baySea';
 import * as THREE from 'three';
@@ -77,6 +78,54 @@ describe('San Francisco', () => {
       expect(hullOf(b).every(([x, z]) => wet(x, z))).toBe(true);
       expect(boats.every((o) => o === b || Math.hypot(o.x - b.x, o.z - b.z) >= 3.6)).toBe(true);
     }
+  });
+
+  it('draws one pavement along a street, not the map\'s over its own', () => {
+    const street = { road: true, half: 4, kerb: 3.4, ax: 0, az: 0, bx: 40, bz: 0, ya: 0, yb: 0, bridge: false, at: 0, rail: 0 } as Strip;
+    const walk = (ax: number, az: number, bx: number, bz: number) => ({ ...street, road: false, half: 1, kerb: undefined, ax, az, bx, bz }) as Strip;
+    const [beside, across, away] = [walk(2, 5.8, 30, 5.8), walk(20, 5, 20, 30), walk(2, 14, 30, 14)];
+    const kept = drawn([street, beside, across, away]);
+    expect(kept).toContain(across);
+    expect(kept).toContain(away);
+    expect(kept).not.toContain(beside);
+  });
+
+  it('gives each shop its own windows, in order along the wall', () => {
+    // three shops on six bays: each at its own door, spread into what's empty beside it
+    expect(shareOut([2, 14, 25], 6, 4.6)).toEqual([0, 0, -1, 1, 1, 2]);
+    // more shops than bays: as many as fit
+    expect(shareOut([1, 2, 3, 4], 2, 3)).toEqual([0, 1]);
+    // one on a long wall doesn't take all of it
+    expect(shareOut([10], 8, 4.6).filter((i) => i === 0)).toHaveLength(2);
+    expect(shareOut([], 3, 4)).toEqual([-1, -1, -1]);
+  });
+
+  it('writes real names over real doors, and nothing where nobody\'s known', () => {
+    const { chunks } = open();
+    let [written, known] = [0, 0];
+    for (const c of chunks) {
+      const names = new Set(c.buildings.flatMap((b) => (b.shops ?? []).map((s) => s.name)));
+      known += names.size;
+      for (const b of c.buildings)
+        for (const s of b.shops ?? []) {
+          expect(SHOP_KINDS[s.kind]).toBeDefined();
+          // (its door's on one of the building's walls)
+          let near = Infinity;
+          edges(b, (x, z, ux, uz, _nx, _nz, len) => {
+            const d = Math.max(0, Math.min(len, (s.x - x) * ux + (s.z - z) * uz));
+            near = Math.min(near, Math.hypot(x + ux * d - s.x, z + uz * d - s.z));
+          });
+          expect(near).toBeLessThan(0.5);
+        }
+      const S = newSheets([c.x0, c.z0], false);
+      for (const p of planChunk(c.buildings, c.strips, true)) raise({ S, near: true, tile: null }, p, bayIcons());
+      for (const s of S.signs) expect(names.has(s.words)).toBe(true);
+      written += new Set(S.signs.map((s) => s.words)).size;
+      const { cells, high } = layOut(S.signs, 52, 1024);
+      for (const q of cells.values()) expect(q.x + q.w <= 1024 && q.y + q.h <= high).toBe(true);
+    }
+    expect(known).toBeGreaterThan(3);
+    expect(written).toBeGreaterThan(known * 0.5);
   });
 
   it('draws no seabed near enough the top for a wave to bare it, and all of the shore', () => {
@@ -189,14 +238,18 @@ describe('San Francisco', () => {
 
   it("winds Lombard's crooked block down one lane, in brick", () => {
     const { chunks } = open();
-    const lanes = chunks.flatMap((c) => c.strips).filter((s) => s.road && s.one && Math.abs(s.half - 2.3) < 0.01);
+    const narrow = chunks.flatMap((c) => c.strips).filter((s) => s.road && s.one && !s.bridge && Math.abs(s.half - 2.3) < 0.01);
+    const lanes = narrow.filter((s) => s.az < -2000);
     expect(lanes.length).toBeGreaterThan(20);
     for (const s of lanes) {
       expect(s.ax + DX).toBeGreaterThan(-40);
       expect(s.ax + DX).toBeLessThan(125);
     }
-    // (the asphalt leaves it alone)
+    // (the asphalt leaves it alone, and no other lane, however narrow)
     expect(drawn(lanes)).toHaveLength(0);
+    const others = narrow.filter((s) => s.az >= -2000);
+    expect(others.length).toBeGreaterThan(0);
+    expect(drawn(others)).toHaveLength(others.length);
   });
 
   it("floats Pier 39's docks on the water, for the sea lions", () => {

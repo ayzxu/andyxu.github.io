@@ -1369,6 +1369,9 @@ if (lidar && existsSync(join(cache, 'trade.json')))
     trade.set(i, t);
   }
 
+/** …and by name (its shops.json: what's over the door of each, where, and what kind it is) */
+const shopList = lidar && existsSync(join(cache, 'shops.json')) ? JSON.parse(readFileSync(join(cache, 'shops.json'), 'utf8')) : null;
+
 /** Which of a city's quarters a place is in (`quarters`: each a letter and
     its outline in metres; the first that has it), which says how it's built */
 const quarterAt = (() => {
@@ -1453,7 +1456,8 @@ for (const [i, b] of buildings.entries()) {
     if (m) surveyed++;
     const q = quarterAt(b.cx, b.cz);
     if (q) b.a = q;
-    if (t?.[1]) b.g = 1;
+    // (a shop's glass at the pavement where there's a shop: by name, below, if the names were fetched)
+    if (t?.[1] && !shopList) b.g = 1;
   }
   kinds[kind] = (kinds[kind] ?? 0) + 1;
   b.k = kind;
@@ -1571,6 +1575,84 @@ const fronts = (() => {
   };
 })();
 
+/* The shops, each on the street wall it's nearest to, the surest first and as
+   many as there's room for. One on its own, with no other shop near it, has
+   to be the kind a corner has (a grocer, a café): anything else out there may
+   be somebody working from home, and homes aren't marked. */
+if (shopList) {
+  const CORNER = new Set([0, 1, 2, 3, 4, 6, 12, 13, 17, 18]);
+  const NOT = new Set(['minor', 'school', 'parking', 'works']);
+  const ROOM = 3.1;
+  const plain = (n) => n.toLowerCase().replace(/^the |[^\p{L}\p{N}]/gu, '');
+  const pins = shopList.map(([lon, lat, kind, name]) => ({ at: project(lat, lon), kind, name }));
+  const cells = new Map();
+  const near = (x, z, fn) => {
+    const [i, j] = [Math.floor(x / 60), Math.floor(z / 60)];
+    for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) for (const p of cells.get(`${i + a},${j + c}`) ?? []) if (Math.hypot(p.at[0] - x, p.at[1] - z) < 60 && fn(p)) return true;
+    return false;
+  };
+  for (const p of pins) {
+    const k = `${Math.floor(p.at[0] / 60)},${Math.floor(p.at[1] / 60)}`;
+    if (cells.has(k)) cells.get(k).push(p);
+    else cells.set(k, [p]);
+  }
+  const walls = new Map();
+  let [put, alone, full] = [0, 0, 0];
+  for (const p of pins) {
+    const [x, z] = p.at;
+    let i = whoAt(x, z);
+    for (let d = 1; d <= 9 && i < 0; d++) for (let a = 0; a < 8 && i < 0; a++) i = whoAt(x + d * Math.cos((a * Math.PI) / 4), z + d * Math.sin((a * Math.PI) / 4));
+    if (i < 0) continue;
+    const b = buildings[i];
+    if (NOT.has(b.k)) continue;
+    // (the same place under two names, or listed twice)
+    const word = plain(p.name);
+    if (near(x, z, (o) => o.put && (plain(o.name).startsWith(word.slice(0, 9)) || word.startsWith(plain(o.name).slice(0, 9))))) continue;
+    // (in a building people live in, the others only on a street of shops: two at least that anybody can walk in to)
+    const street = new Set();
+    if (!CORNER.has(p.kind)) near(x, z, (o) => o !== p && plain(o.name) !== word && (b.k !== 'home' && b.k !== 'flats' ? street.add(1).add(2) : CORNER.has(o.kind) && street.add(plain(o.name))) && street.size > 1);
+    if (!CORNER.has(p.kind) && street.size < 2) {
+      alone++;
+      continue;
+    }
+    if (!walls.has(i)) {
+      // (out on a pier there's no street: every wall in the open is a front)
+      let f = fronts(b, i);
+      if (!f && onPier(b.cx, b.cz) !== null) {
+        const shut = hidden(b, i);
+        f = b.ring.map((q, k) => [k, Math.hypot(b.ring[(k + 1) % b.ring.length][0] - q[0], b.ring[(k + 1) % b.ring.length][1] - q[1])]).filter(([k, l]) => l > 4 && !shut?.[k]).sort((p, q) => q[1] - p[1]).slice(0, 6).flatMap(([k]) => [k, 50]);
+        b.open = f;
+      }
+      f ??= [];
+      walls.set(i, Array.from({ length: f.length >> 1 }, (_, k) => {
+        const [ax, az] = b.ring[f[k * 2]];
+        const [bx, bz] = b.ring[(f[k * 2] + 1) % b.ring.length];
+        const len = Math.hypot(bx - ax, bz - az);
+        return { ax, az, tx: (bx - ax) / len, tz: (bz - az) / len, len, left: len < 2.6 ? 0 : Math.max(1, Math.floor(len / ROOM)) };
+      }));
+    }
+    let best = null;
+    for (const w of walls.get(i)) {
+      if (!w.left) continue;
+      const s = Math.max(Math.min(1.5, w.len / 2), Math.min(w.len - Math.min(1.5, w.len / 2), (x - w.ax) * w.tx + (z - w.az) * w.tz));
+      const at = [w.ax + w.tx * s, w.az + w.tz * s];
+      const d = Math.hypot(at[0] - x, at[1] - z);
+      if (!best || d < best.d) best = { w, at, d };
+    }
+    if (!best) {
+      full++;
+      continue;
+    }
+    best.w.left--;
+    p.put = true;
+    put++;
+    b.g = 1;
+    (b.shops ??= []).push([best.at, p.kind, p.name]);
+  }
+  log(`${put} shops by name, on ${buildings.filter((b) => b.shops).length} buildings (${alone} on their own left out, ${full} with no room on the street)`);
+}
+const shopsOf = (shops, key) => shops.map(([at, kind, name]) => [...local([at], key), kind, name]);
+
 for (const [i, b] of buildings.entries()) {
   const key = chunkKey(b.cx, b.cz);
   const list = chunk(key).b;
@@ -1583,6 +1665,7 @@ for (const [i, b] of buildings.entries()) {
   if (b.n) out.n = b.n;
   if (b.a) out.a = b.a;
   if (b.g) out.g = 1;
+  if (b.shops && !b.instead) out.z = shopsOf(b.shops, key);
   if (b.roof) {
     out.e = Math.round(b.e * 10) / 10;
     out.r = [[b.roof.kind ?? 1, ...local(b.roof.corners, key), dm(b.roof.eave), dm(b.roof.ridge), ...(b.roof.cross ? [1] : [])]];
@@ -1592,7 +1675,7 @@ for (const [i, b] of buildings.entries()) {
   if (lidar && !b.instead) {
     const j = hidden(b, i);
     if (j) out.j = j;
-    const f = fronts(b, i);
+    const f = fronts(b, i) ?? (b.shops && b.open);
     if (f) out.f = f;
   }
   if (!b.instead) list.push(out);
@@ -1611,6 +1694,8 @@ for (const [i, b] of buildings.entries()) {
     else {
       if (b.n) tier.n = b.n;
       if (b.g) tier.g = 1;
+      // (the ground floor carries them all: the engine puts each on the nearest wall)
+      if (b.shops) tier.z = shopsOf(b.shops, key);
     }
     list.push(tier);
   }

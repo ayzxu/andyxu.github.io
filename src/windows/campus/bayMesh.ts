@@ -11,6 +11,7 @@
    bayLook.ts paints both. */
 
 import * as THREE from 'three';
+import type { Sign } from './bayShops';
 
 export type V2 = [number, number];
 export type V3 = [number, number, number];
@@ -123,32 +124,14 @@ const SIZES = {
   market: [4, 3.1],
   books: [4, 3.1],
   plain: [4, 3.1],
-  shut: [4, 3.1],
   bar: [4, 3.1],
   import: [4, 3.1],
-  // …and what's written over them (a trade, never a name)
-  s_cafe: [4, 0.62],
-  s_market: [4, 0.62],
-  s_books: [4, 0.62],
-  s_taqueria: [4, 0.62],
-  s_laundry: [4, 0.62],
-  s_bakery: [4, 0.62],
-  s_flowers: [4, 0.62],
-  s_pizza: [4, 0.62],
-  s_noodles: [4, 0.62],
-  s_records: [4, 0.62],
-  s_hardware: [4, 0.62],
-  s_gallery: [4, 0.62],
-  s_tea: [4, 0.62],
-  s_dimsum: [4, 0.62],
-  s_herbs: [4, 0.62],
-  s_jewel: [4, 0.62],
-  // hung out over the pavement
-  b_open: [0.7, 1.4],
-  b_hotel: [0.8, 4],
-  b_tea: [0.7, 2.4],
-  b_food: [0.7, 2.4],
-  b_parking: [0.8, 1.6],
+  washers: [4, 3.1],
+  chairs: [4, 3.1],
+  desk: [4, 3.1],
+  goods: [4, 3.1],
+  blooms: [4, 3.1],
+  blank: [4, 3.1],
   // bits
   sunburst: [2.4, 1.2],
   vent: [0.6, 0.6],
@@ -333,7 +316,7 @@ export const wallOf = (ax: number, az: number, bx: number, bz: number): Wall => 
 export const spot = (e: Wall, s: number, y: number, out = 0): V3 => [e.ax + e.tx * s + e.nx * out, y, e.az + e.tz * s + e.nz * out];
 
 /** The sheets a building is written into */
-export type Sheets = { walls: Sheet; kit: Sheet; iron: Sheet; /** flat roofs, to wear the aerial photograph (their uv is where they are) */ roof: Sheet; /** what's painted on a street or let into it: crosswalks, tracks */ marks: Sheet };
+export type Sheets = { walls: Sheet; kit: Sheet; iron: Sheet; /** flat roofs, to wear the aerial photograph (their uv is where they are) */ roof: Sheet; /** what's painted on a street or let into it: crosswalks, tracks */ marks: Sheet; /** the boards with a shop's name on (bayShops.ts) */ signs: Sign[] };
 
 /** A plain wall between two heights and two places along it */
 export function plain(S: Sheets, e: Wall, s0: number, s1: number, y0: number, y1: number, layer: Layer, c: Paint, out = 0, low = 1, seed = 0) {
@@ -368,6 +351,8 @@ export function slab(S: Sheets, e: Wall, s0: number, s1: number, o0: number, o1:
   q(spot(e, s1, y0, o1), spot(e, s0, y0, o1), spot(e, s0, y1, o1), spot(e, s1, y1, o1), w, h);
   if (!open.includes('t')) q(spot(e, s1, y1, o1), spot(e, s0, y1, o1), spot(e, s0, y1, o0), spot(e, s1, y1, o0), w, d);
   if (!open.includes('u')) q(spot(e, s1, y0, o0), spot(e, s0, y0, o0), spot(e, s0, y0, o1), spot(e, s1, y0, o1), w, d, dim(c, 0.8));
+  // (against a wall there's nothing behind it to see; standing clear of one, it has a back)
+  if (o0 < 0 || o0 > 0.02) q(spot(e, s0, y0, o0), spot(e, s1, y0, o0), spot(e, s1, y1, o0), spot(e, s0, y1, o0), w, h, dim(c, 0.9));
   if (!open.includes('e')) {
     q(spot(e, s1, y0, o0), spot(e, s1, y0, o1), spot(e, s1, y1, o1), spot(e, s1, y1, o0), d, h);
     q(spot(e, s0, y0, o1), spot(e, s0, y0, o0), spot(e, s0, y1, o0), spot(e, s0, y1, o1), d, h);

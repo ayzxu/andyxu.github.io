@@ -300,6 +300,7 @@ export function coniferCrown(): THREE.BufferGeometry {
     const apex = out.vertex(p.set(0, y0 + h, 0), n.set(0, 1, 0), [1.04, 1.04, 1.04], 1);
     const mid: number[] = [];
     const rim: number[] = [];
+    const hem: number[] = [];
     const under: number[] = [];
     for (let s = 0; s < sides; s++) {
       const a = twist + (s / sides) * Math.PI * 2;
@@ -314,18 +315,22 @@ export function coniferCrown(): THREE.BufferGeometry {
       p.set(cx * R * jag, y0 - (jag > 1 ? 0.07 : 0), cz * R * jag);
       n.set(cx, 0.45, cz).normalize();
       rim.push(out.vertex(p, n, [0.78 + 0.1 * (jag - 0.8), 0.8, 0.8], 1));
-      // underneath, in shade
+      // underneath, in shade: from just inside the rim, and solid (wood, to the leaf shader:
+      // its ragged edge would cut the whole of it away, looked at from the side)
+      p.set(cx * R * jag * 0.86, y0 + 0.02, cz * R * jag * 0.86);
+      n.set(cx * 0.4, -1, cz * 0.4).normalize();
+      hem.push(out.vertex(p, n, [0.34, 0.36, 0.34], 0));
       p.set(cx * R * 0.3, y0 + h * 0.12, cz * R * 0.3);
       n.set(cx * 0.4, -1, cz * 0.4).normalize();
-      under.push(out.vertex(p, n, [0.42, 0.42, 0.42], 1));
+      under.push(out.vertex(p, n, [0.27, 0.29, 0.27], 0));
     }
     for (let s = 0; s < sides; s++) {
       const s1 = (s + 1) % sides;
       out.index.push(apex, mid[s1], mid[s]);
       out.index.push(mid[s], mid[s1], rim[s], mid[s1], rim[s1], rim[s]);
-      out.index.push(rim[s], rim[s1], under[s], rim[s1], under[s1], under[s]);
+      out.index.push(hem[s], hem[s1], under[s], hem[s1], under[s1], under[s]);
     }
-    const centre = out.vertex(p.set(0, y0 + h * 0.2, 0), n.set(0, -1, 0), [0.35, 0.35, 0.35], 1);
+    const centre = out.vertex(p.set(0, y0 + h * 0.2, 0), n.set(0, -1, 0), [0.22, 0.24, 0.22], 0);
     for (let s = 0; s < sides; s++) out.index.push(under[s], under[(s + 1) % sides], centre);
   }
   return out.build();
@@ -433,7 +438,11 @@ export function foliagePatch(material: THREE.Material, detail: TreeDetail) {
         vLeafAt = position;
         vec3 lobeN = lobe;
         #ifdef USE_INSTANCING
-          lobeN = mat3(instanceMatrix) * lobeN;
+          // (as a normal goes: a tree drawn out tall would have its top's all but lying down, and the
+          // ragged edge would cut the whole of the top away)
+          mat3 lobeM = mat3(instanceMatrix);
+          lobeN /= vec3(dot(lobeM[0], lobeM[0]), dot(lobeM[1], lobeM[1]), dot(lobeM[2], lobeM[2]));
+          lobeN = lobeM * lobeN;
         #endif
         vLobe = normalMatrix * lobeN;`,
       );

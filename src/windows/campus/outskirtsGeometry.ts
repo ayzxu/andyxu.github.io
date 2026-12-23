@@ -7,6 +7,7 @@
    group is placed there: a city reaches tens of kilometres from the campus,
    and vertices that far out in single precision would twitch. */
 
+import { wallsOf } from './bayProps';
 import * as THREE from 'three';
 import { CORE, groundAt, type Strip } from './world';
 import { COVER, FINE, easing, onChunk, type Chunk } from './outskirts';
@@ -255,6 +256,7 @@ export function chunkTrees(chunk: Chunk): TreeSpot[] {
       out.push({ x: x - chunk.x0, z: z - chunk.z0, y: groundAt(x, z), scale: (0.8 + ((id >>> 8) % 70) / 100) * big, id });
     };
     if (chunk.treeSizes) {
+      const walled = wallsOf(chunk.buildings);
       // measured, every one: as tall and as wide as it stands (a tree's shapes are 8 m high at a scale of 1, its crown 6 across)
       for (let i = 0; i + 1 < chunk.trees.length; i += 2) {
         const [x, z, h, r] = [chunk.trees[i], chunk.trees[i + 1], chunk.treeSizes[i], chunk.treeSizes[i + 1]];
@@ -276,7 +278,8 @@ export function chunkTrees(chunk: Chunk): TreeSpot[] {
           if (d < s.half * 0.45 || s.bridge) lost = true;
           else [px, pz] = [px + (ox / d) * (kerb - d), pz + (oz / d) * (kerb - d)];
         }
-        if (lost) continue;
+        // (nor does one grow up through a building)
+        if (lost || walled(px, pz)) continue;
         out.push({ x: px - chunk.x0, z: pz - chunk.z0, y: groundAt(px, pz), street, scale, id: hash(Math.round(x * 10), Math.round(z * 10)), wide: Math.min(1.9, Math.max(0.55, r / (3 * scale))) });
       }
     } else for (let i = 0; i + 1 < chunk.trees.length; i += 2) add(chunk.trees[i], chunk.trees[i + 1], hash(Math.round(chunk.trees[i]), Math.round(chunk.trees[i + 1])));
@@ -310,7 +313,7 @@ function beam(pos: number[], a: THREE.Vector3, b: THREE.Vector3, t: number) {
   const A = [corner(a, -1, -1), corner(a, 1, -1), corner(a, 1, 1), corner(a, -1, 1)];
   const B = [corner(b, -1, -1), corner(b, 1, -1), corner(b, 1, 1), corner(b, -1, 1)];
   const quad = (p: THREE.Vector3, q: THREE.Vector3, r: THREE.Vector3, s: THREE.Vector3) => {
-    for (const w of [p, q, r, p, r, s]) pos.push(w.x, w.y, w.z);
+    for (const w of [p, r, q, p, s, r]) pos.push(w.x, w.y, w.z);
   };
   for (let k = 0; k < 4; k++) quad(A[k], B[k], B[(k + 1) % 4], A[(k + 1) % 4]);
   quad(A[0], A[1], A[2], A[3]);

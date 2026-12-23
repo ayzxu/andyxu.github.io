@@ -90,7 +90,9 @@ export class Parts {
     return this;
   }
 
-  /** A skin over a row of sections, each a line of points from one side round to the other: smooth, both its ends open */
+  /** A skin over a row of sections, each a line of points from one side round to
+      the other: smooth, both its ends open. It's seen from the side where, the
+      sections running away from you, each one's points run from left to right */
   skin(sections: P3[][], smooth = true): this {
     const normal = (i: number, j: number): P3 => {
       const [a, b] = [sections[Math.min(i + 1, sections.length - 1)][j], sections[Math.max(i - 1, 0)][j]];
@@ -100,15 +102,15 @@ export class Parts {
       const [vx, vy, vz] = [c[0] - d[0], c[1] - d[1], c[2] - d[2]];
       const m = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
       const l = Math.hypot(m[0], m[1], m[2]) || 1;
-      return [m[0] / l, m[1] / l, m[2] / l];
+      return [-m[0] / l, -m[1] / l, -m[2] / l];
     };
     for (let i = 0; i + 1 < sections.length; i++)
       for (let j = 0; j + 1 < sections[i].length; j++) {
         const [a, b, c, d] = [sections[i][j], sections[i + 1][j], sections[i + 1][j + 1], sections[i][j + 1]];
         if (smooth) {
           const [na, nb, nc, nd] = [normal(i, j), normal(i + 1, j), normal(i + 1, j + 1), normal(i, j + 1)];
-          this.tri(a, b, c, na, nb, nc).tri(a, c, d, na, nc, nd);
-        } else this.quad(a, b, c, d);
+          this.tri(a, c, b, na, nc, nb).tri(a, d, c, na, nd, nc);
+        } else this.quad(a, d, c, b);
       }
     return this;
   }

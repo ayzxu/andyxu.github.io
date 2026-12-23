@@ -371,10 +371,30 @@ function dragonGate(g: Works) {
       if (s > 0) continue;
       const [lx, lz] = flat(e * 5.75, -1.9);
       block(S, oblong(lx, lz, tx, tz, 1, 1.5), y - 0.3, y + 0.95, { layer: 'stone', c: STONE });
+      // (sitting up: haunches, chest and forelegs, a mane of curls, a blunt muzzle)
       const p = (u: number, h: number, v: number): V3 => at(e * 5.75 + u, h, -1.9 + v);
-      tube(S, [p(0, 0.95, 0.45), p(0, 1.45, 0.3), p(0, 1.95, -0.1)], 0.42, 8, dim(STONE, 0.95), 0.3);
-      turned(S, ...flat(e * 5.75, -2.12), [[0.05, y + 1.75], [0.36, y + 1.9], [0.44, y + 2.2], [0.34, y + 2.5], [0.04, y + 2.62]], 10, { layer: 'smooth', c: dim(STONE, 0.98) });
-      for (const f of [-0.22, 0.22]) rope(S, [p(f, 0.95, -0.45), p(f, 1.7, -0.25)], 0.12, 6, STONE);
+      const ball = (u: number, h: number, v: number, r: number, c = STONE) => turned(S, ...flat(e * 5.75 + u, -1.9 + v), [-1, -0.7, -0.25, 0.25, 0.7, 1].map((k): [number, number] => [Math.max(0.01, r * Math.sqrt(1 - k * k)), y + h + r * k]), 9, { layer: 'smooth', c });
+      tube(S, [p(0, 1.15, 0.45), p(0, 1.55, 0.18), p(0, 2.05, -0.1)], 0.4, 9, STONE, 0.32);
+      ball(0, 1.7, -0.16, 0.36);
+      for (const f of [-1, 1]) {
+        ball(f * 0.24, 1.22, 0.34, 0.33, dim(STONE, 0.96));
+        tube(S, [p(f * 0.23, 1.8, -0.26), p(f * 0.24, 1.35, -0.42), p(f * 0.24, 0.96, -0.42)], 0.13, 7, STONE, 0.11);
+        ball(f * 0.24, 1.03, -0.52, 0.14);
+        ball(f * 0.26, 1.04, 0.02, 0.13);
+        ball(f * 0.25, 2.62, -0.16, 0.09);
+        // (its brow, and an eye in the shade of it)
+        ball(f * 0.13, 2.42, -0.55, 0.075);
+        ball(f * 0.13, 2.35, -0.59, 0.035, dim(STONE, 0.3));
+      }
+      ball(0, 2.3, -0.32, 0.33);
+      for (let k = 0; k < 11; k++) {
+        const a = (k / 11) * Math.PI * 2;
+        ball(Math.cos(a) * 0.33, 2.27 + Math.sin(a) * 0.33, -0.16, 0.135, dim(STONE, k % 2 ? 0.86 : 0.93));
+      }
+      ball(0, 2.24, -0.62, 0.16);
+      ball(0, 2.1, -0.57, 0.12, dim(STONE, 0.9));
+      ball(0, 2.3, -0.76, 0.05, dim(STONE, 0.6));
+      tube(S, [p(0, 1.2, 0.66), p(0, 1.7, 0.74), p(0, 2, 0.56)], 0.1, 6, dim(STONE, 0.9), 0.07);
     }
   }
   for (const u of [-7.1, -4.4, 4.4, 7.1]) g.lights.push(...at(u, 3.4, -0.9), 1, 0.55, 0.25);

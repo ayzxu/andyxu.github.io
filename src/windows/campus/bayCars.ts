@@ -23,10 +23,12 @@ export function cableCar(double: boolean): Parts {
   // the floor's edge in cream, the dashes at either end, rounded
   p.in(trim).box(W + 0.03, 0.05, L - 0.25, 0, 0.81, 0);
   for (const e of [1, -1]) {
-    p.in(body).skin([0, 1].map((k) => Array.from({ length: 9 }, (_, i): [number, number, number] => {
+    const dash = [0, 1].map((k) => Array.from({ length: 9 }, (_, i): [number, number, number] => {
       const a = ((i / 8 - 0.5) * Math.PI) * 0.9 * e;
       return [Math.sin(a) * (W / 2) * (e > 0 ? 1 : -1) * e, 0.72 + k * 0.95, e * (h - 0.45 + Math.cos(a) * 0.4)];
-    })));
+    }));
+    // (it's a wall you can see over: an outside, and an inside)
+    p.in(body).skin(dash).in('#8a5a30').skin(dash.map((r) => [...r].reverse()));
     p.in(trim).box(1.15, 0.2, 0.03, 0, 1.38, e * (h - 0.03));
     p.in('#f7efcf').ball(0, 1.72, e * (h - 0.02), 0.13, 0.13, 0.09, 10, 6);
     p.in('#caa24a').bar([0, 1.72, e * (h - 0.12)], [0, 1.72, e * (h - 0.02)], 0.16, 0.16, 12);
@@ -108,7 +110,12 @@ export function streetcar(low: string, band: string, high: string): Parts {
   p.in(high);
   rows(1.66, 2.62, 0.995, 0.93);
   rows(2.62, 2.95, 0.93, 0.7);
-  p.box(W * 0.71, 0.05, L - 1.6, 0, 2.96, 0).box(W * 0.55, 0.05, L - 0.6, 0, 2.94, 0);
+  // (its roof, over everything the sides lean in to)
+  const roof = [-h, -h + 0.12, -h + 0.45, -h + 0.9, -h + 1.4, 0, h - 1.4, h - 0.9, h - 0.45, h - 0.12, h].map((z): [number, number] => [(W / 2) * at(z) * 0.7, z * 0.985]);
+  for (let i = 0; i + 1 < roof.length; i++) {
+    const [[a, za], [b, zb]] = [roof[i], roof[i + 1]];
+    p.quad([a, 2.95, za], [-a, 2.95, za], [-b, 2.95, zb], [b, 2.95, zb]);
+  }
   // glass: a window to each seat, doors front and middle on the right, the windscreen in two
   p.in('#25323a');
   for (let i = 0; i < 13; i++) {

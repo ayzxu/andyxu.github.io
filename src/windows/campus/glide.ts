@@ -6,7 +6,8 @@
  * speed, look up to trade that speed back for height, level off and you sink
  * slowly in a long glide. Let the speed bleed away climbing and the nose
  * drops on its own until you've got it back. Space fires the jetpack along
- * the way you're pointed, for a burst of speed.
+ * the way you're pointed, and there's no top speed: it keeps on gaining for as
+ * long as it fires, or as you dive.
  *
  * Pure numbers, no THREE: the scene feeds it the view and puts the body
  * where it says.
@@ -36,14 +37,15 @@ export function initialGlide(): Glide {
 /** how high above the floor before the wings can open */
 export const GLIDE_MIN_HEIGHT = 2.6;
 const G = 13;
-/** air resistance: speed² × this, per second */
+/** air resistance: speed² × this, per second… */
 const DRAG = 0.0022;
+/** …up to this speed, and no more past it, so that nothing tops out (m/s) */
+const DRAG_FULL = 40;
 const FRICTION = 0.35;
 /** below this the wings lose their grip and the nose drops */
 const STALL = 9;
 /** the jetpack's push along the flight, m/s² */
 const BOOST = 17;
-const TOP = 62;
 /** how quickly the flight follows the view */
 const TURN = 2.1;
 const PITCH = 2.6;
@@ -81,8 +83,8 @@ export function foldWings(g: Glide) {
 export function stepGlide(g: Glide, yaw: number, pitch: number, boosting: boolean, dt: number): { vx: number; vy: number; vz: number } {
   g.boost += ((boosting ? 1 : 0) - g.boost) * Math.min(1, dt * 8);
   // gravity along the flight path speeds a dive and slows a climb
-  g.speed += (-G * Math.sin(g.climb) - DRAG * g.speed * g.speed - FRICTION + BOOST * g.boost) * dt;
-  g.speed = clamp(g.speed, 2, TOP);
+  g.speed += (-G * Math.sin(g.climb) - DRAG * Math.min(g.speed, DRAG_FULL) ** 2 - FRICTION + BOOST * g.boost) * dt;
+  g.speed = Math.max(g.speed, 2);
 
   // the climb follows the view, as far as the speed allows: under the stall
   // speed it falls away whatever you ask
