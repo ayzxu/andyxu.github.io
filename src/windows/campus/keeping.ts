@@ -1,18 +1,33 @@
-/* keeping — a goalkeeper's save: a set stance, then a load onto the near
-   leg, a push off it, the body thrown out sideways with both hands to the
-   ball, down onto the side, and back up. Yours and the other keeper's are
-   the same one, so both move alike. In a goal's frame (goal.ts): `s` across
-   the line, `y` up. Plain numbers, no THREE. */
+/* keeping — a goalkeeper at work: set on their toes, side-stepping along
+   the line, and the save. A save's worked out from the hips: they load onto
+   the near leg, are driven off it, go through the air as anything thrown
+   does, come down on their side and slide; the rest of the body's hung on
+   them, bent toward the ball with both hands to it. Then up again: a knee
+   under them, a foot, and stood. Whenever they're on the ground, how high
+   the hips are is how high the legs put them, so no foot goes through the
+   grass or hovers over it.
 
-/** Feet to palms with the arms up over the head (m) */
-export const REACH = 1.96;
-/** Half a body's thickness, lying on its side: how high its middle is */
-const LAID = 0.2;
+   Yours and the other keeper's are the same, so both move alike. In a
+   goal's frame (goal.ts): `s` across the line, `y` up; a keeper looks out,
+   so +s is their left. Plain numbers, no THREE. */
+
 const GRAVITY = 9.81;
-/** seconds of loading onto the near leg before the feet leave the ground */
-const LOAD = 0.08;
-/** and how long getting up takes, once they do */
-const UP = 0.95;
+/** A figure's hips over its soles stood straight, its thigh, shin, and how far a hip's out from the middle (m) */
+const HIPS = 0.93;
+const THIGH = 0.44;
+const SHIN = 0.43;
+const HIP_OUT = 0.09;
+/** Hips to palms, the arms up over the head; and feet to palms */
+const STRETCH = 1.04;
+export const REACH = HIPS + STRETCH;
+/** The hips off the grass lying on their side */
+const LAID = 0.17;
+/** How far the trunk bends toward the ball at full stretch */
+const BENT = 0.26;
+/** Getting up: this long to a knee, this long after it starts to go on up, and to be stood (s) */
+const KNEEL = 0.4;
+const STAND_AT = 0.34;
+export const UP = 0.95;
 
 export type Dive = {
   /** where on the line they went from, and which way (−1, 1, or 0: stood up to it) */
@@ -21,30 +36,48 @@ export type Dive = {
   /** where the hands go: across, and up */
   hs: number;
   hy: number;
-  /** seconds to full stretch */
+  /** seconds to full stretch, the hands there */
   T: number;
   /** when they start getting up (seconds in) */
   rise: number;
-  /** gone in good time: this much longer over the load, with a step across
-      in it, so they're at full stretch when the ball's there and not on the
-      ground already (seconds) */
-  wait?: number;
   /** yours: how high you said, before the hands were helped to the ball */
   said?: number;
 };
 
-export type DiveAt = {
-  /** the feet: across the line, and off the ground */
+/** A limb: how far forward (−) or back, out from the body (+), and folded
+    (arms below 0, legs above) */
+export type SaveLimb = { rx: number; rz: number; bend: number };
+
+/** All of them at a moment: `near` the side they're going to, `far` the other */
+export type Keeping = {
+  /** the feet's end of the body: across the line, and off the ground (− sunk into the knees) */
   s: number;
   up: number;
-  /** tipped over that way (radians from upright, + toward +s) */
+  /** the whole body tipped over that way (radians from upright, + toward +s) */
   roll: number;
-  /** how far into: loading, stretched out, lying down, getting up (0 … 1) */
-  load: number;
+  hips: [number, number];
+  palms: [number, number];
+  near: { arm: SaveLimb; leg: SaveLimb };
+  far: { arm: SaveLimb; leg: SaveLimb };
+  /** the trunk bent forward, and to the near side; the head down (+) */
+  lean: number;
+  side: number;
+  nod: number;
+  /** how far the hands are on their way (0 … 1), how much of them's lying down, and getting up */
   out: number;
   laid: number;
   rise: number;
+  /** the soles flat (1), or the toes pointed (0) */
+  flat: number;
 };
+
+/** On the line, before anything: how fast along it (m/s, + toward +s), how
+    far through a step (radians), how low they're set for it (0 … 1), and off
+    the ground in the little hop that's timed to land as it's struck (m) */
+export type Stance = { v: number; step: number; low: number; hop: number };
+export const STILL: Stance = { v: 0, step: 0, low: 0, hop: 0 };
+/** How far along the line a step and its close take them (m) */
+export const PACE = 0.62;
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const ease = (k: number) => {
@@ -52,141 +85,257 @@ const ease = (k: number) => {
   return u * u * (3 - 2 * u);
 };
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+const limb = (rx: number, rz: number, bend: number): SaveLimb => ({ rx, rz, bend });
+const mix = (a: SaveLimb, b: SaveLimb, k: number): SaveLimb => ({ rx: lerp(a.rx, b.rx, k), rz: lerp(a.rz, b.rz, k), bend: lerp(a.bend, b.bend, k) });
 
-/** How low a ball they're going down to (0 … 1) */
-const lowOf = (d: Dive) => 1 - clamp((d.hy - 0.35) / 0.9, 0, 1);
-/** How far across they step first, with time to (less for a low one: that's
-    down on top of it) */
-const stepOf = (d: Dive) => Math.min(0.42, (d.wait ?? 0) * 1.5, Math.max(0, Math.abs(d.hs - d.from) - 0.9 - 0.7 * lowOf(d)));
+/* --- The shapes they're in ------------------------------------------------------------------ */
 
-/** How far a dive tips them over at full stretch: nearly flat for a low
-    one, half over for the top corner, and no more than the reach needs (for a
-    low one close by, the feet go out from under them the other way) */
-export function tipOf(d: Dive): number {
-  if (!d.way) return 0;
-  const across = Math.abs(d.hs - d.from) - stepOf(d);
-  const flat = lerp(1.5, 0.82, clamp((d.hy - 0.3) / 1.7, 0, 1));
-  // (and over far enough that the hands are down at it, for one that's near and low)
-  const down = Math.acos(clamp((d.hy - 0.1) / REACH, 0, 1));
-  return Math.min(flat, Math.max(down, Math.asin(clamp((across + 0.35 + 0.4 * lowOf(d)) / REACH, 0, 1))));
+/** set: knees bent, hands out in front and wide, palms to the ball */
+const READY = { arm: limb(-0.62, 0.5, -0.8), leg: limb(-0.42, 0.2, 0.8) };
+const LOW = { arm: limb(-0.72, 0.62, -0.62), leg: limb(-0.62, 0.27, 1.12) };
+/** sat into the near leg, the far one on its way after */
+const LOAD_NEAR = { arm: limb(-0.5, 0.62, -0.62), leg: limb(-0.8, 0.34, 1.3) };
+const LOAD_FAR = { arm: limb(-0.55, 0.5, -0.7), leg: limb(-0.45, 0.36, 0.8) };
+/** off it: the near leg driven out straight, the far knee thrown up */
+const DRIVE_NEAR = limb(0.16, 0.1, 0.12);
+const DRIVE_FAR = limb(-1.15, 0.02, 1.35);
+/** at full stretch, both arms at the ball */
+const FULL_NEAR = { arm: limb(-3.02, 0.03, -0.06), leg: limb(0.1, 0.06, 0.2) };
+const FULL_FAR = { arm: limb(-2.9, -0.14, -0.1), leg: limb(-0.5, 0.06, 0.75) };
+/** on the grass, folding up round it */
+const LAID_NEAR = { arm: limb(-2.35, 0.12, -0.55), leg: limb(-0.4, 0.05, 0.62) };
+const LAID_FAR = { arm: limb(-1.75, -0.02, -0.8), leg: limb(-0.9, 0.12, 1.25) };
+/** the near knee and hand down, the far foot planted */
+const KNEE_NEAR = { arm: limb(-0.45, 0.62, -0.18), leg: limb(-0.05, 0.12, 1.72) };
+const KNEE_FAR = { arm: limb(-0.9, 0.12, -0.95), leg: limb(-1.3, 0.16, 1.42) };
+
+/* --- Where the legs put the hips ------------------------------------------------------------- */
+
+/** How far under the hips the lowest of a leg is, the body tipped over by
+    `roll`; `side` is which hip (+1 the one toward +s) */
+function under(l: SaveLimb, side: 1 | -1, roll: number): number {
+  const rz = side * l.rz;
+  const kx = side * HIP_OUT + THIGH * Math.sin(rz);
+  const ky = -THIGH * Math.cos(rz) * Math.cos(l.rx);
+  const fx = kx + SHIN * Math.sin(rz) * Math.cos(l.bend);
+  const fy = ky + SHIN * (Math.sin(l.bend) * Math.sin(l.rx) - Math.cos(rz) * Math.cos(l.bend) * Math.cos(l.rx));
+  const c = Math.cos(roll);
+  const n = Math.sin(roll);
+  // (a knee's a little thinner than a boot's deep)
+  return Math.max(-(ky * c - kx * n) + 0.055, -(fy * c - fx * n) + 0.06);
+}
+/** The hips' height with whichever's lowest on the grass, tipped over to the
+    near side by `roll` (either way's the other in a mirror) */
+const stood = (near: SaveLimb, far: SaveLimb, roll: number) => Math.max(LAID, under(near, 1, roll), under(far, -1, roll));
+
+/** A leg (the near one, 1, or the far one, −1) folded up till it's clear of the grass with the hips `y` off it */
+function clear(l: SaveLimb, side: 1 | -1, roll: number, y: number): SaveLimb {
+  for (let i = 0; i < 6; i++) {
+    const deep = under(l, side, roll) - y;
+    if (deep <= 0.005) break;
+    // (across: the near one in, the far one out, is up)
+    l = { rx: l.rx - 1.1 * deep, rz: l.rz - side * 0.9 * deep, bend: Math.min(2.2, l.bend + 2.4 * deep) };
+  }
+  return l;
 }
 
-/** The body `t` seconds into a dive */
-export function diveAt(d: Dive, t: number): DiveAt {
-  const load = ease(t / (LOAD + 0.5 * (d.wait ?? 0))) * (1 - ease((t - LOAD - (d.wait ?? 0)) / 0.12));
-  if (!d.way) {
-    // stood up to it: across a step, up on the toes (or off them) for a high one
-    const k = ease((t - LOAD * 0.5) / (d.T - LOAD * 0.5));
-    const down = 1 - ease((t - d.T - 0.12) / 0.3);
-    return { s: d.from + clamp(d.hs - d.from, -0.6, 0.6) * k, up: Math.max(0, d.hy - REACH - 0.05) * k * down, roll: 0, load, out: k * (1 - ease((t - d.T - 0.5) / 0.5)), laid: 0, rise: 0 };
+/* --- The save ----------------------------------------------------------------------------------- */
+
+/** How a dive goes: when they're off the ground, how far over they are and
+    where the hips are at full stretch, how fast up and across, and when
+    they're down */
+type Flight = { off: number; tip: number; s0: number; y0: number; s1: number; y1: number; vy: number; vs: number; land: number; low: number };
+
+function flightOf(d: Dive): Flight {
+  const way = d.way || 1;
+  // (gone at once: a longer one is longer in the air, not longer thinking about it)
+  const off = clamp(0.24 * d.T, 0.07, 0.12);
+  const dx = Math.abs(d.hs - d.from);
+  // nearly flat for a low one, half over for the top corner; no further than
+  // it takes for one that's near, and far enough to be down at one that's low
+  const flat = lerp(1.5, 0.66, clamp((d.hy - 0.3) / 1.9, 0, 1));
+  const down = Math.acos(clamp((d.hy - LAID - 0.06) / STRETCH, 0, 1));
+  const across = Math.asin(clamp((dx + 0.1) / STRETCH, 0, 1));
+  const q = Math.min(flat, Math.max(down, across));
+  const y0 = 0.7;
+  const s0 = d.from + way * 0.15;
+  const s1 = d.hs - way * STRETCH * Math.sin(q);
+  const y1 = Math.max(LAID + 0.02, d.hy - STRETCH * Math.cos(q));
+  const tau = d.T - off;
+  const vy = (y1 - y0 + 0.5 * GRAVITY * tau * tau) / tau;
+  // (down: when that's come back to lying's height)
+  const land = Math.max(d.T + 0.02, off + (vy + Math.sqrt(Math.max(0, vy * vy + 2 * GRAVITY * (y0 - LAID)))) / GRAVITY);
+  // (one along the grass isn't jumped for: they go down at it, the legs kicked out from under them)
+  const low = 1 - clamp((d.hy - 0.45) / 0.7, 0, 1);
+  return { off, tip: q - 0.7 * BENT, s0, y0, s1, y1, vy, vs: (0.6 * (s1 - s0)) / tau, land: Math.max(d.T + 0.06, d.T + (y1 - LAID) * 0.24, lerp(land, d.T + 0.06, low)), low };
+}
+
+let last: { d: Dive | null; key: number; f: Flight | null } = { d: null, key: 0, f: null };
+function flight(d: Dive): Flight {
+  const key = d.from * 1.7 + d.hs * 13.1 + d.hy * 131.3 + d.T * 1709 + d.way;
+  if (last.d !== d || last.key !== key || !last.f) last = { d, key, f: flightOf(d) };
+  return last.f!;
+}
+
+/** All of them, `t` seconds into a save */
+export function keepAt(d: Dive, t: number): Keeping {
+  if (!d.way) return blockAt(d, t);
+  const f = flight(d);
+  const way = d.way;
+  const load = ease(t / f.off);
+  const u = clamp((t - f.off) / (d.T - f.off), 0, 1);
+  const go = ease(u * 1.05);
+  const out = ease((t - 0.02) / (d.T * 0.78));
+  const after = ease((t - d.T) / Math.max(0.09, f.land - d.T));
+  const fold = ease((t - f.land - 0.04) / 0.34);
+  const kneel = ease((t - d.rise) / KNEEL);
+  const stand = ease((t - d.rise - STAND_AT) / (UP - STAND_AT));
+
+  // the limbs, one shape into the next
+  const swing = Math.sin(Math.PI * clamp(u * 1.05, 0, 1));
+  let near = { arm: mix(LOW.arm, LOAD_NEAR.arm, load), leg: mix(LOW.leg, LOAD_NEAR.leg, load) };
+  let far = { arm: mix(LOW.arm, LOAD_FAR.arm, load), leg: mix(LOW.leg, LOAD_FAR.leg, load) };
+  const push = ease((t - f.off * 0.75) / 0.12);
+  near = { arm: mix(near.arm, FULL_NEAR.arm, out), leg: mix(mix(near.leg, DRIVE_NEAR, push), FULL_NEAR.leg, go) };
+  far = { arm: mix(far.arm, FULL_FAR.arm, out), leg: mix(mix(far.leg, FULL_FAR.leg, go), DRIVE_FAR, 0.8 * swing) };
+  near = { arm: mix(near.arm, LAID_NEAR.arm, fold), leg: mix(near.leg, LAID_NEAR.leg, fold) };
+  far = { arm: mix(far.arm, LAID_FAR.arm, fold), leg: mix(far.leg, LAID_FAR.leg, fold) };
+  near = { arm: mix(mix(near.arm, KNEE_NEAR.arm, kneel), READY.arm, stand), leg: mix(mix(near.leg, KNEE_NEAR.leg, kneel), READY.leg, stand) };
+  far = { arm: mix(mix(far.arm, KNEE_FAR.arm, kneel), READY.arm, stand), leg: mix(mix(far.leg, KNEE_FAR.leg, kneel), READY.leg, stand) };
+
+  // over that way: into it as they load, on as they go, flat by the time they're down; and back up
+  let roll = lerp(0.24 * load, f.tip, 1 - (1 - u) ** lerp(1.35, 1.7, f.low));
+  roll += (1.5 - roll) * after;
+  roll = lerp(lerp(roll, 0.6, kneel), 0, stand);
+  const side = BENT * out * (1 - 0.75 * fold) * (1 - kneel);
+
+  // the hips: down into the load, thrown, and along the grass
+  const sway = way * 0.15 * load;
+  let s: number;
+  let y: number;
+  if (t < f.off) {
+    s = d.from + sway;
+    y = lerp(stood(LOW.leg, LOW.leg, 0), f.y0, load);
+  } else {
+    // (quick off the mark, and slowing: some of what's left goes in the slide)
+    s = f.s0 + (f.s1 - f.s0) * (1.4 * u - 0.4 * u * u);
+    if (t > d.T) {
+      const tau = Math.min(0.19, 0.42 / Math.max(0.01, Math.abs(f.vs)));
+      s += f.vs * tau * (1 - Math.exp(-(t - d.T) / tau));
+    }
+    const a = t - f.off;
+    y = lerp(f.y0 + f.vy * a - 0.5 * GRAVITY * a * a, f.y0 + (f.y1 - f.y0) * u ** 1.5, f.low);
+    // (and from the ball down onto the grass, with a bit of a bounce)
+    if (t > d.T) y = f.y1 + (LAID - f.y1) * clamp((t - d.T) / (f.land - d.T), 0, 1) ** 1.6;
+    if (t >= f.land) y = LAID + 0.035 * Math.sin(Math.PI * clamp((t - f.land) / 0.16, 0, 1));
+    else y = Math.max(LAID, y);
+    // (no foot through the grass on the way: the legs fold as much as there's room for)
+    if (kneel <= 0) {
+      near.leg = clear(near.leg, 1, roll, y);
+      far.leg = clear(far.leg, -1, roll, y);
+    }
   }
-  const tip = tipOf(d);
-  const going = ease(t / (LOAD + (d.wait ?? 0)));
-  const step = stepOf(d) * going;
-  t -= d.wait ?? 0;
-  const air = d.T - LOAD;
-  const p = clamp((t - LOAD) / air, 0, 1);
-  // the hands get there with the feet this far across, this high
-  const s1 = d.hs - d.way * (REACH * Math.sin(tip) + stepOf(d)) - d.from;
-  const up1 = Math.max(LAID * Math.sin(tip), d.hy - REACH * Math.cos(tip));
-  // off the ground as anything thrown goes, to be there at T, and on down after
-  const v = (up1 + 0.5 * GRAVITY * air * air) / air;
-  const f = Math.max(0, t - LOAD);
-  const fly = v * f - 0.5 * GRAVITY * f * f;
-  // (down: when that's come back to a body's half thickness)
-  const land = LOAD + (v + Math.sqrt(Math.max(0, v * v - 2 * GRAVITY * LAID))) / GRAVITY;
-  // tipping over: into it with the push, out flat by the time they're down
-  // (leaning into it from the first of the step, so it's plain which way)
-  const over = lerp(Math.min(0.24, tip) * going, tip, ease(p)) + (1.52 - tip) * ease((t - d.T) / Math.max(0.1, land - d.T));
-  const rise = ease((t - d.rise) / UP);
-  const roll = over * (1 - rise);
-  const on = clamp((t - LOAD) / (land - LOAD), 0, 1);
-  // (quick off the mark; and a slide along the grass on the end of it)
-  const slide = 0.22 * (1 - Math.exp(-Math.max(0, t - land) * 5));
-  const gone = s1 * (1 - (1 - p) * (1 - p)) + d.way * (0.25 * ease((t - d.T) / 0.4) * (on < 1 ? on : 1) + slide);
-  const floor = LAID * Math.sin(Math.min(Math.PI / 2, roll));
+  // (getting up, the legs say how high; and the hips come back over them)
+  if (kneel > 0) {
+    y = lerp(y, stood(near.leg, far.leg, roll), ease(kneel * 1.6));
+    s -= way * 0.16 * kneel;
+  }
+  const q = roll + 0.7 * side;
+  const reach = lerp(0.42, STRETCH, out) - 0.25 * fold;
   return {
-    s: d.from + d.way * step + gone,
-    // (and the hips come down over the feet as they're drawn in under them to get up)
-    up: (t < LOAD ? 0 : t < land ? Math.max(floor, fly) : floor) - (t > d.rise ? 0.36 * Math.sin(Math.PI * clamp((t - d.rise) / UP, 0, 1)) * Math.cos(roll) : 0),
-    roll: d.way * roll,
-    load,
-    out: ease((t - LOAD * 0.6) / (air * 0.85)) * (1 - ease((t - land - 0.35) / 0.4)),
-    laid: ease((t - land + 0.1) / 0.25) * (1 - rise),
+    s: s - way * HIPS * Math.sin(roll),
+    up: y - HIPS * Math.cos(roll),
+    roll: way * roll,
+    hips: [s, y],
+    palms: [s + way * reach * Math.sin(q), y + reach * Math.cos(q)],
+    near,
+    far,
+    lean: lerp(lerp(0.34 * (1 - out), 0.12, fold), 0.42, kneel) * (1 - stand) + 0.3 * stand,
+    side,
+    nod: -0.16 * out * (1 - fold) + 0.12 * fold * (1 - stand),
+    out,
+    laid: ease((t - f.land + 0.06) / 0.16) * (1 - kneel),
     rise: t > d.rise ? Math.sin(Math.PI * clamp((t - d.rise) / UP, 0, 1)) : 0,
+    flat: Math.max(1 - push, stand),
   };
 }
+
+/** One that's straight at them: a step to it, up for it, or down behind it */
+function blockAt(d: Dive, t: number): Keeping {
+  const k = ease((t - 0.02) / (d.T * 0.9));
+  const back = ease((t - d.T - 0.45) / 0.5);
+  const low = clamp((1.05 - d.hy) / 0.8, 0, 1) * k * (1 - back);
+  const high = clamp((d.hy - 1.75) / 0.6, 0, 1);
+  const arm = mix(LOW.arm, d.hy > 1.35 ? limb(-2.6, 0.02, -0.35) : limb(-1.15 + 0.35 * low, 0.02, -0.55), k * (1 - 0.7 * back));
+  const down: SaveLimb = limb(-0.75, 0.16, 1.95);
+  const leg = mix(mix(LOW.leg, READY.leg, back), down, low * 0.85);
+  const jump = high * 0.42 * Math.sin(Math.PI * clamp((t - 0.08) / 0.62, 0, 1));
+  const s = d.from + clamp(d.hs - d.from, -0.6, 0.6) * k;
+  const y = stood(leg, leg, 0) + jump;
+  return {
+    s,
+    up: y - HIPS,
+    roll: 0,
+    hips: [s, y],
+    palms: [lerp(s, d.hs, k), lerp(y + 0.12, d.hy, k)],
+    near: { arm, leg },
+    far: { arm: { ...arm }, leg: { ...leg } },
+    lean: 0.34 + 0.3 * low - 0.3 * high * k,
+    side: 0,
+    nod: 0.18 * low - 0.1 * high,
+    out: k * (1 - back),
+    laid: 0,
+    rise: 0,
+    flat: jump > 0.02 ? 0.3 : 1,
+  };
+}
+
+/** Set on the line: up and down on their toes, or side-stepping along it
+    (the foot that way goes out, the other closes up to it; never crossed),
+    lower the nearer it is to being struck. `t` is any clock */
+export function stanceAt(st: Stance, t: number): Keeping {
+  const go = clamp(Math.abs(st.v) / 1.1, 0, 1);
+  const wide = 0.5 - 0.5 * Math.cos(st.step);
+  const lift = Math.sin(st.step);
+  const toes = (0.5 - 0.5 * Math.cos(t * 8.4)) * (1 - go) * (1 - 0.6 * st.low);
+  const base = mix(READY.leg, LOW.leg, clamp(st.low + 0.35 * go, 0, 1));
+  const leg = (first: boolean): SaveLimb => {
+    // (whichever's off the ground just now, a little: the knee picks it up)
+    const up = go * Math.max(0, first ? lift : -lift);
+    return { rx: base.rx - 0.05 * toes - 0.26 * up, rz: base.rz - 0.1 * go + 0.27 * go * wide, bend: base.bend + 0.1 * toes + 0.5 * up };
+  };
+  const near = leg(true);
+  const far = leg(false);
+  const hands = 0.06 * Math.sin(t * 4.2);
+  const arm = mix(READY.arm, LOW.arm, st.low);
+  // (the weight from one foot to the other, stood waiting)
+  const shift = 0.03 * Math.sin(t * 2.1) * (1 - go);
+  const y = stood(near, far, 0) + st.hop;
+  return {
+    s: shift,
+    up: y - HIPS,
+    roll: 0,
+    hips: [shift, y],
+    palms: [shift, y + 0.12],
+    near: { arm: { ...arm, rx: arm.rx + hands }, leg: near },
+    far: { arm: { ...arm, rx: arm.rx - hands }, leg: far },
+    lean: 0.3 + 0.1 * st.low,
+    side: 0,
+    nod: -0.14,
+    out: 0,
+    laid: 0,
+    rise: 0,
+    flat: st.hop > 0.01 ? 0.4 : 1,
+  };
+}
+/** Which side's `near` in a stance: the way they're going along it */
+export const stanceWay = (st: Stance): 1 | -1 => (st.v < 0 ? -1 : 1);
+
+/** The feet's end of them, and how far over (what the scene puts them by) */
+export const diveAt = (d: Dive, t: number): Keeping => keepAt(d, Math.max(0, t));
 
 /** The middle of the body and the palms at `t`: [across, up] each, for what the ball meets */
 export function bodyLine(d: Dive, t: number): { hips: [number, number]; palms: [number, number] } {
-  const a = diveAt(d, t);
-  if (!d.way) {
-    // (the hands from the ready stance to the ball)
-    const k = a.out;
-    return { hips: [a.s, a.up + 0.95], palms: [lerp(a.s, d.hs, k), lerp(1.05, d.hy, k)] };
-  }
-  const c = Math.cos(a.roll);
-  const n = Math.sin(a.roll);
-  // (the arms thrown out as they go: from the chest to full stretch)
-  const l = lerp(1.25, REACH, a.out);
-  return { hips: [a.s + 0.95 * n, a.up + 0.95 * c], palms: [a.s + l * n, a.up + l * c] };
-}
-
-/** A limb: how far forward (−) or back, out from the body (+), and folded
-    (arms below 0, legs above) */
-export type SaveLimb = { rx: number; rz: number; bend: number };
-export type SavePose = { near: { arm: SaveLimb; leg: SaveLimb }; far: { arm: SaveLimb; leg: SaveLimb }; lean: number; nod: number };
-
-const mixLimb = (a: SaveLimb, b: SaveLimb, k: number): SaveLimb => ({ rx: lerp(a.rx, b.rx, k), rz: lerp(a.rz, b.rz, k), bend: lerp(a.bend, b.bend, k) });
-const ARM_READY: SaveLimb = { rx: -0.5, rz: 0.62, bend: -0.75 };
-const LEG_READY: SaveLimb = { rx: -0.42, rz: 0.18, bend: 0.8 };
-/** Up on the toes and down, on the line: as deep as `k` (0 … 1) */
-const onToes = (k: number): SaveLimb => ({ ...LEG_READY, rx: LEG_READY.rx - 0.07 * k, bend: LEG_READY.bend + 0.14 * k });
-
-/** The set stance, before a dive (savePose at a time below 0) */
-export const SET: Dive = { from: 0, way: 0, hs: 0, hy: 1.2, T: 0.4, rise: 9 };
-
-/** How far a pose's legs bring the hips down, both feet on the ground (m) */
-export function sinkOf(p: SavePose): number {
-  const long = (l: SaveLimb) => 0.44 * Math.cos(l.rx) + 0.43 * Math.cos(l.rx + l.bend);
-  return 0.87 - Math.max(long(p.near.leg), long(p.far.leg));
-}
-
-/** The limbs at `t`: `near` the side they're diving to, `far` the other.
-    Before it (t below 0) the set stance, `bob` (0 … 1) down in it. */
-export function savePose(d: Dive, t: number, bob = 0): SavePose {
-  if (t < 0) {
-    const leg = onToes(bob);
-    return { near: { arm: { ...ARM_READY }, leg }, far: { arm: { ...ARM_READY }, leg: { ...leg } }, lean: 0.28 + 0.03 * bob, nod: -0.1 };
-  }
-  const a = diveAt(d, t);
-  if (!d.way) {
-    // the hands to the ball (put on it: contact.ts), the knees with it if it's low
-    const low = clamp((1 - d.hy) / 0.8, 0, 1) * a.out;
-    const arm = mixLimb(ARM_READY, { rx: d.hy > 1.5 ? -2.7 : -1.2, rz: 0.08, bend: -0.35 }, a.out);
-    const leg = mixLimb(LEG_READY, { rx: -0.1 - 1.0 * low, rz: 0.1, bend: 0.2 + 1.8 * low }, a.out);
-    return { near: { arm, leg }, far: { arm: { ...arm }, leg: { ...leg } }, lean: 0.25 + 0.35 * low - 0.2 * a.out * (1 - low), nod: 0.1 * low };
-  }
-  // loaded onto the near leg, then pushed out straight off it; the far one trails up, bent
-  const loaded: SaveLimb = { rx: -0.8, rz: 0.1, bend: 1.45 };
-  const nearLeg = mixLimb(mixLimb(LEG_READY, loaded, a.load), { rx: 0.08, rz: 0.02, bend: 0.14 }, a.out);
-  const farLeg = mixLimb(LEG_READY, { rx: -0.75, rz: 0.12, bend: 1.15 }, a.out);
-  // lying there: both knees drawn up a little; and getting up, under them
-  const curled: SaveLimb = { rx: -0.7, rz: 0.04, bend: 0.95 };
-  const under: SaveLimb = { rx: -1.15, rz: 0.12, bend: 1.9 };
-  const settle = a.laid * (1 - a.out);
-  const nl = mixLimb(mixLimb(nearLeg, curled, settle), under, a.rise);
-  const fl = mixLimb(mixLimb(farLeg, { ...curled, rx: -0.95, bend: 1.2 }, settle), under, a.rise);
-  // both arms thrown up and out past the head, together at the ball
-  const stretch: SaveLimb = { rx: -3.0, rz: 0.02, bend: -0.06 };
-  const nearArm = mixLimb(mixLimb(ARM_READY, stretch, a.out), { rx: -2.2, rz: 0.1, bend: -0.7 }, settle);
-  const farArm = mixLimb(mixLimb(ARM_READY, { ...stretch, rz: -0.1 }, a.out), { rx: -1.3, rz: 0.1, bend: -0.9 }, settle);
-  // (up off the near hand)
-  const push: SaveLimb = { rx: -0.5, rz: 0.75, bend: -0.25 };
-  return {
-    near: { arm: mixLimb(nearArm, push, a.rise), leg: nl },
-    far: { arm: mixLimb(farArm, { rx: -0.6, rz: 0.2, bend: -0.8 }, a.rise), leg: fl },
-    lean: 0.25 * (1 - a.out) + 0.3 * a.rise,
-    nod: -0.12 * a.out,
-  };
+  const { hips, palms } = keepAt(d, t);
+  return { hips, palms };
 }

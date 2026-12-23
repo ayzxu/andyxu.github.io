@@ -1,5 +1,6 @@
 /* audio — every sound on campus, made on the spot with Web Audio: no
-   recordings, nothing to download. Short sounds (a trunk snapping, a
+   recordings, nothing to download (but for a stadium's crowd, which is a
+   real one: crowdNoise.ts). Short sounds (a trunk snapping, a
    snowball's pff, a horn) are built from noise and oscillators when they
    happen and thrown away after; the engine, the tyres, the jetpack, the
    wind and the crickets are voices that run all the time and are turned

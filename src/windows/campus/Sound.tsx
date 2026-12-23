@@ -498,7 +498,7 @@ class Soundscape {
 
     /* the crowd at a penalty shootout (made the first time there is one) */
     if (stands.on) this.fans ??= new CrowdNoise(this.synth);
-    this.fans?.update(dt, t);
+    this.fans?.update(t);
 
     /* what happened since last frame */
     for (let i = 0; i < sfxQueue.length && i < 16; i++) this.play(sfxQueue[i]);

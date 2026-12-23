@@ -1742,6 +1742,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if ((e.target as HTMLElement).tagName !== 'CANVAS') return;
     focusView();
     setPanel(null);
+    // (in goal at a shootout: the side of the picture that's pressed is the way you go)
+    if (penalty.on && penalty.turn === 'them' && (penalty.phase === 'set' || penalty.phase === 'run' || penalty.phase === 'flight')) {
+      const box = e.currentTarget.getBoundingClientRect();
+      const code = e.clientX < box.left + box.width / 2 ? 'ArrowLeft' : 'ArrowRight';
+      heldBy.current.set(e.pointerId, code);
+      s.keys.add(code);
+      return;
+    }
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
     // (never at the chess table: the mouse is the board's there)
     if (e.pointerType === 'mouse') {

@@ -31,7 +31,7 @@ import { initialGlide, type Glide } from './glide';
 import { armsAt, bodyAt, HANG_ARMS, LIFT, offRim, type Arm, type DunkId } from './dunks';
 import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
 import { partyAt, partyFrame } from './celebrate';
-import { SET, savePose, type Dive } from './keeping';
+import { STILL, keepAt, stanceAt, stanceWay, type Dive, type Stance } from './keeping';
 import { restOnKnees, type KneeRest } from './kneeRest';
 import { blendTime } from './poseFlow';
 import { cadenceAt, hipHeight, legAt, standing as standOn, standingHeight, strideAt, type Leg, type LegSize } from './gait';
@@ -1634,6 +1634,8 @@ export type ArenaPoseOpts = {
   up?: number;
   /** in goal: the dive (none: set on the line) */
   save?: Dive | null;
+  /** and on the line before one */
+  stance?: Stance | null;
   /** how much you're running (0 … 1) rather than shuffling, ready (lawnBody.ts) */
   run?: number;
 };
@@ -1952,10 +1954,13 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       break;
     }
     case 'save': {
-      // in goal, facing out: across it to a kicker's right is on your left
-      const d = o.save ?? SET;
-      const s = savePose(d, o.save ? t : -1, 0.5 - 0.5 * Math.cos(t * 7));
-      const [l, r] = d.way < 0 ? [s.far, s.near] : [s.near, s.far];
+      // in goal, facing out: across it to a kicker's right is on your left.
+      // (how high you are off the ground, or sunk into your knees, is where
+      // the legs put you: penalty.ts has you there already)
+      const st = o.stance ?? STILL;
+      const k = o.save ? keepAt(o.save, t) : stanceAt(st, t);
+      const way = o.save ? o.save.way || 1 : stanceWay(st);
+      const [l, r] = way < 0 ? [k.far, k.near] : [k.near, k.far];
       for (const [i, q] of [
         [L, l],
         [R, r],
@@ -1963,12 +1968,12 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
         put(i, q.arm);
         const { rx, rz, bend } = q.leg;
         // (flat on the ground, or the toes pointed as you go)
-        leg(i, rx, bend, mix(-(rx + bend), 0.5, air), 1);
+        leg(i, rx, bend, mix(0.5, -(rx + bend), k.flat), 1);
         rig.hip[i].rotation.z = i === L ? rz : -rz;
       }
-      rig.spine.rotation.x += s.lean;
-      rig.neck.rotation.x = s.nod;
-      ground = 1;
+      rig.spine.rotation.x += k.lean;
+      rig.spine.rotation.z -= way * k.side;
+      rig.neck.rotation.x = k.nod;
       break;
     }
     case 'soar': {

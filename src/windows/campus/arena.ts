@@ -7,7 +7,7 @@
 
 import { dunkAt, LIFT, type DunkId, type DunkWay } from './dunks';
 import type { Party } from './celebrate';
-import type { Dive } from './keeping';
+import type { Dive, Stance } from './keeping';
 
 export type ArenaPose =
   | 'none'
@@ -150,6 +150,8 @@ export const arena = {
   /** in goal: the dive you're in (keeping.ts), and how far it has you tipped
       over (radians, + to your left) */
   save: null as Dive | null,
+  /** and before one: along the line, and how low you're set for it */
+  stance: null as Stance | null,
   roll: 0,
   puppet: null as { x: number; y: number; z: number; facing: number; speed: number; airborne: boolean; done: boolean } | null,
   /** what your hand's on, a game says (contact.ts): a racket's face on the
@@ -197,6 +199,7 @@ export function leaveArena() {
   arena.steer.on = false;
   arena.puppet = null;
   arena.save = null;
+  arena.stance = null;
   arena.roll = 0;
   arena.touch.w = 0;
   arena.steps = false;

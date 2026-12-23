@@ -18,6 +18,14 @@ describe('what the ambient occlusion pass leaves out', () => {
     m.userData.noAO = true;
     expect(leftOutOfAO(m)).toBe(true);
   });
+  it('leaves out anything a shader of its own puts where it goes: it would all be drawn in a heap', () => {
+    const many = new THREE.InstancedBufferGeometry().copy(box as unknown as THREE.InstancedBufferGeometry);
+    expect(leftOutOfAO(new THREE.Mesh(many, new THREE.MeshLambertMaterial()))).toBe(true);
+    expect(leftOutOfAO(new THREE.Mesh(box, new THREE.ShaderMaterial()))).toBe(true);
+    expect(leftOutOfAO(new THREE.Points(box, new THREE.PointsMaterial()))).toBe(true);
+    // (three's own instances it does know how to place)
+    expect(leftOutOfAO(new THREE.InstancedMesh(box, new THREE.MeshStandardMaterial(), 3))).toBe(false);
+  });
   it('keeps solid things, and see-through ones that still write depth (car glass)', () => {
     expect(leftOutOfAO(new THREE.Mesh(box, new THREE.MeshStandardMaterial()))).toBe(false);
     expect(leftOutOfAO(new THREE.Mesh(box, new THREE.MeshPhysicalMaterial({ transparent: true, opacity: 0.45 })))).toBe(false);

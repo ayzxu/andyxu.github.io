@@ -1,7 +1,7 @@
 /* PenaltyFx — what's drawn over a penalty shootout (penalty.ts) so you can
    play it: the mark your kick's aimed at on the goal's mouth, that the
    arrow keys move; the ring that closes on the ball as you run up, to tap
-   in time with; the streak the ball leaves, the hotter the better it's hit;
+   in time with; the one where theirs is going, when you're in goal; the streak the ball leaves, the hotter the better it's hit;
    and the cup, in your hands at the end of one you've won. */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -74,16 +74,13 @@ export function PenaltyStep({ player }: { player: React.RefObject<PlayerState> }
     }
     const k = (code: string) => (s.keys.has(code) ? 1 : 0);
     const within = (x: number) => Math.max(-1, Math.min(1, x));
-    const aiming = penalty.turn === 'you';
     stepPenalties(stepOf(delta), {
       // (Space, F, Enter, a click, or the button)
       press: s.throwAsk,
       hold: !!(k('Space') || k('Enter') || k('KeyF') || k('Mouse0')),
       chip: !!k('KeyC'),
       stutter: !!(k('ShiftLeft') || k('ShiftRight')),
-      // (in goal, A and D are your feet along the line, and the arrows your dive)
-      stepX: k('KeyD') - k('KeyA'),
-      aimX: within(k('ArrowRight') - k('ArrowLeft') + s.joy.x + (aiming ? k('KeyD') - k('KeyA') : 0)),
+      aimX: within(k('ArrowRight') - k('ArrowLeft') + k('KeyD') - k('KeyA') + s.joy.x),
       aimY: within(k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y),
     });
     if (!sim.paused) s.throwAsk = false;
@@ -115,6 +112,9 @@ export function PenaltyFx() {
     // the ring round the ball: where it shuts, and the one that shuts on it
     const shut = halo(0.15, 0.178, '#ffffff', 0.75, 8);
     const closing = halo(0.93, 1, '#ffffff', 0.95, 8);
+    // where theirs is going to come by you: a ring there, and one that shuts on it as it comes
+    const target = halo(0.2, 0.245, '#ffffff', 0.95, 7);
+    const coming = halo(0.93, 1, '#ffffff', 0.9, 7);
     // the streak: a ribbon through where the ball's been, turned to the camera
     const n = TRAIL * 2;
     const geo = new THREE.BufferGeometry();
@@ -127,13 +127,15 @@ export function PenaltyFx() {
     streak.frustumCulled = false;
     streak.renderOrder = 5;
     const cup = cupMesh();
-    root.add(mark, shut, closing, streak, cup.g);
+    root.add(mark, shut, closing, target, coming, streak, cup.g);
     return {
       root,
       mark,
       ring: ring.material as THREE.MeshBasicMaterial,
       shut,
       closing,
+      target,
+      coming,
       streak,
       cup: cup.g,
       dispose() {
@@ -152,7 +154,7 @@ export function PenaltyFx() {
   const tmp = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), side: new THREE.Vector3(), hot: new THREE.Color('#ffb03a'), cool: new THREE.Color('#dfe9ff'), k: new THREE.Color() }), []);
 
   useFrame(() => {
-    const { root, mark, ring, shut, closing, streak, cup } = parts;
+    const { root, mark, ring, shut, closing, target, coming, streak, cup } = parts;
     const g = penalty.goal;
     root.visible = penalty.on && !!g;
     if (!root.visible || !g) {
@@ -194,6 +196,20 @@ export function PenaltyFx() {
       shut.scale.setScalar(flash ? 1.15 + 1.6 * (phase === 'flight' ? penalty.t / 0.2 : 0) : 1);
       (shut.material as THREE.MeshBasicMaterial).opacity = flash && phase === 'flight' ? 0.9 * (1 - penalty.t / 0.2) : 0.75;
       closing.scale.setScalar(0.165 + (Math.max(0, left) / RUN) * 1.7);
+    }
+    // theirs, on its way: go there
+    const going = !penalty.replay && phase === 'flight' ? penalty.mark : null;
+    target.visible = coming.visible = !!going;
+    if (going && b.shot) {
+      const left = Math.max(0, 1 - b.clock / b.shot.T);
+      const [x, z] = goalWorld(g, going.s, 0.05);
+      const colour = penalty.onto ? '#4ade80' : b.dive ? '#ff5a4d' : '#ffd23f';
+      for (const h of [target, coming]) {
+        h.position.set(x, g.y + going.y, z);
+        h.rotation.set(0, Math.atan2(g.ox, g.oz), 0);
+        (h.material as THREE.MeshBasicMaterial).color.set(colour);
+      }
+      coming.scale.setScalar(0.24 + 0.95 * left);
     }
     // the streak
     const list = been.current;

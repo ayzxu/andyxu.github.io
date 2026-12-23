@@ -91,15 +91,27 @@ const STATIONS = (() => {
 /** Theirs is the right-hand side of it */
 const theirs = (x: number, z: number) => x > HALF - 1 && z > 7 && z < FAR - 8;
 
+/** The end behind the goal, or the rest of it: that end's taken away when
+    you're looking out over your keeper's shoulder from where it stands */
+type Part = 'behind' | 'rest';
+const BACK_TO = 0;
+const partOf = (z: number): Part => (z < BACK_TO ? 'behind' : 'rest');
+/** whether the stretch of it between two joins is in a part */
+const within = (i: number, part: Part) => partOf(along((STATIONS[i] + STATIONS[i + 1]) / 2, 0)[1]) === part;
+
 /** The terraces, the wall in front, the back, and the roof */
-function terraces(): THREE.BufferGeometry {
+function terraces(part: Part): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   const nor: number[] = [];
   const c = new THREE.Color();
   const quad = (a: number[], b: number[], d: number[], e: number[], n: number[], hex: string) => {
     c.set(hex);
-    for (const p of [a, b, d, a, d, e]) {
+    // (wound so its front's the side its normal says: the shading passes only draw fronts)
+    const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const [vx, vy, vz] = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    const front = (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2] >= 0;
+    for (const p of front ? [a, b, d, a, d, e] : [a, d, b, a, e, d]) {
       pos.push(p[0], p[1], p[2]);
       nor.push(n[0], n[1], n[2]);
       col.push(c.r, c.g, c.b);
@@ -108,6 +120,7 @@ function terraces(): THREE.BufferGeometry {
   /** a strip round the bowl, from (off, y) to (off, y) */
   const strip = (o0: number, y0: number, o1: number, y1: number, up: number, inward: number, hex: string) => {
     for (let i = 0; i < STATIONS.length - 1; i++) {
+      if (!within(i, part)) continue;
       const p = along(STATIONS[i] + 1e-4, o0);
       const q = along(STATIONS[i + 1] - 1e-4, o0);
       const r = along(STATIONS[i + 1] - 1e-4, o1);
@@ -116,7 +129,7 @@ function terraces(): THREE.BufferGeometry {
       quad([p[0], y0, p[1]], [q[0], y0, q[1]], [r[0], y1, r[1]], [s[0], y1, s[1]], n, hex);
     }
   };
-  strip(-0.35, -0.6, -0.35, FIRST + 0.55, 0, 1, '#20242c');
+  strip(-0.35, -0.6, -0.35, FIRST + 0.55, 0, 1, '#4a5362');
   strip(-0.35, FIRST + 0.55, 0, FIRST + 0.55, 1, 0, '#c9ced6');
   for (let i = 0; i < ROWS; i++) {
     const y = FIRST + RISE * i;
@@ -306,10 +319,11 @@ function boardTexture(words: string[], ground: string[]): THREE.Texture {
 /** how far round one go of what they say is: a whole number of them to the bowl, so it joins (m) */
 const BOARD = LENGTH / 6;
 /** A lit strip round the front, reading the right way from the pitch */
-function boards(): THREE.BufferGeometry {
+function boards(part: Part): THREE.BufferGeometry {
   const pos: number[] = [];
   const uv: number[] = [];
   for (let i = 0; i < STATIONS.length - 1; i++) {
+    if (!within(i, part)) continue;
     const p = along(STATIONS[i] + 1e-4, -1.35);
     const q = along(STATIONS[i + 1] - 1e-4, -1.35);
     const [u0, u1] = [STATIONS[i] / BOARD, STATIONS[i + 1] / BOARD];
@@ -329,18 +343,21 @@ function boards(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
   return g;
 }
 
 /* --- Everything that flies, flashes or flaps ------------------------------------------------------------------ */
 
 /** Flags on poles among them, tartan and their stripes, swung over their heads */
-function flags(at: Spot[], rand: () => number) {
+function flagSpots(at: Spot[], rand: () => number): Spot[] {
   const pick = (them: boolean, n: number) => {
     const all = at.filter((s) => s.them === them && s.y < FIRST + RISE * 6);
     return Array.from({ length: Math.min(n, all.length) }, () => all[Math.floor(rand() * all.length)]);
   };
-  const where = [...pick(false, 13), ...pick(true, 5)];
+  return [...pick(false, 13), ...pick(true, 5)];
+}
+function flags(where: Spot[], rand: () => number) {
   const g = new THREE.InstancedBufferGeometry();
   const cloth = new THREE.PlaneGeometry(2.1, 1.35, 12, 5).translate(1.05, 0, 0).toNonIndexed();
   const pole = new THREE.CylinderGeometry(0.018, 0.018, 2.7, 4, 1, true).translate(0, -0.65, 0).toNonIndexed();
@@ -516,8 +533,15 @@ function Ground({ goal, light, full, still }: Props & { goal: Goal }) {
       sh.uniforms.uLit = own.uLit;
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uLit;').replace('#include <opaque_fragment>', LIT);
     };
-    const terrace = new THREE.Mesh(terraces(), steps);
-    terrace.receiveShadow = true;
+    /** the end behind the goal, that can be taken away; and the rest */
+    const behind = new THREE.Group();
+    for (const part of ['behind', 'rest'] as const) {
+      const terrace = new THREE.Mesh(terraces(part), steps);
+      terrace.receiveShadow = true;
+      terrace.frustumCulled = false;
+      (part === 'behind' ? behind : root).add(terrace);
+    }
+    root.add(behind);
 
     const at = spots(goal, 0.6 / Math.max(0.35, full), rand);
     const cloth = new THREE.MeshLambertMaterial();
@@ -558,28 +582,45 @@ function Ground({ goal, light, full, still }: Props & { goal: Goal }) {
         .replace('#include <color_fragment>', 'diffuseColor.rgb = vWear;')
         .replace('#include <opaque_fragment>', LIT);
     };
-    const crowd = crowdOf(at.filter((s) => s.z < MIDDLE));
+    const crowd = crowdOf(at.filter((s) => s.z < MIDDLE && s.z >= BACK_TO));
+    const ends = crowdOf(at.filter((s) => s.z < BACK_TO));
     const others = crowdOf(at.filter((s) => s.z >= MIDDLE));
 
-    const says = boardTexture(WORDS, ['#c41230', '#0d1117', '#7a0b1e', '#f4f4f2', '#0d1117', '#c41230']);
+    const says = boardTexture(WORDS, ['#c41230', '#1b3a78', '#7a0b1e', '#f4f4f2', '#1b3a78', '#c41230']);
     const goals = boardTexture(Array.from({ length: 10 }, (_, i) => (i % 2 ? 'TARTANS' : 'GOAL!')), ['#c41230', '#f8f8f6']);
     const lit = new THREE.MeshBasicMaterial({ map: says, side: THREE.DoubleSide });
-    const board = new THREE.Mesh(boards(), lit);
 
-    const flag = new THREE.Mesh(flags(at, rand), new THREE.ShaderMaterial({ vertexShader: FLAG_VERT, fragmentShader: FLAG_FRAG, uniforms: own, side: THREE.DoubleSide }));
-    const flash = new THREE.Points(flashes(at, 320, rand), new THREE.ShaderMaterial({ vertexShader: FLASH_VERT, fragmentShader: FLASH_FRAG, uniforms: own, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const flagMat = new THREE.ShaderMaterial({ vertexShader: FLAG_VERT, fragmentShader: FLAG_FRAG, uniforms: own, side: THREE.DoubleSide });
+    const flashMat = new THREE.ShaderMaterial({ vertexShader: FLASH_VERT, fragmentShader: FLASH_FRAG, uniforms: own, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const poles = flagSpots(at, rand);
+    const flash: THREE.Points[] = [];
+    for (const part of ['behind', 'rest'] as const) {
+      const to = part === 'behind' ? behind : root;
+      const mine = (s: Spot) => partOf(s.z) === part;
+      const board = new THREE.Mesh(boards(part), lit);
+      const flag = new THREE.Mesh(flags(poles.filter(mine), rand), flagMat);
+      const pops = new THREE.Points(flashes(at.filter(mine), part === 'behind' ? 130 : 190, rand), flashMat);
+      flash.push(pops);
+      for (const o of [board, flag, pops]) o.frustumCulled = false;
+      to.add(board, flag, pops);
+    }
     const tape = new THREE.Mesh(paper(Math.round(2600 * Math.max(0.5, full)), rand), new THREE.ShaderMaterial({ vertexShader: PAPER_VERT, fragmentShader: PAPER_FRAG, uniforms: own, side: THREE.DoubleSide }));
 
     // the lights along the edge of the roof
     const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.5, 1.42), toneMapped: false });
-    const lamps = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.3, 0.1), lamp, LAMPS_ROUND);
+    const lamps: THREE.InstancedMesh[] = [];
     const m = new THREE.Matrix4();
-    for (let i = 0; i < LAMPS_ROUND; i++) {
-      const [x, z, nx, nz] = along(((i + 0.5) / LAMPS_ROUND) * LENGTH, 1.5);
-      lamps.setMatrixAt(i, m.makeRotationY(Math.atan2(-nx, -nz)).setPosition(x, ROOF - 0.2, z));
+    for (const part of ['behind', 'rest'] as const) {
+      const where = Array.from({ length: LAMPS_ROUND }, (_, i) => along(((i + 0.5) / LAMPS_ROUND) * LENGTH, 1.5)).filter((p) => partOf(p[1]) === part);
+      const row = new THREE.InstancedMesh(new THREE.BoxGeometry(1.5, 0.3, 0.1), lamp, where.length);
+      where.forEach(([x, z, nx, nz], i) => row.setMatrixAt(i, m.makeRotationY(Math.atan2(-nx, -nz)).setPosition(x, ROOF - 0.2, z)));
+      row.frustumCulled = false;
+      lamps.push(row);
+      (part === 'behind' ? behind : root).add(row);
     }
-    for (const o of [crowd, others, flag, flash, tape, lamps, board, terrace]) o.frustumCulled = false;
-    root.add(terrace, crowd, others, board, flag, flash, tape, lamps);
+    for (const o of [crowd, others, ends, tape]) o.frustumCulled = false;
+    behind.add(ends);
+    root.add(crowd, others, tape);
     return {
       root,
       own,
@@ -589,6 +630,7 @@ function Ground({ goal, light, full, still }: Props & { goal: Goal }) {
       tape,
       crowd,
       others,
+      behind,
       flash,
       dispose() {
         root.traverse((o) => {
@@ -596,7 +638,7 @@ function Ground({ goal, light, full, still }: Props & { goal: Goal }) {
           q.geometry?.dispose();
           if (q.material) (q.material as THREE.Material).dispose();
         });
-        lamps.dispose();
+        for (const l of lamps) l.dispose();
         says.dispose();
         goals.dispose();
       },
@@ -607,13 +649,15 @@ function Ground({ goal, light, full, still }: Props & { goal: Goal }) {
   const look = useRef(new THREE.Vector3());
 
   useFrame(({ size, viewport, camera }, delta) => {
-    const { own, lit, says, goals, tape, crowd, others } = kit;
+    const { own, lit, says, goals, tape, crowd, others, behind } = kit;
     // (whichever half of them's behind the camera isn't drawn: from behind the ball it's the far half)
     camera.getWorldDirection(look.current);
     const out = look.current.x * goal.ox + look.current.z * goal.oz;
     const [, d] = goalLocal(goal, camera.position.x, camera.position.z);
     others.visible = out > -0.6 || d > MIDDLE + 4;
     crowd.visible = out < 0.75 || d < -2;
+    // (and stood where the end behind the goal is, looking out: it's not there)
+    behind.visible = d > -(BEHIND - 1) || out < 0;
     // (their own time: a replay's slow motion is the pitch's, not theirs)
     clock.current += Math.min(delta, 0.05);
     own.uT.value = clock.current;
@@ -621,7 +665,7 @@ function Ground({ goal, light, full, still }: Props & { goal: Goal }) {
     own.uFeel.value.set(joy.us, joy.them, woe.us, woe.them);
     own.uAll.value.set(stands.tense, stands.chant, stands.jeer);
     own.uFlash.value = Math.min(1, stands.flash);
-    kit.flash.visible = !still;
+    for (const f of kit.flash) f.visible = !still;
     own.uGo.value = Math.min(1, joy.us + 0.5 * stands.chant);
     own.uTape.value = stands.tape;
     own.uHigh.value = size.height * viewport.dpr;
