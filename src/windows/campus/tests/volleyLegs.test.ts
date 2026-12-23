@@ -1,0 +1,327 @@
+/* The legs on the volleyball court, yours and everyone's: a person's, running
+   and shuffling and turning back the other way. They once went about in a
+   squat, the thighs flat, the knees up round the ribs and the feet going
+   like a spider's. And your best spike: down short, and straight up. */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import '../venues';
+import { arena } from '../arena';
+import { balls } from '../ballPhysics';
+import { Act, people, stepCrowd } from '../crowdSim';
+import { buildRunner, animateRunner, initialPlayer, poseArena } from '../runner';
+import { flowPose, makeFlow } from '../poseFlow';
+import { VOLLEY, lawnCourts } from '../lawn';
+import { makeFeet, stepFeet, type Stand } from '../footwork';
+import { makeYourBody, yourLegsTo } from '../lawnBody';
+import { endVolley, joinVolley, startVolley, stepVolley, volley, volleyInside, type LawnYou } from '../volleyGame';
+import { openTo } from '../volleyBits';
+import { groundAt } from '../world';
+import { HIP } from '../crowdPose';
+import { tickMotion } from '../npcMotion';
+import { drawn } from './drawn';
+import { restoreRandom, seedRandom } from './seeded';
+
+const DT = 1 / 60;
+const DEG = 180 / Math.PI;
+const NOBODY: LawnYou = { x: 0, y: 0, z: 0, vx: 0, vz: 0, up: 0, airborne: false, facing: 0, hit: false, alt: false, hitHeld: false, aimX: 0, aimY: 0 };
+const middle = (a: number[], at = 0.5) => [...a].sort((p, q) => p - q)[Math.min(a.length - 1, Math.floor(a.length * at))];
+
+afterEach(() => {
+  if (volley.on) endVolley();
+  restoreRandom();
+});
+
+function fresh(seed: number) {
+  seedRandom(seed);
+  people.length = 0;
+  balls.length = 0;
+  joinVolley();
+}
+
+/** What a pair of legs has done, over a run of frames */
+function watching() {
+  let was: number[] | null = null;
+  let rate: number[] | null = null;
+  const s = { knee: 0, thigh: 0, out: 0, low: 9, high: 0, flick: 0, hips: [] as number[], flicks: [] as number[] };
+  return {
+    s,
+    /** each leg's thigh, turn-out and knee, and how high the hips are over the ground */
+    see(j: number[], hips: number) {
+      s.knee = Math.max(s.knee, j[2], j[5]);
+      s.thigh = Math.min(s.thigh, j[0], j[3]);
+      s.out = Math.max(s.out, Math.abs(j[1]), Math.abs(j[4]));
+      s.low = Math.min(s.low, hips);
+      s.high = Math.max(s.high, hips);
+      s.hips.push(hips);
+      if (was) {
+        const now = j.map((a, i) => a - was![i]);
+        if (rate) {
+          const most = Math.max(...now.map((a, i) => Math.abs(a - rate![i])));
+          s.flick = Math.max(s.flick, most);
+          s.flicks.push(most);
+        }
+        rate = now;
+      }
+      was = [...j];
+    },
+  };
+}
+
+describe('your legs', () => {
+  /** You, run about at (vx, vz) for so long each, facing the way you're going or always the net (+z), drawn as the scene draws you */
+  function runAbout(legs: [number, number, number][], square: boolean) {
+    const rig = buildRunner();
+    const flow = makeFlow();
+    const y = makeYourBody();
+    const anim = { phase: 0, time: 0, air: 0, bank: 0 };
+    const w = watching();
+    let x = 0;
+    let z = 0;
+    let vx = 0;
+    let vz = 0;
+    let yaw = 0;
+    let t = 0;
+    const falls: number[] = [];
+    let quickest = 0;
+    for (const [wx, wz, secs] of legs)
+      for (let k = 0; k < secs * 60; k++) {
+        const ax = Math.max(-28 * DT, Math.min(28 * DT, (wx - vx) * 0.12));
+        const az = Math.max(-28 * DT, Math.min(28 * DT, (wz - vz) * 0.12));
+        vx += ax;
+        vz += az;
+        x += vx * DT;
+        z += vz * DT;
+        const sp = Math.hypot(vx, vz);
+        if (!square && sp > 0.6) yaw += Math.atan2(Math.sin(Math.atan2(vx, vz) - yaw), Math.cos(Math.atan2(vx, vz) - yaw)) * 0.2;
+        t += DT;
+        rig.root.position.set(x, 0, z);
+        rig.root.rotation.set(0, yaw, 0);
+        rig.body.position.z = 0;
+        animateRunner(rig, anim, sp, false, 0, DT, () => 0);
+        poseArena(rig, 'ready', t, { speed: sp, air: 0, run: y.feet.run ?? 0 });
+        flowPose(rig, flow, { pose: 'ready', poseT: t, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: DT });
+        yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, DT, () => 0);
+        anim.phase = (Math.PI * 2 * (y.feet.phase + 0.25)) % (Math.PI * 2);
+        // (every footfall, over the last second)
+        falls.push(y.feet.landed.filter(Boolean).length);
+        if (t >= 0.4) {
+          if (t > 1.4) quickest = Math.max(quickest, falls.slice(-60).reduce((p, q) => p + q, 0));
+          w.see([0, 1].flatMap((i) => [rig.hip[i].rotation.x, rig.hip[i].rotation.z, rig.knee[i].rotation.x]), rig.body.position.y + rig.hip[0].position.y);
+        }
+      }
+    rig.dispose();
+    return { ...w.s, quickest };
+  }
+
+  it('run upright, the way anyone runs: the hips high and steady, the knees and thighs no further than a run has them', () => {
+    const r = runAbout([[0, 6.2, 2.5]], false);
+    console.log(`your run: hips ${r.low.toFixed(2)}–${r.high.toFixed(2)} m, knee ${(r.knee * DEG).toFixed(0)}°, thigh ${(r.thigh * DEG).toFixed(0)}°, ${r.quickest} steps/s`);
+    expect(r.low).toBeGreaterThan(0.75);
+    expect(r.high - r.low).toBeLessThan(0.17);
+    expect(r.knee * DEG).toBeLessThan(115);
+    expect(r.thigh * DEG).toBeGreaterThan(-60);
+    expect(r.out * DEG).toBeLessThan(25);
+    expect(r.quickest).toBeLessThan(5);
+  });
+
+  it('this way and that, square to the net or turning to it, they never fold up under you or fly out to the sides', () => {
+    const about: [number, number, number][] = [
+      [6.2, 0, 0.6],
+      [-6.2, 0, 0.7],
+      [0, -6.2, 0.6],
+      [6.2, 0, 0.35],
+      [-6.2, 0, 0.35],
+      [0, 6.2, 0.6],
+      [0, 0, 0.5],
+      [3, 0, 0.8],
+      [-3, 0, 0.8],
+      [0, -3, 0.8],
+      [0, 0, 0.6],
+    ];
+    for (const square of [true, false]) {
+      const r = runAbout(about, square);
+      console.log(`your legs, ${square ? 'square to it' : 'turning'}: hips ${r.low.toFixed(2)}–${r.high.toFixed(2)} m, knee ${(r.knee * DEG).toFixed(0)}°, thigh ${(r.thigh * DEG).toFixed(0)}°, out ${(r.out * DEG).toFixed(0)}°, flick ${r.flick.toFixed(2)}, ${r.quickest} steps/s`);
+      expect(r.low).toBeGreaterThan(0.6);
+      expect(r.knee * DEG).toBeLessThan(125);
+      expect(r.thigh * DEG).toBeGreaterThan(-100);
+      expect(r.out * DEG).toBeLessThan(55);
+      // (no joint changes its mind in a frame)
+      expect(r.flick).toBeLessThan(0.45);
+      expect(middle(r.flicks, 0.95)).toBeLessThan(0.24);
+      expect(r.quickest).toBeLessThan(8);
+    }
+  });
+
+  it('the hips never bob down after a foot: from one frame to the next they go a few centimetres at most', () => {
+    const r = runAbout(
+      [
+        [6.2, 0, 0.5],
+        [-6.2, 0, 0.5],
+        [0, -6.2, 0.5],
+        [0, 6.2, 0.6],
+        [0, 0, 0.5],
+      ],
+      true,
+    );
+    let most = 0;
+    for (let k = 1; k < r.hips.length; k++) most = Math.max(most, Math.abs(r.hips[k] - r.hips[k - 1]));
+    expect(most).toBeLessThan(0.04);
+  });
+});
+
+describe('feet', () => {
+  it('turned back the other way flat out, neither is left out of reach of the hips, on the ground or in the air', () => {
+    const f = makeFeet();
+    const b: Stand = { x: 0, z: 0, yaw: 0, size: 1, half: 0.16, air: false };
+    let v = 0;
+    let most = 0;
+    for (let k = 0; k < 600; k++) {
+      const want = Math.floor(k / 28) % 2 ? 6.2 : -6.2;
+      v += Math.max(-28 * DT, Math.min(28 * DT, want - v));
+      b.x += v * DT;
+      stepFeet(f, b, DT);
+      for (let i = 0; i < 2; i++) most = Math.max(most, Math.hypot(f.px[i] - b.x, f.pz[i] - b.z));
+    }
+    console.log(`feet: ${most.toFixed(2)} m at the furthest`);
+    // (a leg's 0.86 m, and the hips are most of that over the grass)
+    expect(most).toBeLessThan(0.8);
+  });
+});
+
+describe('everyone else', () => {
+  it('through a rally: upright on the run, no knee up by the ear, no leg out sideways', () => {
+    fresh(7);
+    const s = initialPlayer();
+    const c = lawnCourts().volley!;
+    s.x = c.x + 14;
+    s.z = c.z + 14;
+    const w = [0, 1, 2, 3].map(watching);
+    const running: number[] = [];
+    for (let k = 0; k < 60 * 40; k++) {
+      stepVolley(DT, NOBODY);
+      stepCrowd(DT, s, () => false);
+      tickMotion();
+      for (const [i, p] of volleyInside.players().entries()) {
+        if (!p) continue;
+        const d = drawn(p, k * DT, DT);
+        const m = p.play!.move;
+        if (p.fall > 0 || p.react !== Act.None || p.hop > 0 || m === 'dive' || m === 'spike' || m === 'block' || m === 'cheer' || m === 'pickup') continue;
+        const { legL, legR, lean, lift } = d.pose;
+          const hips = HIP[1] * Math.cos(lean) + lift;
+        w[i].see([legL.rx + lean, legL.rz, legL.bend, legR.rx + lean, legR.rz, legR.bend], hips);
+        if (p.play!.pace > 4 && m === 'ready') running.push(hips);
+      }
+    }
+    const knee = Math.max(...w.map((x) => x.s.knee)) * DEG;
+    const thigh = Math.min(...w.map((x) => x.s.thigh)) * DEG;
+    const out = Math.max(...w.map((x) => x.s.out)) * DEG;
+    const flicks = w.flatMap((x) => x.s.flicks);
+    console.log(`theirs: knee ${knee.toFixed(0)}°, thigh ${thigh.toFixed(0)}°, out ${out.toFixed(0)}°, running with the hips at ${middle(running).toFixed(2)} m (${running.length} frames), flick ${middle(flicks, 0.99).toFixed(2)}`);
+    expect(running.length).toBeGreaterThan(60);
+    expect(middle(running, 0.05)).toBeGreaterThan(0.72);
+    expect(knee).toBeLessThan(120);
+    expect(thigh).toBeGreaterThan(-85);
+    expect(out).toBeLessThan(55);
+    expect(middle(flicks, 0.99)).toBeLessThan(0.3);
+  });
+});
+
+describe('which way you face', () => {
+  it('running nearly straight back, the turn is the way you are already going, never flung to the other side', () => {
+    // (a little either side of dead behind, turned some way round to the left already)
+    expect(openTo(0, 3.0, 0.8, 1)).toBeCloseTo(3.0);
+    expect(openTo(0, -3.0, 0.8, 1)).toBeCloseTo(2 * Math.PI - 3.0);
+    expect(openTo(0, -3.0, -0.8, 1)).toBeCloseTo(-3.0);
+    // (and off to one side it's the short way, whichever they're turned)
+    expect(openTo(0, -1.4, 0.8, 0.5)).toBeCloseTo(-0.7);
+  });
+
+  it('a run across the court is run: turned to it, and square to the ball again once you stop', () => {
+    fresh(3);
+    const c = lawnCourts().volley!;
+    startVolley(c.x - c.ux * 5, c.z - c.uz * 5);
+    const [x0, z0] = volleyInside.world(-5, -3);
+    const [x1, z1] = volleyInside.world(-5, 3);
+    const d = Math.hypot(x1 - x0, z1 - z0);
+    const [dx, dz] = [(x1 - x0) / d, (z1 - z0) / d];
+    let me = { ...NOBODY, x: x0, z: z0, y: groundAt(x0, z0), facing: arena.yaw };
+    const go = (v: number, secs: number) => {
+      for (let t = 0; t < secs; t += DT) {
+        me = { ...me, x: me.x + dx * v * DT, z: me.z + dz * v * DT, vx: dx * v, vz: dz * v };
+        stepVolley(DT, me);
+        // (null: the way you're going, the scene's own way)
+        me.facing = arena.face ?? (v > 0.35 ? Math.atan2(-dx, -dz) : me.facing);
+      }
+    };
+    const off = () => Math.abs(Math.atan2(Math.sin(me.facing - Math.atan2(-dx, -dz)), Math.cos(me.facing - Math.atan2(-dx, -dz))));
+    // (in play, and a while yet from coming down on the far side)
+    volleyInside.place(4, 0, 2.5, 0, 0, 9, 1 - volleyInside.you());
+    // (a step of it's still a shuffle)
+    go(5.5, 0.08);
+    expect(off()).toBeGreaterThan(1);
+    go(5.5, 0.5);
+    expect(off()).toBeLessThan(0.2);
+    go(0, 0.4);
+    expect(off()).toBeGreaterThan(0.8);
+  });
+});
+
+describe('a spike timed just right', () => {
+  /** A spike of yours, met `off` (m) from where it's best met, from `back` m off the net, holding (aimX, aimY) */
+  function spike(seed: number, off: number, back = 1, aimX = 0, aimY = 0) {
+    fresh(seed);
+    const c = lawnCourts().volley!;
+    startVolley(c.x - c.ux * 6, c.z - c.uz * 6);
+    arena.cut = false;
+    const still = () => {
+      for (const w of volleyInside.players()) if (w) w.react = Act.Stagger;
+    };
+    still();
+    const [x, z] = volleyInside.world(-back - 0.2, 0);
+    const y = groundAt(x, z);
+    const me: LawnYou = { ...NOBODY, x, z, y: y + 0.8, up: 0.8, airborne: true, aimX, aimY };
+    volleyInside.place(-back, 0.1, me.y - volleyInside.groundY() + 2.3 + off, 0, 0, -0.5, 1 - volleyInside.you());
+    stepVolley(DT, { ...me, hit: true });
+    const f = volleyInside.flight()!;
+    const slam = f.slam;
+    const down: LawnYou = { ...NOBODY, x, z, y };
+    let t = 0;
+    for (; t < 3 && f.live; t += DT) {
+      still();
+      stepVolley(DT, down);
+    }
+    const [u, v] = [f.u, f.v];
+    let top = 0;
+    let drift = 0;
+    for (let k = 0; k < 75; k++) {
+      still();
+      stepVolley(DT, down);
+      top = Math.max(top, f.h);
+      drift = Math.max(drift, Math.hypot(f.u - u, f.v - v));
+    }
+    endVolley();
+    restoreRandom();
+    return { slam, u, v, t, top, drift };
+  }
+
+  it('comes down short, just the other side of the net, and goes straight up', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const r = spike(seed, 0, 0.8 + 0.05 * (seed % 5), [0, -1, 1, 0.5][seed % 4], [1, 0, -1][seed % 3]);
+      if (seed === 1) console.log(`a perfect one: ${r.u.toFixed(1)} m past the net in ${r.t.toFixed(2)} s, ${r.top.toFixed(1)} m up, ${r.drift.toFixed(1)} m from where it hit`);
+      expect(r.slam).toBe(true);
+      // (over it, and in: the shallow third of their half, whatever keys you're holding)
+      expect(r.u).toBeGreaterThan(0.8);
+      expect(r.u).toBeLessThan(VOLLEY.hu * 0.4);
+      expect(Math.abs(r.v)).toBeLessThan(VOLLEY.hv);
+      expect(r.t).toBeLessThan(0.35);
+      expect(r.top).toBeGreaterThan(3.5);
+      expect(r.top).toBeLessThan(7);
+      expect(r.drift).toBeLessThan(0.8);
+    }
+  });
+
+  it('and has a little room for it: a hand or so either side of dead right, but not half an arm', () => {
+    for (const off of [-0.14, 0, 0.14]) expect(spike(4, off).slam, `${off} m off`).toBe(true);
+    for (const off of [-0.4, 0.4]) expect(spike(4, off).slam, `${off} m off`).toBe(false);
+  });
+});

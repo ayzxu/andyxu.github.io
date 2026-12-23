@@ -22,6 +22,8 @@ import { bodyTurn, deckPose, newDeck } from './skatePose';
 import { EDGES } from './skatepark';
 import { topple } from './toppleGame';
 import { rideShown } from './keepOff';
+import { crumpleRig, uncrumple } from './crumple';
+import { CAR_SIZE } from './sportsCars';
 import { atWheel, lock, settleCar } from './sportsCarRig';
 import type { Lighting } from './graphics';
 
@@ -48,7 +50,13 @@ export function Ride({
 }) {
   const rig = useMemo(() => buildVehicle(garage), [garage]);
   const spec = useMemo(() => specFor(garage), [garage]);
-  useEffect(() => () => rig.dispose(), [rig]);
+  useEffect(
+    () => () => {
+      uncrumple(rig);
+      rig.dispose();
+    },
+    [rig],
+  );
   const sparks = useMemo(() => new Particles(320, 0.09, 13), []);
   useEffect(() => () => sparks.dispose(), [sparks]);
   const skids = useMemo(() => new SkidMarks(), []);
@@ -74,7 +82,8 @@ export function Ride({
     atWheel.rig = s.mode === 'ride' && rig.car ? rig : null;
     // (parked by the track, it would stand between the sprint and its camera;
     // left on a court or a pitch, it isn't stood in the middle of the game)
-    rig.root.visible = rideShown(topple.on, s.mode !== 'ride' || !!jack.bike, r.x, r.z);
+    rig.root.visible = !r.gone && rideShown(topple.on, s.mode !== 'ride' || !!jack.bike, r.x, r.z);
+    if (rig.car) crumpleRig(rig, r.harm, CAR_SIZE[rig.car.body].len / 2, CAR_SIZE[rig.car.body].wid / 2);
     if (sim.paused) return;
 
     rig.root.position.set(r.x, r.y, r.z);

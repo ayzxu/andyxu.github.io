@@ -158,6 +158,9 @@ const NEAR: Partial<Record<SfxKind, number>> = {
   fenceHit: 6,
   crash: 5,
   carHit: 5,
+  ignite: 8,
+  burn: 6,
+  explode: 45,
   horn: 4,
   bounce: 4,
   kick: 3,
@@ -825,6 +828,31 @@ class Soundscape {
         sy.clang(o, t, 170 + r() * 90, 0.18 * g, 0.6);
         if (ev.kind === 'carHit') sy.crackle(o, t + 0.02, 10, 0.3, 3500, 9000, 0.22, 6);
         length = 1;
+        break;
+      }
+      case 'ignite':
+        // it catches: a whoomph, and it's away
+        sy.burst(o, t, { type: 'lowpass', f: 900, f2: 260, gain: 0.6, attack: 0.05, decay: 0.5, brown: true });
+        sy.burst(o, t + 0.05, { type: 'bandpass', f: 500, f2: 1600, q: 0.7, gain: 0.22, attack: 0.09, decay: 0.45 });
+        sy.crackle(o, t + 0.15, 8, 0.5, 1200, 5000, 0.12);
+        length = 1;
+        break;
+      case 'burn':
+        // a third of a second of flames, each running into the next
+        sy.burst(o, t, { type: 'lowpass', f: 420 + r() * 160, gain: 0.2 * (0.4 + k), attack: 0.16, decay: 0.42, brown: true });
+        sy.crackle(o, t, 4, 0.45, 1300, 6000, 0.09 * (0.4 + k), 3);
+        length = 0.8;
+        break;
+      case 'explode': {
+        // the crack of it, the boom under that, rolling off round the campus, and bits coming down
+        sy.burst(o, t, { type: 'highpass', f: 1800, gain: 0.9, attack: 0.001, decay: 0.09 });
+        sy.burst(o, t, { type: 'lowpass', f: 2600, f2: 180, gain: 1.7, attack: 0.002, decay: 0.85 });
+        sy.tone(o, t, { type: 'sine', f: 78, f2: 24, glide: 0.7, gain: 1.5, attack: 0.003, decay: 1.2 });
+        sy.burst(o, t + 0.04, { type: 'lowpass', f: 300, f2: 70, gain: 1.5, attack: 0.02, decay: 1.7, brown: true });
+        for (let i = 0; i < 3; i++) sy.burst(o, t + 0.45 + i * 0.4 + r() * 0.12, { type: 'lowpass', f: 380 - i * 80, f2: 70, gain: 0.4 / (i + 1), attack: 0.09, decay: 1.1, brown: true });
+        sy.crackle(o, t + 0.5, 22, 1.8, 900, 6500, 0.22, 4);
+        for (let i = 0; i < 4; i++) sy.clang(o, t + 0.8 + r() * 1.1, 190 + r() * 380, 0.07, 0.4);
+        length = 3.4;
         break;
       }
       case 'door':

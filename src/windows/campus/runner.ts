@@ -66,6 +66,8 @@ export type PlayerState = {
   /** how far behind the runner the camera would like to be, and is */
   zoom: number;
   camDist: number;
+  /** how far out to your right it is (zoomed in, over your shoulder) */
+  camAside: number;
   /** and how far back it's asked to be, eased (speeding up, a zoom) */
   camWant: number;
   /** the chase camera's come right in to the runner's head (a tight spot):
@@ -137,6 +139,7 @@ export function initialPlayer(): PlayerState {
     pitch: -0.14,
     zoom: 5.2,
     camDist: 5.2,
+    camAside: 0,
     camWant: 5.2,
     camClose: false,
     camOut: false,
@@ -226,6 +229,13 @@ export type RunnerAnim = {
       behind, so a dead stop or a standing start isn't a jump in the stride */
   pace?: number;
   swing?: number;
+  /** out on your own (not in a game's own stance): the hips turn with the stride */
+  loose?: boolean;
+  /** how hard they're speeding up or pulling up (m/s², smoothed), the speed
+      that's from, and how fast the lean into a turn's changing (rad/s) */
+  push?: number;
+  was?: number;
+  bankV?: number;
   /** the limbs' joints, last frame */
   limbs?: number[];
   /** kept from frame to frame: the ground under each foot against the
@@ -359,6 +369,8 @@ export function buildRunner(): Rig {
   /* Legs */
   const legs = [1, -1].map((side) => {
     const hip = group(side * 0.093, -0.01, 0);
+    // (turned under the pelvis first, then swung)
+    hip.rotation.order = 'YXZ';
     pelvis.add(hip);
     hip.add(mesh(limb(0.086, 0.06, THIGH, 0.006, 0.25), denim));
     const knee = group(0, -THIGH, 0);
@@ -734,8 +746,18 @@ export function animateRunner(
   const air = a.air;
 
   /* lean into turns, more the faster you go */
-  const targetBank = THREE.MathUtils.clamp(-turnRate * speed * 0.022, -0.32, 0.32);
-  a.bank += (targetBank - a.bank) * Math.min(1, dt * 8);
+  const targetBank = THREE.MathUtils.clamp(-turnRate * speed * 0.0125, -0.27, 0.27) * (1 - 0.6 * a.air);
+  // (it comes on and goes off again by degrees: weight, not a switch)
+  const bankV = a.bankV ?? 0;
+  a.bankV = bankV + (72 * (targetBank - a.bank) - 17 * bankV) * Math.min(dt, 0.04);
+  a.bank += a.bankV * Math.min(dt, 0.04);
+  /* and forward to get going, back to pull up */
+  if (dt > 0) {
+    const g = a.was === undefined || airborne ? 0 : THREE.MathUtils.clamp((speed - a.was) / dt, -24, 24);
+    a.push = (a.push ?? 0) + (g - (a.push ?? 0)) * Math.min(1, dt * 8);
+    a.was = speed;
+  }
+  const drive = THREE.MathUtils.clamp((a.push ?? 0) * 0.017, -0.2, 0.24);
   rig.root.rotation.z = a.bank;
   rig.root.updateMatrixWorld(true);
 
@@ -785,9 +807,11 @@ export function animateRunner(
   const lift = feet.lift + feet.dip;
 
   /* the rest of the gait, from walk to run to sprint */
-  const armAmp = mix(0.3, 0.72, run) + 0.12 * sprint;
-  const elbowBase = mix(0.28, 1.5, run) + 0.12 * sprint;
-  const lean = mix(0.04, 0.17, run) + 0.1 * sprint;
+  // (flat out, or getting there, the arms are driven; pulling up they hang back)
+  const effort = THREE.MathUtils.clamp((a.push ?? 0) / 12, -0.5, 1) * run;
+  const armAmp = mix(0.3, 0.62, run) + 0.24 * sprint + 0.12 * effort;
+  const elbowBase = mix(0.28, 1.45, run) + 0.14 * sprint;
+  const lean = mix(0.04, 0.15, run) + 0.1 * sprint;
 
   const hips = [0, 0];
   const knees = [0, 0];
@@ -812,8 +836,12 @@ export function animateRunner(
     const ankle = high + lift - g - leg.thigh * Math.cos(hips[i]) - leg.shin * Math.cos(hips[i] + knees[i]);
     low = Math.min(low, ankle - leg.foot * Math.cos(f) + Math.min(-leg.toe * Math.sin(f), leg.heel * Math.sin(f)));
     // arms swing against the legs
-    const ga = armAmp * Math.sin(pi);
-    const ge = -(elbowBase + 0.22 * run * smooth(-0.15, 1, -Math.sin(pi)));
+    // (from the shoulder, and mostly back: the elbow's driven behind you,
+    // and only the hand comes past the hip; it opens a little on the way
+    // down, and closes up in front)
+    const swung = Math.sin(pi - 0.12);
+    const ga = armAmp * swung + (0.34 + 0.04 * sprint) * run;
+    const ge = -(elbowBase + run * (0.42 * smooth(-0.1, 1, -swung) + 0.1 * smooth(0.2, 1, swung) - 0.22 * Math.max(0, Math.cos(pi - 0.12))));
     const ia = 0.04 * Math.sin(t * 0.8 + i * 2);
     const ie = -0.14;
     shoulders[i] = mix(ia, ga, move);
@@ -846,11 +874,16 @@ export function animateRunner(
   /* the weight goes from one foot to the other, walking (and the legs lean
      back to where the feet are) */
   const sway = (1 - run) * move * 0.016 * Math.sin(p);
+  // (out on your own, the hips turn with the leg that's swinging through)
+  const hipTurn = a.loose ? -move * mix(0.05, 0.11, run) * Math.sin(p) * (1 - air) : 0;
   for (let i = 0; i < 2; i++) {
-    rig.hip[i].rotation.set(hips[i], 0, (i === 0 ? 1 : -1) * 0.02 - sway / (leg.thigh + leg.shin));
+    // (the leg's kept straight on under hips that turn: the foot stays where it was put)
+    rig.hip[i].rotation.set(hips[i], -hipTurn, (i === 0 ? 1 : -1) * 0.02 - sway / (leg.thigh + leg.shin));
     rig.knee[i].rotation.x = knees[i];
     rig.ankle[i].rotation.x = ankles[i];
-    rig.shoulder[i].rotation.set(shoulders[i], 0, (i === 0 ? 1 : -1) * mix(0.09, 0.16, run));
+    // (the hand comes in toward the middle in front, and the elbow out a little behind)
+    const front = smooth(0.7, -1, Math.sin(p + i * Math.PI - 0.12)) * run * move * (1 - air);
+    rig.shoulder[i].rotation.set(shoulders[i], (i === 0 ? -1 : 1) * 0.42 * front, (i === 0 ? 1 : -1) * mix(0.09, 0.2 - 0.08 * front, run));
     rig.elbow[i].rotation.x = elbows[i];
   }
 
@@ -860,14 +893,14 @@ export function animateRunner(
 
   /* the shoulders turn against the legs (the hips stay square, or the
      planted foot would be dragged round with them) */
-  const twist = move * mix(0.1, 0.2, run) * Math.sin(p);
-  rig.pelvis.rotation.y = 0;
-  rig.spine.rotation.set(
-    mix(0.015 * Math.sin(t * 1.7), lean, move) + air * 0.12 - feet.dip * 1.3,
-    twist,
-    move * (1 - run) * 0.025 * Math.sin(p),
-  );
-  rig.neck.rotation.set(-lean * move * 0.75 + feet.dip * 0.9, -twist * 0.7 + (1 - move) * 0.18 * Math.sin(t * 0.33), 0);
+  const twist = move * (mix(0.1, 0.22, run) + 0.05 * sprint) * Math.sin(p - 0.1);
+  rig.pelvis.rotation.y = hipTurn;
+  // (and give with each foot as it comes down, a moment after it)
+  const give = run * move * 0.022 * Math.cos(2 * p - 0.9 * Math.PI) * (1 - air);
+  const bow = mix(0.015 * Math.sin(t * 1.7), lean, move) + drive + give + air * 0.12;
+  rig.spine.rotation.set(bow - feet.dip * 1.3, twist, move * mix(0.025, 0.035, run) * Math.sin(p));
+  // the head stays level and looks where they're going, whatever the rest is doing
+  rig.neck.rotation.set(-(bow - air * 0.12) * move * 0.8 + feet.dip * 0.9, -twist * 0.85 + (1 - move) * 0.18 * Math.sin(t * 0.33), -a.bank * 0.55 * move);
 
   // (between the ground and the air the legs are neither's: the soles say
   // how high the body is)
@@ -1438,24 +1471,20 @@ export function poseJet(rig: Rig, w: number, fwd: number, side: number, vy: numb
 }
 
 /**
- * Thrown off the ride (thrown.ts): through the air every limb going its own
- * way, fast, nothing in step; down, sprawled flat (arms out over the head on
- * your front, wide on your back; nothing pointing into the ground); up,
- * through hands and knees with the feet brought under you. The scene tips
- * and places the body (thrownBody).
+ * Getting up after being thrown off the ride (thrown.ts): from sprawled flat
+ * (arms out over the head on your front, wide on your back; nothing pointing
+ * into the ground) up through hands and knees, or sat up, with the feet
+ * brought under you. The scene tips and places the body (thrownBody), and
+ * brings it out of the heap it lay in (fallRig.ts).
  */
-export function poseThrown(rig: Rig, th: Thrown, time: number) {
+export function poseThrown(rig: Rig, th: Thrown) {
   const b = thrownBody(th);
-  const s0 = th.seed * 6.28;
   const front = th.face === 1;
-  // how much of each: flailing (in the air, fading as you hit the ground),
-  // sprawled, and getting up (the legs folded under the hips, wherever they are)
-  const air = th.phase === 'air' ? 1 : th.phase === 'down' ? 1 - b.down : 0;
-  const rising = th.phase === 'up' ? 1 - b.down : 0;
-  // getting up, the feet are drawn in along the ground from where they
-  // lay (out ahead of the hips on your back, behind them on your front) to
-  // under the hips, and the legs solved to reach them: thigh and shin
-  // angles for a foot that far ahead and that far below, the knee forward
+  const rising = 1 - b.down;
+  // the feet are drawn in along the ground from where they lay (out ahead of
+  // the hips on your back, behind them on your front) to under the hips, and
+  // the legs solved to reach them: thigh and shin angles for a foot that far
+  // ahead and that far below, the knee forward
   const draw = ease01(front ? (b.up - 0.12) / 0.5 : b.up / 0.5);
   const ahead = (front ? -1 : 1) * 0.84 * (1 - draw);
   const below = b.hips - mix(Math.min(b.hips, LYING_ANKLE), FOOT, draw);
@@ -1465,34 +1494,29 @@ export function poseThrown(rig: Rig, th: Thrown, time: number) {
   const atKnee = Math.acos(Math.min(1, Math.max(-1, (THIGH * THIGH + SHIN * SHIN - reach * reach) / (2 * THIGH * SHIN))));
   // (against the world, from straight down, + behind you; the hip's own turn is that less the body's tip)
   const thigh = -(toFoot + atHip);
-  const legUp = { hx: thigh - b.tilt, kn: Math.PI - atKnee, an: -0.6 * (thigh + Math.PI - atKnee) };
-  // (and at the very end, back to however the run has your legs and arms)
-  const w = th.phase === 'up' ? 1 - ease01((b.up - 0.82) / 0.18) : 1;
+  // (at the very end, back to however the run has your legs and arms)
+  const w = 1 - ease01((b.up - 0.82) / 0.18);
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? 1 : -1;
-    const fa = { sx: -1.5 + 1.25 * Math.sin(time * 11.3 + i * 2.4 + s0), sz: side * (0.75 + 0.4 * Math.sin(time * 8.1 + i * 1.3 + s0)), el: -0.55 - 0.45 * Math.sin(time * 13.7 + i * 1.7), hx: -0.35 + 0.85 * Math.sin(time * 9.6 + i * 3.1 + s0), hz: side * 0.12, kn: 0.75 + 0.6 * Math.sin(time * 10.4 + i * 2), an: 0.3 };
-    // sprawled: on the front the arms lie out past the head, on the back wide to the sides; the legs a little apart
-    const fl = front ? { sx: -2.95, sz: side * 0.6, el: -0.35, hx: 0.05, hz: side * 0.16, kn: 0.12, an: 0.7 } : { sx: -0.12, sz: side * 1.15, el: -0.3, hx: -0.06, hz: side * 0.2, kn: 0.05, an: 0.2 };
-    // getting up: the feet under the hips, the hands down to the ground beside you till you're nearly up
+    // sprawled: on the front the arms lie out past the head, on the back wide to the sides
+    const fl = front ? { sx: -2.95, sz: side * 0.6, el: -0.35, hz: side * 0.16 } : { sx: -0.12, sz: side * 1.15, el: -0.3, hz: side * 0.2 };
+    // getting up: the hands down to the ground beside you till you're nearly up
     const push = 1 - ease01((b.up - 0.45) / 0.35);
-    const gu = { sx: (-b.tilt - 0.55) * push - 0.1, sz: side * (0.2 + 0.25 * push), el: -0.2 - 0.3 * push, hx: legUp.hx, hz: side * 0.1, kn: legUp.kn, an: legUp.an };
-    // (the legs go straight to where they're solved, getting up: an angle
-    // half way between lying and stood would put a foot in the ground)
-    const legs = (k0: string) => k0 === 'hx' || k0 === 'kn' || k0 === 'an';
-    const pick = (k: keyof typeof fa) => air * fa[k] + (1 - air) * (th.phase === 'up' && legs(k) ? gu[k] : fl[k] + (gu[k] - fl[k]) * rising);
     const sh = rig.shoulder[i].rotation;
-    sh.x = mix(sh.x, pick('sx'), w);
+    sh.x = mix(sh.x, mix(fl.sx, (-b.tilt - 0.55) * push - 0.1, rising), w);
     sh.y = mix(sh.y, 0, w);
-    sh.z = mix(sh.z, pick('sz'), w);
-    rig.elbow[i].rotation.x = mix(rig.elbow[i].rotation.x, pick('el'), w);
+    sh.z = mix(sh.z, mix(fl.sz, side * (0.2 + 0.25 * push), rising), w);
+    rig.elbow[i].rotation.x = mix(rig.elbow[i].rotation.x, mix(fl.el, -0.2 - 0.3 * push, rising), w);
+    // (the legs go straight to where they're solved: an angle half way
+    // between lying and stood would put a foot in the ground)
     const hp = rig.hip[i].rotation;
-    hp.x = mix(hp.x, pick('hx'), w);
-    hp.z = mix(hp.z, pick('hz'), w);
-    rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, pick('kn'), w);
-    rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, pick('an'), w);
+    hp.x = mix(hp.x, thigh - b.tilt, w);
+    hp.z = mix(hp.z, mix(fl.hz, side * 0.1, rising), w);
+    rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, Math.PI - atKnee, w);
+    rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, -0.6 * (thigh + Math.PI - atKnee), w);
   }
-  rig.spine.rotation.set(mix(rig.spine.rotation.x, air * 0.25 * Math.sin(time * 7.3 + s0) + 0.3 * rising * (1 - b.up), w), 0, air * 0.2 * Math.sin(time * 5.9 + s0));
-  rig.neck.rotation.x = mix(rig.neck.rotation.x, air * 0.3 * Math.sin(time * 6.1) - (front ? 0.35 : 0) * (1 - air) * (1 - rising), w);
+  rig.spine.rotation.set(mix(rig.spine.rotation.x, 0.3 * rising * (1 - b.up), w), 0, 0);
+  rig.neck.rotation.x = mix(rig.neck.rotation.x, -(front ? 0.35 : 0) * (1 - rising), w);
   // (the body hung on the root at the hips, not stood on it: the scene puts
   // the root where the hips are, thrownBody's `hips` over the ground)
   rig.body.position.y = 0;
@@ -1685,18 +1709,19 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
   };
   /** a lawn game's frame (lawnMoves.ts): the arms (mixed with the run's by
       `arms`, 0 … 1), the body, and the legs: a crouch over whatever they're
-      doing on the ground, tucked under in the air */
-  const lawn = (f: Float32Array, arms = 1) => {
+      doing on the ground (these by `body`: up out of it, on the run), tucked
+      under in the air */
+  const lawn = (f: Float32Array, arms = 1, body = 1) => {
     const a = st.air;
     const r = rig.shoulder[R].rotation;
     const l = rig.shoulder[L].rotation;
     set(R, mix(r.x, f[Ch.RRx], arms), mix(r.z, -f[Ch.RRz], arms), mix(el[R].rotation.x, f[Ch.RBend], arms));
     set(L, mix(l.x, f[Ch.LRx], arms), mix(l.z, f[Ch.LRz], arms), mix(el[L].rotation.x, f[Ch.LBend], arms));
-    rig.spine.rotation.x += f[Ch.Lean];
+    rig.spine.rotation.x += f[Ch.Lean] * body;
     // (+ the right shoulder back: a turn to the left's the other way)
     rig.spine.rotation.y -= f[Ch.Twist];
     rig.neck.rotation.x = mix(rig.neck.rotation.x, f[Ch.Nod], arms);
-    const c = f[Ch.Crouch] * (1 - a);
+    const c = f[Ch.Crouch] * (1 - a) * body;
     const k = f[Ch.Tuck] * a;
     for (let i = 0; i < 2; i++) {
       const hip = rig.hip[i].rotation;
@@ -2049,7 +2074,7 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     }
     case 'ready':
       readyFrame(t, st.lawn);
-      lawn(st.lawn, 1 - (o.run ?? 0.7 * st.move));
+      lawn(st.lawn, 1 - (o.run ?? 0.7 * st.move), 1 - (o.run ?? 0));
       break;
     case 'bump':
     case 'set':

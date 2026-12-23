@@ -139,7 +139,7 @@ export type Timing = { how: 'perfect' | 'great' | 'good' | 'early' | 'late'; /**
  * under), `stretch` how far you had to reach for it (0 … 1).
  */
 export function timed(wait: number, off: number, stretch: number): Timing {
-  if (wait <= 0.13 && Math.abs(off) < 0.24 && stretch < 0.3) return { how: 'perfect', err: 0.3 };
+  if (wait <= 0.16 && Math.abs(off) < 0.3 && stretch < 0.35) return { how: 'perfect', err: 0.3 };
   if (wait <= 0.22 && Math.abs(off) < 0.42 && stretch < 0.6) return { how: 'great', err: 0.65 };
   if (off < -0.42) return { how: 'late', err: 1 };
   if (wait > 0.26 || off > 0.6) return { how: 'early', err: 1 };

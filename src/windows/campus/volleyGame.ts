@@ -49,7 +49,7 @@ import { pitchLocal, pitchWorld } from './pitches';
 import { inPatch, lawnCourts, VOLLEY, volleyNetAt, type LawnCourt } from './lawn';
 import { balls, flyBall, gripBall, makeBall, quirk, rollBall, spinAlong, stillBall, turnBall, type Ball } from './ballPhysics';
 import { SPIKE_AIR } from './lawnBody';
-import { smooth01, turnBody, type Turning } from './volleyBits';
+import { openTo, smooth01, turnBody, type Turning } from './volleyBits';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
 import { LAWN_END, LAWN_LEAD } from './lawnMoves';
 import { SPRAWL_REACH, SPRAWL_RUN } from './sprawl';
@@ -292,7 +292,7 @@ function deadStep(g: Flight, dt: number): boolean {
   if (ev === 'land' && rolling) g.vh = 0;
   else if (ev === 'land') {
     // (hammered down: its first bounce comes up high off the grass)
-    g.vh = -g.vh * (g.slam ? SLAM_BOUNCE : 0.38);
+    g.vh = g.slam ? Math.min(SLAM_UP, -g.vh * SLAM_BOUNCE) : -g.vh * 0.38;
     if (g.vh < 0.7) g.vh = 0;
     g.vu *= g.slam ? SLAM_CARRY : 0.6;
     g.vv *= g.slam ? SLAM_CARRY : 0.6;
@@ -434,13 +434,21 @@ const DIVE_SLIDE = 0.4;
 const DIVE_AT = 0.36;
 const DIVE_DOWN = 1.0;
 /** a spike this well met (0…1) is hammered: how fast (m/s), how much of its
-    fall it keeps off the grass, how slow the world goes as it's struck, for
+    fall it keeps off the grass (and the most it goes up at, m/s), how slow the world goes as it's struck, for
     how long (real seconds), and how much less often it's dug or stuffed */
-const PERFECT = 0.94;
+const PERFECT = 0.9;
 const SLAM_SPEED = 30;
 const SLAM_BOUNCE = 0.82;
-/** how much of its speed over the ground it keeps off that bounce (it goes up, not away) */
-const SLAM_CARRY = 0.1;
+const SLAM_UP = 10.6;
+/** how much of its speed over the ground it keeps off that bounce (it goes straight up, not away) */
+const SLAM_CARRY = 0.03;
+/** straight down, just the other side of the net: the topspin that has it
+    dive (m/s², over gravity), how clear of the tape it goes (m), and how
+    fast over the ground from right at the net, and from further back (m/s) */
+const STEEP_DIP = 80;
+const STEEP_CLEAR = 0.03;
+const STEEP_SPEED = 14.5;
+const STEEP_BACK = 4;
 const SLAM_RATE = 0.3;
 const SLAM_HOLD = 0.07;
 const SLAM_DIG = 0.4;
@@ -584,6 +592,8 @@ const S = {
   diveV: 0,
   /** a hammered spike's slow motion: real seconds since it was struck (−1: none) */
   slamT: -1,
+  /** how long you've been running flat out for (s) */
+  ran: 0,
   /** the touch your arms are getting ready for (they're held just short of it till the ball's there), or null */
   ant: null as null | 'bump' | 'set' | 'spike' | 'block',
   /** in the air at the net on your side of it; and your hands have been driven up over it, this jump */
@@ -869,6 +879,7 @@ export function endVolley() {
   volley.pull.vx = volley.pull.vz = 0;
   volley.lead.vx = volley.lead.vz = 0;
   S.dive = 0;
+  S.ran = 0;
   S.diveTo.at = -1;
   volley.down = false;
   endSlam();
@@ -1192,7 +1203,7 @@ export function stepVolley(dt: number, you: LawnYou) {
     handsOnBlock(S.clock);
     stepLean(dt);
     arena.eyes = eyesOn;
-    yourFacing(me);
+    yourFacing(me, dt);
     updateCue(me);
     leadYou(me);
   }
@@ -1403,7 +1414,7 @@ function run(w: Person, vel: Vel, tx: number, tz: number, speed: number, dt: num
   // (at a shuffle they face it; the faster they go, the more they open up
   // and run, the eyes still on it)
   const open = shuffle ? smooth01((p.pace - 2.6) / 1.8) * smooth01((d - 0.7) / 0.9) : smooth01((p.pace - 0.8) / 0.9) * smooth01((d - 0.25) / 0.5);
-  w.home[2] = open > 0 && p.pace > 0.05 ? p.face + wrapAngle(Math.atan2(vel.vx, vel.vz) - p.face) * open : p.face;
+  w.home[2] = open > 0 && p.pace > 0.05 ? openTo(p.face, Math.atan2(vel.vx, vel.vz), w.yaw, open) : p.face;
 }
 
 /** Pull up: run on to where they'd stop from the pace they're going */
@@ -3702,13 +3713,34 @@ function yourOver(you: LawnYou, how: 'bump' | 'set') {
 }
 
 /**
+ * How short a ball from where it is can be put down at `tv` along the far
+ * half and still go over the tape: hit hard, down, with all the topspin
+ * there is. How far past the net (m), and how long it takes (s).
+ */
+function steepest(tv: number): { u: number; T: number } {
+  const f = S.f!;
+  const g = G + STEEP_DIP;
+  const spd = clamp(STEEP_SPEED + STEEP_BACK * (-f.u - 1), STEEP_SPEED, SLAM_SPEED);
+  let u = 0.9;
+  let T = 0;
+  for (; u < 6.5; u += 0.05) {
+    T = Math.hypot(u - f.u, tv - f.v) / spd;
+    const [vu, vv, vh] = velocityFor(u - f.u, tv - f.v, down(u, tv) - f.h, T, g);
+    const tn = netTime(f.u, vu);
+    if (tn < 0 || rise(f.h, vh, tn, g) > netTop(f.v + (vv * decay(tn)) / DRAG) + R + STEEP_CLEAR) break;
+  }
+  return { u, T };
+}
+
+/**
  * A spike: hard and down, where you're holding the keys (left and right,
  * deep and short), hardest and truest met near the top of your jump with
  * the ball just above your hand. Standing (a third touch you didn't jump
  * for) it's a down ball: put over firmly, not hammered. Timed just right
- * (PERFECT) it is hammered: as fast as a ball goes here, true, a slam (hard
- * to dig, through a block, high off the grass), the world slowed for a beat
- * as your hand goes through it.
+ * (PERFECT) it is hammered: straight down, just the other side of the net
+ * (left or right's yours still; it's as short as it goes), a slam (hard to
+ * dig, through a block, straight up off the grass), the world slowed for a
+ * beat as your hand goes through it.
  */
 function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false) {
   const f = S.f!;
@@ -3724,13 +3756,16 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
   if (!yours('spike', 'spike', standing ? 0.8 : perfect ? 1.5 : 0.9 + q * 0.6)) return;
   volleyStats.spikes++;
   volleyStats.yourSpikes++;
-  const spd = standing ? rand(11, 13) : perfect ? SLAM_SPEED : 14 + 9 * q;
-  const err = perfect ? 0.2 : 0.25 + (1 - q) * 0.7;
-  // (hammered: no shorter than it can go down flat out and still clear the tape)
-  const tu = clamp(4.5 + you.aimY * 2.8, perfect ? 3.4 : 1.7, 7.4) + rand(-err, err);
+  const spd = standing ? rand(11, 13) : 14 + 9 * q;
+  const err = 0.25 + (1 - q) * 0.7;
+  const tu = clamp(4.5 + you.aimY * 2.8, 1.7, 7.4) + rand(-err, err);
   const tv = clamp(you.aimX * 3.3, -3.5, 3.5) + rand(-err, err);
-  if (!standing && q < 0.2 && Math.random() < 0.3) send(0.3, f.v, netTop(f.v) - 0.5, { T: Math.max(0.08, Math.abs(f.u) / spd) });
-  else send(tu, tv, R, { T: Math.hypot(tu - f.u, tv - f.v) / spd, clear: perfect ? 0.03 : 0.06 });
+  if (perfect) {
+    const v = clamp(you.aimX * 2.8, -3, 3) + rand(-0.12, 0.12);
+    const { u, T } = steepest(v);
+    send(u, v, R, { T, clear: STEEP_CLEAR * 0.5, dip: STEEP_DIP });
+  } else if (!standing && q < 0.2 && Math.random() < 0.3) send(0.3, f.v, netTop(f.v) - 0.5, { T: Math.max(0.08, Math.abs(f.u) / spd) });
+  else send(tu, tv, R, { T: Math.hypot(tu - f.u, tv - f.v) / spd, clear: 0.06 });
   f.kind = 'spike';
   S.big = !standing && q > 0.8;
   if (!standing) punchIn(0.12 + 0.5 * q);
@@ -3758,9 +3793,15 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
   }
 }
 
+/** A run of yours has gone on this long (s) before you turn to it, and this long going back: till then it's a shuffle, or a back-pedal */
+const TURN_IN = 0.1;
+const TURN_BACK = 0.3;
+
 /** Face the ball while it's on your side and live; jogging back between
-    points, the way you're going; otherwise the net */
-function yourFacing(you: LawnYou) {
+    points, the way you're going; otherwise the net. And running any distance
+    you open up and run, as anyone does, your eyes still on it (lawnBody.ts):
+    nobody goes flat out sideways. Square to it again in time to play it. */
+function yourFacing(you: LawnYou, dt: number) {
   const f = S.f!;
   if (volley.phase === 'serve' && S.server === S.you && (S.toss || inServeBox(S.yu, S.yv))) return;
   // (diving: the way you went, till you're getting up)
@@ -3777,6 +3818,16 @@ function yourFacing(you: LawnYou) {
   if (volley.phase === 'rally' && f.live && f.u < 1 && Math.hypot(b.x - you.x, b.z - you.z) > 0.4) arena.face = Math.atan2(-(b.x - you.x), -(b.z - you.z));
   else if (volley.phase !== 'rally' && (lead > 2.2 || Math.hypot(you.vx, you.vz) > 3)) arena.face = null;
   else arena.face = arena.yaw;
+  const pace = Math.hypot(you.vx, you.vz);
+  const c = volley.cue;
+  const due = c && c.who === 'you' && f.live ? c.T - c.t : 9;
+  const busy = you.airborne || !!S.ant || !!S.press || S.myT < 0.3 || (due < 0.45 && due > -0.2);
+  S.ran = pace > 3 && !busy ? Math.min(0.45, S.ran + dt) : Math.max(0, S.ran - dt * (busy ? 6 : 3));
+  if (arena.face === null || S.ran <= 0) return;
+  const way = Math.atan2(-you.vx, -you.vz);
+  const back = smooth01((Math.abs(wrapAngle(way - arena.face)) - 1.7) / 0.6);
+  const wait = TURN_IN + (TURN_BACK - TURN_IN) * back;
+  arena.face = openTo(arena.face, way, you.facing, smooth01((S.ran - wait) / 0.12) * smooth01((pace - 2.6) / 1.8));
 }
 
 /** Your ring ticks down; the pull toward it; the line of what to press */

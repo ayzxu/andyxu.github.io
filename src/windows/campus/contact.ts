@@ -614,7 +614,9 @@ export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 
   rigLimb.bend = elbow.rotation.x;
   rigLimb.end = elbow.rotation.z;
   reach(rigLimb, side, rigArms, v3.x, v3.y, v3.z, weight);
-  shoulder.rotation.set(rigLimb.rx, shoulder.rotation.y, rigLimb.rz);
+  // (worked out for an arm that isn't turned about its own length, as a
+  // run's is: so it's turned back as the hand gets there)
+  shoulder.rotation.set(rigLimb.rx, shoulder.rotation.y * (1 - Math.min(1, weight)), rigLimb.rz);
   elbow.rotation.x = rigLimb.bend;
   elbow.rotation.z = rigLimb.end;
 }

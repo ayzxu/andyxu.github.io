@@ -91,6 +91,28 @@ export function cameraRoom(
   return room;
 }
 
+/** How far the camera can be zoomed, on foot and behind you (m) */
+export const ZOOM_IN = 1;
+export const ZOOM_OUT = 14;
+/** Zoomed in from here it starts to come round over your shoulder; and by
+    here it's all the way there */
+const SHOULDER_FROM = 4;
+const SHOULDER_BY = 1.5;
+
+/**
+ * Over the shoulder: zoomed right in, a camera straight behind you sees
+ * nothing but your back. So as it comes in it moves out to your right and
+ * down from over your head, until you're stood to the left of the picture
+ * with all that's ahead of you in the rest of it. How far along that it is
+ * (0 … 1), how far to the right (less in a narrow view, which would lose
+ * you off the edge of it), and how far down.
+ */
+export function shoulder(zoom: number, fov: number, aspect: number): { in: number; side: number; down: number } {
+  const t = Math.min(1, Math.max(0, (SHOULDER_FROM - zoom) / (SHOULDER_FROM - SHOULDER_BY)));
+  const k = t * t * (3 - 2 * t);
+  return { in: k, side: k * Math.min(0.58, 0.6 * ZOOM_IN * Math.tan((fov * Math.PI) / 360) * aspect), down: 0.2 * k };
+}
+
 /** How far the near plane's corners are from the camera, per metre of near
     distance, for a vertical field of view (degrees) and aspect ratio */
 export function nearReach(fov: number, aspect: number): number {

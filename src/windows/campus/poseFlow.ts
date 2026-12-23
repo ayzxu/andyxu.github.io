@@ -21,10 +21,10 @@ import type { Rig } from './runner';
 
 /* --- The joints carried over -------------------------------------------------------------- */
 
-/** per leg and arm: hip x, z, knee, ankle, shoulder x, z, elbow (7 each
-    side); then the spine x, y, z, the neck x, y, the pelvis's turn, and
+/** per leg and arm: hip x, z, knee, ankle, shoulder x, z, elbow, shoulder y
+    (8 each side); then the spine x, y, z, the neck x, y, the pelvis's turn, and
     the body's lean forward and sway (positions, metres) */
-const SIDE = 7;
+const SIDE = 8;
 export const CHANNELS = 2 * SIDE + 8;
 const SPINE = 2 * SIDE;
 /** which channels are the arms' and the upper body's (watched for jumps
@@ -45,6 +45,7 @@ function read(rig: Rig, out: Float32Array) {
     out[b + 4] = rig.shoulder[i].rotation.x;
     out[b + 5] = rig.shoulder[i].rotation.z;
     out[b + 6] = rig.elbow[i].rotation.x;
+    out[b + 7] = rig.shoulder[i].rotation.y;
   }
   out[SPINE] = rig.spine.rotation.x;
   out[SPINE + 1] = rig.spine.rotation.y;
@@ -66,6 +67,7 @@ function write(rig: Rig, v: Float32Array) {
     rig.shoulder[i].rotation.x = v[b + 4];
     rig.shoulder[i].rotation.z = v[b + 5];
     rig.elbow[i].rotation.x = v[b + 6];
+    rig.shoulder[i].rotation.y = v[b + 7];
   }
   rig.spine.rotation.x = v[SPINE];
   rig.spine.rotation.y = v[SPINE + 1];
@@ -102,7 +104,9 @@ export function blendTime(to: string): number {
     // (from the chest to over the head: a little longer, so it doesn't whip up there)
     case 'lob':
       return 0.11;
+    // (a runner's arms are swung well back: a way to come to a ball)
     case 'catch':
+      return 0.1;
     case 'hang':
     case 'forehand':
     case 'backhand':

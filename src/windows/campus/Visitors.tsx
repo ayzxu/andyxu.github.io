@@ -214,6 +214,7 @@ function pose(v: Shown, s: State, dt: number): number {
   rig.root.position.set(x, y, z);
   rig.root.rotation.set(0, facing + Math.PI, 0);
   rig.body.position.z = 0;
+  anim.loose = true;
   animateRunner(rig, anim, s[S.speed], airborne, s[S.turnRate], dt, (px, pz) => standAt(px, pz, y).y);
   const open = jet ? s[S.open] : 0;
   poseGlider(rig, open, s[S.boost], anim.time);

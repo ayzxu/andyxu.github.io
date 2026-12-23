@@ -23,3 +23,17 @@ export function turnBody(w: Person, turn: Turning, dt: number) {
   turn.v = (turn.v - j * ROUND * dt) * e;
   w.home[2] = w.yaw;
 }
+
+/**
+ * How far round from `face` (what they're watching) to `way` (the way
+ * they're running) someone is, `open` (0 … 1) of the way opened up to it.
+ * Running nearly straight back from it, the way round is the side they're
+ * already turned to (`now`, where they're facing), whichever side of dead
+ * behind them `way` wavers to: never flung about to the other.
+ */
+export function openTo(face: number, way: number, now: number, open: number) {
+  let d = Math.atan2(Math.sin(way - face), Math.cos(way - face));
+  const at = Math.atan2(Math.sin(now - face), Math.cos(now - face));
+  if (Math.abs(d) > 2.2 && Math.abs(at) > 0.15 && d * at < 0) d -= Math.sign(d) * Math.PI * 2;
+  return face + d * open;
+}

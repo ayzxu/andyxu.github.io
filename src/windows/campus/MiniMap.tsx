@@ -96,7 +96,7 @@ export function MiniMap({ player, onOpen }: { player: RefObject<PlayerState>; on
         g.strokeStyle = '#101418';
         g.stroke();
       }
-      if (s.mode !== 'ride') drawRide(g, ...onEdge(...onRadar(s.ride.x - s.x, s.ride.z - s.z, look, k), w, h, 10));
+      if (s.mode !== 'ride' && !s.ride.gone) drawRide(g, ...onEdge(...onRadar(s.ride.x - s.x, s.ride.z - s.z, look, k), w, h, 10));
       // north, on the rim
       const [nx, ny] = onEdge(...onRadar(0, -1e4, look, 1), w, h, 11);
       g.beginPath();

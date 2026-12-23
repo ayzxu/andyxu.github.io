@@ -873,9 +873,13 @@ export function createGrass(count: number, colours: { base: THREE.Color; tip: TH
       .replace(
         '#include <begin_vertex>',
         `vec2 spot = uCentre + (fract(aBlade.xy - uCentre / uTile) - 0.5) * uTile;
-        vec4 here = texture2D(uMask, (spot - uMaskOrigin) / uMaskSize);
+        vec2 on = (spot - uMaskOrigin) / uMaskSize;
+        // (past the edge of the map there's no knowing: its last row went on
+        // out over the city at the height of the edge, up in the air)
+        float known = on.x > 0.0 && on.y > 0.0 && on.x < 1.0 && on.y < 1.0 ? 1.0 : 0.0;
+        vec4 here = texture2D(uMask, on);
         float away = length(spot - uCentre);
-        float grow = smoothstep(0.45, 0.75, here.r) * smoothstep(uTile * 0.5, uTile * 0.18, away) * clearOfFlats(spot);
+        float grow = known * smoothstep(0.45, 0.75, here.r) * smoothstep(uTile * 0.5, uTile * 0.18, away) * clearOfFlats(spot);
         float tall = aBlade.z * grow;
         float turn = aBlade.w * 6.2831853;
         // (narrower as it shortens, too: not a wide stub at the edge of the lawn)

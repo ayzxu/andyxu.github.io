@@ -112,7 +112,7 @@ export function carToTake(s: { x: number; y: number; z: number }, list: Car[] = 
   let best: Car | null = null;
   let bestD = REACH;
   for (const c of list) {
-    if (c.driven || c.speed > TAKE_SPEED || Math.abs(s.y - c.y) > 1.6) continue;
+    if (c.driven || c.harm?.dead || c.speed > TAKE_SPEED || Math.abs(s.y - c.y) > 1.6) continue;
     const dx = s.x - c.x;
     const dz = s.z - c.z;
     if (Math.abs(dx) > 10 || Math.abs(dz) > 10) continue;
@@ -162,7 +162,7 @@ export function takeCar(s: PlayerState, c: Car) {
   if (jack.left && jack.left.car !== c) settle(jack.left);
   jack.left = null;
   Object.assign(ride, { drift: 0, tier: 0, driftTime: 0, slide: 0, steer: 0, boost: 0, held: true, bump: 0 });
-  Object.assign(c, { driven: true, parked: false, hazard: 0, signal: 0, signalHold: 0, kx: 0, kz: 0, wait: 0 });
+  Object.assign(c, { driven: true, parked: false, hazard: 0, signal: 0, signalHold: 0, kx: 0, kz: 0, kw: 0, loose: false, wait: 0 });
   jack.car = c;
   jack.spec = carSpec(c.type);
   jack.bike = s.ride;
@@ -261,7 +261,7 @@ export function leaveCar(s: PlayerState, jump = false) {
     once it has) */
 export function stepLeft(dt: number) {
   const l = jack.left;
-  if (!l || (Math.abs(l.ride.speed) < 0.01 && !l.ride.airborne && !(l.ride.car && swaying(l.ride.car)))) return;
+  if (!l || (Math.abs(l.ride.speed) < 0.01 && !l.ride.airborne && !l.car.loose && !l.ride.kx && !l.ride.kz && !l.ride.kw && !(l.ride.car && swaying(l.ride.car)))) return;
   stepRide(l.ride, l.spec, null, dt, l.car);
 }
 
@@ -299,6 +299,9 @@ export function syncJack(s: PlayerState, dt: number) {
   const l = jack.left;
   if (l) {
     if (!cars.includes(l.car) || !l.car.parked) jack.left = null;
-    else carFromRide(l.car, l.ride, l.spec, dt);
+    else {
+      carFromRide(l.car, l.ride, l.spec, dt);
+      l.car.held = true;
+    }
   }
 }

@@ -113,10 +113,11 @@ describe('the skateboard', () => {
 
   it('only bails coming down sideways, and loses its speed', () => {
     const r = onTheField();
+    r.speed = 3;
     ollie(r);
     fly(r, () => ({ ...idle, steer: 0.25 }));
     expect(r.skate.call).toMatchObject({ bail: true });
-    expect(r.speed).toBeLessThan(3);
+    expect(r.speed).toBeLessThan(1.5);
     expect(skateLine(r.skate)).toEqual({ text: 'Bail', sum: '', state: 'bail' });
     // (rolling gently, you only stumble; at speed the board stops and you don't: marked
     // for the scene to throw you, kept negative for a bail, the way you were going)

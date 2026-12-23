@@ -10,6 +10,7 @@
 
 import { useSyncExternalStore } from 'react';
 import * as THREE from 'three';
+import { FPS_CAPS, type FpsCap } from './frameCap';
 
 export type Quality = 'balanced' | 'high' | 'ultra';
 export type TimeOfDay = 'morning' | 'afternoon' | 'golden' | 'night';
@@ -46,8 +47,14 @@ export type CampusGraphics = {
   invertY: boolean;
   clouds: boolean;
   showFps: boolean;
+  /** frames a second at most, 0 for as many as the screen shows */
+  fpsCap: FpsCap;
+  /** highlights brighter than white, where the screen has them (hdr.ts) */
+  hdr: boolean;
   /** the map in the corner */
   radar: boolean;
+  /** splashes of it when someone's run over, or you come off something */
+  blood: boolean;
   /** 0 silent … 1 full */
   volume: number;
   /** the buskers' music, against the rest: 0 off … 1 full */
@@ -145,7 +152,10 @@ function defaults(): CampusGraphics {
     invertY: false,
     clouds: true,
     showFps: false,
+    fpsCap: 0,
+    hdr: false,
     radar: true,
+    blood: true,
     volume: 0.7,
     music: 0.7,
   };
@@ -176,7 +186,10 @@ function load(): CampusGraphics {
       invertY: bool(saved.invertY, base.invertY),
       clouds: bool(saved.clouds, base.clouds),
       showFps: bool(saved.showFps, base.showFps),
+      fpsCap: FPS_CAPS.find((n) => n === saved.fpsCap) ?? base.fpsCap,
+      hdr: bool(saved.hdr, base.hdr),
       radar: bool(saved.radar, base.radar),
+      blood: bool(saved.blood, base.blood),
       volume: clampTo(saved.volume, 0, 1, base.volume),
       music: clampTo(saved.music, 0, 1, base.music),
     };
@@ -201,7 +214,10 @@ export function resetViewSettings() {
     invertY: d.invertY,
     clouds: d.clouds,
     showFps: d.showFps,
+    fpsCap: d.fpsCap,
+    hdr: d.hdr,
     radar: d.radar,
+    blood: d.blood,
   });
 }
 
@@ -277,16 +293,16 @@ const TIMES: Record<TimeOfDay, () => Lighting> = {
   morning: () => ({
     light: toward(138, 22),
     lightColor: c('#ffd9ae'),
-    lightIntensity: 3,
+    lightIntensity: 3.5,
     skySun: toward(138, 22),
     turbidity: 5,
     rayleigh: 1.6,
     mie: 0.004,
     mieG: 0.8,
-    hemiSky: c('#c4d6f2'),
+    hemiSky: c('#ece4d6'),
     hemiGround: c('#7d7762'),
-    hemiIntensity: 0.3,
-    envIntensity: 0.14,
+    hemiIntensity: 0.85,
+    envIntensity: 0.42,
     fog: c('#d9dfe6'),
     fogNear: 260,
     fogFar: 2300,
@@ -300,16 +316,16 @@ const TIMES: Record<TimeOfDay, () => Lighting> = {
   afternoon: () => ({
     light: toward(172, 48),
     lightColor: c('#fff3e2'),
-    lightIntensity: 3.4,
+    lightIntensity: 4,
     skySun: toward(172, 48),
     turbidity: 4,
     rayleigh: 1.25,
     mie: 0.004,
     mieG: 0.82,
-    hemiSky: c('#cfe0ff'),
+    hemiSky: c('#f0ebe0'),
     hemiGround: c('#847e68'),
-    hemiIntensity: 0.3,
-    envIntensity: 0.13,
+    hemiIntensity: 1.05,
+    envIntensity: 0.45,
     fog: c('#c6d5e6'),
     fogNear: 380,
     fogFar: 2900,
@@ -323,7 +339,7 @@ const TIMES: Record<TimeOfDay, () => Lighting> = {
   golden: () => ({
     light: toward(258, 7),
     lightColor: c('#ffb070'),
-    lightIntensity: 3.1,
+    lightIntensity: 3.3,
     skySun: toward(258, 4),
     turbidity: 5,
     rayleigh: 2.2,
@@ -331,8 +347,8 @@ const TIMES: Record<TimeOfDay, () => Lighting> = {
     mieG: 0.78,
     hemiSky: c('#ffcfa3'),
     hemiGround: c('#6a5446'),
-    hemiIntensity: 0.45,
-    envIntensity: 0.22,
+    hemiIntensity: 0.6,
+    envIntensity: 0.36,
     fog: c('#e7c3a1'),
     fogNear: 300,
     fogFar: 2300,

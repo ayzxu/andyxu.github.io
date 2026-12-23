@@ -4715,6 +4715,12 @@ button.chess-move-san.current {
   color: #c41230;
 }
 
+.campus-drift[data-state="fire"] {
+  background: #c41230;
+  color: #ffffff;
+  padding: 2px 6px;
+}
+
 /* In a sports car: a dial instead, the revs round the outside, the turbo's
    meter inside them, the speed in the middle and the gear under it */
 .campus-dash {
@@ -4834,6 +4840,10 @@ button.chess-move-san.current {
 
 .campus-dash .campus-drift[data-state="boost"] {
   background: #000000;
+}
+
+.campus-dash .campus-drift[data-state="fire"] {
+  background: #c41230;
 }
 
 .campus-garage-note {
@@ -5023,6 +5033,11 @@ button.chess-move-san.current {
   font-family: "Press Start 2P", monospace;
   font-size: 8px;
   cursor: pointer;
+}
+
+.campus-toggle.is-off {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .campus-swatches {

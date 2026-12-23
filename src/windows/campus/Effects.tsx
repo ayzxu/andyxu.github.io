@@ -6,7 +6,8 @@
    (GTAO), the brightest pixels are capped, bloom lets the sun, glints and
    lit windows glow, and the output pass tone-maps it for the screen. Last,
    in display space, contrast-adaptive sharpening (after AMD's CAS) and the
-   vignette, as the view settings ask.
+   vignette, as the view settings ask; and with HDR on, it's handed on to a
+   canvas that can show it brighter than white (hdr.ts).
 
    Classic: the scene is drawn in colour off-screen, then every 2 × 2 block
    of pixels becomes black or white by a Bayer ordered dither (as in the
@@ -14,7 +15,7 @@
    buildings read as drawn outlines the way MacPaint art would; the vignette
    darkens the dither toward the corners. */
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -26,6 +27,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { Lighting, QualitySpec } from './graphics';
 import { gradeNow, photo } from './photo';
 import { leftOutOfAO } from './aoMask';
+import { GAIN, HdrScreen } from './hdr';
 
 /** A photo asked for: the frame just drawn, read before the browser shows
     (and clears) it */
@@ -102,6 +104,7 @@ const FINISH = {
     uFade: { value: 0 },
     uGrain: { value: 0 },
     uSeed: { value: 0 },
+    uHdr: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -119,9 +122,11 @@ const FINISH = {
     uniform float uFade;
     uniform float uGrain;
     uniform float uSeed;
+    uniform float uHdr;
     varying vec2 vUv;
     void main() {
-      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec4 here = texture2D(tDiffuse, vUv);
+      vec3 c = here.rgb;
       if (uSharp > 0.001) {
         vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
         vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb;
@@ -148,12 +153,12 @@ const FINISH = {
       vec2 p = (vUv - 0.5) * vec2(uAspect, 1.0);
       float r = length(p) / length(vec2(uAspect, 1.0) * 0.5);
       c *= 1.0 - uVignette * 0.75 * smoothstep(0.35, 1.05, r);
-      gl_FragColor = vec4(c, 1.0);
+      gl_FragColor = vec4(c, uHdr > 0.5 ? here.a : 1.0);
     }
   `,
 };
 
-export function ModernEffects({ quality, light, finish }: { quality: QualitySpec; light: React.RefObject<Lighting>; finish: Finish }) {
+export function ModernEffects({ quality, light, finish, hdr = false }: { quality: QualitySpec; light: React.RefObject<Lighting>; finish: Finish; hdr?: boolean }) {
   const { gl, scene, camera, size } = useThree();
 
   const chain = useMemo(() => {
@@ -171,10 +176,13 @@ export function ModernEffects({ quality, light, finish }: { quality: QualitySpec
     composer.addPass(new ShaderPass(CLAMP));
     const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.15, 0.28, 4);
     composer.addPass(bloom);
+    const gain = new ShaderPass(GAIN);
+    gain.enabled = false;
+    composer.addPass(gain);
     composer.addPass(new OutputPass());
     const last = new ShaderPass(FINISH);
     composer.addPass(last);
-    return { composer, ao, bloom, last };
+    return { composer, ao, bloom, gain, last };
   }, [gl, scene, camera, quality]);
 
   useEffect(
@@ -204,8 +212,43 @@ export function ModernEffects({ quality, light, finish }: { quality: QualitySpec
     };
   }, [gl]);
 
+  // with HDR on, the canvas that shows it, once it's there
+  const screen = useRef<HdrScreen | null>(null);
+  useEffect(() => {
+    if (!hdr) return;
+    let gone = false;
+    let retry = 0;
+    let mine: HdrScreen | null = null;
+    const down = () => {
+      if (screen.current === mine) screen.current = null;
+      mine?.close();
+      mine = null;
+    };
+    const up = () =>
+      void HdrScreen.over(gl.domElement).then((s) => {
+        mine = s;
+        if (gone) return down();
+        screen.current = s;
+        s?.onLost((again) => {
+          down();
+          if (again && !gone) retry = window.setTimeout(up, 1000);
+        });
+      });
+    up();
+    return () => {
+      gone = true;
+      clearTimeout(retry);
+      down();
+    };
+  }, [gl, hdr]);
+
   useFrame((_, delta) => {
     const l = light.current;
+    // (a photo's an ordinary picture: no gain goes along with it)
+    const on = photo.shutter ? null : screen.current;
+    chain.gain.enabled = !!on;
+    chain.gain.uniforms.uExposure.value = gl.toneMappingExposure;
+    chain.last.uniforms.uHdr.value = on ? 1 : 0;
     if (l) {
       chain.bloom.strength = l.bloom;
       chain.bloom.threshold = l.bloomThreshold;
@@ -222,6 +265,7 @@ export function ModernEffects({ quality, light, finish }: { quality: QualitySpec
     u.uSeed.value = (u.uSeed.value + 17.13) % 1000;
     gl.shadowMap.needsUpdate = true;
     chain.composer.render(delta);
+    on?.show();
     develop(gl);
   }, 1);
 

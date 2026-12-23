@@ -9,7 +9,8 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { atWheel, buildSportsCar, driveRig, settleCar } from './sportsCarRig';
 import { jack } from './carjack';
-import { LOUD_PAINTS, sportsBody, type Car } from './trafficSim';
+import { CAR_TYPES, LOUD_PAINTS, sportsBody, type Car } from './trafficSim';
+import { crumpleRig, uncrumple } from './crumple';
 import { Particles } from './particles';
 import { SkidMarks } from './skids';
 import { RideTrail } from './Ride';
@@ -52,6 +53,7 @@ export function TakenCar({ player, seat, light, modern }: { player: React.RefObj
     if (car !== n.car) {
       n.car = car;
       if (n.rig) {
+        uncrumple(n.rig);
         group.remove(n.rig.root);
         n.rig.dispose();
         n.rig = null;
@@ -83,6 +85,7 @@ export function TakenCar({ player, seat, light, modern }: { player: React.RefObj
     }
     if (sim.paused) return;
     driveRig(n.rig, r, spec, dt);
+    crumpleRig(n.rig, car.harm, CAR_TYPES[car.type].len / 2, CAR_TYPES[car.type].wid / 2);
     settleCar(n.rig, r, s, driving, modern ? (light.current?.night ?? 0) : 0, driving, dt);
     trail.emit(n.rig, r, id, dt, modern ? 1 : 0.4, driving);
   }, -1);

@@ -19,6 +19,7 @@ import { sfx, type YellWord } from './sfx';
 import type { Play } from './fieldPlay';
 import type { Busk } from './busking';
 import type { Aloft } from './wheelRiders';
+import type { Limp } from './falls';
 import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
@@ -132,7 +133,13 @@ export type Person = {
   busk?: Busk;
   /** in a car of the Ferris wheel (wheelRiders.ts) */
   aloft?: Aloft;
+  /** hit hard enough to go down, this frame: how fast by what (falls.ts lets go of them) */
+  struck?: Struck | null;
+  /** a ragdoll, while they're one, and till they're up from it */
+  limp?: Limp | null;
 };
+/** What knocked someone over, going (vx, vz) m/s: what you're riding, you, a car, or being pulled out of a car's door */
+export type Struck = { vx: number; vz: number; by: 'ride' | 'you' | 'car' | 'door' };
 
 /** Everyone on campus now (Crowd.tsx fills this and steps it) */
 export const people: Person[] = [];
@@ -388,8 +395,11 @@ export function hitPerson(w: Person, vx: number, vz: number) {
 const HARDEST = 32;
 
 /** Hit by something going (vx, vz) m/s: hard, they're thrown and land
-    sprawled; otherwise they're shoved aside and stumble */
-export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, sound = true) {
+    sprawled; otherwise they're shoved aside and stumble. `by`: what hit
+    them, if they're to be a ragdoll for it (near enough to you, and if
+    there's room for another: falls.ts); without it, or past that, they go
+    over in one piece */
+export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, sound = true, by?: Struck['by']) {
   let speed = Math.hypot(vx, vz) || 1;
   // (however fast a car's going, nobody's thrown further than across the street)
   if (speed > HARDEST) {
@@ -408,6 +418,7 @@ export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, so
     // hit from in front, they go over backwards; from behind, face first
     w.fallBack = Math.sin(w.yaw) * vx + Math.cos(w.yaw) * vz > 0 ? -1 : 1;
     w.react = Act.Knocked;
+    w.struck = by ? { vx, vz, by } : null;
     w.thrown = true; // no snowball from this one: they'll run or shake a fist
   } else {
     // shoved along, stumbling
@@ -447,7 +458,7 @@ export function ejectDriver(x: number, y: number, z: number, vx: number, vz: num
   w.far = 0;
   // out of the seat, not off the ground
   w.hop = 0.45;
-  knockPerson(w, vx, vz, true);
+  knockPerson(w, vx, vz, true, true, 'door');
   // and more of a tumble than being run into: higher, spinning faster
   w.vy = 4.4;
   w.spinRate = Math.sign(w.spinRate || 1) * 7.5;
@@ -459,7 +470,7 @@ export function ejectDriver(x: number, y: number, z: number, vx: number, vz: num
  * y, going (vx, vz): knock over (`hard`) or shove anyone it's run into.
  * Only those near the player are checked. How many it hit.
  */
-export function bumpPeople(x: number, z: number, r: number, y: number, vx: number, vz: number, hard: boolean): number {
+export function bumpPeople(x: number, z: number, r: number, y: number, vx: number, vz: number, hard: boolean, by: Struck['by'] = 'ride'): number {
   let n = 0;
   for (const w of people) {
     if (w.far > 30 || floored(w) || (!hard && w.react === Act.Stagger)) continue;
@@ -468,7 +479,7 @@ export function bumpPeople(x: number, z: number, r: number, y: number, vx: numbe
     const reach = r + 0.25 * w.look.size * w.look.girth;
     if (Math.abs(dx) > reach || Math.abs(dz) > reach || Math.hypot(dx, dz) > reach) continue;
     if (w.y + w.hop > y + 1.2 || w.y + w.hop + 1.7 * w.look.size < y) continue;
-    knockPerson(w, vx, vz, hard, false);
+    knockPerson(w, vx, vz, hard, false, by);
     ranInto(w, Math.hypot(vx, vz), hard);
     n++;
   }
@@ -666,7 +677,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
         case Act.Knocked:
           // tumbling over in the air; down when they land
           w.fall = Math.min(1, w.fall + dt * 2.6);
-          if (w.hop <= 0 && w.reactT > 0.15) {
+          if (w.hop <= 0 && w.reactT > 0.15 && !w.limp) {
             w.react = Act.Down;
             w.reactT = 0;
             w.spinRate = 0;
@@ -680,7 +691,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
           }
           break;
         case Act.GetUp:
-          w.fall = Math.max(0, 1 - w.reactT / GET_UP);
+          w.fall = Math.min(1, Math.max(0, 1 - w.reactT / GET_UP));
           if (w.reactT > GET_UP) {
             w.fall = 0;
             w.react = w.kind === 'walk' && Math.random() < 0.6 ? Act.Flee : Act.Shake;
@@ -763,6 +774,11 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       if (Math.abs(rel) < 1.9) gaze = Math.max(-1.1, Math.min(1.1, rel));
     }
     w.gaze += (gaze - w.gaze) * Math.min(1, dt * 4);
+
+    /* a ragdoll: where their body goes is where they are (falls.ts) */
+    // (and hit this very frame, they stay put till they're let go of)
+    if (w.struck && w.reactT > 0.1) w.struck = null;
+    if (w.struck || (w.limp && w.react !== Act.GetUp)) continue;
 
     /* pushed about: slides, eases back to where they belong */
     if (w.vx || w.vz) {
@@ -857,7 +873,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
         const list = bins.get((cx + i + 4096) * 8192 + (cz + j + 4096));
         if (!list) continue;
         for (const o of list) {
-          if (o === w || o.seed < w.seed || Math.abs(o.y - w.y) > 1.2) continue;
+          if (o === w || o.seed < w.seed || Math.abs(o.y - w.y) > 1.2 || (w.limp && o.limp)) continue;
           const dx = o.x - w.x;
           const dz = o.z - w.z;
           const d = Math.hypot(dx, dz);
@@ -891,7 +907,9 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
         const side = dx * fz - dz * fx;
         const vx = fx * c.speed + c.kx;
         const vz = fz * c.speed + c.kz;
-        if (Math.hypot(vx, vz) > 3 && !floored(w)) knockPerson(w, vx, vz, true);
+        if (Math.hypot(vx, vz) > 3 && !floored(w)) knockPerson(w, vx, vz, true, true, 'car');
+        // (a ragdoll finds its own way off it)
+        if (w.limp || w.struck) continue;
         // out through the nearer side, or the nearer end
         const outSide = t.wid / 2 + 0.24 - Math.abs(side);
         const outEnd = t.len / 2 + 0.24 - Math.abs(ahead);

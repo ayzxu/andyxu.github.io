@@ -83,6 +83,23 @@ describe('what stands about the city', () => {
     }
   });
 
+  it('plants nothing under a bridge, to come up through its deck, down a street or in a park', () => {
+    let decks = 0;
+    for (const id of ['sanjose', 'pittsburgh']) {
+      const chunks = open(id);
+      const bridges = chunks.flatMap((c) => c.strips.filter((s) => s.bridge));
+      decks += bridges.length;
+      for (const c of chunks)
+        for (const t of [...placeProps(c, planChunk(c.buildings, c.strips, id === 'sanjose'), id === 'sanjose').trees])
+          for (const s of bridges) {
+            const [dx, dz] = [s.bx - s.ax, s.bz - s.az];
+            const k = Math.max(0, Math.min(1, ((t.x - s.ax) * dx + (t.z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+            expect(Math.hypot(s.ax + dx * k - t.x, s.az + dz * k - t.z), `${id} tree at ${t.x.toFixed(1)},${t.z.toFixed(1)}`).toBeGreaterThan(s.half + 1);
+          }
+    }
+    expect(decks).toBeGreaterThan(20);
+  });
+
   it('has a shape for each of them', () => {
     const shapes = propShapes();
     for (const kind of PROPS) {

@@ -10,9 +10,11 @@
    around you always have some. */
 
 import { sfx } from './sfx';
-import { floorAt, groundAt } from './world';
+import { SMASH_SPEED, clearOfBuildings, floorAt, groundAt, postAt, smash } from './world';
 import { network, pointOn, spotAround, waysOn, type Network, type Point, type Route, type Way } from './routes';
 import { CAR_BODIES, CAR_SIZE, type CarBody } from './sportsCars';
+import { rebound, wayOut, type Rolling } from './rebound';
+import { knock, newHarm, showCrash, type Harm } from './harm';
 
 export type CarType = {
   len: number;
@@ -95,9 +97,22 @@ export type Car = {
   braking: boolean;
   /** seconds of hazard lights left, after a knock */
   hazard: number;
-  /** a shove from being run into, m/s, fading */
+  /** knocked loose: sliding (kx, kz), m/s, and turning, rad/s, till its
+      tyres bite and it stops; off the ground, how high and how fast up */
+  loose: boolean;
   kx: number;
   kz: number;
+  kw: number;
+  hop: number;
+  vy: number;
+  /** finding its way back to its lane after that, 0 … 1 (it's there, or never will be) */
+  back: number;
+  /** what running into things has done to it (nothing yet: none) */
+  harm: Harm | null;
+  /** its ride's moving it this frame, not the traffic (carjack.ts) */
+  held: boolean;
+  /** over and above the traffic (what's left of your own car): it goes for good */
+  extra: boolean;
   /** metres from the player, last frame */
   far: number;
   /** seconds held up by someone in the road (negative: just honked) */
@@ -176,7 +191,10 @@ export function placeCar(c: Car, net: Network, route: number, d: number) {
   c.pitch = 0;
   c.yawRate = c.steer = c.dive = c.lean = 0;
   c.hazard = 0;
-  c.kx = c.kz = 0;
+  c.kx = c.kz = c.kw = c.hop = c.vy = 0;
+  c.loose = c.held = c.extra = false;
+  c.back = 1;
+  c.harm = null;
   c.braking = false;
   c.driven = c.parked = false;
   c.shy = 0;
@@ -211,8 +229,16 @@ export function newCar(): Car {
     braking: false,
     hazard: 0,
     wait: 0,
+    loose: false,
     kx: 0,
     kz: 0,
+    kw: 0,
+    hop: 0,
+    vy: 0,
+    back: 1,
+    harm: null,
+    held: false,
+    extra: false,
     far: 0,
     driven: false,
     parked: false,
@@ -343,7 +369,10 @@ export function driveCars(dt: number, blockers: Hazard[]) {
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i];
     // one you're driving, or left parked, isn't the traffic's to move
-    if (c.driven || c.parked) {
+    // (but knocked loose, anything slides)
+    if (c.driven || c.held || c.parked || c.loose) {
+      if (c.loose && !c.driven && !c.held) slide(net, c, dt);
+      c.held = false;
       c.hazard = Math.max(0, c.hazard - dt);
       continue;
     }
@@ -427,26 +456,32 @@ export function driveCars(dt: number, blockers: Hazard[]) {
 
     /* speed up gently, brake harder; the body pitches on its springs */
     const before = c.speed;
+    // (shaken up: a moment before it's off again, and gently at first)
+    if (c.back < 1) want = c.hazard > 2 ? 0 : Math.min(want, 4.5);
     c.braking = want < c.speed - 0.3;
     c.speed += Math.max(-7 * dt, Math.min(2.6 * dt, want - c.speed));
     c.speed = Math.max(0, c.speed);
     const accel = (c.speed - before) / dt;
     c.dive += (Math.max(-0.035, Math.min(0.045, -accel * 0.0065)) - c.dive) * Math.min(1, dt * 5);
-    advance(net, c, c.speed * dt);
     c.rolled += c.speed * dt;
+    if (c.back < 1) {
+      rejoin(net, c, type, dt);
+      if (c.far < 450) sit(c, type, fx, fz, dt);
+      c.hazard = Math.max(0, c.hazard - dt);
+      continue;
+    }
+    advance(net, c, c.speed * dt);
 
     /* follow the road, easing into the lane (and back from a knock) */
     target(net, c, p);
     const px = c.x;
     const pz = c.z;
-    c.x += (p.x - c.x) * Math.min(1, dt * 4) + c.kx * dt;
-    c.z += (p.z - c.z) * Math.min(1, dt * 4) + c.kz * dt;
-    c.kx *= Math.exp(-dt * 3);
-    c.kz *= Math.exp(-dt * 3);
+    c.x += (p.x - c.x) * Math.min(1, dt * 4);
+    c.z += (p.z - c.z) * Math.min(1, dt * 4);
     const mx = c.x - px;
     const mz = c.z - pz;
     const yaw0 = c.yaw;
-    if (mx * mx + mz * mz > 1e-5 && Math.hypot(c.kx, c.kz) < 1) {
+    if (mx * mx + mz * mz > 1e-5) {
       const yaw = Math.atan2(mx, mz);
       c.yaw += Math.atan2(Math.sin(yaw - c.yaw), Math.cos(yaw - c.yaw)) * Math.min(1, dt * 7);
     }
@@ -458,16 +493,59 @@ export function driveCars(dt: number, blockers: Hazard[]) {
     c.hazard = Math.max(0, c.hazard - dt);
 
     /* on the road surface, nose up or down with the hill (close by only) */
-    if (c.far < 450) {
-      const f = floorAt(c.x, c.z, c.y + 0.9).y;
-      c.y += (f - c.y) * Math.min(1, dt * 10);
-      const half = type.wheelbase / 2;
-      const fy = floorAt(c.x + fx * half, c.z + fz * half, c.y + 0.9).y;
-      const by = floorAt(c.x - fx * half, c.z - fz * half, c.y + 0.9).y;
-      c.y = Math.max(c.y, (fy + by) / 2 - 0.02);
-      c.pitch += (Math.atan2(fy - by, 2 * half) - c.pitch) * Math.min(1, dt * 8);
-    }
+    if (c.far < 450) sit(c, type, fx, fz, dt);
   }
+}
+
+/** Seconds it'll spend trying to get back on the road before it's left where it is */
+const GIVES_UP = 14;
+
+/** Knocked off its line: driven back to it, steering for a point a little way
+    along its lane, round in a circle first if it's been left facing the wrong way */
+function rejoin(net: Network, c: Car, t: CarType, dt: number) {
+  target(net, c, p);
+  const off = Math.hypot(p.x - c.x, p.z - c.z);
+  const [ux, uz] = [p.ux * c.dir, p.uz * c.dir];
+  // (far enough along that it can't be stuck going round and round it)
+  const far = 5 + Math.min(4, off * 1.2);
+  const past = (c.x - p.x) * ux + (c.z - p.z) * uz;
+  const ax = p.x + ux * (far + Math.max(0, past)) - c.x;
+  const az = p.z + uz * (far + Math.max(0, past)) - c.z;
+  const turn = Math.atan2(ax, az) - c.yaw;
+  const err = Math.atan2(Math.sin(turn), Math.cos(turn));
+  const steer = Math.max(-0.62, Math.min(0.62, err * 1.4));
+  c.steer += (steer - c.steer) * Math.min(1, dt * 5);
+  c.yawRate = (c.speed * Math.tan(c.steer)) / t.wheelbase;
+  c.yaw += c.yawRate * dt;
+  c.lean += (0 - c.lean) * Math.min(1, dt * 4);
+  const fx = Math.sin(c.yaw);
+  const fz = Math.cos(c.yaw);
+  const nose = t.len / 2 - t.wid / 2;
+  if (c.speed > 0.3 && !clearOfBuildings(c.x + fx * nose, c.z + fz * nose, t.wid / 2 - 0.3, c.y)) c.back = 1.01;
+  c.x += fx * c.speed * dt;
+  c.z += fz * c.speed * dt;
+  // (it's as far along the road as it's got, not as far as it's driven)
+  advance(net, c, Math.min(1.5 * c.speed * dt + 0.01, Math.max(0, past)));
+  if (off < 0.45 && fx * ux + fz * uz > 0.95) c.back = 1;
+  else if (c.hazard < 2) c.back += dt / GIVES_UP;
+  if (c.back > 1) {
+    c.back = 1;
+    c.parked = true;
+    c.speed = 0;
+  }
+}
+
+/** On whatever's under it, nose up or down with it */
+function sit(c: Car, type: CarType, fx: number, fz: number, dt: number) {
+  const at = c.y - c.hop;
+  const f = floorAt(c.x, c.z, at + 0.9).y;
+  let y = at + (f - at) * Math.min(1, dt * 10);
+  const half = type.wheelbase / 2;
+  const fy = floorAt(c.x + fx * half, c.z + fz * half, y + 0.9).y;
+  const by = floorAt(c.x - fx * half, c.z - fz * half, y + 0.9).y;
+  y = Math.max(y, (fy + by) / 2 - 0.02);
+  c.y = y + c.hop;
+  c.pitch += (Math.atan2(fy - by, 2 * half) - c.pitch) * Math.min(1, dt * 8);
 }
 
 /** Bring a car that's wandered far off back to the roads near (x, z), out of
@@ -525,16 +603,203 @@ export function outOfCars(x: number, z: number, r: number, y: number, ok: (x: nu
   return null;
 }
 
-/** The hardest a car's hit counts for, m/s */
-const HARDEST = 38;
+/* --- Knocked about ------------------------------------------------------------------- */
 
-/** Run into a car at (vx, vz) m/s: it's shoved, stops, and puts its hazards on */
-export function bumpCar(c: Car, vx: number, vz: number) {
-  if (c.hazard > 3.6) return; // one knock at a time
-  // (no harder than anything but a sports car could: it isn't knocked into the river)
-  const k = (c.type === BUS ? 0.05 : 0.22) * Math.min(1, HARDEST / Math.max(1, Math.hypot(vx, vz)));
-  c.kx += vx * k;
-  c.kz += vz * k;
-  c.speed *= 0.3;
-  c.hazard = 4;
+/** What they weigh, kg, and how much more than a sedan it takes to break them */
+const MASS = [1450, 1200, 2000, 2300, 11000, 1500, 1400, 1450, 1500];
+const TOUGH = [1, 0.95, 1.25, 1.35, 2.6, 1, 1, 1, 1];
+export const massOf = (type: number) => MASS[type] ?? 1450;
+export const toughOf = (type: number) => TOUGH[type] ?? 1;
+
+/** The hardest two meet, as far as either is concerned, m/s: past this, the rest just goes out of the one that hit */
+export const HARDEST = 24;
+/** Shoved less than this, it stays on its way */
+const JUST_A_TOUCH = 0.6;
+
+/** A car as something rolling along, to run into (rebound.ts) */
+export function rollingOf(c: Car): Rolling {
+  const t = CAR_TYPES[c.type];
+  return { x: c.x, z: c.z, vx: Math.sin(c.yaw) * c.speed + c.kx, vz: Math.cos(c.yaw) * c.speed + c.kz, w: c.kw, mass: massOf(c.type), len: t.len, wid: t.wid };
+}
+
+/** A car's speeds after something ran into it: knocked loose, if it was more than a touch, with its hazards on */
+export function sendOff(c: Car, after: Rolling, dv: number) {
+  if (dv < JUST_A_TOUCH && !c.loose) return;
+  const f = c.driven || c.held ? c.speed : 0;
+  // (one with its own ride has the rest of its speed there: this is what's on top)
+  c.kx = after.vx - Math.sin(c.yaw) * f;
+  c.kz = after.vz - Math.cos(c.yaw) * f;
+  c.kw = Math.max(-5, Math.min(5, after.w));
+  if (!f) c.speed = 0;
+  c.loose = true;
+  if (dv > 1.5) c.hazard = 4;
+}
+
+/** What a knock of `dv` m/s at (px, pz) does to a car. Returns what it cost it (0 … 1). */
+export function hurtCar(c: Car, dv: number, px: number, pz: number): number {
+  const t = CAR_TYPES[c.type];
+  const fx = Math.sin(c.yaw);
+  const fz = Math.cos(c.yaw);
+  const dx = px - c.x;
+  const dz = pz - c.z;
+  c.harm ??= newHarm(String(c.type));
+  showCrash(px, c.y + 0.55, pz, c.kx, c.kz, dv);
+  return knock(c.harm, dv, (dx * fx + dz * fz) / (t.len / 2), (dx * fz - dz * fx) / (t.wid / 2), toughOf(c.type));
+}
+
+const toward0 = (v: number, by: number) => Math.sign(v) * Math.max(0, Math.abs(v) - by);
+
+/** A frame of a car knocked loose: over the ground on locked tyres (or
+    through the air), into whatever's there, till it stops */
+function slide(net: Network, c: Car, dt: number) {
+  const t = CAR_TYPES[c.type];
+  let fx = Math.sin(c.yaw);
+  let fz = Math.cos(c.yaw);
+  if (c.hop > 0 || c.vy > 0) {
+    c.vy -= 13 * dt;
+    c.hop += c.vy * dt;
+    if (c.hop <= 0) {
+      c.hop = 0;
+      if (c.vy < -2.5) sfx('crash', c.x, c.y + 0.4, c.z, Math.min(1.2, -c.vy / 6));
+      c.dive += c.vy * 0.012;
+      c.vy = c.vy < -3 ? -c.vy * 0.22 : 0;
+    }
+  } else {
+    // (tyres hold sideways better than they do along)
+    const along = toward0(c.kx * fx + c.kz * fz, 6.5 * dt);
+    const across = toward0(c.kx * fz - c.kz * fx, 8.5 * dt);
+    c.kx = fx * along + fz * across;
+    c.kz = fz * along - fx * across;
+    c.kw = toward0(c.kw * Math.exp(-dt * 1.2), 2.2 * dt);
+    c.rolled += along * dt;
+  }
+  c.dive += (0 - c.dive) * Math.min(1, dt * 5);
+  c.lean += (Math.max(-0.09, Math.min(0.09, (c.kx * fz - c.kz * fx) * 0.012)) - c.lean) * Math.min(1, dt * 7);
+  c.braking = true;
+  c.signal = 0;
+
+  const half = t.wid / 2;
+  const reach = t.len / 2 - half;
+  const ends = t.len > 8 ? [reach, reach / 3, -reach / 3, -reach] : [reach, 0, -reach];
+  /** which of a car's ends would be in something, turned to `yaw` at (x, z), give or take `slack` */
+  let slack = 0.1;
+  // (looked for round the outside of each, and again further in: the corner of a building can come between the first lot)
+  const clear = (x: number, z: number) => clearOfBuildings(x, z, half - slack, c.y) && clearOfBuildings(x, z, (half - slack) * 0.6, c.y);
+  const walls = (x: number, z: number, yaw: number) => ends.find((a) => !clear(x + Math.sin(yaw) * a, z + Math.cos(yaw) * a));
+  // (already touching: it may stay as close as it is, no closer. In it: out it comes)
+  while (slack < 0.3 && walls(c.x, c.z, c.yaw) !== undefined) slack += 0.05;
+  if (c.kw && walls(c.x, c.z, c.yaw) === undefined && walls(c.x, c.z, c.yaw + c.kw * dt) !== undefined) c.kw *= -0.3;
+  c.yaw += c.kw * dt;
+  fx = Math.sin(c.yaw);
+  fz = Math.cos(c.yaw);
+
+  const v = Math.hypot(c.kx, c.kz);
+  const n = Math.max(1, Math.ceil((v * dt) / 0.35));
+  for (let i = 0; i < n; i++) {
+    const dx = (c.kx * dt) / n;
+    const dz = (c.kz * dt) / n;
+    const stuck = walls(c.x, c.z, c.yaw) !== undefined;
+    const a = stuck ? undefined : walls(c.x + dx, c.z + dz, c.yaw);
+    if (a !== undefined) {
+      // into a wall: back off it, the way it's facing as near as we know
+      const alongX = walls(c.x + dx, c.z, c.yaw) === undefined;
+      const alongZ = !alongX && walls(c.x, c.z + dz, c.yaw) === undefined;
+      const lost = alongX ? Math.abs(c.kz) : alongZ ? Math.abs(c.kx) : v;
+      if (!alongX) c.kx *= -0.35;
+      if (!alongZ) c.kz *= -0.35;
+      c.kw *= 0.6;
+      if (lost > 1.5) {
+        sfx('crash', c.x, c.y + 0.6, c.z, lost / 14);
+        hurtCar(c, lost * 1.3, c.x + fx * a + (dx / (v * dt)) * n * half, c.z + fz * a + (dz / (v * dt)) * n * half);
+      }
+      break;
+    }
+    let held = false;
+    if (!stuck)
+      for (const e of ends) {
+        const cx = c.x + dx + fx * e;
+        const cz = c.z + dz + fz * e;
+        const post = postAt(cx, cz, half, c.y);
+        if (!post) continue;
+        const now = Math.hypot(c.kx, c.kz);
+        if (now >= SMASH_SPEED * 0.8 && smash(post, c.kx, c.kz)) {
+          c.kx *= 0.85;
+          c.kz *= 0.85;
+          continue;
+        }
+        // off a trunk or a post it can't knock down
+        const ox = cx - post.x;
+        const oz = cz - post.z;
+        const o = Math.hypot(ox, oz) || 1;
+        const into = (c.kx * ox + c.kz * oz) / o;
+        if (into >= 0) continue;
+        c.kx -= (1.3 * into * ox) / o;
+        c.kz -= (1.3 * into * oz) / o;
+        c.kw += Math.sign(e) * into * ((ox * fz - oz * fx) / o) * -0.08;
+        if (into < -1.5) hurtCar(c, -into, post.x, post.z);
+        held = true;
+        break;
+      }
+    if (held) break;
+    c.x += dx;
+    c.z += dz;
+    if (shunt(c, ends, half)) break;
+  }
+  if (c.far < 450) sit(c, t, fx, fz, dt);
+
+  if (c.hop > 0 || c.vy > 0 || Math.hypot(c.kx, c.kz) > 0.15 || Math.abs(c.kw) > 0.08) return;
+  c.loose = false;
+  c.kx = c.kz = c.kw = c.vy = 0;
+  if (c.parked) return;
+  /* back to its lane: from the nearest part of the road it was on */
+  const r = net.routes[c.route];
+  const a = r.cum[Math.max(0, Math.min(r.cum.length - 1, c.next - c.dir))];
+  const b = r.cum[c.next];
+  let best = Infinity;
+  let d = c.d;
+  for (let k = 0; k <= 24; k++) {
+    const q = a + ((b - a) * k) / 24;
+    pointOn(r, q, tp);
+    const off = Math.hypot(tp.x - c.x, tp.z - c.z);
+    if (off < best) {
+      best = off;
+      d = q;
+    }
+  }
+  c.d = d;
+  c.back = 0;
+  target(net, c, tp);
+  // (too far off it, or something in the way: there it stays)
+  const off = Math.hypot(tp.x - c.x, tp.z - c.z);
+  if (off > 9 || (off > 3 && !clearOfBuildings((tp.x + c.x) / 2, (tp.z + c.z) / 2, half, c.y))) c.parked = true;
+}
+
+/** Into another car, sliding: they knock each other off. True if it met one it was going into */
+function shunt(c: Car, ends: number[], half: number): boolean {
+  if (c.hop > 1.2) return false;
+  const fx = Math.sin(c.yaw);
+  const fz = Math.cos(c.yaw);
+  for (const e of ends) {
+    const cx = c.x + fx * e;
+    const cz = c.z + fz * e;
+    const o = carAt(cx, cz, half - 0.05, c.y, c);
+    if (!o || o.driven || o.held) continue; // (yours sees to it itself: drive.ts)
+    const t = CAR_TYPES[o.type];
+    const [nx, nz] = wayOut(o.x, o.z, o.yaw, t.len, t.wid, cx, cz);
+    const px = cx - nx * half;
+    const pz = cz - nz * half;
+    const a = rollingOf(c);
+    const b = rollingOf(o);
+    const hit = rebound(a, b, nx, nz, px, pz, HARDEST);
+    if (!hit) continue;
+    sendOff(c, a, 9);
+    sendOff(o, b, hit[1]);
+    if (hit[0] > 1.5) {
+      sfx('carHit', px, c.y + 0.6, pz, hit[0] / 10);
+      hurtCar(c, hit[0], px, pz);
+      hurtCar(o, hit[1], px, pz);
+    }
+    return true;
+  }
+  return false;
 }

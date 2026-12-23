@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ballClear, CAM_CLEAR, cameraFits, cameraRoom, NEAR, NEAR_MIN, nearFor, viewSides, type Solid } from '../camera';
+import { ballClear, CAM_CLEAR, cameraFits, cameraRoom, NEAR, NEAR_MIN, nearFor, viewSides, type Solid, shoulder, ZOOM_IN, ZOOM_OUT } from '../camera';
 import { BUILDINGS, clearOfBuildings, isFree, outOfPosts, postAt, solidAt, standAt } from '../world';
 
 /** a wall: everything with z < 0 is solid (and the ground below y = 0) */
@@ -147,5 +147,31 @@ describe('a broken number', () => {
       expect(postAt(0, 0, v, 0)).toBeNull();
       expect(outOfPosts(v, v, 0.45, 0)).toBeNull();
     }
+  });
+});
+
+describe('zoomed right in, over the shoulder', () => {
+  it('comes round to the right as it comes in, and not at all from where it usually is', () => {
+    expect(shoulder(5.2, 60, 1.7)).toEqual({ in: 0, side: 0, down: 0 });
+    expect(shoulder(ZOOM_OUT, 60, 1.7).side).toBe(0);
+    let last = 0;
+    for (let z = 4; z >= ZOOM_IN; z -= 0.1) {
+      const { side } = shoulder(z, 60, 1.7);
+      expect(side).toBeGreaterThanOrEqual(last);
+      // (a notch of the wheel never throws it across)
+      expect(side - last).toBeLessThan(0.05);
+      last = side;
+    }
+    expect(last).toBeCloseTo(0.58, 5);
+  });
+
+  it('keeps you in the picture, to the left of it, on any screen', () => {
+    for (const aspect of [0.46, 0.75, 1, 1.33, 1.78, 2.3])
+      for (const fov of [40, 60, 75]) {
+        // how far across from the middle your spine is (1: the edge)
+        const across = shoulder(ZOOM_IN, fov, aspect).side / (ZOOM_IN * Math.tan((fov * Math.PI) / 360) * aspect);
+        expect(across).toBeGreaterThan(0.2);
+        expect(across).toBeLessThan(0.61);
+      }
   });
 });

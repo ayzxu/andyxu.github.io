@@ -147,7 +147,7 @@ function drawBlips(g: CanvasRenderingContext2D, v: MapView, w: number, h: number
     g.stroke();
   };
   for (const o of mapBlips.others) dot(o.x, o.z, 5.5, '#5cc8ff');
-  if (s.mode !== 'ride') drawRide(g, ...toScreen(v, w, h, s.ride.x, s.ride.z));
+  if (s.mode !== 'ride' && !s.ride.gone) drawRide(g, ...toScreen(v, w, h, s.ride.x, s.ride.z));
   if (picked) {
     const [px, py] = toScreen(v, w, h, picked.x, picked.z);
     const bob = Math.sin(t * 4) * 1.5;

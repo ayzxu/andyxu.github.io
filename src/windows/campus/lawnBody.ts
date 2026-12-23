@@ -8,22 +8,25 @@
      Carry), so nothing stops dead and starts again;
    - the feet are in the world (footwork.ts): put down and left there, the
      legs bent to reach them, the hips as low as that and the pose ask, sunk
-     into a landing and up out of it;
+     into a landing and up out of it. Running, the legs are gait.ts's
+     stride, foot for foot with the ones in the world, and the hips ride as
+     high as it has them: up out of the stance, and down into it again;
    - the weight goes with it: tipped into a start, back against a stop, over
      into a cut to one side;
    - the eyes are on the ball;
    - and the hands (or the forearms) are on it as it's played (contact.ts).
 
-   Nothing here is allocated a frame. */
+   Nothing here is allocated a frame but a run's stride. */
 
 import * as THREE from 'three';
 import { Act, type Person } from './crowdSim';
 import { ROOM, applyTouch, footTo, holdIn, notePalms, fromBody, reachRig, toBody, toTorso, touchOf, type Legs } from './contact';
-import type { Pose } from './crowdPose';
+import type { Limb, Pose } from './crowdPose';
 import { SPIKE_HIT } from './lawnMoves';
 import { heldBy, motionClock, palmOf, reach, type Arms } from './npcMotion';
 import { SPRAWL_REACH, makeSprawl, offFeet, sprawl } from './sprawl';
 import { ANKLE, CROUCH, Carry, bob, makeFeet, stepFeet, type Feet, type Stand } from './footwork';
+import { hipHeight, legAt, strideAt, type Leg, type LegSize, type Stride } from './gait';
 import { groundAt } from './world';
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -66,6 +69,8 @@ type Body = {
   carry: Carry;
   /** the arms again, once they're on what they're touching: taking hold and letting go run on too */
   arms: Carry;
+  /** and the legs, once they're to their feet: pushed off, landed on, a foot let go of */
+  legs: Carry;
   move: string;
   react: Act;
   /** since they took off for a spike (s; more than SPIKE_AIR: they're down) */
@@ -80,11 +85,12 @@ type Body = {
   fall: number;
   was: number;
   air: boolean;
-  /** how far the hips are held down for the legs to reach */
+  /** how far the hips are held down for the legs to reach, and how fast that's changing */
   low: number;
-  /** how much of a run it is (0 … 1), and how fast that's changing */
-  run: number;
-  runV: number;
+  lowV: number;
+  /** how far the trunk's turned to the ball on the run, and how fast that's changing */
+  turned: number;
+  turnedV: number;
   /** down for a low ball (m), and how fast that's changing */
   stoop: number;
   stoopV: number;
@@ -103,6 +109,11 @@ type Body = {
 const bodies = new WeakMap<Person, Body>();
 const told = new Float64Array(N);
 const reached = new Float64Array(8);
+const stepped = new Float64Array(8);
+/** How quickly a leg that's been asked to be somewhere else is there (footwork.ts Carry's `quick`), and the most it
+    changes its speed by in a frame without being: a run's own is well inside it */
+const LEGS_QUICK = 22;
+const legFlick = (dt: number) => 0.05 + 5 * dt;
 const at = [0, 0, 0];
 /** a dive, this frame's */
 const dive = makeSprawl();
@@ -110,7 +121,7 @@ const stand: Stand = { x: 0, z: 0, yaw: 0, size: 1, half: HALF, air: false };
 
 function bodyOf(w: Person): Body {
   let b = bodies.get(w);
-  if (!b) bodies.set(w, (b = { frame: -10, feet: makeFeet(), carry: new Carry(N), arms: new Carry(8), move: '', react: Act.None, fly: 9, t: 0, look: { t: 0, tv: 0, n: 0, nv: 0 }, dip: 0, dipV: 0, fall: 0, was: 0, air: false, low: 0, run: 0, runV: 0, stoop: 0, stoopV: 0, rise: 0, riseV: 0, lx: 0, lz: 0, lvx: 0, lvz: 0, hold: 0 }));
+  if (!b) bodies.set(w, (b = { frame: -10, feet: makeFeet(), carry: new Carry(N), arms: new Carry(8), legs: new Carry(8), move: '', react: Act.None, fly: 9, t: 0, look: { t: 0, tv: 0, n: 0, nv: 0 }, dip: 0, dipV: 0, fall: 0, was: 0, air: false, low: 0, lowV: 0, turned: 0, turnedV: 0, stoop: 0, stoopV: 0, rise: 0, riseV: 0, lx: 0, lz: 0, lvx: 0, lvz: 0, hold: 0 }));
   return b;
 }
 
@@ -185,6 +196,18 @@ function quickFor(move: string): number {
   }
 }
 
+/** The trunk brought some of the way round to the ball, `way` off (rad, + to the left), as far as it's a run */
+function turnTo(b: { turned: number; turnedV: number }, way: number, run: number, dt: number) {
+  // (one that's right behind them they look round for, but don't run wrung round to it)
+  const to = clamp(TO_BALL * way, -TO_BALL_MOST, TO_BALL_MOST) * (1 - 0.7 * smooth(1.9, 2.9, Math.abs(way))) * run;
+  if (dt <= 0) return;
+  const e = Math.exp(-9 * dt);
+  const d = b.turned - to;
+  const j = b.turnedV + 9 * d;
+  b.turned = to + (d + j * dt) * e;
+  b.turnedV = (b.turnedV - j * 9 * dt) * e;
+}
+
 /** The eyes brought to where they're wanted, without a jerk */
 function turnEyes(l: Look, turn: number, nod: number, dt: number, w = 15) {
   const e = Math.exp(-w * dt);
@@ -221,6 +244,103 @@ function reachDown(hips: number, len: number, dx: number, dz: number, up: number
   return Math.max(0, hips - top);
 }
 
+/** The most the hips come down for a leg to get to its foot (m, size 1): past it, the foot's let go of (footwork.ts) */
+const LOWEST = 0.12;
+/** how quickly they do (per second): no foot has them bobbing down after it */
+const LOWER = 13;
+
+/* A run's legs: gait.ts's stride at the speed and on the clock the feet in
+   the world are going at, so the two are foot for foot. The stride has the
+   leg as it swings through (as far as it's a run), and puts the foot down;
+   then it's one of the feet in the world, and stays where it was put. */
+const runLegs: LegSize = { thigh: 0, shin: 0, foot: ANKLE, toe: 0.16, heel: 0.07 };
+const strideLeg: Leg = { hip: 0, knee: 0, ankle: 0 };
+let stride: Stride | null = null;
+/** the way it's going, over the ground */
+let wayX = 0;
+let wayZ = 0;
+
+/** The stride they're in, if they're running at all, facing (sin, cos): how high it has the hips (m, size 1) */
+function running(f: Feet, thigh: number, shin: number, size: number, sin: number, cos: number): number {
+  stride = null;
+  if (f.run <= 0.001 || f.w <= 0) return 0;
+  runLegs.thigh = thigh;
+  runLegs.shin = shin;
+  // (along the way they're going, if they're not turned right to it yet; the hips only turn so far)
+  const way = clamp(Math.atan2(f.vx * cos - f.vz * sin, f.vx * sin + f.vz * cos), -0.8, 0.8);
+  wayX = sin * Math.cos(way) + cos * Math.sin(way);
+  wayZ = cos * Math.cos(way) - sin * Math.sin(way);
+  stride = strideAt(Math.hypot(f.vx, f.vz) / size, runLegs, f.cad);
+  return hipHeight(stride, f.phase);
+}
+
+/** Where foot `i`'s ankle is (world x and z, and its height over the ground
+    under it), under a hip joint at (hx, hz): where it's been put down, or
+    on its way through, as far as it's a run, where the stride has it. Its
+    tip's what's returned */
+const ankle = [0, 0, 0];
+function ankleAt(f: Feet, i: number, hx: number, hz: number, hips: number, out: number, size: number, sin: number, cos: number): number {
+  let tip = f.tip[i];
+  ankle[0] = f.ankle[i * 3];
+  ankle[1] = f.ankle[i * 3 + 1];
+  ankle[2] = f.ankle[i * 3 + 2];
+  const down = f.down[i];
+  if (!stride || (down && !f.landed[i])) return tip;
+  legAt(stride, f.phase + i * 0.5, strideLeg);
+  const { hip, knee } = strideLeg;
+  const on = -(runLegs.thigh * Math.sin(hip) + runLegs.shin * Math.sin(hip + knee)) * size;
+  const under = runLegs.thigh * Math.cos(hip) + runLegs.shin * Math.cos(hip + knee);
+  // (the feet in under the middle)
+  const inward = (i === 0 ? -1 : 1) * (out - 0.07) * size;
+  // (let go of the ground first, then over to it)
+  const k = f.run * (down ? 1 : smooth(0, 0.35, f.u[i]));
+  const x = mix(ankle[0], hx + wayX * on + cos * inward, k);
+  const z = mix(ankle[2], hz + wayZ * on - sin * inward, k);
+  if (down) {
+    // (just put down: here, where the stride had it)
+    f.px[i] += x - ankle[0];
+    f.pz[i] += z - ankle[2];
+    f.ankle[i * 3] = x;
+    f.ankle[i * 3 + 2] = z;
+  } else {
+    ankle[1] = mix(ankle[1], (hips - under) * size, k);
+    tip = mix(tip, hip + knee + strideLeg.ankle, k);
+  }
+  ankle[0] = x;
+  ankle[2] = z;
+  return tip;
+}
+
+/** The least there is from the hip down to an ankle (m), and the furthest out
+    to the side a leg goes for its foot, as a share of how far down it is */
+const FOLDED = 0.36;
+const SPLAY = 0.5;
+/** A leg eases out to its full length from this much of it, and never quite
+    gets there: dead straight, a knee snaps */
+const EASES = 0.93;
+const FULL = 0.995;
+
+/** An ankle at (x, y, z) on the body, brought to where a leg goes: no
+    further out to the side, nor folded up under the hip, nor stretched out
+    after it (a knee's never up by the ear) */
+function within(p: { x: number; y: number; z: number }, side: number, legs: Legs) {
+  const y = Math.min(p.y - legs.hy, -FOLDED);
+  const x = clamp(p.x - side * legs.hx, SPLAY * y, -SPLAY * y);
+  const z = p.z - legs.hz;
+  const d = Math.hypot(x, y, z);
+  const len = legs.thigh + legs.shin;
+  const near = EASES * len;
+  const k = d <= near ? 1 : (near + (FULL - EASES) * len * (1 - Math.exp(-(d - near) / ((FULL - EASES) * len)))) / d;
+  p.x = side * legs.hx + x * k;
+  p.y = legs.hy + y * k;
+  p.z = legs.hz + z * k;
+}
+const goal = { x: 0, y: 0, z: 0 };
+
+/** How far round to the ball the trunk goes on the run, of the way there is to go, and at most (rad) */
+const TO_BALL = 0.38;
+const TO_BALL_MOST = 0.45;
+
 /**
  * One of them, as they're to be drawn: `pose` as poseOf left it, in and out
  * (the angles), `at` where they're drawn from their spot.
@@ -234,8 +354,9 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
     f.live = false;
     b.carry.reset();
     b.arms.reset();
+    b.legs.reset();
     b.look.t = b.look.n = b.look.tv = b.look.nv = 0;
-    b.dip = b.dipV = b.low = b.runV = b.stoop = b.stoopV = b.rise = b.riseV = b.lx = b.lz = b.lvx = b.lvz = 0;
+    b.dip = b.dipV = b.low = b.lowV = b.turned = b.turnedV = b.stoop = b.stoopV = b.rise = b.riseV = b.lx = b.lz = b.lvx = b.lvz = 0;
     b.hold = heldBy.has(w) ? 1 : 0;
     b.fly = 9;
     b.air = false;
@@ -279,7 +400,7 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   if (!upright) {
     // (knocked over: a heap, the reaction's own)
     f.live = false;
-    b.dip = b.dipV = b.low = 0;
+    b.dip = b.dipV = b.low = b.lowV = b.turned = b.turnedV = 0;
     o.bend = o.twist = o.side = o.roll = 0;
     return;
   }
@@ -362,28 +483,21 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   stepFeet(f, stand, dt);
   // (the arms swing with them: crowdPose's, by this)
   w.phase = Math.PI * 2 * (f.phase + 0.25);
-  const pace = Math.hypot(f.vx, f.vz);
-  // (out of the stance and into a run over a few steps' worth, not at once)
-  const go = smooth(2.1, 3.8, f.vx * sin + f.vz * cos) * (pace > 0.1 ? 1 : 0);
-  if (fresh || dt <= 0) b.run = go;
-  else {
-    const e = Math.exp(-11 * dt);
-    const d = b.run - go;
-    const j = b.runV + 11 * d;
-    b.run = go + (d + j * dt) * e;
-    b.runV = (b.runV - j * 11 * dt) * e;
-  }
-  p.run = clamp(b.run, 0, 1);
+  p.run = f.run;
+  const ran = running(f, legs.thigh, legs.shin, size, sin, cos);
 
   /* the hips: as low as they're asked, sunk into a landing, and low enough
      for the legs to get to where the feet are */
-  o.lift += jump + b.dip * stood + bob(f, size) * f.w;
+  o.lift = mix(o.lift + bob(f, size) * f.w, ran - legs.hy * Math.cos(o.lean), stride ? f.run * f.w : 0);
+  o.lift += jump + b.dip * stood;
   const len = legs.thigh + legs.shin;
   const g0 = w.y + w.hop;
   const hipsUp = (legs.hy * Math.cos(o.lean) + o.lift) * size + g0;
   let need = 0;
   if (f.w > 0) {
     for (let i = 0; i < 2; i++) {
+      // (one on its way through needn't be got to yet)
+      if (!f.down[i]) continue;
       const s = (i === 0 ? legs.hx : -legs.hx) * size;
       const hx = w.x + drawAt.gx + cos * s + sin * Math.sin(o.lean) * legs.hy * size;
       const hz = w.z + drawAt.gz - sin * s + cos * Math.sin(o.lean) * legs.hy * size;
@@ -391,9 +505,15 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
       need = Math.max(need, reachDown(hipsUp - gy, len * size, f.ankle[i * 3] - hx, f.ankle[i * 3 + 2] - hz, f.ankle[i * 3 + 1]));
     }
   }
-  need = Math.min(need, 0.3 * size);
+  need = Math.min(need, LOWEST * size) * (1 - f.run);
   if (fresh || dt <= 0) b.low = need;
-  else b.low += (need - b.low) * (1 - Math.exp(-dt * (need > b.low ? 38 : 9)));
+  else {
+    const e = Math.exp(-LOWER * dt);
+    const d = b.low - need;
+    const j = b.lowV + LOWER * d;
+    b.low = need + (d + j * dt) * e;
+    b.lowV = (b.lowV - j * LOWER * dt) * e;
+  }
   o.lift -= (b.low / size) * f.w;
 
   /* down for a low one: the knees, not just the arms */
@@ -432,8 +552,11 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
     o.bend = (o.bend ?? 0) + 0.7 * b.stoop;
   }
 
-  /* the eyes on the ball */
+  /* the eyes on the ball, and on the run the shoulders some of the way round to it */
   const eyes = p.eyes;
+  const toBall = eyes && f.run > 0 && !diving ? wrap(Math.atan2(eyes[0] - w.x, eyes[2] - w.z) - yaw) : 0;
+  turnTo(b, toBall, f.run, dt);
+  o.twist = (o.twist ?? 0) + b.turned;
   let turn = 0;
   let nod = 0;
   let see = 0;
@@ -500,20 +623,47 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
     const s = i === 0 ? 1 : -1;
     // (or out behind them, in a dive)
     const k = dive.flat;
+    const j = i * 4;
     l.rx = mix(-0.1 - 0.2 * tuck + s * 0.08 * (0.4 + tuck) - 0.4 * Math.max(0, o.lean), l.rx, k);
     l.rz = mix(s * 0.08, l.rz, k);
     l.bend = Math.max(0, mix(0.22 + 1.05 * tuck + (i === 0 ? 0 : 0.15 * tuck), l.bend, k));
     l.end = mix(0.5, l.end, k);
-    if (f.w <= 0) continue;
-    const x = f.ankle[i * 3];
-    const z = f.ankle[i * 3 + 2];
-    toBody(w, o, size, x, groundAt(x, z) + f.ankle[i * 3 + 1], z, at, drawAt.gx, drawAt.gz);
-    const end = l.end;
-    footTo(l, s as 1 | -1, legs, at[0], at[1], at[2], f.w, o.lean);
-    // (the sole as the step has it: flat on the ground, or tipped about the toe)
-    l.end = mix(end, f.tip[i] - (l.rx + l.bend + o.lean), f.w);
+    if (f.w > 0) footOn(w, o, l, i, f, ran, size, sin, cos, legs, drawAt);
+    stepped[j] = l.rx;
+    stepped[j + 1] = l.rz;
+    stepped[j + 2] = l.bend;
+    stepped[j + 3] = l.end;
+  }
+  // (and one that has to be somewhere else, all of a sudden, goes there: no knee snaps)
+  b.legs.quick = LEGS_QUICK;
+  b.legs.step(stepped, dt, false, legFlick(dt));
+  const ls = b.legs.shown;
+  for (let i = 0; i < 2; i++) {
+    const l = i === 0 ? o.legL : o.legR;
+    const j = i * 4;
+    l.rx = ls[j];
+    l.rz = ls[j + 1];
+    l.bend = Math.max(0, ls[j + 2]);
+    l.end = ls[j + 3];
   }
   notePalms(w, o, size, arms, drawAt.gx, drawAt.gz, legs);
+}
+
+/** Their leg `i`, `l`, bent to put its foot where it is, as far as they're stood on it */
+function footOn(w: Person, o: Pose, l: Limb, i: number, f: Feet, ran: number, size: number, sin: number, cos: number, legs: Legs, drawAt: { gx: number; gz: number }) {
+  const s = i === 0 ? 1 : -1;
+  const hx = w.x + drawAt.gx + (cos * s * legs.hx + sin * Math.sin(o.lean) * legs.hy) * size;
+  const hz = w.z + drawAt.gz + (-sin * s * legs.hx + cos * Math.sin(o.lean) * legs.hy) * size;
+  const tip = ankleAt(f, i, hx, hz, ran, legs.hx, size, sin, cos);
+  toBody(w, o, size, ankle[0], groundAt(ankle[0], ankle[2]) + ankle[1], ankle[2], at, drawAt.gx, drawAt.gz);
+  goal.x = at[0];
+  goal.y = at[1];
+  goal.z = at[2];
+  within(goal, s, legs);
+  const end = l.end;
+  footTo(l, s as 1 | -1, legs, goal.x, goal.y, goal.z, f.w, o.lean);
+  // (the sole as the step has it: flat on the ground, or tipped about the toe)
+  l.end = mix(end, tip - (l.rx + l.bend + o.lean), f.w);
 }
 
 /** Whether a spike's swing has them off the ground, `t` into the move */
@@ -536,8 +686,8 @@ type RigLegs = {
   hands: THREE.Object3D[];
 };
 
-export type YourBody = { feet: Feet; look: Look; low: number; lean: number; roll: number; on: boolean; /** how much of a dive you're in (0 … 1), and where it had got to */ down: number; downT: number };
-export const makeYourBody = (): YourBody => ({ feet: makeFeet(), look: { t: 0, tv: 0, n: 0, nv: 0 }, low: 0, lean: 0, roll: 0, on: false, down: 0, downT: 0 });
+export type YourBody = { feet: Feet; legs: Carry; look: Look; low: number; lowV: number; /** how high the pose has your hips, eased (m over your feet), and how fast that's changing */ hips: number; hipsV: number; turned: number; turnedV: number; lean: number; roll: number; on: boolean; /** how much of a dive you're in (0 … 1), and where it had got to */ down: number; downT: number };
+export const makeYourBody = (): YourBody => ({ feet: makeFeet(), legs: new Carry(8), look: { t: 0, tv: 0, n: 0, nv: 0 }, low: 0, lowV: 0, hips: 0, hipsV: 0, turned: 0, turnedV: 0, lean: 0, roll: 0, on: false, down: 0, downT: 0 });
 
 /** Off the court: your legs are the scene's again */
 export function offSteps(rig: RigLegs, y: YourBody) {
@@ -546,6 +696,9 @@ export function offSteps(rig: RigLegs, y: YourBody) {
   rig.body.rotation.x = 0;
   rig.neck.rotation.order = 'XYZ';
 }
+
+/** how quickly your hips go where the pose has them (per second) */
+const HIPS = 16;
 
 const v = new THREE.Vector3();
 const yourLegs: Legs = { hx: 0, hy: 0, hz: 0, thigh: 0, shin: 0 };
@@ -563,7 +716,10 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   const fresh = !y.on;
   if (fresh) {
     f.live = false;
-    y.low = y.lean = y.roll = y.down = 0;
+    y.low = y.lowV = y.lean = y.roll = y.down = y.turned = y.turnedV = 0;
+    y.legs.reset();
+    y.hips = rig.body.position.y;
+    y.hipsV = 0;
     y.look.t = rig.neck.rotation.y;
     y.look.n = rig.neck.rotation.x;
     y.look.tv = y.look.nv = 0;
@@ -579,6 +735,24 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   stand.half = HALF + 0.085 * crouch;
   stand.air = airborne || (diving !== null && offFeet(diving));
   stepFeet(f, stand, dt);
+  yourLegs.thigh = -rig.knee[0].position.y;
+  yourLegs.shin = -rig.ankle[0].position.y;
+  yourLegs.hx = Math.abs(rig.hip[0].position.x);
+  yourLegs.hy = rig.hip[0].position.y;
+  yourLegs.hz = rig.hip[0].position.z;
+
+  /* the hips: as high as the pose has them (told by legs that aren't these,
+     on another clock: only as it changes, not as it bounces), or running,
+     as the stride does */
+  if (dt > 0) {
+    const e = Math.exp(-HIPS * dt);
+    const d = y.hips - rig.body.position.y;
+    const j = y.hipsV + HIPS * d;
+    y.hips = rig.body.position.y + (d + j * dt) * e;
+    y.hipsV = (y.hipsV - j * HIPS * dt) * e;
+  }
+  const ran = running(f, yourLegs.thigh, yourLegs.shin, 1, sin, cos);
+  rig.body.position.y = mix(y.hips + bob(f, 1) * f.w, ran - yourLegs.hy, stride ? f.run * f.w : 0);
 
   // a dive: the whole body over about the hips, out flat, and up again
   if (diving !== null) y.downT = diving;
@@ -618,7 +792,9 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   rig.spine.rotation.z += y.roll;
   // bent over, the hips go back (and a little against the lean)
   rig.body.position.z -= 0.17 * Math.sin(clamp(rig.spine.rotation.x, 0, 1.1)) * mix(0.4, 1, f.w) * (1 - over);
-  rig.body.position.y += bob(f, 1) * f.w * 0.5;
+  // (and on the run, the shoulders some of the way round to the ball)
+  turnTo(y, eyes && f.run > 0 && over <= 0 ? wrap(Math.atan2(eyes[0] - x, eyes[2] - z) - yaw) : 0, f.run, dt);
+  rig.spine.rotation.y += y.turned;
 
   // the eyes
   if (eyes) {
@@ -645,30 +821,56 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
     }
   }
 
-  if (f.w <= 0) return;
-  yourLegs.thigh = -rig.knee[0].position.y;
-  yourLegs.shin = -rig.ankle[0].position.y;
-  yourLegs.hx = Math.abs(rig.hip[0].position.x);
-  yourLegs.hy = rig.hip[0].position.y;
-  yourLegs.hz = rig.hip[0].position.z;
+  if (f.w > 0) standOn(rig, y, fresh, ran, sin, cos, dt, floor);
+  // (and one that has to be somewhere else, all of a sudden, goes there: no knee snaps)
+  for (let i = 0; i < 2; i++) {
+    const j = i * 4;
+    stepped[j] = rig.hip[i].rotation.x;
+    stepped[j + 1] = rig.hip[i].rotation.z;
+    stepped[j + 2] = rig.knee[i].rotation.x;
+    stepped[j + 3] = rig.ankle[i].rotation.x;
+  }
+  y.legs.quick = LEGS_QUICK;
+  y.legs.step(stepped, dt, false, legFlick(dt));
+  const ls = y.legs.shown;
+  for (let i = 0; i < 2; i++) {
+    const j = i * 4;
+    rig.hip[i].rotation.set(ls[j], rig.hip[i].rotation.y, ls[j + 1]);
+    rig.knee[i].rotation.x = Math.max(0, ls[j + 2]);
+    rig.ankle[i].rotation.x = ls[j + 3];
+  }
+}
+
+/** Your hips let down as far as your legs need, and your legs bent to put your feet where they are */
+function standOn(rig: RigLegs, y: YourBody, fresh: boolean, ran: number, sin: number, cos: number, dt: number, floor: (x: number, z: number) => number) {
+  const f = y.feet;
   // the hips low enough for both to get there
   rig.root.updateMatrixWorld(true);
   let need = 0;
   for (let i = 0; i < 2; i++) {
+    if (!f.down[i]) continue;
     rig.hip[i].getWorldPosition(v);
     const ax = f.ankle[i * 3];
     const az = f.ankle[i * 3 + 2];
     need = Math.max(need, reachDown(v.y - floor(ax, az), yourLegs.thigh + yourLegs.shin, ax - v.x, az - v.z, f.ankle[i * 3 + 1]));
   }
-  need = Math.min(need, 0.3);
-  y.low = fresh || dt <= 0 ? need : y.low + (need - y.low) * (1 - Math.exp(-dt * (need > y.low ? 38 : 9)));
+  need = Math.min(need, LOWEST) * (1 - f.run);
+  if (fresh || dt <= 0) y.low = need;
+  else {
+    const e = Math.exp(-LOWER * dt);
+    const d = y.low - need;
+    const j = y.lowV + LOWER * d;
+    y.low = need + (d + j * dt) * e;
+    y.lowV = (y.lowV - j * LOWER * dt) * e;
+  }
   rig.body.position.y -= y.low * f.w;
   rig.root.updateMatrixWorld(true);
   for (let i = 0; i < 2; i++) {
     const hip = rig.hip[i];
-    const ax = f.ankle[i * 3];
-    const az = f.ankle[i * 3 + 2];
-    hip.parent!.worldToLocal(v.set(ax, floor(ax, az) + f.ankle[i * 3 + 1], az));
+    hip.getWorldPosition(v);
+    const tip = ankleAt(f, i, v.x, v.z, ran, yourLegs.hx, 1, sin, cos);
+    hip.parent!.worldToLocal(v.set(ankle[0], floor(ankle[0], ankle[2]) + ankle[1], ankle[2]));
+    within(v, i === 0 ? 1 : -1, yourLegs);
     leg.rx = hip.rotation.x;
     leg.rz = hip.rotation.z;
     leg.bend = rig.knee[i].rotation.x;
@@ -678,6 +880,6 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
     footTo(leg, i === 0 ? 1 : -1, yourLegs, v.x, v.y, v.z, f.w, lean);
     hip.rotation.set(leg.rx, hip.rotation.y, leg.rz);
     rig.knee[i].rotation.x = leg.bend;
-    rig.ankle[i].rotation.x = mix(end, f.tip[i] - (leg.rx + leg.bend + lean), f.w);
+    rig.ankle[i].rotation.x = mix(end, tip - (leg.rx + leg.bend + lean), f.w);
   }
 }
