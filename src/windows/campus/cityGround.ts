@@ -22,7 +22,7 @@ const LAWN = hex('#7a9a4f');
 const STRAW = hex('#ad9f68');
 const WOOD = hex('#4c6b38');
 const ASPHALT = hex('#77787a');
-const PAVING = hex('#bcb7ab');
+const PAVING = hex('#aeaa9f');
 const EARTH = hex('#b29d7d');
 const DARK = hex('#8f8d88');
 const BED = hex('#3f5a66');
@@ -53,7 +53,7 @@ function cellColour(cover: number, r: number, g: number, b: number, known: boole
       // paving, pale or dark; earth where the picture is brown; a lawn the map missed
       let c = mix(DARK, PAVING, ramp(0.34, 0.62, light));
       c = mix(c, EARTH, ramp(18, 44, warm) * ramp(0.3, 0.5, light));
-      return mix(c, LAWN, ramp(10, 24, green));
+      return mix(c, LAWN, ramp(6, 18, green));
     }
   }
 }
@@ -483,9 +483,10 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
           vec3 pAround = (texture2D(map, vMapUv + vec2(pTexel.x, 0.0)).rgb + texture2D(map, vMapUv - vec2(pTexel.x, 0.0)).rgb + texture2D(map, vMapUv + vec2(0.0, pTexel.y)).rgb + texture2D(map, vMapUv - vec2(0.0, pTexel.y)).rgb) * 0.25;
           diffuseColor.rgb = max(vec3(0.0), diffuseColor.rgb + (diffuseColor.rgb - pAround) * 0.9 * (1.0 - smoothstep(150.0, 700.0, pDist)));
         #endif
-        // (a little more light and colour than the camera in the aeroplane caught)
+        // (a little more light and colour than the camera in the aeroplane caught, in its shadows and
+        // mid-tones: its concrete and pale roofs are bright enough, and lifted too they burn out white)
         float pLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-        diffuseColor.rgb = mix(vec3(pLum), diffuseColor.rgb, 1.18) * 1.12;
+        diffuseColor.rgb = mix(vec3(pLum), diffuseColor.rgb, 1.18) * mix(1.12, 0.66, smoothstep(0.22, 0.75, pLum));
         // (between the painted ground underfoot and the far view, a metre a pixel is soft: a fine
         // grain over it, as film has, gives the eye the detail the picture hasn't)
         float pGrain = pNoise(vCityAt * 2.3) * 0.5 + pNoise(vCityAt * 6.7 + 9.2) * 0.5;
@@ -503,6 +504,57 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
           // (grass takes the photograph's own green; paving keeps its own colour, whatever hangs over it)
           pPainted = mix(pPainted, diffuseColor.rgb, 0.08 + 0.26 * pTurf);
           diffuseColor.rgb = mix(diffuseColor.rgb, pPainted, pNear);
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => key;
+}
+
+/** Poured concrete, for what holds the bridges up: the grey of it mottled,
+    the boards of its formwork showing as faint courses up its faces, a joint
+    between pours every few metres along, and the streaks the rain leaves
+    down from the deck's edge. From where a fragment is in the world: the
+    geometry needs nothing for it. */
+export function concretePatch(material: THREE.MeshStandardMaterial, key: string) {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vConAt;\nvarying vec3 vConUp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvConAt = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvConUp = normalize(mat3(modelMatrix) * objectNormal);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vConAt;
+        varying vec3 vConUp;
+        float cHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float cNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(cHash(i), cHash(i + vec2(1.0, 0.0)), u.x), mix(cHash(i + vec2(0.0, 1.0)), cHash(i + vec2(1.0, 1.0)), u.x), u.y);
+        }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float cNear = 1.0 - smoothstep(60.0, 260.0, length(vViewPosition));
+          float cWall = 1.0 - abs(vConUp.y);
+          // (how far along a face: whichever of x and z the face runs along)
+          float cRun = abs(vConUp.x) > abs(vConUp.z) ? vConAt.z : vConAt.x;
+          vec2 cAt = vec2(cRun, vConAt.y);
+          float cBlot = cNoise(cAt * 0.35 + 7.0) * 0.6 + cNoise(vConAt.xz * 0.9) * 0.4;
+          float cFine = cNoise(cAt * 9.0) * 0.5 + cNoise(vConAt.xz * 23.0 + cAt.y * 11.0) * 0.5;
+          vec3 cCol = diffuseColor.rgb * (0.9 + 0.2 * cBlot);
+          cCol *= 1.0 + (cFine - 0.5) * 0.14 * cNear;
+          // the formwork's boards, 30 cm a course, and a pour joint every 4.8 m
+          float cBoard = 1.0 - smoothstep(0.0, 0.04 + fwidth(cAt.y / 0.3), abs(fract(cAt.y / 0.3 + 0.5) - 0.5));
+          float cJoint = 1.0 - smoothstep(0.0, 0.006 + fwidth(cRun / 4.8), abs(fract(cRun / 4.8 + 0.5) - 0.5));
+          cCol *= 1.0 - cWall * cNear * (0.07 * cBoard + 0.2 * cJoint);
+          // rain streaks down the faces: narrow, each its own length
+          float cStreak = smoothstep(0.62, 0.9, cNoise(vec2(cRun * 2.6, 3.0))) * smoothstep(0.0, 1.0, cNoise(vec2(cRun * 2.6, cAt.y * 0.35)));
+          cCol *= 1.0 - 0.22 * cWall * cStreak;
+          diffuseColor.rgb = cCol;
         }`,
       );
   };
@@ -536,7 +588,7 @@ export function roadPhotoPatch(material: THREE.MeshStandardMaterial, key: string
           if (rdFar > 0.0) {
             vec3 rdSeen = texture2D(uAir, (vGround - uAirAt.xy) / uAirAt.z).rgb;
             float rdLum = dot(rdSeen, vec3(0.2126, 0.7152, 0.0722));
-            rdSeen = mix(vec3(rdLum), rdSeen, 1.18) * 1.12;
+            rdSeen = mix(vec3(rdLum), rdSeen, 1.18) * mix(1.12, 0.66, smoothstep(0.22, 0.75, rdLum));
             diffuseColor.rgb = mix(diffuseColor.rgb, rdSeen, rdFar);
           }
         }
@@ -585,11 +637,19 @@ export function roofPhotoPatch(material: THREE.MeshStandardMaterial, key: string
             float rCourse = smoothstep(0.0, 0.18, fract(rUp)) * (1.0 - smoothstep(0.86, 1.0, fract(rUp)));
             float rSlope = clamp(fwidth(vRoofAt.y) * 60.0, 0.0, 1.0);
             rSmooth *= (0.9 + 0.2 * rGrain) * mix(1.0, 0.82 + 0.18 * rCourse, rSlope * (1.0 - smoothstep(25.0, 110.0, rDist)));
+            // a flat roof up close: sheets of membrane lapped every two metres, ponding stains, a scatter of gravel
+            float rFlat = (1.0 - rSlope) * (1.0 - smoothstep(30.0, 120.0, rDist));
+            vec2 rSheet = vRoofAt.xz / vec2(2.0, 9.0);
+            vec2 rSeamW = fwidth(rSheet);
+            float rSeam = max(1.0 - smoothstep(0.0, 0.012 + rSeamW.x, abs(fract(rSheet.x + 0.5) - 0.5)), 1.0 - smoothstep(0.0, 0.004 + rSeamW.y, abs(fract(rSheet.y + 0.37 * floor(rSheet.x) + 0.5) - 0.5)));
+            float rPond = smoothstep(0.55, 0.8, rNoise(vRoofAt.xz * 0.21 + 3.0));
+            float rGravel = rHash(floor(vRoofAt.xz * 38.0));
+            rSmooth *= 1.0 - rFlat * (0.1 * rSeam + 0.1 * rPond - 0.1 * (rGravel - 0.5));
             diffuseColor.rgb = mix(diffuseColor.rgb, rSmooth, rNear);
           }
         #endif
         float rLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-        diffuseColor.rgb = mix(vec3(rLum), diffuseColor.rgb, 1.18) * 1.12;`,
+        diffuseColor.rgb = mix(vec3(rLum), diffuseColor.rgb, 1.18) * mix(1.12, 0.66, smoothstep(0.22, 0.75, rLum));`,
       );
   };
   material.customProgramCacheKey = () => key;

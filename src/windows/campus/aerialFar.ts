@@ -57,7 +57,7 @@ export function aerialFarPatch(material: THREE.Material, key: string, after = '#
             vec3 aPhoto = texture2D(uAerial, aUv).rgb;
             // (lifted as the city's is: cityGround.ts)
             float aLum = dot(aPhoto, vec3(0.2126, 0.7152, 0.0722));
-            aPhoto = mix(vec3(aLum), aPhoto, 1.18) * 1.12;
+            aPhoto = mix(vec3(aLum), aPhoto, 1.18) * mix(1.12, 0.66, smoothstep(0.22, 0.75, aLum));
             diffuseColor.rgb = mix(diffuseColor.rgb, aPhoto, aFar);
           }
         }`,

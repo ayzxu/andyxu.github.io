@@ -107,7 +107,7 @@ import { ZOOM_IN, ZOOM_OUT } from './camera';
 import { FPS_CAP_LABEL, type FpsCap } from './frameCap';
 import { useHdrCan, type HdrCan } from './hdr';
 import { CONTROLS_KEY, CURSOR_KEY, FULL_KEY, keyLabel, MAP_KEY, MOVE_KEYS, MUTE_KEY, PHOTO_KEYS, SKATE_KEYS, SWAP_KEY, TOPPLE_KEY, type SectionId } from './controls';
-import { CampusMap, type Picked } from './CampusMap';
+import { CampusMap, type Picked } from './CampusMap.tsx';
 import { MiniMap } from './MiniMap';
 import type { MapPlace } from './campusMap';
 import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, rideWords, seated as inWheelCar, standSpot, startFerris, subscribeFerris, wheel, type FerrisPhase } from './ferris';

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ACTIVITIES } from '../activities';
 import { RADAR_DOWN, RADAR_FAR, RADAR_NEAR, Taken, ZOOM, campusPlaces, joined, middleOf, nameSpots, onEdge, onRadar, radarZoom, shortName, streetLines, toScreen, toWorld, wayTo, within, zoomAt } from '../campusMap';
-import { CampusMap } from '../CampusMap';
+import { CampusMap } from '../CampusMap.tsx';
 import { MiniMap } from '../MiniMap';
 import { meets } from '../mapPaint';
 import { TILE, tilesAbout } from '../mapTiles';
