@@ -2641,6 +2641,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                           />
                           <Toggle label="Clouds" checked={graphics.clouds} onChange={(clouds) => setCampusGraphics({ clouds })} />
                           <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
+                          <Toggle label="Highlight replays" checked={graphics.replays} onChange={(replays) => setCampusGraphics({ replays })} />
                           <Hdr on={graphics.hdr} modern={modern} />
                           <Segmented<`${FpsCap}`>
                             label="FPS cap"
