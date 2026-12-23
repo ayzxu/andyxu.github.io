@@ -91,6 +91,7 @@ import {
   QUALITY_LABEL,
   SEASON_LABEL,
   TIME_LABEL,
+  WATER_LABEL,
   getCampusGraphics,
   resetViewSettings,
   seasonFor,
@@ -102,6 +103,7 @@ import {
   type SeasonSetting,
   type TimeOfDay,
   type View,
+  type WaterSetting,
 } from './graphics';
 import { ZOOM_IN, ZOOM_OUT } from './camera';
 import { FPS_CAP_LABEL, type FpsCap } from './frameCap';
@@ -2640,6 +2642,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                             onChange={(a) => setCampusGraphics({ aniso: Number(a) as Anisotropy })}
                           />
                           <Toggle label="Clouds" checked={graphics.clouds} onChange={(clouds) => setCampusGraphics({ clouds })} />
+                          <Segmented<WaterSetting> label="Bay water" value={graphics.water} options={WATER_LABEL} onChange={(water) => setCampusGraphics({ water })} />
+                          <Toggle label="San Francisco fog" checked={graphics.seaFog} onChange={(seaFog) => setCampusGraphics({ seaFog })} />
                           <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
                           <Hdr on={graphics.hdr} modern={modern} />
                           <Segmented<`${FpsCap}`>

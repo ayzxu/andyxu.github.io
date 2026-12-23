@@ -1,0 +1,179 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WORLDS, chunkFromRaw, resetOutskirts, setWorlds, worldFromManifest, type Chunk, type World } from '../outskirts';
+import { groundAt, standAt } from '../world';
+import { planChunk } from '../city';
+import { newSheets, raise } from '../bayCity';
+import { bayIcons } from '../bayIcons';
+import { drawn, pavements, streetsOf } from '../bayStreets';
+import { COURSES, fixOf } from '../bayBoats';
+import { CAR_LINES, carAt } from '../bayCars';
+import { COURTS, newRally, stepRally } from '../bayCourts';
+import { fogAt } from '../bayAir';
+import { seaAt } from '../baySea';
+import { WATER_LABEL, getCampusGraphics } from '../graphics';
+
+const fixtures = join(process.cwd(), 'src', 'windows', 'campus', 'tests', 'fixtures', 'worlds');
+const DX = 32768;
+const open = (): { world: World; chunks: Chunk[] } => {
+  setWorlds(WORLDS.map((d) => worldFromManifest(JSON.parse(readFileSync(join(fixtures, d.id, 'manifest.json'), 'utf8')), d)));
+  const def = WORLDS.find((d) => d.id === 'sanfrancisco')!;
+  const world = worldFromManifest(JSON.parse(readFileSync(join(fixtures, def.id, 'manifest.json'), 'utf8')), def);
+  setWorlds([world]);
+  const dir = join(fixtures, def.id, 'chunks');
+  return { world, chunks: readdirSync(dir).map((f) => chunkFromRaw(`${def.id}/${f.replace('.json', '')}`, JSON.parse(readFileSync(join(dir, f), 'utf8')), world)) };
+};
+
+afterEach(() => resetOutskirts());
+
+describe('San Francisco', () => {
+  it('is on the sea, with its landmarks, its far hills and everything mapped', () => {
+    const { world } = open();
+    expect(world.sea).toBeCloseTo(1, 1);
+    expect(world.everyTree).toBe(true);
+    expect(world.beyond.horizon).not.toBeNull();
+    expect(world.beyond.town!.count.length).toBe(world.beyond.grid.cols * world.beyond.grid.rows);
+    expect(world.places.map((p) => p.n)).toEqual(expect.arrayContaining(['Golden Gate Bridge', 'Lombard Street', 'Pier 39', 'Oracle Park']));
+    // its hills are where they are: Twin Peaks well over 250 m, the Marina a few metres
+    const peak = world.places.find((p) => p.n === 'Twin Peaks')!;
+    expect(groundAt(peak.x, peak.z)).toBeGreaterThan(200);
+  });
+
+  it('keeps you up to your chest in the bay, and on your feet ashore', () => {
+    const { world, chunks } = open();
+    // (off the end of Pier 39's docks, and well out past them)
+    const c = chunks.find((c) => c.key.endsWith('2_-14'))!;
+    for (const [x, z] of [[c.x0 + 40, c.z0 + 20], [2400 - DX, -5200], [-9000 - DX, 0]]) {
+      expect(groundAt(x, z)).toBeLessThan(world.sea!);
+      expect(standAt(x, z).y).toBeLessThan(world.sea! - 0.6);
+      expect(standAt(x, z).y).toBeGreaterThan(world.sea! - 1.3);
+    }
+    const s = world.spawn!;
+    expect(standAt(s.x, s.z).y).toBeGreaterThan(20);
+  });
+
+  it('builds a chunk from the ground up, every wall where its house is', () => {
+    const { chunks } = open();
+    const lombard = chunks.filter((c) => /_-10$/.test(c.key));
+    expect(lombard).toHaveLength(2);
+    const icons = bayIcons();
+    for (const near of [true, false])
+      for (const c of lombard) {
+        const S = newSheets([c.x0, c.z0], false);
+        const ctx = { S, near, tile: null };
+        const plan = planChunk(c.buildings, c.strips, true);
+        for (const p of plan) raise(ctx, p, icons);
+        pavements(S, c, streetsOf(c), near);
+        icons.about(ctx, c);
+        expect(plan.length).toBeGreaterThan(60);
+        for (const sheet of [S.walls, S.kit]) {
+          expect(sheet.triangles, `${c.key} ${near}`).toBeGreaterThan(200);
+          const g = sheet.geometry()!;
+          const at = g.getAttribute('position').array;
+          for (let i = 0; i < at.length; i += 3) {
+            if (!(at[i] > -60 && at[i] < 316 && at[i + 2] > -60 && at[i + 2] < 316 && at[i + 1] > -20 && at[i + 1] < 220)) throw new Error(`${c.key}: a corner at ${at[i]}, ${at[i + 1]}, ${at[i + 2]}`);
+          }
+          g.dispose();
+        }
+      }
+  });
+
+  it("winds Lombard's crooked block down one lane, in brick", () => {
+    const { chunks } = open();
+    const lanes = chunks.flatMap((c) => c.strips).filter((s) => s.road && s.one && Math.abs(s.half - 2.3) < 0.01);
+    expect(lanes.length).toBeGreaterThan(20);
+    for (const s of lanes) {
+      expect(s.ax + DX).toBeGreaterThan(-40);
+      expect(s.ax + DX).toBeLessThan(125);
+    }
+    // (the asphalt leaves it alone)
+    expect(drawn(lanes)).toHaveLength(0);
+  });
+
+  it("floats Pier 39's docks on the water, for the sea lions", () => {
+    const { world, chunks } = open();
+    const docks = chunks.flatMap((c) => c.buildings).filter((b) => b.kind === 'pier' && Math.abs(b.top - world.sea! - 0.55) < 0.01);
+    expect(docks.filter((b) => Math.hypot(b.centre[0] + DX - 681, b.centre[1] + 3464) < 48).length).toBeGreaterThan(8);
+  });
+});
+
+describe('on the water', () => {
+  it('no boat runs aground, or jumps', () => {
+    const { bounds } = open().world;
+    const fix = { x: 0, z: 0, yaw: 0, speed: 0, turn: 0 };
+    COURSES.forEach((course, i) => {
+      let last: [number, number] | null = null;
+      for (let t = 0; t < 5400; t += 3) {
+        fixOf(course, t, fix);
+        const mapped = fix.x - DX > bounds.minX && fix.z > bounds.minZ;
+        if (mapped && groundAt(fix.x - DX, fix.z) > 0.6) throw new Error(`${i} ${course.kind} aground at ${fix.x}, ${fix.z}`);
+        if (last && Math.hypot(fix.x - last[0], fix.z - last[1]) > 3 * 20) throw new Error(`${i} ${course.kind} jumps at ${t}`);
+        last = [fix.x, fix.z];
+      }
+    });
+  });
+
+  it('the ocean runs higher than the bay', () => {
+    const most = (x: number) => Math.max(...Array.from({ length: 400 }, (_, i) => Math.abs(seaAt(x - DX + i * 3, -1000, i * 0.7, -DX))));
+    expect(most(-8600)).toBeGreaterThan(most(2600) * 2);
+    expect(most(2600)).toBeLessThan(0.6);
+  });
+
+  it('has a setting of its own', () => {
+    expect(Object.keys(WATER_LABEL)).toEqual(['simple', 'waves', 'reflections']);
+    expect(WATER_LABEL[getCampusGraphics().water]).toBeTruthy();
+    expect(getCampusGraphics().seaFog).toBe(true);
+  });
+
+  it('the fog comes in from the ocean, and stays low', () => {
+    const at = (x: number, y: number, z: number) => fogAt(x - DX, y, z, 100, 'morning', -DX);
+    expect(at(-8800, 10, 0)).toBeGreaterThan(at(1500, 10, -800));
+    expect(at(-8800, 600, 0)).toBe(0);
+  });
+});
+
+describe('the cable cars', () => {
+  it('stay on their lines, at a cable\'s pace, ring as they set off and never spin round', () => {
+    const at = { x: 0, z: 0, yaw: 0, speed: 0, off: false };
+    CAR_LINES.forEach((line, n) => {
+      let bells = 0;
+      let was: typeof at | null = null;
+      for (let t = 0; t < 1500; t += 0.1) {
+        carAt(line, 0, t, at);
+        if (was) {
+          expect(Math.hypot(at.x - was.x, at.z - was.z)).toBeLessThan(0.1 * 9);
+          let turn = at.yaw - was.yaw;
+          turn -= Math.round(turn / (2 * Math.PI)) * 2 * Math.PI;
+          // (California Street's have an end at both ends: they just go back the other way)
+          if (n) expect(Math.abs(turn)).toBeLessThan(0.14);
+          if (at.off && !was.off) bells++;
+        }
+        was = { ...at };
+      }
+      expect(bells).toBeGreaterThan(3);
+    });
+  });
+});
+
+describe('a game on the courts', () => {
+  for (const sport of ['pickleball', 'tennis'] as const)
+    it(`of ${sport}: rallies, points, and everybody stays about the court`, () => {
+      const g = newRally(sport, 7);
+      const c = COURTS[sport];
+      expect(c).toBeTruthy();
+      let [hits, longest, points] = [0, 0, 0];
+      let score = '0,0';
+      for (let t = 0; t < 600; t += 1 / 30) {
+        stepRally(g, 1 / 30);
+        hits += g.heard.filter((h) => h.kind === 'hit').length;
+        longest = Math.max(longest, g.shots);
+        if (`${g.score}` !== score) points++;
+        score = `${g.score}`;
+        if (![g.ball.u, g.ball.v, g.ball.h].every(Number.isFinite) || g.ball.h < -0.2 || g.ball.h > 14) throw new Error(`the ball at ${g.ball.u}, ${g.ball.v}, ${g.ball.h}`);
+      }
+      expect(hits).toBeGreaterThan(100);
+      expect(longest).toBeGreaterThan(4);
+      expect(points).toBeGreaterThan(10);
+    });
+});

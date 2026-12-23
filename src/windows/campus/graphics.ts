@@ -21,6 +21,10 @@ export type View = 'behind' | 'eyes';
 
 export type Anisotropy = 1 | 2 | 4 | 8 | 16;
 
+/** The bay and the ocean: flat, with waves on it, or mirroring what's beside it too (baySea.ts) */
+export type WaterSetting = 'simple' | 'waves' | 'reflections';
+export const WATER_LABEL: Record<WaterSetting, string> = { simple: 'Simple', waves: 'Waves', reflections: 'Reflections' };
+
 export type CampusGraphics = {
   quality: Quality;
   time: TimeOfDay;
@@ -46,6 +50,9 @@ export type CampusGraphics = {
   sensitivity: number;
   invertY: boolean;
   clouds: boolean;
+  water: WaterSetting;
+  /** the fog that comes in through the Golden Gate */
+  seaFog: boolean;
   showFps: boolean;
   /** frames a second at most, 0 for as many as the screen shows */
   fpsCap: FpsCap;
@@ -109,14 +116,15 @@ export function seasonFor(setting: SeasonSetting, date = new Date()): Season {
   return m === 11 || m <= 1 ? 'winter' : m <= 4 ? 'spring' : m <= 7 ? 'summer' : 'autumn';
 }
 
-/** A place's weather, where it isn't Pittsburgh's: 'mild' never sees snow */
-export type Climate = 'mild';
+/** A place's weather, where it isn't Pittsburgh's: 'mild' never sees snow;
+    'bay' doesn't either, and has the sea's own air (San Francisco) */
+export type Climate = 'mild' | 'bay';
 
 /** The season as it looks somewhere with a climate of its own. A mild
     winter (San Jose's) looks like spring: no snow, clear air, the lawns
     green from the rain. */
 export function seasonIn(season: Season, climate?: Climate): Season {
-  return climate === 'mild' && season === 'winter' ? 'spring' : season;
+  return climate && season === 'winter' ? 'spring' : season;
 }
 
 export const ANISO_LABEL: Record<`${Anisotropy}`, string> = { 1: 'Off', 2: '2×', 4: '4×', 8: '8×', 16: '16×' };
@@ -151,6 +159,8 @@ function defaults(): CampusGraphics {
     sensitivity: 0.5,
     invertY: false,
     clouds: true,
+    water: phone ? 'simple' : 'waves',
+    seaFog: true,
     showFps: false,
     fpsCap: 0,
     hdr: false,
@@ -185,6 +195,8 @@ function load(): CampusGraphics {
       sensitivity: clampTo(saved.sensitivity, 0, 1, base.sensitivity),
       invertY: bool(saved.invertY, base.invertY),
       clouds: bool(saved.clouds, base.clouds),
+      water: typeof saved.water === 'string' && Object.prototype.hasOwnProperty.call(WATER_LABEL, saved.water) ? (saved.water as WaterSetting) : base.water,
+      seaFog: bool(saved.seaFog, base.seaFog),
       showFps: bool(saved.showFps, base.showFps),
       fpsCap: FPS_CAPS.find((n) => n === saved.fpsCap) ?? base.fpsCap,
       hdr: bool(saved.hdr, base.hdr),
@@ -213,6 +225,8 @@ export function resetViewSettings() {
     sensitivity: d.sensitivity,
     invertY: d.invertY,
     clouds: d.clouds,
+    water: d.water,
+    seaFog: d.seaFog,
     showFps: d.showFps,
     fpsCap: d.fpsCap,
     hdr: d.hdr,

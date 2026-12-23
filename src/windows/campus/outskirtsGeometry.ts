@@ -13,11 +13,6 @@ import { COVER, FINE, easing, onChunk, type Chunk } from './outskirts';
 
 export type CoverColours = { built: THREE.Color; grass: THREE.Color; wood: THREE.Color; parking: THREE.Color; bed: THREE.Color };
 
-/** Metres across one of the ground's quads: its heights are 16 m apart, so
-    this is the ground exactly (but for where it's eased into the campus's,
-    where they're FINE metres) */
-const QUAD = 16;
-
 /** The chunk's ground stops at the campus's edge: but this far in under it,
     and this much below it, so that no crack shows between the two */
 const LAP = 0.6;
@@ -62,7 +57,9 @@ function offCampus(face: Corner[]): Corner[][] {
   return out;
 }
 
-/** The chunk's ground, on the same diagonal as the ground itself is split
+/** The chunk's ground, a quad between each four of its heights (but where
+    it's eased into the campus's, where they're FINE metres across), so this
+    is the ground exactly: on the same diagonal as the ground itself is split
     (so feet stand on what's drawn). Its colours come from a picture laid
     over it (`uv`: the chunk from above, north at v = 0). What's inside the
     campus, or outside the world, is left out. */
@@ -72,13 +69,14 @@ export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
   const uv: number[] = [];
   const index: number[] = [];
   const region = chunk.world.bounds;
+  const { sea, cell: QUAD } = chunk.world;
   const made = new Map<string, number>();
   const vertex = (x: number, z: number, y?: number) => {
     const key = `${x.toFixed(3)},${z.toFixed(3)}`;
     let i = made.get(key);
     if (i !== undefined) return i;
     made.set(key, (i = pos.length / 3));
-    pos.push(x - chunk.x0, y ?? groundAt(x, z), z - chunk.z0);
+    pos.push(x - chunk.x0, y ?? (sea === null ? groundAt(x, z) : shoreAt(x, z, QUAD, sea)), z - chunk.z0);
     uv.push((x - chunk.x0) / chunk.size, (z - chunk.z0) / chunk.size);
     // the slope, from the ground a few metres either side (the same
     // across a chunk's edge, so no seam shows in the light)
@@ -90,6 +88,8 @@ export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
   };
   const quad = (x: number, z: number, size: number) => {
     const [a, b, d, e] = [vertex(x, z), vertex(x + size, z), vertex(x, z + size), vertex(x + size, z + size)];
+    // (well under the sea there's only its water to see)
+    if (sea !== null && Math.max(pos[a * 3 + 1], pos[b * 3 + 1], pos[d * 3 + 1], pos[e * 3 + 1]) < sea - 2.2) return;
     index.push(a, d, b, b, d, e);
   };
   onChunk(chunk, () => {
@@ -124,6 +124,25 @@ export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(index);
   return g;
+}
+
+/** The ground by the sea. The map has each cell of it wet or dry, so its edge
+    goes in steps; within a few cells of the water the heights are averaged
+    with their neighbours', and it runs smooth */
+function shoreAt(x: number, z: number, cell: number, sea: number): number {
+  const here = groundAt(x, z);
+  if (here > sea + 9) return here;
+  let [wet, dry, sum, weight] = [false, false, 0, 0];
+  for (let j = -2; j <= 2; j++)
+    for (let i = -2; i <= 2; i++) {
+      const y = groundAt(x + i * cell, z + j * cell);
+      if (y < sea) wet = true;
+      else dry = true;
+      const w = (3 - Math.abs(i)) * (3 - Math.abs(j));
+      sum += y * w;
+      weight += w;
+    }
+  return wet && dry ? sum / weight : here;
 }
 
 /** Where a world has no picture of its ground's colours: one made from the
@@ -194,7 +213,7 @@ function hash(a: number, b: number): number {
 }
 
 /** A tree: where it stands from its chunk's corner, how big, and which it is */
-export type TreeSpot = { x: number; y: number; z: number; scale: number; id: number };
+export type TreeSpot = { x: number; y: number; z: number; scale: number; id: number; /** its crown's width against its height, where it was measured (1: as the shapes are) */ wide?: number; /** it stands on a street's pavement */ street?: boolean };
 
 /** One wooded cell in this many grows a tree (a 4 m cell: about one every
     11 m); and one cell of tree crown seen from the air in this many */
@@ -211,7 +230,7 @@ export function chunkTrees(chunk: Chunk): TreeSpot[] {
     const roads = new Map<number, Strip[]>();
     for (const s of chunk.strips) {
       if (!s.road) continue;
-      const reach = s.half + 3.5;
+      const reach = s.half + 6;
       for (let gx = Math.floor((Math.min(s.ax, s.bx) - reach) / cell); gx <= Math.floor((Math.max(s.ax, s.bx) + reach) / cell); gx++)
         for (let gz = Math.floor((Math.min(s.az, s.bz) - reach) / cell); gz <= Math.floor((Math.max(s.az, s.bz) + reach) / cell); gz++) {
           const list = roads.get(gx * 65536 + gz);
@@ -231,7 +250,33 @@ export function chunkTrees(chunk: Chunk): TreeSpot[] {
       if (inCore(x, z) || inRoad(x, z)) return;
       out.push({ x: x - chunk.x0, z: z - chunk.z0, y: groundAt(x, z), scale: (0.8 + ((id >>> 8) % 70) / 100) * big, id });
     };
-    for (let i = 0; i + 1 < chunk.trees.length; i += 2) add(chunk.trees[i], chunk.trees[i + 1], hash(Math.round(chunk.trees[i]), Math.round(chunk.trees[i + 1])));
+    if (chunk.treeSizes) {
+      // measured, every one: as tall and as wide as it stands (a tree's shapes are 8 m high at a scale of 1, its crown 6 across)
+      for (let i = 0; i + 1 < chunk.trees.length; i += 2) {
+        const [x, z, h, r] = [chunk.trees[i], chunk.trees[i + 1], chunk.treeSizes[i], chunk.treeSizes[i + 1]];
+        const scale = h / 8;
+        // (what was measured is its crown, which leans out over the street: its trunk's behind the kerb.
+        // Right over the middle of one, it's two trees' crowns met: neither stands there)
+        let [px, pz] = [x, z];
+        let street = false;
+        let lost = false;
+        for (const s of roads.get(Math.floor(x / cell) * 65536 + Math.floor(z / cell)) ?? []) {
+          const dx = s.bx - s.ax;
+          const dz = s.bz - s.az;
+          const t = Math.max(0, Math.min(1, ((px - s.ax) * dx + (pz - s.az) * dz) / (dx * dx + dz * dz || 1)));
+          const [ox, oz] = [px - s.ax - dx * t, pz - s.az - dz * t];
+          const d = Math.hypot(ox, oz);
+          const kerb = s.half + (s.bridge ? 3.5 : 0.9);
+          if (d < kerb + 5) street = true;
+          if (d >= kerb) continue;
+          if (d < s.half * 0.45 || s.bridge) lost = true;
+          else [px, pz] = [px + (ox / d) * (kerb - d), pz + (oz / d) * (kerb - d)];
+        }
+        if (lost) continue;
+        out.push({ x: px - chunk.x0, z: pz - chunk.z0, y: groundAt(px, pz), street, scale, id: hash(Math.round(x * 10), Math.round(z * 10)), wide: Math.min(1.9, Math.max(0.55, r / (3 * scale))) });
+      }
+    } else for (let i = 0; i + 1 < chunk.trees.length; i += 2) add(chunk.trees[i], chunk.trees[i + 1], hash(Math.round(chunk.trees[i]), Math.round(chunk.trees[i + 1])));
+    if (chunk.world.everyTree) return;
     const n = chunk.n;
     const step = chunk.size / n;
     for (let r = 0; r < n; r++) {

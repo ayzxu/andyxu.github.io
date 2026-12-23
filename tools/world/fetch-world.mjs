@@ -101,9 +101,8 @@ async function fetchOsm() {
 
 /* --- Terrain ---------------------------------------------------------------------- */
 
-async function fetchTerrain() {
-  const z = loc.terrainZoom;
-  const { x0, x1, y0, y1 } = tileRange(loc.bbox, z);
+async function fetchTerrain(z = loc.terrainZoom, box = loc.bbox) {
+  const { x0, x1, y0, y1 } = tileRange(box, z);
   const count = (x1 - x0 + 1) * (y1 - y0 + 1);
   if (count > 600) throw new Error(`${count} terrain tiles: lower "terrainZoom" (now ${z}) or shrink the bbox`);
   let got = 0;
@@ -177,6 +176,13 @@ async function fetchImagery() {
 }
 
 await fetchTerrain();
+// (and, coarsely, what stands on the horizon)
+if (loc.horizon) {
+  const { origin } = loc;
+  const lat = loc.horizon.reach / 110.54;
+  const lon = lat / Math.cos((origin.lat * Math.PI) / 180);
+  await fetchTerrain(loc.horizon.zoom, { south: origin.lat - lat, north: origin.lat + lat, west: origin.lon - lon, east: origin.lon + lon });
+}
 await fetchImagery();
 // (--no-osm: the map comes from an extract instead, by extract-osm.mjs)
 if (!process.argv.includes('--no-osm')) await fetchOsm();

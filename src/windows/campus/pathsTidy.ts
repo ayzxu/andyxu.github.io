@@ -41,8 +41,10 @@ export type TidyPath = {
   /** where other roads join this one (dressRoads): pairs of how far along
       it (m) and how far each way the crossing reaches (m). No paint there. */
   joins?: number[];
-  /** one carriageway of two (dressRoads): no yellow line down its middle */
+  /** one carriageway of two (dressRoads), or one-way: no yellow line down its middle */
   one?: boolean;
+  /** its width was measured with the deck: left as it is, however close another runs */
+  exact?: boolean;
 };
 
 type V2 = [number, number];
@@ -363,7 +365,7 @@ export function dressRoads<T extends TidyPath>(paths: T[], edge?: (x: number, z:
         }
       }
     }
-    if (beside > 25 && beside > long * 0.5) width.set(i, Math.max(4.5, Math.min(paths[i].w, gap - 0.8)));
+    if (beside > 25 && beside > long * 0.5 && !paths[i].exact) width.set(i, Math.max(4.5, Math.min(paths[i].w, gap - 0.8)));
   }
   // (a lane beside a street is narrowed clear of it, but it's the wide ones that are carriageways)
   for (const [i, w] of width) out[i] = { ...out[i], w, ...(paths[i].w >= 10 ? { one: true } : {}) };

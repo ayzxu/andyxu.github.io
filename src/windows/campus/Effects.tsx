@@ -24,7 +24,10 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import type { Lighting, QualitySpec } from './graphics';
+import type { Lighting, QualitySpec, TimeOfDay } from './graphics';
+import { BayFogPass } from './bayAir';
+import { worldAt } from './outskirts';
+import { sim } from './sim';
 import { gradeNow, photo } from './photo';
 import { leftOutOfAO } from './aoMask';
 import { GAIN, HdrScreen } from './hdr';
@@ -158,20 +161,53 @@ const FINISH = {
   `,
 };
 
-export function ModernEffects({ quality, light, finish, hdr = false }: { quality: QualitySpec; light: React.RefObject<Lighting>; finish: Finish; hdr?: boolean }) {
+/** The scene's own drawing, which remembers where its depth went */
+class DepthRender extends RenderPass {
+  depth: THREE.Texture | null = null;
+  render(gl: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget, deltaTime: number, maskActive: boolean) {
+    super.render(gl, writeBuffer, readBuffer, deltaTime, maskActive);
+    this.depth = readBuffer.depthTexture;
+  }
+}
+
+type ModernProps = {
+  quality: QualitySpec;
+  light: React.RefObject<Lighting>;
+  finish: Finish;
+  hdr?: boolean;
+  /** San Francisco's fog, and for what time of day (null: none) */
+  fog?: TimeOfDay | null;
+  still?: boolean;
+};
+
+export function ModernEffects({ quality, light, finish, hdr = false, fog = null, still = false }: ModernProps) {
   const { gl, scene, camera, size } = useThree();
 
+  const foggy = fog !== null;
   const chain = useMemo(() => {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: quality.msaa });
+    if (foggy) target.depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
     const composer = new EffectComposer(gl, target);
-    composer.addPass(new RenderPass(scene, camera));
+    const drawn = new DepthRender(scene, camera);
+    composer.addPass(drawn);
     let ao: CampusAO | null = null;
     if (quality.ao > 0) {
       ao = new CampusAO(scene, camera, 1, 1);
       ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.6, thickness: 2.2, scale: 1.15, samples: 12, distanceFallOff: 1 });
       ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
       ao.blendIntensity = 0.95;
+      // (what's far off is too small to have creases, and its depth's too rough to look for
+      // them in: from San Francisco's hills it came out as stripes across the bay)
+      ao.gtaoMaterial.fragmentShader = ao.gtaoMaterial.fragmentShader.replace(
+        'ao = pow(ao, scale);',
+        'ao = mix(pow(ao, scale), 1.0, smoothstep(250.0, 1100.0, -viewPos.z));',
+      );
       composer.addPass(ao);
+    }
+    let bank: BayFogPass | null = null;
+    if (foggy) {
+      bank = new BayFogPass(camera as THREE.PerspectiveCamera, () => drawn.depth, quality.ao >= 1 ? 40 : quality.ao > 0 ? 28 : 16, quality.ao > 0 ? 0.5 : 0.4);
+      composer.addPass(bank);
     }
     composer.addPass(new ShaderPass(CLAMP));
     const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.15, 0.28, 4);
@@ -182,8 +218,8 @@ export function ModernEffects({ quality, light, finish, hdr = false }: { quality
     composer.addPass(new OutputPass());
     const last = new ShaderPass(FINISH);
     composer.addPass(last);
-    return { composer, ao, bloom, gain, last };
-  }, [gl, scene, camera, quality]);
+    return { composer, ao, bloom, bank, gain, last };
+  }, [gl, scene, camera, quality, foggy]);
 
   useEffect(
     () => () => {
@@ -252,6 +288,7 @@ export function ModernEffects({ quality, light, finish, hdr = false }: { quality
     if (l) {
       chain.bloom.strength = l.bloom;
       chain.bloom.threshold = l.bloomThreshold;
+      if (fog) chain.bank?.now(still ? 0 : sim.time, l, fog, worldAt(camera.position.x, camera.position.z)?.def.dx ?? 0, Math.min(delta, 0.1));
     }
     const u = chain.last.uniforms;
     u.uSharp.value = finish.sharpness;

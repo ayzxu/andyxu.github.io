@@ -1,11 +1,12 @@
 /* make-fixtures — copies a few chunks of each built world into the repo, for
    the tests (which must run with no network and no checkout of the data):
 
-     node tools/world/make-fixtures.mjs [<data dir>]
+     node tools/world/make-fixtures.mjs [<data dir> [<world>]]
 
    Each world's manifest, and the chunks round the places the tests walk:
    the campus's southern edge and the Hot Metal Bridge in Pittsburgh, the
-   school San Jose opens on. Run it again after rebuilding a world. */
+   school San Jose opens on, Lombard Street and Pier 39 in San Francisco. Run
+   it again after rebuilding a world (naming that one leaves the rest alone). */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -21,10 +22,17 @@ const WANT = {
     [-2100, 1100, -900, 2100], // the Hot Metal Bridge and both its banks
   ],
   sanjose: [[-520, -640, 320, 200]], // round Lynbrook High School
+  sanfrancisco: [
+    [-100, -2540, 100, -2450], // Lombard Street's crooked block
+    [600, -3500, 700, -3400], // the sea lions' floats, and Pier 39
+  ],
 };
 
-rmSync(out, { recursive: true, force: true });
+// (one world's, or every one's)
+const only = process.argv[3];
 for (const [id, boxes] of Object.entries(WANT)) {
+  if (only && id !== only) continue;
+  rmSync(join(out, id), { recursive: true, force: true });
   const m = JSON.parse(readFileSync(join(data, id, 'manifest.json'), 'utf8'));
   mkdirSync(join(out, id, 'chunks'), { recursive: true });
   cpSync(join(data, id, 'manifest.json'), join(out, id, 'manifest.json'));

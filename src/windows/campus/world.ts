@@ -65,6 +65,16 @@ type RawWorld = {
     l?: number[];
     /** its roof's own colour, 0xRRGGBB (the worlds beyond the campus) */
     c?: number;
+    /** where a city was measured (tools/world/measure.mjs): a the quarter it's
+        in, g 1 where there's a shop at the pavement, j how high up each wall the
+        building next door stands against it (dm), o how far back in the list
+        the building this is an upper tier of is */
+    a?: string;
+    g?: number;
+    j?: number[];
+    o?: number;
+    /** its walls on a street, and how far off the kerb is: wall, dm, wall, dm… the longest first */
+    f?: number[];
   }[];
   /** b: a bridge, with its deck's height at either end in y; slab: it ends at the skate park's */
   paths: { k: 'road' | 'walk'; w: number; p: number[]; b?: 1; y?: [number, number]; n?: string; slab?: boolean }[];
@@ -400,7 +410,7 @@ export type Rect = { minX: number; minZ: number; maxX: number; maxZ: number };
 export const CORE: Readonly<Rect> = BOUNDS;
 /** A region beyond the campus with ground to stand on, and what the place
     line calls it */
-export type Region = Rect & { name?: string; climate?: 'mild' };
+export type Region = Rect & { name?: string; climate?: 'mild' | 'bay' };
 const REGIONS: Region[] = [];
 let outerGround: ((x: number, z: number) => number) | null = null;
 
@@ -600,6 +610,16 @@ export type Building = {
   spire?: number;
   /** its roof's own colour, 0xRRGGBB, where it's known */
   tint?: number;
+  /** the quarter of its city it's in, as a letter, where the city says (bayCity.ts) */
+  quarter?: string;
+  /** a shop at the pavement, whatever's above */
+  shopfront?: boolean;
+  /** how high up each wall of its ring another building stands against it (m, over its base): 0 in the open */
+  party?: number[];
+  /** its walls on a street, the longest first: which, and how far off the kerb is (m) */
+  fronts?: { wall: number; kerb: number }[];
+  /** the building this is an upper tier of */
+  under?: Building;
   box: [number, number, number, number];
   centre: [number, number];
 };
@@ -608,8 +628,9 @@ function wingRoof(r: number[], y: number): WingRoof {
   const c = points(r.slice(1, 9));
   const along = Math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]);
   const across = Math.hypot(c[2][0] - c[1][0], c[2][1] - c[1][1]);
-  // the ridge runs the long way
-  const [a, b] = along >= across ? [c[0], c[1]] : [c[1], c[2]];
+  // the ridge runs the long way (or, measured to run the short way, the way the first side does)
+  const long = along >= across || r[11] === 1;
+  const [a, b] = long ? [c[0], c[1]] : [c[1], c[2]];
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   return {
     kind: r[0] as 0 | 1 | 2,
@@ -617,8 +638,8 @@ function wingRoof(r: number[], y: number): WingRoof {
     cz: (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4,
     ux: (b[0] - a[0]) / len,
     uz: (b[1] - a[1]) / len,
-    long: Math.max(along, across) / 2,
-    short: Math.min(along, across) / 2,
+    long: (long ? along : across) / 2,
+    short: (long ? across : along) / 2,
     eave: y + r[9] / 10,
     ridge: y + r[10] / 10,
   };
@@ -659,6 +680,10 @@ function makeBuilding(b: RawBuilding): Building {
     kind: b.k,
     spire: b.t,
     tint: b.c,
+    ...(b.a ? { quarter: b.a } : {}),
+    ...(b.g ? { shopfront: true } : {}),
+    ...(b.j ? { party: b.j.map((v) => v / 10) } : {}),
+    ...(b.f ? { fronts: Array.from({ length: b.f.length >> 1 }, (_, i) => ({ wall: b.f![i * 2], kerb: b.f![i * 2 + 1] / 10 })) } : {}),
     box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)],
     centre: [xs.reduce((a, v) => a + v, 0) / xs.length, zs.reduce((a, v) => a + v, 0) / zs.length],
   };
@@ -670,6 +695,9 @@ export const BUILDINGS: Building[] = data.buildings.map(makeBuilding);
     ground under its walls, and solid from now on */
 export function addBuildings(raw: (Omit<RawBuilding, 'y'> & { y?: number })[]): Building[] {
   const made = raw.map((b) => makeBuilding({ ...b, y: b.y ?? Math.round(lowestAlong(points(b.p)) * 10) / 10 }));
+  raw.forEach((b, i) => {
+    if (b.o && made[i - b.o]) made[i].under = made[i - b.o];
+  });
   for (const b of made) buildingGrid.add(b, ...b.box);
   return made;
 }
@@ -1221,6 +1249,8 @@ export type Strip = {
   road: boolean;
   at: number;
   rail?: number;
+  /** a deck that hangs from something (cables), or whose legs are built elsewhere: no piers under it */
+  hung?: boolean;
   /** How it's drawn, not where it's stood on. `ma`, `mb`: the way across
       it at each end, a half-width long, so one strip's corners are the
       next's (a mitre: no wedge missing outside a bend, none doubled inside).
@@ -1237,9 +1267,21 @@ export type Strip = {
   one?: boolean;
   /** the nearest crossing is the one its road ends at: a stop line before it */
   stop?: boolean;
+  /** a raised pavement down each side, this wide (m) */
+  kerb?: number;
 };
 
-type RawPath = RawWorld['paths'][number] & { rail?: number; flush?: boolean; fill?: [number | null, number | null]; cap?: [boolean, boolean]; joins?: number[]; one?: boolean };
+/** How far a raised pavement stands above its road (m) */
+export const KERB = 0.13;
+/** The top of a raised pavement: a kerb above the road at its edge, easing
+    to the ground behind it. `top` is the road's height there, `k` how far
+    across the pavement (0 the kerb, 1 its back), `ground` the ground's. */
+export const pavementTop = (top: number, ground: number, k: number) => {
+  const kerb = Math.max(top, ground + 0.1) + KERB;
+  return kerb + (ground + 0.15 - kerb) * Math.max(0, Math.min(1, k));
+};
+
+type RawPath = RawWorld['paths'][number] & { rail?: number; flush?: boolean; fill?: [number | null, number | null]; cap?: [boolean, boolean]; joins?: number[]; one?: boolean; hung?: boolean; kerb?: number };
 
 /** A road or path as the strips it's drawn and walked on */
 function stripsOf(p: RawPath): Strip[] {
@@ -1280,7 +1322,7 @@ function stripsOf(p: RawPath): Strip[] {
     const next = heightAt(bx, bz);
     // (held well clear of the ground, it's on a slab like the deck it runs onto, open at the sides)
     const raised = !p.b && !!p.fill && Math.min(prev - groundAt(ax, az), next - groundAt(bx, bz)) > 0.45;
-    out.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b || raised, road: p.k === 'road', at, rail: raised ? 0 : (p.rail ?? 3) });
+    out.push({ ax, az, bx, bz, half: p.w / 2, ya: prev, yb: next, bridge: !!p.b || raised, road: p.k === 'road', at, rail: raised ? 0 : (p.rail ?? 3), ...(p.hung ? { hung: true } : {}), ...(p.kerb && !p.b && !raised ? { kerb: p.kerb } : {}) });
     prev = next;
   }
   // how each is drawn: mitred to its neighbours, closed and capped at the path's ends, and how near a crossing
@@ -1337,8 +1379,9 @@ const tidy = (paths: RawPath[]): RawPath[] => dressRoads(settleBridges(clearRoad
 const STRIPS: Strip[] = tidy(data.paths).flatMap(stripsOf);
 
 const stripGrid = grid<Strip>(16);
+const wideOf = (s: Strip) => s.half + (s.kerb ?? 0);
 const fileStrip = (s: Strip) =>
-  stripGrid.add(s, Math.min(s.ax, s.bx) - s.half, Math.min(s.az, s.bz) - s.half, Math.max(s.ax, s.bx) + s.half, Math.max(s.az, s.bz) + s.half);
+  stripGrid.add(s, Math.min(s.ax, s.bx) - wideOf(s), Math.min(s.az, s.bz) - wideOf(s), Math.max(s.ax, s.bx) + wideOf(s), Math.max(s.az, s.bz) + wideOf(s));
 for (const s of STRIPS) fileStrip(s);
 
 /** Roads and paths from beyond the campus (outskirts.ts), walkable from now
@@ -1357,7 +1400,7 @@ export function addPaths(raw: RawPath[], edge?: (x: number, z: number) => boolea
 /** …and taken back out, when their chunk is let go */
 export function removePaths(strips: Strip[]) {
   for (const s of strips)
-    stripGrid.remove(s, Math.min(s.ax, s.bx) - s.half, Math.min(s.az, s.bz) - s.half, Math.max(s.ax, s.bx) + s.half, Math.max(s.az, s.bz) + s.half);
+    stripGrid.remove(s, Math.min(s.ax, s.bx) - wideOf(s), Math.min(s.az, s.bz) - wideOf(s), Math.max(s.ax, s.bx) + wideOf(s), Math.max(s.az, s.bz) + wideOf(s));
 }
 
 /** Piers every 24 m along the bridges, wherever the deck is well above the
@@ -1380,7 +1423,7 @@ function piersFor(strips: Strip[]) {
   const out: ReturnType<typeof piersOf> = [];
   let along = 0;
   for (const s of strips) {
-    if (!s.bridge) continue;
+    if (!s.bridge || s.hung) continue;
     out.push(...piersOf(s, along));
     along += Math.hypot(s.bx - s.ax, s.bz - s.az);
   }
@@ -1701,14 +1744,22 @@ export function floorAt(x: number, z: number, y = Infinity): { y: number; deck: 
   const ground = groundAt(x, z);
   let floor = ground;
   let deck = false;
+  // (a pavement stops where another road's carriageway crosses it)
+  let paved = -Infinity;
+  let inRoad = false;
   for (const s of stripGrid.at(x, z)) {
     const { d, t } = toSegment(x, z, s.ax, s.az, s.bx, s.bz);
-    if (d > s.half) continue;
     const top = s.ya + (s.yb - s.ya) * t;
+    if (d > s.half) {
+      if (s.kerb && d < s.half + s.kerb) paved = Math.max(paved, pavementTop(top, ground, (d - s.half) / s.kerb));
+      continue;
+    }
+    if (s.road && !s.bridge) inRoad = true;
     if ((s.bridge && top > y + STEP) || top <= floor) continue;
     floor = top;
     deck = s.bridge && top > ground + 1;
   }
+  if (!inRoad && paved > floor) floor = paved;
   if (floor < ground + LOT_LIFT && lotGrid.at(x, z).some((ring) => inRing(x, z, ring))) floor = ground + LOT_LIFT;
   // a stand's tier, if it's no more than a step up (blocks.ts)
   const tier = blockTop(x, z);
@@ -1730,9 +1781,20 @@ export function roofAt(x: number, z: number, y = Infinity): number {
   return best;
 }
 
+/** How high the sea stands at a place (−∞ where there's none): San Francisco's (outskirts.ts) */
+let seaOver: ((x: number, z: number) => number) | null = null;
+export const setSea = (at: typeof seaOver) => {
+  seaOver = at;
+};
+/** how much of you is under it when your feet don't reach the bottom (m) */
+const WADE = 1.25;
+
 /** What you'd stand on: the floor (floorAt), or a roof you've landed on */
 export function standAt(x: number, z: number, y = Infinity): { y: number; deck: boolean; roof: boolean } {
   const f = floorAt(x, z, y);
+  // (out of your depth, you're up to your chest in it)
+  const deep = seaOver ? seaOver(x, z) - WADE : -Infinity;
+  if (f.y < deep) f.y = deep;
   const r = roofAt(x, z, y);
   return r > f.y ? { y: r, deck: false, roof: true } : { y: f.y, deck: f.deck, roof: false };
 }
