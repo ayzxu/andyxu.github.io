@@ -207,6 +207,35 @@ export function easedInto(sample: (x: number, z: number) => number, core: Rect, 
   };
 }
 
+/** Metres across the ground's quads where it's easing into the campus's: too
+    curved there for quads of CELL to follow (houses, feet and the grass were
+    up to a metre and a half off the ground that was drawn) */
+export const FINE = 4;
+/** Whether any of a box of the outer ground is where it eases into the campus's */
+export const easing = (x0: number, z0: number, x1: number, z1: number) => Math.hypot(Math.max(0, CORE.minX - x1, x0 - CORE.maxX), Math.max(0, CORE.minZ - z1, z0 - CORE.maxZ)) < BLEND_FROM + BLEND;
+
+/** The ground just as it's drawn there: flat triangles FINE metres across,
+    on the same diagonal as the rest (every world's corner is a multiple of
+    CELL from the campus's origin, so they fall on its own). Further out
+    it's flat triangles already. */
+export function faceted(ground: (x: number, z: number) => number) {
+  return (x: number, z: number) => {
+    if (outside(CORE, x, z) > BLEND_FROM + BLEND + FINE * 1.5) return ground(x, z);
+    const cx = Math.floor(x / FINE);
+    const cz = Math.floor(z / FINE);
+    const fx = x / FINE - cx;
+    const fz = z / FINE - cz;
+    const b = ground((cx + 1) * FINE, cz * FINE);
+    const d = ground(cx * FINE, (cz + 1) * FINE);
+    if (fx + fz <= 1) {
+      const a = ground(cx * FINE, cz * FINE);
+      return a + (b - a) * fx + (d - a) * fz;
+    }
+    const e = ground((cx + 1) * FINE, (cz + 1) * FINE);
+    return e + (d - e) * (1 - fx) + (b - e) * (1 - fz);
+  };
+}
+
 export const outskirts: { worlds: World[]; chunks: Map<string, Chunk> } = { worlds: [], chunks: new Map() };
 
 /** The chunk whose own ground answers for everything within its apron, while
@@ -382,7 +411,7 @@ let active = false;
 const apply = () => {
   if (active && outskirts.worlds.length)
     setOuterGround(
-      easedInto(rawGround, CORE, groundAt),
+      faceted(easedInto(rawGround, CORE, groundAt)),
       outskirts.worlds.map((w) => ({ ...w.bounds, name: w.def.label, climate: w.def.climate })),
     );
   else setOuterGround(null);

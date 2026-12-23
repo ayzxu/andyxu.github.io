@@ -9,74 +9,119 @@
 
 import * as THREE from 'three';
 import { CORE, groundAt, type Strip } from './world';
-import { COVER, onChunk, type Chunk } from './outskirts';
+import { COVER, FINE, easing, onChunk, type Chunk } from './outskirts';
 
 export type CoverColours = { built: THREE.Color; grass: THREE.Color; wood: THREE.Color; parking: THREE.Color; bed: THREE.Color };
 
-/** Ground drawn inside the campus's own rectangle (where a chunk overlaps
-    it) is sunk this far, under the campus's ground */
-const UNDER_CORE = 0.2;
+/** Metres across one of the ground's quads: its heights are 16 m apart, so
+    this is the ground exactly (but for where it's eased into the campus's,
+    where they're FINE metres) */
+const QUAD = 16;
+
+/** The chunk's ground stops at the campus's edge: but this far in under it,
+    and this much below it, so that no crack shows between the two */
+const LAP = 0.6;
+const UNDER = 0.03;
+
 const inCore = (x: number, z: number) => x > CORE.minX && x < CORE.maxX && z > CORE.minZ && z < CORE.maxZ;
 
-/** Metres across one of the ground's quads: its heights are 16 m apart, so
-    this is the ground exactly (but for where it's eased into the campus's) */
-const QUAD = 16;
+type Corner = [x: number, z: number, y: number];
+
+/** What's left of a face with the campus's own rectangle cut out of it, as
+    faces: for each of its sides in turn, the part beyond that side */
+function offCampus(face: Corner[]): Corner[][] {
+  const out: Corner[][] = [];
+  const beyond = [
+    (p: Corner) => CORE.minX + LAP - p[0],
+    (p: Corner) => p[0] - CORE.maxX + LAP,
+    (p: Corner) => CORE.minZ + LAP - p[1],
+    (p: Corner) => p[1] - CORE.maxZ + LAP,
+  ];
+  if (beyond.some((d) => face.every((p) => d(p) >= 0))) return [face];
+  for (const far of beyond) {
+    if (face.length < 3) break;
+    const over: Corner[] = [];
+    const left: Corner[] = [];
+    face.forEach((a, i) => {
+      const b = face[(i + 1) % face.length];
+      const [da, db] = [far(a), far(b)];
+      if (da >= 0) over.push(a);
+      if (da <= 0) left.push(a);
+      if (da * db < 0) {
+        const k = da / (da - db);
+        const x = a[0] + (b[0] - a[0]) * k;
+        const z = a[1] + (b[1] - a[1]) * k;
+        const cut: Corner = [x, z, groundAt(x, z) - UNDER];
+        over.push(cut);
+        left.push(cut);
+      }
+    });
+    if (over.length > 2) out.push(over);
+    face = left;
+  }
+  return out;
+}
 
 /** The chunk's ground, on the same diagonal as the ground itself is split
     (so feet stand on what's drawn). Its colours come from a picture laid
-    over it (`uv`: the chunk from above, north at v = 0). Quads wholly inside
-    the campus, or outside the world, are left out. */
+    over it (`uv`: the chunk from above, north at v = 0). What's inside the
+    campus, or outside the world, is left out. */
 export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
-  const n = chunk.size / QUAD;
-  const side = n + 1;
-  const pos = new Float32Array(side * side * 3);
-  const nor = new Float32Array(side * side * 3);
-  const uv = new Float32Array(side * side * 2);
-  const inside = new Uint8Array(side * side);
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const index: number[] = [];
   const region = chunk.world.bounds;
+  const made = new Map<string, number>();
+  const vertex = (x: number, z: number, y?: number) => {
+    const key = `${x.toFixed(3)},${z.toFixed(3)}`;
+    let i = made.get(key);
+    if (i !== undefined) return i;
+    made.set(key, (i = pos.length / 3));
+    pos.push(x - chunk.x0, y ?? groundAt(x, z), z - chunk.z0);
+    uv.push((x - chunk.x0) / chunk.size, (z - chunk.z0) / chunk.size);
+    // the slope, from the ground a few metres either side (the same
+    // across a chunk's edge, so no seam shows in the light)
+    const nx = groundAt(x - 4, z) - groundAt(x + 4, z);
+    const nz = groundAt(x, z - 4) - groundAt(x, z + 4);
+    const l = Math.hypot(nx, 8, nz);
+    nor.push(nx / l, 8 / l, nz / l);
+    return i;
+  };
+  const quad = (x: number, z: number, size: number) => {
+    const [a, b, d, e] = [vertex(x, z), vertex(x + size, z), vertex(x, z + size), vertex(x + size, z + size)];
+    index.push(a, d, b, b, d, e);
+  };
   onChunk(chunk, () => {
-    for (let r = 0; r < side; r++) {
-      for (let c = 0; c < side; c++) {
-        const x = chunk.x0 + c * QUAD;
-        const z = chunk.z0 + r * QUAD;
-        const i = r * side + c;
-        const core = inCore(x, z);
-        inside[i] = core ? 1 : 0;
-        pos[i * 3] = c * QUAD;
-        pos[i * 3 + 1] = groundAt(x, z) - (core ? UNDER_CORE : 0);
-        pos[i * 3 + 2] = r * QUAD;
-        uv[i * 2] = c / n;
-        uv[i * 2 + 1] = r / n;
-        // the slope, from the ground a few metres either side (the same
-        // across a chunk's edge, so no seam shows in the light)
-        const nx = groundAt(x - 4, z) - groundAt(x + 4, z);
-        const nz = groundAt(x, z - 4) - groundAt(x, z + 4);
-        const l = Math.hypot(nx, 8, nz);
-        nor[i * 3] = nx / l;
-        nor[i * 3 + 1] = 8 / l;
-        nor[i * 3 + 2] = nz / l;
+    for (let z = chunk.z0; z < chunk.z0 + chunk.size; z += QUAD) {
+      for (let x = chunk.x0; x < chunk.x0 + chunk.size; x += QUAD) {
+        const [cx, cz] = [x + QUAD / 2, z + QUAD / 2];
+        if (cx < region.minX || cx > region.maxX || cz < region.minZ || cz > region.maxZ) continue;
+        if (!easing(x, z, x + QUAD, z + QUAD)) {
+          quad(x, z, QUAD);
+          continue;
+        }
+        for (let v = z; v < z + QUAD; v += FINE) {
+          for (let u = x; u < x + QUAD; u += FINE) {
+            const at = (dx: number, dz: number): Corner => [u + dx, v + dz, groundAt(u + dx, v + dz)];
+            const [u1, v1] = [u + FINE, v + FINE];
+            if (u > CORE.maxX || u1 < CORE.minX || v > CORE.maxZ || v1 < CORE.minZ) quad(u, v, FINE);
+            else if (u < CORE.minX + LAP || u1 > CORE.maxX - LAP || v < CORE.minZ + LAP || v1 > CORE.maxZ - LAP)
+              for (const face of [
+                [at(0, 0), at(0, FINE), at(FINE, 0)],
+                [at(FINE, 0), at(0, FINE), at(FINE, FINE)],
+              ])
+                for (const f of offCampus(face)) for (let j = 1; j + 1 < f.length; j++) index.push(...[f[0], f[j], f[j + 1]].map(([px, pz, py]) => vertex(px, pz, py)));
+          }
+        }
       }
     }
   });
-  const index: number[] = [];
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      const cx = chunk.x0 + (c + 0.5) * QUAD;
-      const cz = chunk.z0 + (r + 0.5) * QUAD;
-      if (cx < region.minX || cx > region.maxX || cz < region.minZ || cz > region.maxZ) continue;
-      const a = r * side + c;
-      const b = a + 1;
-      const d = a + side;
-      const e = d + 1;
-      if (inside[a] && inside[b] && inside[d] && inside[e]) continue;
-      index.push(a, d, b, b, d, e);
-    }
-  }
   if (!index.length) return null;
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(index);
   return g;
 }

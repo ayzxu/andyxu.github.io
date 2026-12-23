@@ -53,6 +53,33 @@ describe('the ground beyond the campus', () => {
     }
   });
 
+  it("is drawn where it's stood on, right up to the campus (the grass and the houses floated a metre over it)", () => {
+    const w = open();
+    let near = 0;
+    for (const chunk of load(w.pittsburgh)) {
+      const g = chunkTerrain(chunk);
+      if (!g) continue;
+      const p = g.getAttribute('position');
+      const ix = g.index!.array;
+      onChunk(chunk, () => {
+        for (let i = 0; i < ix.length; i += 3) {
+          // somewhere in the middle of each triangle
+          const at = (get: (k: number) => number) => 0.4 * get(ix[i]) + 0.35 * get(ix[i + 1]) + 0.25 * get(ix[i + 2]);
+          const x = chunk.x0 + at((k) => p.getX(k));
+          const z = chunk.z0 + at((k) => p.getZ(k));
+          const out = Math.max(CORE.minX - x, x - CORE.maxX, CORE.minZ - z, z - CORE.maxZ);
+          // none of it over (or under) the campus's own
+          expect(out).toBeGreaterThan(-0.61);
+          if (out < 0) continue;
+          if (out < 84) near++;
+          // (the last four metres have the campus's edge to meet as well)
+          expect(Math.abs(at((k) => p.getY(k)) - groundAt(x, z))).toBeLessThan(out > 4 ? 0.01 : 0.25);
+        }
+      });
+    }
+    expect(near).toBeGreaterThan(5000);
+  });
+
   it('opens the world past the campus only where there is ground, and closes it again', () => {
     const [x, z] = [0, CORE.maxZ + 300];
     expect(clearOfBuildings(x, z, 0.4, 0)).toBe(false);
@@ -214,15 +241,17 @@ describe('a chunk', () => {
     expect(wet).toBeDefined();
     const ground = chunkTerrain(wet)!;
     const at = ground.getAttribute('position');
-    expect(at.count).toBe(17 * 17);
+    // (every 16 m, and closer together where it eases into the campus's)
+    expect(at.count).toBeGreaterThanOrEqual(17 * 17);
     onChunk(wet, () => {
       for (let k = 0; k < at.count; k++) {
         expect(at.getX(k)).toBeGreaterThanOrEqual(0);
         expect(at.getX(k)).toBeLessThanOrEqual(wet.size);
-        // (and what's drawn is what's stood on; where it laps under the campus, sunk a little beneath it)
+        // (and what's drawn is what's stood on; where it laps in under the campus's edge, a hair beneath it)
         const [x, z] = [wet.x0 + at.getX(k), wet.z0 + at.getZ(k)];
-        const under = x > CORE.minX && x < CORE.maxX && z > CORE.minZ && z < CORE.maxZ ? 0.2 : 0;
-        expect(at.getY(k)).toBeCloseTo(groundAt(x, z) - under, 3);
+        const under = x > CORE.minX && x < CORE.maxX && z > CORE.minZ && z < CORE.maxZ;
+        if (under) expect(Math.abs(at.getY(k) - groundAt(x, z))).toBeLessThan(0.05);
+        else expect(at.getY(k)).toBeCloseTo(groundAt(x, z), 3);
       }
     });
     const water = chunkWater(wet)!;

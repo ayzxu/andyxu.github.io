@@ -98,7 +98,7 @@ const ahead = new THREE.Vector3();
     where they may grow by a small picture that follows the camera. It's
     painted from the land cover, and then everything that isn't lawn is
     blacked out of it: buildings, streets and their pavements, drives,
-    pitches, pools, car parks. */
+    pitches, pools, car parks, and the campus. */
 function CityGrass({ count, still, season }: { count: number; still: boolean; season: Season }) {
   const made = useMemo(() => {
     const canvas = document.createElement('canvas');
@@ -199,6 +199,8 @@ function CityGrass({ count, still, season }: { count: number; still: boolean; se
         c.stroke();
       }
     }
+    // nor on the campus, which grows its own where its own paths leave room
+    c.fillRect(CORE.minX, CORE.minZ, CORE.maxX - CORE.minX, CORE.maxZ - CORE.minZ);
     field.mask.needsUpdate = true;
     field.maskOrigin.set(x0, z0);
     if (any) {
