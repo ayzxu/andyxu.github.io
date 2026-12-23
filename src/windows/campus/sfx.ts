@@ -82,6 +82,12 @@ export type SfxKind =
   | 'point'
   /** sneakers on a court, squeaking on a hard cut or stop */
   | 'squeak'
+  /** San Francisco's: a pickleball off a paddle, a cable car's bell, a sea
+      lion, and the Golden Gate's foghorns (power 1: the high one, 2: the low) */
+  | 'pickle'
+  | 'bell'
+  | 'sealion'
+  | 'foghorn'
   /** a field goal off an upright or the crossbar */
   | 'doink'
   /** the jetpack's wings snapping open */

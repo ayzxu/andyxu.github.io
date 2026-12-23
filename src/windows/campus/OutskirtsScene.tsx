@@ -25,16 +25,22 @@ import { FarLand } from './FarLand';
 import { LAND, landPatch } from './landPatch';
 import { concretePatch, groundTexture, mottlePatch, paintGround, photoPatch, roadPhotoPatch, roofPhotoPatch, waterPatch } from './cityGround';
 import { PROPS, placeProps, propShapes } from './cityProps';
-import { chunksNear, loadChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk } from './outskirts';
+import { chunksNear, loadChunk, onChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk, type World } from './outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours, type TreeSpot } from './outskirtsGeometry';
 import { CROWN_SHAPES, TREE_DETAIL, barkPatch, coniferCrown, foliagePatch, leafyCrown, trunkGeometry } from './trees';
 import { palettes } from './palettes';
+import { BAY_FULL, bayLeaf, bayTree, buildBay, makeBay, type BayKit, type BayShown } from './bayScene';
+import { drawn as bayStrips } from './bayStreets';
+import { makeBayFar, standing, type BayFar } from './bayFar';
+import { hazeTurned } from './bayAir';
+import { BEACH_EAST, beachSand, makeSea, type BaySea } from './baySea';
+import { makeBayLife, type BayLife } from './bayLife';
 import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, SNOW, snowPatch, type GrassField } from './materials';
 import { CORE } from './world';
 import { COVER, chunkKeyAt } from './outskirts';
 import type { Planned } from './city';
 import { sim } from './sim';
-import type { Lighting, Season } from './graphics';
+import type { Lighting, Season, WaterSetting } from './graphics';
 
 /** Chunks are drawn out to the render distance, but no further than this (m) */
 const MAX_REACH = 900;
@@ -53,7 +59,9 @@ type Shown = {
   geometries: THREE.BufferGeometry[];
   own: { dispose(): void }[];
   /** its trees: where they stand, whether they're drawn in full, and their meshes */
-  trees?: { spots: TreeSpot[]; full: boolean; meshes: THREE.InstancedMesh[] };
+  trees?: { spots: TreeSpot[]; full: boolean; meshes: THREE.InstancedMesh[]; bay: boolean };
+  /** San Francisco's buildings and streets (bayScene.ts): what's up, the way it's going over to, and how to make either */
+  bay?: { shown: BayShown | null; making: boolean; make: (near: boolean) => (() => void)[] };
 };
 /** Trees are drawn in full (the campus's own crowns and trunks, trees.ts)
     in chunks whose middle is this near, and as a ball on a stick beyond (m);
@@ -239,6 +247,9 @@ export function Outskirts({
   detail = false,
   grass = 0,
   still = false,
+  water = 'waves',
+  people = 12,
+  fog = false,
 }: {
   modern: boolean;
   light: React.RefObject<Lighting>;
@@ -250,8 +261,14 @@ export function Outskirts({
   grass?: number;
   /** nothing sways */
   still?: boolean;
+  /** what the bay's water does (baySea.ts) */
+  water?: WaterSetting;
+  /** how many of San Francisco's players, anglers and sailors are drawn at once (bayLife.ts) */
+  people?: number;
+  /** San Francisco's fog is in (bayAir.ts), and its horns with it */
+  fog?: boolean;
 }) {
-  const { gl, camera } = useThree();
+  const { gl, camera, size } = useThree();
   const root = useRef<THREE.Group>(null);
 
   const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
@@ -292,6 +309,22 @@ export function Outskirts({
       city: makeCityLook(aniso, modern, detail),
     };
   }, [modern, aniso, detail, season, waterTime]);
+  // San Francisco's own walls, windows and street furniture: made when it's first come to
+  const bay = useRef<BayKit | null>(null);
+  // …and what's drawn of it past its chunks, with its sea and its fog, while you're there
+  const beyond = useRef<{ far: BayFar; sea: BaySea | null; setting: WaterSetting; life: BayLife; people: number; clock: number } | null>(null);
+  const leaveBay = () => {
+    const b = beyond.current;
+    if (!b) return;
+    beyond.current = null;
+    LAND.uSea.value = -1e4;
+    root.current?.remove(b.far.group);
+    if (b.sea) root.current?.remove(b.sea.mesh);
+    root.current?.remove(b.life.group);
+    b.far.dispose();
+    b.sea?.dispose();
+    b.life.dispose();
+  };
 
   // one tree's shapes, shared by every chunk's instances
   const shapes = useMemo(() => {
@@ -402,6 +435,9 @@ export function Outskirts({
     s.group.traverse((o) => (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose());
     for (const g of s.geometries) g.dispose();
     for (const o of s.own) o.dispose();
+    s.bay?.shown?.dispose();
+    if (s.bay && standing.chunks.delete(key.slice(key.indexOf('/') + 1))) standing.version++;
+    if (s.bay) beyond.current?.life.leave(key);
     shown.current.delete(key);
   };
 
@@ -423,6 +459,9 @@ export function Outskirts({
       }
       const { city, colours: _colours, pathPalette: _palette, ...rest } = materials;
       city.dispose();
+      leaveBay();
+      bay.current?.dispose();
+      bay.current = null;
       for (const m of Object.values(rest)) m.dispose();
     };
   }, [materials]);
@@ -451,7 +490,7 @@ export function Outskirts({
 
   /** A chunk's trees, as instanced meshes in its group: in full (the
       campus's crowns, by shape, on its trunks) or, far off, a ball on a stick */
-  const plant = (group: THREE.Group, trees: TreeSpot[], inFull: boolean): THREE.InstancedMesh[] => {
+  const plant = (group: THREE.Group, trees: TreeSpot[], inFull: boolean, inBay = false): THREE.InstancedMesh[] => {
     const out: THREE.InstancedMesh[] = [];
     const matrix = new THREE.Matrix4();
     const turn = new THREE.Quaternion();
@@ -459,13 +498,13 @@ export function Outskirts({
     const at = new THREE.Vector3();
     const size = new THREE.Vector3();
     const colour = new THREE.Color();
-    const place = (list: TreeSpot[], shape: THREE.BufferGeometry, material: THREE.Material, tint: (kind: number) => string, lift = 0, grow = 1) => {
+    const place = (list: TreeSpot[], shape: THREE.BufferGeometry, material: THREE.Material, tint: (kind: number, t: TreeSpot) => string, lift = 0, grow = 1) => {
       if (!list.length) return;
       const mesh = new THREE.InstancedMesh(shape, material, list.length);
       list.forEach((t, i) => {
-        matrix.compose(at.set(t.x, t.y - 0.2 + lift * t.scale, t.z), turn.setFromAxisAngle(up, (t.id % 628) / 100), size.setScalar(t.scale * grow));
+        matrix.compose(at.set(t.x, t.y - 0.2 + lift * t.scale, t.z), turn.setFromAxisAngle(up, (t.id % 628) / 100), size.set(t.scale * grow * (t.wide ?? 1), t.scale * grow, t.scale * grow * (t.wide ?? 1)));
         mesh.setMatrixAt(i, matrix);
-        mesh.setColorAt(i, colour.set(tint(t.id % 1000)));
+        mesh.setColorAt(i, colour.set(tint(t.id % 1000, t)));
       });
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -475,10 +514,18 @@ export function Outskirts({
       group.add(mesh);
       out.push(mesh);
     };
-    const conifer = (t: TreeSpot) => isConifer(t.id % 1000);
-    const leaf = (k: number) => leafColour(k, modern, season);
+    // (San Francisco's: evergreens, and palms where they are)
+    const [gx, gz] = [group.position.x + 32768, group.position.z];
+    const sorts = inBay ? new Map(trees.map((t) => [t, bayTree(t, gx + t.x, gz + t.z)])) : null;
+    if (sorts) {
+      const palms = trees.filter((t) => sorts.get(t) === 'palm').map((t) => ({ ...t, scale: Math.max(0.55, Math.min(1.5, (t.scale * 8) / 11)), wide: 1 }));
+      place(palms, shapes.palm, materials.props, () => '#ffffff');
+      trees = trees.filter((t) => sorts.get(t) !== 'palm');
+    }
+    const conifer = (t: TreeSpot) => (sorts ? sorts.get(t) === 'conifer' : isConifer(t.id % 1000));
+    const leaf = (k: number, t: TreeSpot) => (sorts && modern ? bayLeaf(t, sorts.get(t)!, season === 'spring') : leafColour(k, modern, season));
     // (bare in winter: the ball's own shader thins it to twigs, so far and near are drawn the same)
-    if (inFull && modern && season !== 'winter') {
+    if (inFull && modern && (inBay || season !== 'winter')) {
       place(trees, full.trunk, full.bark, (k) => barkColour(k, modern));
       // a crown is a unit across, 3.1 × the tree's size, its middle 5.4 × its size up (trees.ts)
       full.crowns.forEach((crown, k) => place(trees.filter((t) => !conifer(t) && t.id % full.crowns.length === k), crown, full.foliage, leaf, 5.4, 3.1));
@@ -511,6 +558,7 @@ export function Outskirts({
     // what each building is and which way it faces (city.ts): its walls
     // are made from this, and its drive is painted on the ground
     const west = !!chunk.world.def.west;
+    const isBay = !!chunk.world.def.bay;
     const plan = planChunk(chunk.buildings, chunk.strips, west);
     plans.set(chunk.key, plan);
     drawn.version++;
@@ -537,9 +585,10 @@ export function Outskirts({
       seen?.dispose();
     } else picture = seen ?? coverTexture(chunk, materials.colours);
     const ground = new THREE.MeshStandardMaterial({ map: picture, roughness: 1 });
-    if (air && painted) photoPatch(ground, 'city-ground-photo', { texture: painted, x0: chunk.x0, z0: chunk.z0, size: chunk.size });
+    const beach = isBay && chunk.x0 - chunk.world.def.dx < BEACH_EAST ? beachSand(chunk.world.def.dx, chunk.world.sea ?? 0) : '';
+    if (air && painted) photoPatch(ground, 'city-ground-photo', { texture: painted, x0: chunk.x0, z0: chunk.z0, size: chunk.size }, beach);
     else if (modern) mottlePatch(ground, 'city-ground');
-    snowPatch(ground, air ? 'city-ground-photo-snow' : modern ? 'city-ground-snow' : 'outskirts-ground-snow');
+    snowPatch(ground, air ? (beach ? 'city-ground-beach-snow' : 'city-ground-photo-snow') : modern ? 'city-ground-snow' : 'outskirts-ground-snow');
     into.own.push(ground);
     if (!air) into.own.push(picture);
     return [
@@ -552,7 +601,9 @@ export function Outskirts({
           for (let i = 0; i < uv.count; i++) uv.setXY(i, (chunk.x0 - air.x0) / air.size + uv.getX(i) * k, (chunk.z0 - air.z0) / air.size + uv.getY(i) * k);
         }
         add(land, ground, false);
-        add(chunkWater(chunk), materials.water, false, false);
+        // (the bay's own sheet of water lies over its chunks: baySea.ts)
+        const { sea } = chunk.world;
+        if (!(modern && isBay && sea !== null && chunk.water !== null && Math.abs(chunk.water - sea) < 0.5)) add(chunkWater(chunk), materials.water, false, false);
       },
       () => {
         if (!chunk.strips.length) return;
@@ -566,11 +617,13 @@ export function Outskirts({
           }
           streets = tile.roads;
         }
-        add(pathGeometry(materials.pathPalette, chunk.strips, origin), streets, false);
+        if (isBay) onChunk(chunk, () => add(pathGeometry(materials.pathPalette, bayStrips(chunk.strips), origin), streets, false));
+        else add(pathGeometry(materials.pathPalette, chunk.strips, origin), streets, false);
         if (chunk.strips.some((s) => s.bridge)) add(bridgeGeometry(chunk.strips, origin), materials.concrete, true);
         add(trussGeometry(chunk.trusses, origin), materials.steel, true);
       },
       () => {
+        if (isBay) return startBay(chunk, plan, into, tile, !!air);
         if (!chunk.buildings.length && !chunk.features.length) return;
         // each worked out from what it is and where it stands (city.ts);
         // the 1-bit look keeps to greys, which dither cleanly
@@ -589,7 +642,7 @@ export function Outskirts({
       },
       () => {
         // what stands about: cars, lamps, shrubs, goals… and the streets' own trees
-        const standing = placeProps(chunk, plan, west);
+        const standing = placeProps(chunk, plan, west, isBay);
         const trees = [...chunkTrees(chunk), ...standing.trees.map((t) => ({ x: t.x - chunk.x0, z: t.z - chunk.z0, y: groundAt(t.x, t.z), scale: t.scale, id: t.id }))];
         {
           const matrix = new THREE.Matrix4();
@@ -617,9 +670,112 @@ export function Outskirts({
         if (!trees.length) return;
         const { x, z } = camera.position;
         const near = detail && Math.hypot(chunk.x0 + chunk.size / 2 - x, chunk.z0 + chunk.size / 2 - z) < TREES_FULL[0];
-        into.trees = { spots: trees, full: near, meshes: plant(group, trees, near) };
+        into.trees = { spots: trees, full: near, meshes: plant(group, trees, near, isBay), bay: isBay };
       },
     ];
+  };
+
+  /** How far a chunk's middle is from the camera (m) */
+  const awayFrom = (chunk: Chunk) => Math.hypot(chunk.x0 + chunk.size / 2 - camera.position.x, chunk.z0 + chunk.size / 2 - camera.position.z);
+
+  const bayKit = () => {
+    if (!bay.current) {
+      bay.current = makeBay(aniso, modern, detail);
+      todo.current.push(...bay.current.look.steps);
+    }
+    return bay.current;
+  };
+
+  /** Its people, boats and cable cars, told of the chunks already up */
+  const startLife = (w: World) => {
+    const life = makeBayLife(w, { detail, people });
+    root.current!.add(life.group);
+    for (const [key, s] of shown.current) {
+      const chunk = s.bay && outskirts.chunks.get(key);
+      if (chunk) life.arrive(chunk);
+    }
+    return life;
+  };
+
+  /** What's seen of San Francisco past its chunks: made when you come to it, let go when you've left */
+  const seeBay = (clock: number) => {
+    const { x, z } = camera.position;
+    const w = outskirts.worlds.find((o) => o.def.bay);
+    const b = w?.bounds;
+    const here = !!w && !!b && x > b.minX - 2500 && x < b.maxX + 2500 && z > b.minZ - 2500 && z < b.maxZ + 2500;
+    if (!here || !w || !root.current) return leaveBay();
+    if (!beyond.current) {
+      const far = makeBayFar(w, bayKit().look, detail, !modern);
+      root.current.add(far.group);
+      beyond.current = { far, sea: null, setting: water, life: startLife(w), people, clock };
+    }
+    const now = beyond.current;
+    if (now.people !== people) {
+      root.current.remove(now.life.group);
+      now.life.dispose();
+      now.life = startLife(w);
+      now.people = people;
+    }
+    // (made between the chunks' own steps, a few a frame)
+    const began = performance.now();
+    while (now.far.steps.length && performance.now() - began < 3) now.far.steps.shift()!();
+    now.far.update(camera, light.current?.night ?? 0, size.height * gl.getPixelRatio(), reach * 5.2);
+    now.life.update({ camera, time: clock, dt: Math.max(0, Math.min(0.1, clock - now.clock)), night: light.current?.night ?? 0, fog, swell: modern && !still && water !== 'simple' });
+    now.clock = clock;
+    if (!modern) return;
+    if (!now.sea || now.setting !== water) {
+      if (now.sea) {
+        root.current.remove(now.sea.mesh);
+        now.sea.dispose();
+      }
+      now.sea = makeSea(w, water);
+      now.setting = water;
+      root.current.add(now.sea.mesh);
+    }
+    now.sea.update(camera, clock, light.current?.envIntensity ?? 0.2);
+    LAND.uSea.value = w.sea ?? -1e4;
+  };
+
+  /** San Francisco's buildings and streets: far or near, whichever it's to
+      be, made a slice a frame behind whatever's up already */
+  const startBay = (chunk: Chunk, plan: Planned[], into: Shown, tile: Tile | null, air: boolean) => {
+    bayKit();
+    const roofs = () => {
+      if (!air || !tile?.texture) return null;
+      if (!tile.roofs) {
+        tile.roofs = new THREE.MeshStandardMaterial({ map: tile.texture, roughness: 0.9, side: THREE.DoubleSide });
+        roofPhotoPatch(tile.roofs, 'city-roof-photo');
+        snowPatch(tile.roofs, 'city-roof-photo-snow');
+      }
+      return tile.roofs;
+    };
+    const mine: NonNullable<Shown['bay']> = {
+      shown: null,
+      making: false,
+      make: (near) => {
+        const kit = bay.current;
+        if (!kit) return [];
+        mine.making = true;
+        return buildBay(kit, chunk, plan, near, !modern, roofs, (made) => {
+          mine.making = false;
+          if (mine.shown) {
+            into.group.remove(mine.shown.group);
+            mine.shown.dispose();
+          }
+          mine.shown = made;
+          into.group.add(made.group);
+          // (the far view's own stand-ins for its buildings come down)
+          const grid = chunk.key.slice(chunk.key.indexOf('/') + 1);
+          if (!standing.chunks.has(grid)) {
+            standing.chunks.add(grid);
+            standing.version++;
+          }
+        }).map((work) => () => shown.current.get(chunk.key) === into && work());
+      },
+    };
+    into.bay = mine;
+    beyond.current?.life.arrive(chunk);
+    todo.current.push(...mine.make(awayFrom(chunk) < BAY_FULL[detail ? 'detail' : 'plain'][0]));
   };
 
   useFrame((_, delta) => {
@@ -693,7 +849,7 @@ export function Outskirts({
               g.setIndex(index);
               g.computeVertexNormals();
               const material = new THREE.MeshStandardMaterial({ map: tile.texture, roughness: 1 });
-              landPatch(material, 'city-mid-land', 9);
+              landPatch(material, w.def.bay ? 'city-mid-land-bay' : 'city-mid-land', w.def.bay ? 4 : 9);
               const mesh = new THREE.Mesh(g, material);
               mesh.position.set(x0, 0, z0);
               mesh.userData.size = side;
@@ -725,14 +881,30 @@ export function Outskirts({
           made.group.remove(mesh);
           mesh.dispose();
         }
-        made.trees = { spots: t.spots, full: want, meshes: plant(made.group, t.spots, want) };
+        made.trees = { spots: t.spots, full: want, meshes: plant(made.group, t.spots, want, t.bay), bay: t.bay };
         break;
+      }
+      // …and San Francisco's fronts gain and lose their trim, the nearest that needs to first
+      if (!todo.current.length) {
+        const [come, go] = BAY_FULL[detail ? 'detail' : 'plain'];
+        let next: { b: NonNullable<Shown['bay']>; near: boolean; d: number } | null = null;
+        for (const [key, made] of shown.current) {
+          const b = made.bay;
+          const chunk = outskirts.chunks.get(key);
+          if (!b?.shown || b.making || !chunk) continue;
+          const d = awayFrom(chunk);
+          const want = b.shown.near ? d < go : d < come;
+          if (want !== b.shown.near && (!next || d < next.d)) next = { b, near: want, d };
+        }
+        if (next) todo.current.push(...next.b.make(next.near));
       }
     }
     // one step of meshing a frame; then, nearest first, ask for the files
     // still missing and start on a chunk that's in
-    const step = todo.current.shift();
-    if (step) step();
+    // (San Francisco's come in many small ones: as many as fit in a few milliseconds)
+    const began = performance.now();
+    do todo.current.shift()?.();
+    while (bay.current && todo.current.length && performance.now() - began < 4);
     for (const key of s.want) {
       if (shown.current.has(key)) continue;
       const chunk = outskirts.chunks.get(key);
@@ -784,8 +956,15 @@ export function Outskirts({
       // (a chunk hidden before it's finished leaves its last steps to do nothing visible)
       todo.current.push(...build(chunk, made, picture ?? null, tile).map((work) => () => shown.current.get(key) === made && work()));
     }
+    seeBay(still ? 0 : sim.time);
+    outskirts.left = todo.current.length + (beyond.current?.far.steps.length ?? 0) + s.want.filter((key) => !shown.current.has(key)).length;
     materials.city.night(light.current?.night ?? 0);
-    LAND.uDusk.value = Math.min(1, (light.current?.night ?? 0) / 0.18);
+    if (bay.current) {
+      const { look, glow, pool } = bay.current;
+      look.night(light.current?.night ?? 0);
+      glow.visible = pool.visible = (light.current?.night ?? 0) > 0.3;
+    }
+    LAND.uDusk.value = hazeTurned.on ? 0 : Math.min(1, (light.current?.night ?? 0) / 0.18);
     if (!still) waterTime.value = sim.time;
   });
 

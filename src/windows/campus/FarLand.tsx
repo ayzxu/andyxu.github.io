@@ -50,11 +50,13 @@ function landGeometry(w: World): THREE.BufferGeometry {
   return g;
 }
 
-function landMaterial(map: THREE.Texture, uniforms: Uniforms, under: number) {
+function landMaterial(map: THREE.Texture, uniforms: Uniforms, under: number, close: boolean) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 1 });
   // (where the middle distance's tiles are laid over it, it lies well under them as far as they
   // go: theirs is another, finer ground, and the two would cut through each other on a slope)
-  landPatch(m, `city-far-land-${under}`, under ? SINK + 20 : SINK + 8, uniforms, under);
+  // (San Francisco's is on a closer grid, so it needn't lie so low; and its shore's at the sea's own level)
+  const sink = close ? (under ? 11 : 6) : under ? SINK + 20 : SINK + 8;
+  landPatch(m, `city-far-land-${under}-${sink}`, sink, uniforms, under);
   return m;
 }
 
@@ -70,7 +72,7 @@ export function FarLand({ hole, under = 0 }: { hole: number; /** how far out som
         // (its first row is the north edge)
         map.flipY = false;
         map.anisotropy = 4;
-        const material = landMaterial(map, uniforms, under);
+        const material = landMaterial(map, uniforms, under, w.land.cell < 100);
         const mesh = new THREE.Mesh(landGeometry(w), material);
         mesh.position.set(w.land.x0, 0, w.land.z0);
         mesh.updateMatrix();

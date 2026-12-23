@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { SNOW } from './materials';
 import { CORE } from './world';
 
-export type LandUniforms = { uEye: { value: THREE.Vector2 }; uHole: { value: number }; uCore: { value: THREE.Vector4 }; uDusk: { value: number } };
+export type LandUniforms = { uEye: { value: THREE.Vector2 }; uHole: { value: number }; uCore: { value: THREE.Vector4 }; uDusk: { value: number }; uSea: { value: number } };
 
 /** Where the camera is and how far the chunks reach, for everything drawn
     beyond them (FarLand keeps these up to date) */
@@ -17,6 +17,8 @@ export const LAND: LandUniforms = {
   uCore: { value: new THREE.Vector4(CORE.minX + 8, CORE.minZ + 8, CORE.maxX - 8, CORE.maxZ - 8) },
   /** 0 by day, 1 from golden hour on: the haze the far land fades into is dimmer then (OutskirtsScene sets it) */
   uDusk: { value: 0 },
+  /** land lower than this isn't drawn: the sea's own water is (baySea.ts) */
+  uSea: { value: -1e4 },
 };
 
 /** Teach a material that wears a picture of the land to be cut away where
@@ -28,21 +30,22 @@ export function landPatch(m: THREE.MeshStandardMaterial, key: string, sink: numb
     shader.uniforms.uLandSnow = SNOW.amount;
     shader.uniforms.uLandSnowColour = SNOW.colour;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uEye;\nuniform float uHole;\nvarying vec2 vFarAt;')
+      .replace('#include <common>', '#include <common>\nuniform vec2 uEye;\nuniform float uHole;\nvarying vec2 vFarAt;\nvarying float vFarUp;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vFarAt = (modelMatrix * vec4(transformed, 1.0)).xz;
+        vFarUp = transformed.y;
         // (down out of the way of the chunks' own ground, round the cut)
         // (and, for the land that lies under another's, as far out as that one goes: \`under\`)
         float fOut = max(uHole, ${under.toFixed(1)});
         transformed.y -= ${sink.toFixed(1)} * (1.0 - smoothstep(fOut, fOut + 520.0, distance(vFarAt, uEye)));`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform vec2 uEye;\nuniform float uHole;\nuniform vec4 uCore;\nuniform float uLandSnow;\nuniform vec3 uLandSnowColour;\nuniform float uDusk;\nvarying vec2 vFarAt;')
+      .replace('#include <common>', '#include <common>\nuniform vec2 uEye;\nuniform float uHole;\nuniform vec4 uCore;\nuniform float uLandSnow;\nuniform vec3 uLandSnowColour;\nuniform float uDusk;\nuniform float uSea;\nvarying vec2 vFarAt;\nvarying float vFarUp;')
       .replace(
         '#include <map_fragment>',
-        `if (distance(vFarAt, uEye) < uHole) discard;
+        `if (distance(vFarAt, uEye) < uHole || vFarUp < uSea) discard;
         if (vFarAt.x > uCore.x && vFarAt.x < uCore.z && vFarAt.y > uCore.y && vFarAt.y < uCore.w) discard;
         #include <map_fragment>
         // (lifted as the near ground's picture is: cityGround.ts)

@@ -50,7 +50,7 @@ const SHRUBS = ['#4f7a3a', '#5d8a44', '#456b37', '#6a8f4a', '#3f6634'];
 /** Everything to stand in a chunk. Only what lies in the chunk itself is
     placed (a car park or a street that crosses its edge is each chunk's to
     fill on its own side). */
-export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { props: Record<Prop, Placed[]>; trees: Tree[] } {
+export function placeProps(chunk: Chunk, plan: Planned[], west: boolean, /** its streets, its fronts and its trees are seen to elsewhere (bayProps.ts, and measured) */ bare = false): { props: Record<Prop, Placed[]>; trees: Tree[] } {
   const props = Object.fromEntries(PROPS.map((p) => [p, [] as Placed[]])) as Record<Prop, Placed[]>;
   const trees: Tree[] = [];
   const mine = (x: number, z: number) => x >= chunk.x0 && x < chunk.x0 + chunk.size && z >= chunk.z0 && z < chunk.z0 + chunk.size;
@@ -113,7 +113,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
     });
 
   // a car on most drives, nose to the garage
-  for (const p of plan) {
+  for (const p of bare ? [] : plan) {
     if (!p.drive || share(p.b.centre[0], p.b.centre[1], 1) > 0.62) continue;
     const [a, b, c, d] = p.drive;
     const out: V2 = [(d[0] - a[0] + c[0] - b[0]) / 2, (d[1] - a[1] + c[1] - b[1]) / 2];
@@ -126,7 +126,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
   }
 
   // down each street: lamps, trees behind the pavement, a car at the kerb now and then
-  for (const s of roads) {
+  for (const s of bare ? [] : roads) {
     const dx = s.bx - s.ax;
     const dz = s.bz - s.az;
     const len = Math.hypot(dx, dz);
@@ -164,7 +164,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
   }
 
   // shrubs along the front of a house, clear of its garage and its door
-  for (const p of plan) {
+  for (const p of bare ? [] : plan) {
     if (p.kind !== 'home' || p.front < 0) continue;
     const [ax, az] = p.b.ring[p.front];
     const [bx, bz] = p.b.ring[(p.front + 1) % p.b.ring.length];
@@ -190,7 +190,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
     const xs = f.ring.map((p) => p[0]);
     const zs = f.ring.map((p) => p[1]);
     const step = 9;
-    for (let gx = Math.floor(Math.max(chunk.x0, Math.min(...xs)) / step); gx * step < Math.min(chunk.x0 + chunk.size, Math.max(...xs)); gx++)
+    if (!bare) for (let gx = Math.floor(Math.max(chunk.x0, Math.min(...xs)) / step); gx * step < Math.min(chunk.x0 + chunk.size, Math.max(...xs)); gx++)
       for (let gz = Math.floor(Math.max(chunk.z0, Math.min(...zs)) / step); gz * step < Math.min(chunk.z0 + chunk.size, Math.max(...zs)); gz++) {
         // (stands, not a grid: whole patches are left open)
         if (share(Math.floor(gx / 4) * 4, Math.floor(gz / 4) * 4, 13) < 0.35 || share(gx, gz, 14) > 0.5) continue;
@@ -258,7 +258,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
 
 /* --- Their shapes -------------------------------------------------------------------- */
 
-const paint = (g: THREE.BufferGeometry, hex: string) => {
+export const paint = (g: THREE.BufferGeometry, hex: string) => {
   const c = new THREE.Color(hex);
   const n = g.getAttribute('position').count;
   const col = new Float32Array(n * 3);
@@ -266,9 +266,9 @@ const paint = (g: THREE.BufferGeometry, hex: string) => {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g.index ? g.toNonIndexed() : g;
 };
-const boxAt = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
+export const boxAt = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string) => paint(new THREE.BoxGeometry(w, h, d).translate(x, y, z), hex);
 /** A tube from a to b */
-function rod(a: [number, number, number], b: [number, number, number], r: number, hex: string, sides = 5) {
+export function rod(a: [number, number, number], b: [number, number, number], r: number, hex: string, sides = 5) {
   const from = new THREE.Vector3(...a);
   const to = new THREE.Vector3(...b);
   const g = new THREE.CylinderGeometry(r, r, from.distanceTo(to), sides, 1, true);
@@ -276,7 +276,7 @@ function rod(a: [number, number, number], b: [number, number, number], r: number
   g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   return paint(g, hex);
 }
-const join = (list: THREE.BufferGeometry[]) => {
+export const join = (list: THREE.BufferGeometry[]) => {
   const g = mergeGeometries(list)!;
   for (const each of list) each.dispose();
   g.computeVertexNormals();

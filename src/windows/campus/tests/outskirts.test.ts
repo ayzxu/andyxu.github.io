@@ -17,7 +17,7 @@ const chunkFile = (id: string, key: string) => JSON.parse(readFileSync(join(fixt
 const have = (id: string) => readdirSync(join(fixtures, id, 'chunks')).map((f) => f.replace('.json', ''));
 const def = (id: string) => WORLDS.find((w) => w.id === id)!;
 
-/** Both worlds, as they're loaded */
+/** All the worlds, as they're loaded */
 const open = () => {
   const worlds = WORLDS.map((d) => worldFromManifest(manifestOf(d.id), d));
   setWorlds(worlds);
@@ -131,12 +131,15 @@ describe('the built worlds', () => {
       expect(Math.abs(d.dz % w[d.id].chunk)).toBe(0);
       for (const v of Object.values(w[d.id].bounds)) expect(Math.abs(v)).toBeLessThan(BOUND);
     }
-    const [a, b] = [w.pittsburgh.bounds, w.sanjose.bounds];
+    const all = Object.values(w).map((x) => x.bounds);
     // further apart than the haze and the camera reach, edge to nearest edge
-    expect(Math.hypot(Math.max(0, a.minX - b.maxX, b.minX - a.maxX), Math.max(0, a.minZ - b.maxZ, b.minZ - a.maxZ))).toBeGreaterThan(3300);
-    // a shared view from the far side of either opens
-    const far = w.sanjose.bounds;
-    expect(readSharedView(new URLSearchParams(`at=${far.maxX.toFixed(1)},50.0,${far.minZ.toFixed(1)},0.000,0.000`))).not.toBeNull();
+    all.forEach((a, i) =>
+      all.slice(i + 1).forEach((b) => expect(Math.hypot(Math.max(0, a.minX - b.maxX, b.minX - a.maxX), Math.max(0, a.minZ - b.maxZ, b.minZ - a.maxZ))).toBeGreaterThan(3300))
+    );
+    // a shared view from the far side of any of them opens
+    for (const far of all)
+      for (const x of [far.minX, far.maxX]) expect(readSharedView(new URLSearchParams(`at=${x.toFixed(1)},50.0,${far.minZ.toFixed(1)},0.000,0.000`))).not.toBeNull();
+    expect(worldNamed('sf')).toBe('sanfrancisco');
     expect(worldNamed('lynbrook')).toBe('sanjose');
     expect(worldNamed('pittsburgh')).toBe('pittsburgh');
     expect(worldNamed('nowhere')).toBeNull();
@@ -144,7 +147,7 @@ describe('the built worlds', () => {
 
   it('know which chunks they have, and ask for the near ones first', () => {
     const w = open();
-    for (const id of ['pittsburgh', 'sanjose']) {
+    for (const id of ['pittsburgh', 'sanjose', 'sanfrancisco']) {
       for (const key of have(id)) {
         const [i, j] = key.split('_').map(Number);
         expect(w[id].has(i, j), `${id}/${key}`).toBe(true);
@@ -331,7 +334,8 @@ describe('on foot in Pittsburgh', () => {
 });
 
 describe('weather of its own', () => {
-  it('San Jose has no winter, whatever the campus is having', () => {
+  it('San Jose has no winter, whatever the campus is having, nor San Francisco', () => {
+    expect(seasonIn('winter', 'bay')).not.toBe('winter');
     const w = open();
     const s = w.sanjose.spawn!;
     expect(regionAt(s.x, s.z)?.climate).toBe('mild');
@@ -349,7 +353,8 @@ describe('the fixtures', () => {
   it('are whole', () => {
     for (const d of WORLDS) {
       expect(existsSync(join(fixtures, d.id, 'manifest.json')), d.id).toBe(true);
-      expect(have(d.id).length).toBeGreaterThan(10);
+      // (San Francisco's are three: Lombard Street's two and Pier 39's)
+      expect(have(d.id).length).toBeGreaterThan(d.id === 'sanfrancisco' ? 2 : 10);
     }
   });
 });

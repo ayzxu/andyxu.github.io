@@ -39,6 +39,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { AERIAL_TILE, BLOCK, BLOCK_PX, CHUNK, COVER_CELL, COVER_N, decodePng, encodeIndexedPng, frame, here, imageryBlocks, latToTileY, lonToTileX, medianCut, osmTiles, readLocation, repo } from './geo.mjs';
+import { openDem, openLidar, simplify } from './measure.mjs';
 
 const loc = readLocation(process.argv[2]);
 const outArg = process.argv.indexOf('--out');
@@ -51,19 +52,23 @@ const log = (s) => console.log(`[${((Date.now() - t0) / 1000).toFixed(0)}s] ${s}
 
 /* --- Elevation ---------------------------------------------------------------- */
 
-const tiles = new Map();
-for (const f of readdirSync(join(cache, 'terrain'))) {
-  const [z, x, y] = f.replace('.png', '').split('-').map(Number);
-  if (z === loc.terrainZoom) tiles.set(`${x},${y}`, decodePng(readFileSync(join(cache, 'terrain', f))));
-}
+const tilesAt = (zoom) => {
+  const tiles = new Map();
+  for (const f of readdirSync(join(cache, 'terrain'))) {
+    const [z, x, y] = f.replace('.png', '').split('-').map(Number);
+    if (z === zoom) tiles.set(`${x},${y}`, decodePng(readFileSync(join(cache, 'terrain', f))));
+  }
+  return tiles;
+};
+const tiles = tilesAt(loc.terrainZoom);
 if (!tiles.size) throw new Error(`no terrain tiles at zoom ${loc.terrainZoom}: run fetch-world.mjs ${loc.id}`);
 
 /** Metres above sea level at a point, bilinear over the tiles' pixels */
-function elevationAt(lat, lon) {
-  const gx = lonToTileX(lon, loc.terrainZoom) * 256 - 0.5;
-  const gy = latToTileY(lat, loc.terrainZoom) * 256 - 0.5;
+function elevationAt(lat, lon, zoom = loc.terrainZoom, from = tiles) {
+  const gx = lonToTileX(lon, zoom) * 256 - 0.5;
+  const gy = latToTileY(lat, zoom) * 256 - 0.5;
   const sample = (px, py) => {
-    const t = tiles.get(`${Math.floor(px / 256)},${Math.floor(py / 256)}`);
+    const t = from.get(`${Math.floor(px / 256)},${Math.floor(py / 256)}`);
     if (!t) return NaN;
     const o = ((((py % 256) + 256) % 256) * t.width + (((px % 256) + 256) % 256)) * t.bpp;
     return t.px[o] * 256 + t.px[o + 1] + t.px[o + 2] / 256 - 32768;
@@ -79,10 +84,19 @@ function elevationAt(lat, lon) {
   const [a, b, c, d] = h.map((v) => (Number.isFinite(v) ? v : known[0]));
   return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
 }
+/** A city that was surveyed closely has its bare ground at 2 m
+    (fetch-dem.py), and everything that stands on it as a laser saw it
+    (fetch-lidar.py): then heights, roofs, decks and trees are measured
+    (measure.mjs), not guessed */
+const dem = openDem(cache);
+const lidar = openLidar(cache);
 /** The elevation data as it comes, in metres above sea level (set below,
     once the region is known: past the edge of what was fetched it's the
     edge's) */
-let rawGround = (x, z) => elevationAt(...unproject(x, z));
+let rawGround = (x, z) => {
+  const h = dem ? dem(x, z) : NaN;
+  return Number.isFinite(h) ? h : elevationAt(...unproject(x, z));
+};
 
 /* --- The region, on the chunk lattice ----------------------------------------- */
 
@@ -132,6 +146,10 @@ const COVER = { built: 0, grass: 1, wood: 2, water: 3, parking: 4, canopy: 5 };
 /** which kind wins where two overlap: a pond in a wood in a park */
 const RANK = [0, 2, 4, 5, 3, 1];
 const cover = new Uint8Array(gridW * gridH);
+/** cells of open sea, where the location has any (`sea`: its level, m): one
+    level surface, whatever the elevation data has there (often the sea's bed) */
+const sea = new Uint8Array(Number.isFinite(loc.sea) ? gridW * gridH : 0);
+const SEAS = ['ocean', 'bay', 'strait', 'dock', 'river', 'stream', 'lagoon'];
 /** cells that are house lots; that a building stands on; that a road or a pitch covers */
 const yards = new Uint8Array(gridW * gridH);
 const built = new Uint8Array(gridW * gridH);
@@ -406,7 +424,16 @@ const ROAD_WIDTH = {
 };
 const WALKS = new Set(['footway', 'path', 'cycleway', 'steps', 'track', 'pedestrian']);
 
+// (a town's own widths, and a named bridge's: `widths`)
+Object.assign(ROAD_WIDTH, loc.widths);
+
 const seen = { way: new Set(), relation: new Set(), node: new Set() };
+/** a building's parts (its towers, wings and setbacks) by the building they're part of */
+const partsOf = new Map();
+/** piers: where you can walk out over the water */
+const piers = [];
+/** tracks in the street and beside it: trams, cable cars, trains */
+const rails = [];
 const buildings = [];
 const footprints = new Set();
 const roads = [];
@@ -446,6 +473,34 @@ for (const [n, file] of osmFiles.entries()) {
       const w = m.type === 'way' && (m.role === 'inner') === inner ? ways.get(m.ref) : null;
       return w ? [w] : [];
     });
+  };
+
+  const addPart = (tags, id, outer, holes = []) => {
+    const ring = cleanRing(outer);
+    if (ring.length < 3 || Math.abs(signedArea(ring)) < 6) return;
+    const own = partsOf.get(tags.of);
+    const part = { id, tags, ring: orient(ring, true), holes: holes.map(cleanRing).filter((h) => h.length >= 3).map((h) => orient(h, false)) };
+    if (own) own.push(part);
+    else partsOf.set(tags.of, [part]);
+  };
+  const addPier = (tags, line, closed) => {
+    let ring = cleanRing(line);
+    if (!closed) {
+      // (a narrow one is mapped as a line: as wide as it says, or a walkway's
+      // width; a short one is a finger between two boats, hardly wider than a step)
+      const long = line.reduce((d, p, i) => (i ? d + Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) : 0), 0);
+      const half = (parseFloat(tags.width) || (long < 24 ? 1.3 : 3)) / 2;
+      const side = (s) => line.map(([x, z], i) => {
+        const [ax, az] = line[Math.max(0, i - 1)];
+        const [bx, bz] = line[Math.min(line.length - 1, i + 1)];
+        const l = Math.hypot(bx - ax, bz - az) || 1;
+        return [x - ((bz - az) / l) * half * s, z + ((bx - ax) / l) * half * s];
+      });
+      ring = cleanRing([...side(1), ...side(-1).reverse()]);
+    }
+    if (ring.length < 3 || Math.abs(signedArea(ring)) < (closed ? 12 : 5)) return;
+    const [cx, cz] = centre(ring);
+    if (wanted(cx, cz)) piers.push({ ring: orient(ring, true), n: tags.name, cx, cz, rock: tags.man_made === 'breakwater' });
   };
 
   const addBuilding = (tags, id, outer, holes = []) => {
@@ -494,13 +549,20 @@ for (const [n, file] of osmFiles.entries()) {
         if (ring.length >= 4) {
           paint([ring], COVER[k === 'yard' ? 'grass' : k]);
           if (k === 'yard') paint([ring], 1, yards);
+          if (k === 'water' && sea.length && SEAS.includes(t.water)) paint([ring], 1, sea);
           // (a pitch or a running track is kept clear of trees)
           if (['pitch', 'track'].includes(t.leisure)) paint([ring], 1, paved);
         }
       }
       addFeature(t, toLocal(w.nodes));
-      if (t.building && t.building !== 'no') addBuilding(t, w.id, toLocal(w.nodes));
+      if (t['building:part']) addPart(t, w.id, toLocal(w.nodes));
+      else if (t.building && t.building !== 'no') addBuilding(t, w.id, toLocal(w.nodes));
       if (worth(t)) addNamed(t, toLocal(w.nodes));
+    }
+    if (['pier', 'breakwater'].includes(t.man_made)) addPier(t, toLocal(w.nodes), closed);
+    if (['tram', 'light_rail', 'standard_gauge', 'funicular'].includes(t.railway) && !(t.tunnel && t.tunnel !== 'no')) {
+      const pts = toLocal(w.nodes);
+      if (pts.length > 1) rails.push({ k: t.railway === 'standard_gauge' ? 'rail' : t.railway === 'light_rail' ? 'light' : 'tram', pts, bridge: !!t.bridge });
     }
     if (t.natural === 'tree_row') {
       const pts = toLocal(w.nodes);
@@ -516,7 +578,7 @@ for (const [n, file] of osmFiles.entries()) {
       // pavements beside a road, zebra crossings, drives and parking aisles: clutter at this scale
       if (t.footway === 'sidewalk' || t.footway === 'crossing') continue;
       if (t.highway === 'service' && t.service && t.service !== 'alley') continue;
-      const width = ROAD_WIDTH[t.highway] ?? (t.highway.endsWith('_link') ? 8 : null);
+      const width = loc.widths?.[t.name] ?? ROAD_WIDTH[t.highway] ?? (t.highway.endsWith('_link') ? 8 : null);
       if (!width) continue;
       const pts = toLocal(w.nodes);
       if (pts.length < 2 || pts.length !== w.nodes.length) continue;
@@ -529,6 +591,9 @@ for (const [n, file] of osmFiles.entries()) {
         bridge: !!t.bridge && t.bridge !== 'no',
         truss: t['bridge:structure'] === 'truss',
         name: t.name,
+        type: t.highway,
+        layer: parseInt(t.layer) || (t.bridge ? 1 : 0),
+        oneway: t.oneway === 'yes',
       });
     }
   }
@@ -548,10 +613,13 @@ for (const [n, file] of osmFiles.entries()) {
       if (rings.length) {
         paint(rings, COVER[k === 'yard' ? 'grass' : k]);
         if (k === 'yard') paint(rings, 1, yards);
+        if (k === 'water' && sea.length && SEAS.includes(r.tags.water)) paint(rings, 1, sea);
       }
     }
     if (featureKind(r.tags)) for (const o of outers()) addFeature(r.tags, o);
-    if (r.tags.building) for (const o of outers()) addBuilding(r.tags, r.id, o, inners());
+    if (r.tags['building:part']) for (const o of outers()) addPart(r.tags, r.id, o, inners());
+    else if (r.tags.building) for (const o of outers()) addBuilding(r.tags, r.id, o, inners());
+    if (['pier', 'breakwater'].includes(r.tags.man_made)) for (const o of outers()) addPier(r.tags, o, true);
     if (worth(r.tags)) for (const o of outers()) addNamed(r.tags, o);
   }
   for (const p of nodes.values()) {
@@ -566,9 +634,91 @@ const coverAt = (x, z) => {
   return k < 0 ? 0 : cover[k];
 };
 
-/* --- Terrain: the whole region at 16 m, dug out under water, graded under roads ---- */
+// the sea is level, whatever its bed does
+if (sea.length) {
+  const land = rawGround;
+  rawGround = (x, z) => {
+    const at = cellOf(x, z);
+    return at >= 0 && sea[at] && cover[at] === COVER.water ? loc.sea : Math.max(land(x, z), loc.sea - 8);
+  };
+}
 
-const CELL = 16;
+/* --- What the laser saw: which building each square metre is ------------------------- */
+
+const NOTHING = -1;
+const DECK = -2;
+/** for every square metre: the building on it (its place in the list), a
+    deck, or nothing */
+const who = lidar ? new Int32Array(lidar.cells).fill(NOTHING) : null;
+const whoAt = (x, z) => {
+  const at = lidar ? lidar.indexOf(x, z) : -1;
+  return at < 0 ? NOTHING : who[at];
+};
+if (lidar) buildings.forEach((b, i) => lidar.fill([b.ring, ...b.holes], (at) => (who[at] = i)));
+
+/** Points every `every` metres along a line, each with the way across the line there */
+function* stations(line, every) {
+  let left = 0;
+  for (let i = 1; i < line.length; i++) {
+    const [ax, az] = line[i - 1];
+    const [bx, bz] = line[i];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (len < 1e-6) continue;
+    for (; left <= len; left += every) yield [ax + ((bx - ax) * left) / len, az + ((bz - az) * left) / len, -(bz - az) / len, (bx - ax) / len];
+    left -= len;
+  }
+}
+
+/* A street that winds back and forth across the block (Lombard's, Vermont's)
+   is one car wide, however far apart the houses are either side of it. */
+const winding = new Set();
+for (const r of roads) {
+  if (r.kind !== 'road' || !r.oneway || r.bridge || r.pts.length < 12) continue;
+  let [long, turned] = [0, 0];
+  for (let i = 1; i < r.pts.length; i++) {
+    const [ux, uz] = [r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]];
+    long += Math.hypot(ux, uz);
+    if (i < 2) continue;
+    const [vx, vz] = [r.pts[i - 1][0] - r.pts[i - 2][0], r.pts[i - 1][1] - r.pts[i - 2][1]];
+    turned += Math.abs(Math.atan2(vx * uz - vz * ux, vx * ux + vz * uz));
+  }
+  const [a, b] = [r.pts[0], r.pts[r.pts.length - 1]];
+  // (a roundabout or a ramp turns as hard, but one way only: this comes out about where it was going)
+  if (long > 60 && turned / long > 0.08 && Math.hypot(b[0] - a[0], b[1] - a[1]) > long * 0.4) {
+    r.width = 4.6;
+    winding.add(r);
+  }
+}
+if (winding.size) log(`${winding.size} crooked streets: ${[...new Set([...winding].map((r) => r.name))].join(', ')}`);
+
+/* A street is as wide as the room between the buildings down its two sides,
+   less a pavement each: where most of it has buildings to measure from. */
+if (lidar) {
+  let measured = 0;
+  for (const r of roads) {
+    if (r.kind !== 'road' || r.bridge || winding.has(r) || loc.widths?.[r.name] || /motorway|trunk|_link|service/.test(r.type)) continue;
+    const rooms = [];
+    let n = 0;
+    for (const [x, z, nx, nz] of stations(r.pts, 9)) {
+      n++;
+      const side = [1, -1].map((s) => {
+        for (let d = 2; d < 24; d++) if (whoAt(x + nx * d * s, z + nz * d * s) >= 0) return d;
+        return 0;
+      });
+      if (side[0] && side[1]) rooms.push(side[0] + side[1]);
+    }
+    if (rooms.length < 3 || rooms.length < n * 0.35) continue;
+    rooms.sort((a, b) => a - b);
+    const room = rooms[Math.floor(rooms.length * 0.4)];
+    r.width = Math.round(Math.max(3.6, room - 2 * Math.min(4.6, Math.max(1.2, room * 0.21))) * 10) / 10;
+    measured++;
+  }
+  log(`${measured} streets as wide as their buildings leave them`);
+}
+
+/* --- Terrain: the whole region at 16 m (or finer), dug out under water, graded under roads ---- */
+
+const CELL = loc.cell;
 /** a ring beyond the chunks each side, for the chunks' own aprons */
 const tx0 = gridX0 - CELL;
 const tz0 = gridZ0 - CELL;
@@ -584,6 +734,12 @@ for (let r = 0; r < rows; r++) {
     const x = tx0 + c * CELL;
     const z = tz0 + r * CELL;
     let h = rawGround(x, z);
+    // (a fine survey has every wall and kerb in it: the ground is the middle of what's round each point)
+    if (dem) {
+      let sum = 0;
+      for (const ox of [-1, 0, 1]) for (const oz of [-1, 0, 1]) sum += rawGround(x + (ox * CELL) / 3, z + (oz * CELL) / 3);
+      h = sum / 9;
+    }
     if (!Number.isFinite(h)) throw new Error(`no elevation at ${x}, ${z}: fetch again`);
     // how much of the ground round this point is under water
     let wet = 0;
@@ -601,12 +757,54 @@ for (let r = 0; r < rows; r++) {
 const base = loc.base ?? Math.floor(lowest);
 log(`terrain ${cols}×${rows}`);
 
+/* Piers: each a level deck at the height the laser has it at (what's built on
+   one is higher: its deck is the lowest thing that most of it shares). Where
+   one meets the shore the ground is brought up to it, so you walk straight on. */
+const onPier = (() => {
+  if (!lidar || !piers.length) return () => null;
+  const level = new Map();
+  const deckOf = new Int32Array(lidar.cells);
+  for (const [k, p] of piers.entries()) {
+    const h = [];
+    lidar.over([p.ring], (_x, _z, v) => v > (loc.sea ?? 0) + 0.8 && h.push(v));
+    h.sort((a, b) => a - b);
+    // (a breakwater's rocks, a float's deck: whatever little there is)
+    p.deck = h.length > 8 ? Math.min(h[Math.floor(h.length * 0.25)], h[Math.floor(h.length * 0.05)] + 1.2) : (loc.sea ?? 0) + 2.6;
+    level.set(k + 1, p.deck);
+    lidar.fill([p.ring], (at) => {
+      if (!deckOf[at] || level.get(deckOf[at]) < p.deck) deckOf[at] = k + 1;
+      if (who[at] === NOTHING) who[at] = DECK;
+    });
+  }
+  const on = (x, z) => {
+    const at = lidar.indexOf(x, z);
+    return at >= 0 && deckOf[at] ? level.get(deckOf[at]) : null;
+  };
+  const dry = (c, r) => {
+    const k = cellOf(tx0 + c * CELL, tz0 + r * CELL);
+    return k >= 0 && cover[k] !== COVER.water;
+  };
+  const up = new Map();
+  for (let r = 2; r < rows - 2; r++)
+    for (let c = 2; c < cols - 2; c++) {
+      let deck = null;
+      for (const [ox, oz] of [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5]]) deck ??= on(tx0 + c * CELL + ox, tz0 + r * CELL + oz);
+      if (deck === null) continue;
+      let shore = false;
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) shore ||= dry(c + dc, r + dr);
+      if (shore) up.set(r * cols + c, deck - 0.12);
+    }
+  for (const [k, h] of up) if (heights[k] < h) heights[k] = h;
+  return on;
+})();
+
 /* Roads are graded into the hillside, as real ones are: the ground under and
    beside a road is levelled across to the height of its centre line, easing
    back to the slope over a few metres. Without it a road along a slope is a
    flat ribbon with the hill poking through its uphill edge. */
 {
-  const FALL = 14;
+  // (a surveyed street is already cut into its hill)
+  const FALL = dem ? 5 : 14;
   const weight = new Float32Array(heights.length);
   const target = new Float32Array(heights.length);
   for (const r of roads) {
@@ -727,7 +925,162 @@ const round1 = (v) => Math.round(v * 10) / 10;
    end where that would be steeper than a real ramp. */
 const bridgePlaces = [];
 let pathCount = 0;
-{
+/* Where a laser has been over the bridges, each deck is where it really is,
+   all the way along: its height every few metres, straightened into as few
+   pieces as keep to it, each piece in the chunk it's over. A deck under
+   another one can't be seen from the air: it's a storey below. */
+if (lidar) {
+  const all = roads.filter((r) => r.bridge);
+  const EVERY = 8;
+  const cells = new Map(); // 32 m squares → the decks' stations in them
+  const spot = (x, z) => `${Math.floor(x / 32)},${Math.floor(z / 32)}`;
+  for (const r of all) {
+    r.at = [];
+    const total = lengthOf(r.pts);
+    const n = Math.max(1, Math.round(total / EVERY));
+    for (let k = 0; k <= n; k++) {
+      const [x, z] = pointAlong(r.pts, (total * k) / n);
+      const [ax, az] = pointAlong(r.pts, Math.max(0, (total * k) / n - 1));
+      const [bx, bz] = pointAlong(r.pts, Math.min(total, (total * k) / n + 1));
+      const l = Math.hypot(bx - ax, bz - az) || 1;
+      const s = { r, x, z, d: (total * k) / n, nx: -(bz - az) / l, nz: (bx - ax) / l };
+      s.h = lidar.across(x, z, s.nx, s.nz, Math.max(0.5, Math.min(4, r.width / 2 - 1)));
+      r.at.push(s);
+      const c = spot(x, z);
+      if (cells.has(c)) cells.get(c).push(s);
+      else cells.set(c, [s]);
+    }
+  }
+  const near = function* (x, z) {
+    const [a, b] = [Math.floor(x / 32), Math.floor(z / 32)];
+    for (let i = a - 1; i <= a + 1; i++) for (let j = b - 1; j <= b + 1; j++) yield* cells.get(`${i},${j}`) ?? [];
+  };
+  const STOREY = 7.4;
+  for (const r of all) {
+    // what's over it, and for how long
+    for (const s of r.at) s.under = [...near(s.x, s.z)].some((o) => o.r !== r && o.r.layer > r.layer && Math.hypot(o.x - s.x, o.z - s.z) < EVERY * 0.6 + Math.abs(o.r.width - 4) / 2);
+    const n = r.at.length;
+    for (let i = 0; i < n; i++) {
+      if (!r.at[i].under) continue;
+      let j = i;
+      while (j + 1 < n && r.at[j + 1].under) j++;
+      // (only crossed over: carried through from either side; under another deck all the way: a storey down)
+      const long = r.at[j].d - r.at[i].d > 70 || (i === 0 && j === n - 1);
+      for (let k = i; k <= j; k++) r.at[k].y = long ? r.at[k].h - STOREY : NaN;
+      i = j;
+    }
+    for (const s of r.at) if (!s.under) s.y = s.h;
+  }
+  // (under a suspension bridge's cables the laser sees the cable, not the
+  // pavement: that's at the height of the road it runs beside)
+  for (const r of all) {
+    if (!r.name || !loc.steel?.includes(r.name)) continue;
+    for (const s of r.at) {
+      const beside = [...near(s.x, s.z)].filter((o) => o.r.width > r.width + 2 && Number.isFinite(o.h) && Math.hypot(o.x - s.x, o.z - s.z) < (r.width + o.r.width) / 2 + 9).map((o) => o.h);
+      if (beside.length) s.y = beside.sort((a, b) => a - b)[beside.length >> 1];
+    }
+  }
+  // the ends: down on the street where a street carries on from there; one height where decks meet
+  const meets = new Map();
+  for (const r of all) for (const k of [0, 1]) meets.set(r.ends[k], [...(meets.get(r.ends[k]) ?? []), k ? r.at[r.at.length - 1] : r.at[0]]);
+  const streets = new Set();
+  for (const r of roads) if (!r.bridge) for (const n of r.ends) streets.add(n);
+  for (const [node, list] of meets) {
+    const known = list.filter((s) => Number.isFinite(s.y)).map((s) => s.y);
+    const [{ x, z }] = list;
+    const ground = groundAt(x, z) + base;
+    let y = known.length ? known.reduce((a, v) => a + v, 0) / known.length : ground;
+    if (Math.abs(y - ground) < (streets.has(node) ? 3.2 : 0.8)) y = ground;
+    for (const s of list) s.y = y;
+  }
+  let pieces = 0;
+  let longest = 0;
+  for (const r of all) {
+    const at = r.at;
+    // what isn't known is a straight line between what is
+    for (let i = 0; i < at.length; i++) {
+      if (Number.isFinite(at[i].y)) continue;
+      let j = i;
+      while (j < at.length && !Number.isFinite(at[j].y)) j++;
+      const a = at[i - 1];
+      const b = at[j];
+      for (let k = i; k < j; k++) at[k].y = a && b ? a.y + ((b.y - a.y) * (k - i + 1)) / (j - i + 1) : (a ?? b ?? { y: groundAt(at[k].x, at[k].z) + base }).y;
+      i = j;
+    }
+    // (a lorry, a sign over the road, a gap at a joint: the middle one of five)
+    const raw = at.map((s) => s.y);
+    for (let i = 1; i + 1 < at.length; i++) {
+      const w = raw.slice(Math.max(0, i - 2), i + 3).sort((a, b) => a - b);
+      at[i].y = w[Math.floor(w.length / 2)];
+    }
+    // no deck runs through the ground
+    for (const s of at) s.y = Math.max(s.y, groundAt(s.x, s.z) + base);
+    longest = Math.max(longest, at[at.length - 1].d);
+    // as few straight pieces as stay within a hand of it
+    const keep = [0];
+    for (let i = 0; i < at.length - 1; ) {
+      let j = at.length - 1;
+      for (; j > i + 1; j--) {
+        const slope = (at[j].y - at[i].y) / (at[j].d - at[i].d);
+        let ok = true;
+        for (let k = i + 1; k < j && ok; k++) ok = Math.abs(at[i].y + slope * (at[k].d - at[i].d) - at[k].y) < 0.3;
+        if (ok) break;
+      }
+      keep.push(j);
+      i = j;
+    }
+    const mid = at[Math.floor(at.length / 2)];
+    if (r.name && /bridge/i.test(r.name) && at[at.length - 1].d > 120 && wanted(mid.x, mid.z)) bridgePlaces.push({ n: r.name, x: at[0].x, z: at[0].z, tx: mid.x, tz: mid.z, length: at[at.length - 1].d });
+    for (let q = 1; q < keep.length; q++) {
+      const [a, b] = [at[keep[q - 1]], at[keep[q]]];
+      const line = cut(r.pts, a.d, b.d);
+      // …and cut where it leaves a chunk
+      let run = 0;
+      const whole = b.d - a.d || 1;
+      let cur = null;
+      const flush = () => {
+        if (!cur || cur.pts.length < 2) return;
+        const [d0, d1] = [cur.from, run];
+        const y = [d0, d1].map((d) => a.y + ((b.y - a.y) * d) / whole - base);
+        const p = { k: r.kind, w: r.width, p: local(cur.pts, cur.key), b: 1, y: y.map((v) => Math.round(v * 100) / 100), v: 1 };
+        // a parapet, but not between it and a deck right beside it
+        const m = at[Math.min(at.length - 1, Math.max(0, Math.round(((a.d + (d0 + d1) / 2) / (at[at.length - 1].d || 1)) * (at.length - 1))))];
+        let rail = 3;
+        for (const o of near(m.x, m.z)) {
+          if (o.r === r || Math.abs(o.y - m.y) > 1.2) continue;
+          const side = (o.x - m.x) * m.nx + (o.z - m.z) * m.nz;
+          const along = Math.abs((o.x - m.x) * m.nz - (o.z - m.z) * m.nx);
+          if (along < EVERY * 0.7 && Math.abs(side) > 0.5 && Math.abs(side) < (r.width + o.r.width) / 2 + 1.8) rail &= side > 0 ? 2 : 1;
+        }
+        if (rail !== 3) p.rail = rail;
+        if (r.oneway) p.o = 1;
+        if (r.name && loc.steel?.includes(r.name)) p.np = 1;
+        chunk(cur.key).p.push(p);
+        pathCount++;
+        pieces++;
+      };
+      for (const [p, o] of cutAtChunks(line)) {
+        const key = chunkKey((p[0] + o[0]) / 2, (p[1] + o[1]) / 2);
+        const ok = wanted((p[0] + o[0]) / 2, (p[1] + o[1]) / 2);
+        if (!cur || cur.key !== key || !ok) {
+          flush();
+          cur = ok ? { key, pts: [p], from: run } : null;
+        }
+        if (cur) cur.pts.push(o);
+        run += Math.hypot(o[0] - p[0], o[1] - p[1]);
+      }
+      flush();
+    }
+    // (nothing grows through it)
+    for (const s of at)
+      for (let o = -r.width / 2; o <= r.width / 2; o++)
+        for (let e = -EVERY / 2; e < EVERY / 2; e++) {
+          const k = lidar.indexOf(s.x + s.nx * o - s.nz * e, s.z + s.nz * o + s.nx * e);
+          if (k >= 0 && who[k] === NOTHING && s.y - rawGround(s.x, s.z) > 1.5) who[k] = DECK;
+        }
+  }
+  log(`${all.length} bridges measured, in ${pieces} pieces (the longest ${longest.toFixed(0)} m)`);
+} else {
   const bridges = roads.filter((r) => r.bridge);
   const ends = new Map(); // end node → the bridge ways that end there
   for (const r of bridges) for (const n of r.ends) ends.set(n, [...(ends.get(n) ?? []), r]);
@@ -838,12 +1191,18 @@ for (const r of roads) {
   let key = null;
   const flush = () => {
     if (run.length > 1) {
-      chunk(key).p.push({ k: r.kind, w: r.width, p: local(run, key) });
+      chunk(key).p.push({ k: r.kind, w: r.width, p: local(run, key), ...(lidar && r.oneway ? { o: 1 } : {}) });
       pathCount++;
     }
     run = [];
   };
   for (const [a, b] of cutAtChunks(r.pts)) {
+    // (out on a pier its deck is the way: nothing's drawn on the water under it)
+    if (onPier((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) !== null && coverAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) === COVER.water) {
+      flush();
+      key = null;
+      continue;
+    }
     // a stretch counts if either end is ours, so it meets the excluded map's own roads
     if (!(wanted(...a) || wanted(...b))) {
       flush();
@@ -895,7 +1254,7 @@ const colour = hasImagery ? new Uint8Array(gridW * gridH * 3) : null;
 const coloured = hasImagery ? new Uint8Array(gridW * gridH) : null;
 if (hasImagery) {
   /** A tree's crown, at 4 m a pixel: dark and green, which lawns and roofs aren't */
-  const crown = (r, g, b) => {
+  const crown = lidar ? () => false : (r, g, b) => {
     const lum = 0.3 * r + 0.59 * g + 0.11 * b;
     return g > r + 5 && g > b + 8 && lum < 112 && lum > 22;
   };
@@ -995,17 +1354,133 @@ function roofColour(b) {
   return n ? (Math.round(r / n) << 16) | (Math.round(g / n) << 8) | Math.round(bl / n) : null;
 }
 
+/* What trades at the pavement (fetch-overture.py's trade.json: shops,
+   offices, hotels, by place alone): for the front each has. */
+const trade = new Map();
+if (lidar && existsSync(join(cache, 'trade.json')))
+  for (const [lon, lat, kind] of JSON.parse(readFileSync(join(cache, 'trade.json'), 'utf8'))) {
+    const [x, z] = project(lat, lon);
+    // (the pin is often on the pavement in front of it)
+    let i = whoAt(x, z);
+    for (let d = 1; d <= 9 && i < 0; d++) for (let a = 0; a < 8 && i < 0; a++) i = whoAt(x + d * Math.cos((a * Math.PI) / 4), z + d * Math.sin((a * Math.PI) / 4));
+    if (i < 0) continue;
+    const t = trade.get(i) ?? [0, 0, 0, 0];
+    t[kind]++;
+    trade.set(i, t);
+  }
+
+/** Which of a city's quarters a place is in (`quarters`: each a letter and
+    its outline in metres; the first that has it), which says how it's built */
+const quarterAt = (() => {
+  const list = (loc.quarters ?? []).map((q) => ({ s: q.s, ring: q.ring }));
+  return (x, z) => {
+    for (const { s, ring } of list) {
+      let hit = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [xi, zi] = ring[i];
+        const [xj, zj] = ring[j];
+        if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) hit = !hit;
+      }
+      if (hit) return s;
+    }
+    return null;
+  };
+})();
+
+/** The rectangle round a ring as its middle, its long side's way, and half its sides */
+const axes = (ring) => {
+  const box = boxRound(ring);
+  if (!box) return null;
+  const [c0, c1, c2] = box.corners;
+  const a = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]);
+  const b = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]);
+  const [p, q] = a >= b ? [c0, c1] : [c1, c2];
+  const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+  return { ...box, cx: (c0[0] + c2[0]) / 2, cz: (c0[1] + c2[1]) / 2, ux: (q[0] - p[0]) / l, uz: (q[1] - p[1]) / l, long: Math.max(a, b) / 2, short: Math.min(a, b) / 2 };
+};
+
+/** A building as the laser has it: its height, its tiers, its roof (all in
+    metres over the ground under it). Null where there's nothing to go by. */
+function measured(b, i) {
+  const rings = [b.ring, ...b.holes];
+  const area = Math.abs(signedArea(b.ring));
+  const y = b.y + base;
+  const roof = lidar.roof(rings);
+  if (!roof || roof.mid - y < 1.8) return null;
+  const whole = b.n && loc.whole?.includes(b.n);
+  if (whole) return { h: roof.top - y };
+  const box = axes(b.ring);
+  if (!box) return { h: roof.mid - y };
+  if (area < 700 && box.fill > 0.55 && box.short > 1.6) {
+    const p = lidar.pitch(rings, box);
+    if (p && p.eave - y > 2) {
+      // the ridge runs along the first two corners, whichever side of the box is longer
+      const [la, lc, ux, uz] = p.cross ? [box.short, box.long, -box.uz, box.ux] : [box.long, box.short, box.ux, box.uz];
+      const at = (a, c) => [box.cx + ux * a - uz * c, box.cz + uz * a + ux * c];
+      return { h: p.ridge - y, e: p.eave - y, roof: { kind: p.hipped ? 1 : 2, corners: [at(-la, -lc), at(la, -lc), at(la, lc), at(-la, lc)], cross: la < lc } };
+    }
+  }
+  const flat = (roof.share > 0.3 ? roof.main : roof.mid) - y;
+  if (area < 200 || roof.top - roof.low < 5) return { h: flat };
+  const t = lidar.tiers(rings, box);
+  if (!t || t.low - y < 2.2) return { h: flat };
+  return { h: t.low - y, tiers: t.tiers.map((u) => ({ ring: u.ring, from: u.from - y, to: u.to - y })) };
+}
+
 const kinds = {};
-for (const b of buildings) {
-  const kind = kindOf(b);
+let surveyed = 0;
+let stepped = 0;
+let pitchedRoofs = 0;
+for (const [i, b] of buildings.entries()) {
+  const deck = onPier(b.cx, b.cz);
+  // (what it stands on: its pier's deck, or the lowest ground under its walls)
+  if (lidar) b.y = deck !== null && coverAt(b.cx, b.cz) === COVER.water ? round1(deck - base) : round1(lowestAlong(b.ring));
+  const m = lidar ? measured(b, i) : null;
+  let kind = kindOf(b);
+  let h = m ? m.h : heightOf(b, kind);
+  const t = trade.get(i);
+  if (lidar) {
+    // what the map didn't say, what trades there does
+    const said = b.tags.building && b.tags.building !== 'yes';
+    const tall = m?.tiers ? Math.max(...m.tiers.map((u) => u.to)) : h;
+    if (!said && t && kind !== 'minor') {
+      if (t[3] && tall > 9) kind = 'flats';
+      else if (t[2] >= 4 && tall > 9) kind = 'office';
+      else if (t[1] && tall < 6.5) kind = 'shop';
+    }
+    if (kind === 'minor' && h > 6 && Math.abs(signedArea(b.ring)) > 40) kind = 'home';
+    if (kind === 'home' && Math.abs(signedArea(b.ring)) > 420 && h > 8.5) kind = 'flats';
+    if (m) surveyed++;
+    const q = quarterAt(b.cx, b.cz);
+    if (q) b.a = q;
+    if (t?.[1]) b.g = 1;
+  }
   kinds[kind] = (kinds[kind] ?? 0) + 1;
-  const h = heightOf(b, kind);
   b.k = kind;
   b.h = Math.round(h * 10) / 10;
   // (`s` is what an older engine draws it in; a newer one goes by `k`)
   b.s = kind === 'home' ? (loc.houses?.style ?? 'house') : styleOf(b.tags, b.id, h);
   if (b.min > 0 && b.min < h) b.m = Math.round(b.min * 10) / 10;
-  const home = kind === 'home' && houseRoof(b.ring, h);
+  if (m) {
+    if (m.roof) {
+      b.e = Math.round(m.e * 10) / 10;
+      b.roof = { ...m.roof, eave: m.e, ridge: m.h };
+      pitchedRoofs++;
+    }
+    const parts = partsOf.get(b.tags.oid);
+    const tall = lidar.roof([b.ring, ...b.holes])?.top - b.y - base;
+    // its parts as they're mapped, where they're as tall as it is; or as they're seen
+    const told = parts && !loc.whole?.includes(b.n) ? parts.filter((p) => parseFloat(p.tags.height) > 0) : [];
+    const told0 = told.filter((p) => !(parseFloat(p.tags.min_height) > 0));
+    if (told.length > 1 && told0.length && Math.abs(Math.max(...told.map((p) => parseFloat(p.tags.height))) - tall) < Math.max(4, tall * 0.12) && told0.reduce((a, p) => a + Math.abs(signedArea(p.ring)), 0) > Math.abs(signedArea(b.ring)) * 0.75) {
+      b.tiers = told.map((p) => ({ ring: p.ring, holes: p.holes, from: parseFloat(p.tags.min_height) || 0, to: parseFloat(p.tags.height) }));
+      // (its outline is all of them together: they stand in its place)
+      b.instead = true;
+    } else if (m.tiers) b.tiers = m.tiers;
+    if (b.tiers) stepped++;
+    continue;
+  }
+  const home = kind === 'home' && !lidar && houseRoof(b.ring, h);
   if (home) {
     // a house: under a pitched roof, its ridge at the building's height
     b.h = home.ridge;
@@ -1014,24 +1489,144 @@ for (const b of buildings) {
   }
 }
 log(`kinds: ${Object.entries(kinds).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+if (lidar) log(`${surveyed} buildings measured: ${stepped} in tiers, ${pitchedRoofs} under pitched roofs`);
 
-for (const b of buildings) {
+/** How high up each of a building's walls the building next door stands
+    against it (dm, one a wall; 0 where the wall's in the open): nobody can
+    see that much of it, and nobody put a window in it */
+function hidden(b, i) {
+  const out = [];
+  let any = false;
+  for (let k = 0; k < b.ring.length; k++) {
+    const [ax, az] = b.ring[k];
+    const [bx, bz] = b.ring[(k + 1) % b.ring.length];
+    const len = Math.hypot(bx - ax, bz - az) || 1;
+    const [nx, nz] = [(bz - az) / len, -(bx - ax) / len];
+    let low = Infinity;
+    const n = Math.max(3, Math.min(8, Math.round(len / 2.5)));
+    for (let q = 0; q < n && low > 0; q++) {
+      const t = (q + 0.5) / n;
+      let top = 0;
+      for (const d of [0.8, 1.6]) {
+        const o = whoAt(ax + (bx - ax) * t + nx * d, az + (bz - az) * t + nz * d);
+        if (o >= 0 && o !== i) top = Math.max(top, buildings[o].y + (buildings[o].e ?? buildings[o].h) - b.y);
+      }
+      low = Math.min(low, top);
+    }
+    const dmHigh = low > 2 && Number.isFinite(low) ? dm(low) : 0;
+    any ||= dmHigh > 0;
+    out.push(dmHigh);
+  }
+  return any ? out : null;
+}
+
+/** Which of a building's walls look onto a street, and how far off its kerb
+    is (`[wall, dm, wall, dm, …]`, the longest first): where its doors, its
+    bays and its best windows are. The road may be in another chunk's file,
+    so it's worked out here. */
+const fronts = (() => {
+  const REACH = 15;
+  const cells = new Map();
+  if (lidar)
+    for (const r of roads) {
+      if (r.kind !== 'road' || r.bridge || r.width < 3.4) continue;
+      for (let i = 1; i < r.pts.length; i++) {
+        const seg = [...r.pts[i - 1], ...r.pts[i], r.width / 2];
+        const reach = r.width / 2 + REACH;
+        for (let a = Math.floor((Math.min(seg[0], seg[2]) - reach) / 32); a <= Math.floor((Math.max(seg[0], seg[2]) + reach) / 32); a++)
+          for (let b = Math.floor((Math.min(seg[1], seg[3]) - reach) / 32); b <= Math.floor((Math.max(seg[1], seg[3]) + reach) / 32); b++) {
+            const k = `${a},${b}`;
+            if (cells.has(k)) cells.get(k).push(seg);
+            else cells.set(k, [seg]);
+          }
+      }
+    }
+  return (b, i) => {
+    const out = [];
+    for (let k = 0; k < b.ring.length; k++) {
+      const [ax, az] = b.ring[k];
+      const [bx, bz] = b.ring[(k + 1) % b.ring.length];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 1.2) continue;
+      const [nx, nz] = [(bz - az) / len, -(bx - ax) / len];
+      const [x, z] = [(ax + bx) / 2, (az + bz) / 2];
+      let best = Infinity;
+      for (const [sx, sz, tx, tz, half] of cells.get(`${Math.floor(x / 32)},${Math.floor(z / 32)}`) ?? []) {
+        const [dx, dz] = [tx - sx, tz - sz];
+        const t = Math.max(0, Math.min(1, ((x - sx) * dx + (z - sz) * dz) / (dx * dx + dz * dz || 1)));
+        const [px, pz] = [sx + dx * t - x, sz + dz * t - z];
+        const d = Math.hypot(px, pz);
+        if (d - half < Math.min(best, REACH) && (px * nx + pz * nz) / (d || 1) > 0.8) best = Math.max(0, d - half);
+      }
+      if (best === Infinity) continue;
+      // (nothing else stands between: a house behind another has no front on that street)
+      let shut = false;
+      for (let d = 1.5; d < best && !shut; d += 1.5) {
+        const o = whoAt(x + nx * d, z + nz * d);
+        shut = o >= 0 && o !== i;
+      }
+      if (!shut) out.push([k, dm(best), len]);
+    }
+    return out.length ? out.sort((p, q) => q[2] - p[2]).flatMap(([k, d]) => [k, d]) : null;
+  };
+})();
+
+for (const [i, b] of buildings.entries()) {
   const key = chunkKey(b.cx, b.cz);
+  const list = chunk(key).b;
   const out = { h: b.h, s: b.s, k: b.k, p: local(b.ring, key) };
   // (right by the excluded map its ground is eased into that map's: the engine finds it there)
-  if (fromExclude(b.cx, b.cz) > 120) out.y = round1(lowestAlong(b.ring));
+  if (lidar) out.y = b.y;
+  else if (fromExclude(b.cx, b.cz) > 120) out.y = round1(lowestAlong(b.ring));
   if (b.holes.length) out.q = b.holes.map((h) => local(h, key));
   if (b.m) out.m = b.m;
   if (b.n) out.n = b.n;
+  if (b.a) out.a = b.a;
+  if (b.g) out.g = 1;
   if (b.roof) {
-    out.e = b.e;
-    out.r = [[1, ...local(b.roof.corners, key), dm(b.roof.eave), dm(b.roof.ridge)]];
+    out.e = Math.round(b.e * 10) / 10;
+    out.r = [[b.roof.kind ?? 1, ...local(b.roof.corners, key), dm(b.roof.eave), dm(b.roof.ridge), ...(b.roof.cross ? [1] : [])]];
   }
   const c = roofColour(b);
   if (c !== null) out.c = c;
-  chunk(key).b.push(out);
+  if (lidar && !b.instead) {
+    const j = hidden(b, i);
+    if (j) out.j = j;
+    const f = fronts(b, i);
+    if (f) out.f = f;
+  }
+  if (!b.instead) list.push(out);
+  if (!b.tiers) continue;
+  // the tiers that stand on it (`o`: how far back in the list the building they're part of is)
+  const owner = b.instead ? list.length : list.length - 1;
+  for (const t of b.instead ? b.tiers.sort((p, q) => p.from - q.from || Math.abs(signedArea(q.ring)) - Math.abs(signedArea(p.ring))) : b.tiers) {
+    const ring = orient(cleanRing(t.ring), true);
+    if (ring.length < 3) continue;
+    const tier = { h: round1(t.to), s: b.s, k: b.k, p: local(ring, key), y: b.y };
+    if (t.from > 0.5) tier.m = round1(t.from);
+    if (t.holes?.length) tier.q = t.holes.map((h) => local(h, key));
+    if (b.a) tier.a = b.a;
+    if (c !== null) tier.c = c;
+    if (list.length > owner) tier.o = list.length - owner;
+    else {
+      if (b.n) tier.n = b.n;
+      if (b.g) tier.g = 1;
+    }
+    list.push(tier);
+  }
 }
 log(`${buildings.length} buildings`);
+
+// piers: a deck over the water that stands on piles (its own kind of building, raised)
+if (lidar)
+  for (const p of piers) {
+    const key = chunkKey(p.cx, p.cz);
+    const y = (loc.sea ?? 0) - WATER_DEPTH - base;
+    const out = { h: round1(p.deck - base - y), s: 'concrete', k: p.rock ? 'rocks' : 'pier', p: local(p.ring, key), y: round1(y) };
+    if (!p.rock) out.m = round1(Math.max(1.2, p.deck - base - y - 0.9));
+    if (p.n && !/dock/i.test(p.n)) out.n = p.n;
+    chunk(key).b.push(out);
+  }
 
 // a feature goes in every chunk it reaches into (each paints its own part of it)
 for (const f of features) {
@@ -1051,14 +1646,67 @@ log(`${features.length} pitches, pools, playgrounds and car parks`);
 /* --- Trees the map marks; and, with no picture to find them in, scattered ---------- */
 
 let treeCount = 0;
-const plant = ([x, z]) => {
+/** the measured trees, by chunk, for the far view (`woods`) */
+const woodsOf = {};
+const plant = ([x, z, h, r]) => {
   if (!wanted(x, z)) return;
   const key = chunkKey(x, z);
-  chunk(key).t.push(...local([[x, z]], key));
+  const c = chunk(key);
+  c.t.push(...local([[x, z]], key));
+  if (h) {
+    (c.tr ??= []).push(dm(h), dm(r));
+    if (h > 4.5) (woodsOf[key] ??= []).push([x, z, h, r]);
+  }
   treeCount++;
 };
-for (const t of trees) plant(t);
-if (!hasImagery && loc.scatterTrees > 0) {
+if (lidar) {
+  /* Every tree there is, as tall and as wide as it is (`tr`). A crown over a
+     street is rooted on the pavement beside it; what hangs low over the
+     middle of one is a wire. */
+  const cells = new Map();
+  for (const r of roads) {
+    if (r.kind !== 'road' || r.bridge) continue;
+    for (let i = 1; i < r.pts.length; i++) {
+      const seg = [...r.pts[i - 1], ...r.pts[i], r.width / 2];
+      const reach = r.width / 2 + 2;
+      for (let a = Math.floor((Math.min(seg[0], seg[2]) - reach) / 32); a <= Math.floor((Math.max(seg[0], seg[2]) + reach) / 32); a++)
+        for (let b = Math.floor((Math.min(seg[1], seg[3]) - reach) / 32); b <= Math.floor((Math.max(seg[1], seg[3]) + reach) / 32); b++) {
+          const k = `${a},${b}`;
+          if (cells.has(k)) cells.get(k).push(seg);
+          else cells.set(k, [seg]);
+        }
+    }
+  }
+  const beside = (x, z) => {
+    let best = null;
+    for (const [ax, az, bx, bz, half] of cells.get(`${Math.floor(x / 32)},${Math.floor(z / 32)}`) ?? []) {
+      const [dx, dz] = [bx - ax, bz - az];
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      const [px, pz] = [ax + dx * t, az + dz * t];
+      const d = Math.hypot(x - px, z - pz);
+      if (d < half + 0.7 && (!best || d / half < best.d / best.half)) best = { px, pz, d, half };
+    }
+    return best;
+  };
+  // (beside a wall is close enough to be the wall's own edge)
+  const taken = (x, z) => {
+    for (const [ox, oz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) if (whoAt(x + ox, z + oz) !== NOTHING) return true;
+    return false;
+  };
+  for (const [x, z, h, r] of lidar.trees(rawGround, taken)) {
+    if (coverAt(x, z) === COVER.water) continue;
+    const road = beside(x, z);
+    if (!road) plant([x, z, h, r]);
+    else if (h > 8.5 || road.d > road.half * 0.6) {
+      const d = road.d || 1;
+      const k = (road.half + 0.9) / d;
+      const [nx, nz] = [road.px + (x - road.px) * k, road.pz + (z - road.pz) * k];
+      if (whoAt(nx, nz) === NOTHING && !beside(nx, nz)) plant([nx, nz, h, r]);
+    }
+  }
+  log(`${treeCount} trees`);
+} else for (const t of trees) plant(t);
+if (!lidar && !hasImagery && loc.scatterTrees > 0) {
   const hash = (a, b) => {
     let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263)) | 0;
     h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -1074,6 +1722,33 @@ if (!hasImagery && loc.scatterTrees > 0) {
       plant([gridX0 + (c + 0.2 + ((h >>> 4) % 60) / 100) * COVER_CELL, gridZ0 + (r + 0.2 + ((h >>> 12) % 60) / 100) * COVER_CELL]);
     }
   }
+}
+
+/* --- Tracks ------------------------------------------------------------------------- */
+
+for (const r of rails) {
+  if (r.bridge) continue;
+  let run = [];
+  let key = null;
+  const flush = () => {
+    if (run.length > 1) (chunk(key).l ??= []).push({ k: r.k, p: local(run, key) });
+    run = [];
+  };
+  for (const [a, b] of cutAtChunks(r.pts)) {
+    const k = chunkKey((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    if (!wanted((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)) {
+      flush();
+      key = null;
+      continue;
+    }
+    if (k !== key) {
+      flush();
+      key = k;
+      run = [a];
+    }
+    run.push(b);
+  }
+  flush();
 }
 
 /* --- Places ------------------------------------------------------------------------- */
@@ -1177,7 +1852,7 @@ if (loc.autoPlaces) {
   }
 }
 // the longest bridges, unless the location already names one there
-for (const b of bridgePlaces.sort((a, c) => c.length - a.length).slice(0, 4)) {
+for (const b of bridgePlaces.sort((a, c) => c.length - a.length).slice(0, loc.bridgePlaces ?? 4)) {
   if (places.some((p) => Math.hypot(p.x - b.tx, p.z - b.tz) < 400 || p.n === b.n)) continue;
   places.push({ n: b.n, x: round1(b.x), z: round1(b.z), tx: round1(b.tx), tz: round1(b.tz) });
 }
@@ -1251,6 +1926,8 @@ for (let i = ci0; i <= ci1; i++) {
     if (c.p.length) out.p = c.p;
     if (c.t.length) out.t = c.t;
     if (c.f?.length) out.f = c.f;
+    if (c.tr) out.tr = c.tr;
+    if (c.l) out.l = c.l;
     const json = JSON.stringify(out);
     writeFileSync(join(outDir, 'chunks', `${key}.json`), json);
     bytes += json.length;
@@ -1261,13 +1938,13 @@ for (let i = ci0; i <= ci1; i++) {
 }
 
 // the whole region's ground, coarsely: what stands in wherever no chunk has arrived
-const COARSE = 128;
+const COARSE = loc.coarse ?? 128;
 const coarseCols = Math.ceil((gridCols * CHUNK) / COARSE) + 1;
 const coarseRows = Math.ceil((gridRows * CHUNK) / COARSE) + 1;
 const coarse = new Int16Array(coarseCols * coarseRows);
 for (let r = 0; r < coarseRows; r++) for (let c = 0; c < coarseCols; c++) coarse[r * coarseCols + c] = Math.round(groundAt(gridX0 + c * COARSE, gridZ0 + r * COARSE) * 10);
 
-const credit = `© OpenStreetMap contributors · Terrain: AWS Terrain Tiles${hasImagery ? ' · Aerial imagery: USDA NAIP and USGS' : ''}`;
+const credit = `© OpenStreetMap contributors${loc.dem ? ', Overture Maps Foundation' : ''} · Terrain: ${loc.dem ? 'USGS 3DEP and ' : ''}AWS Terrain Tiles${hasImagery ? ' · Aerial imagery: USDA NAIP and USGS' : ''}`;
 const rect = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, round1(v)]));
 /* --- The ground from the air, and the whole place at a glance ---------------------
    Aerial tiles (fetch-aerial.mjs) are copied as they came, byte for byte.
@@ -1333,6 +2010,143 @@ if (hasImagery) {
   log(`overview ${w} × ${h}, ${(png.length / 1e6).toFixed(1)} MB`);
 }
 
+/* The skyline: everything tall, as plain blocks, small enough to have all
+   of at once. The engine draws it past where the chunks' own buildings
+   stop, so downtown is there from across the bay. */
+let skyline = 0;
+if (lidar) {
+  // (by chunk, so each lot can go as that chunk's own buildings come)
+  const blocks = {};
+  for (const b of buildings) {
+    const from = b.y;
+    const up = b.instead ? b.tiers : [{ ring: b.ring, from: 0, to: b.h }, ...(b.tiers ?? [])];
+    if (Math.max(...up.map((t) => t.to)) < (loc.skyline ?? 16)) continue;
+    const c = roofColour(b) ?? 0x9a9890;
+    for (const t of up) {
+      const ring = simplify(t.ring, 1.6);
+      if (ring.length < 3 || Math.abs(signedArea(ring)) < 60) continue;
+      (blocks[chunkKey(b.cx, b.cz)] ??= []).push([dm(from + t.from), dm(from + t.to), c, ...ring.flatMap(([x, z]) => [Math.round(x), Math.round(z)])]);
+    }
+  }
+  skyline = Object.values(blocks).flat().length;
+  const text = JSON.stringify(blocks);
+  writeFileSync(join(outDir, 'skyline.json'), text);
+  log(`skyline: ${skyline} blocks, ${(text.length / 1e6).toFixed(1)} MB`);
+}
+
+/* The town: every other building as a box, fourteen bytes each, for the
+   same distance: where houses stand shoulder to shoulder over the hills,
+   the hills without them would be bare. Little-endian: x and z in quarter
+   metres from the grid's corner (u16 each), the ground's height and its
+   own in decimetres (i16, u16), half its length and half its width in
+   quarter metres (u8 each), which way it runs (u8: a half turn is 256),
+   its roof's colour in three bytes. A chunk's after another's, row by row:
+   the manifest's `town` is how many each has. */
+let town;
+if (lidar) {
+  const lots = Array.from({ length: gridCols * gridRows }, () => []);
+  for (const b of buildings) {
+    const h = b.instead ? Math.max(...b.tiers.map((t) => t.to)) : b.h;
+    if (Math.max(h, ...(b.tiers ?? []).map((t) => t.to)) >= (loc.skyline ?? 16) || h < 3 || b.k === 'pier' || b.k === 'rocks') continue;
+    const area = Math.abs(signedArea(b.ring));
+    const box = axes(b.ring);
+    if (!box || area < 25) continue;
+    // (as much floor as it has, not all its box)
+    const k = Math.sqrt(Math.min(1, box.fill));
+    const c = roofColour(b) ?? 0x9a9890;
+    const turn = Math.round((((Math.atan2(box.uz, box.ux) / Math.PI) % 1) + 1) * 256) & 255;
+    const q = (v) => Math.max(1, Math.min(255, Math.round(v * k * 4)));
+    const at = Buffer.alloc(14);
+    // (kept inside the chunk the building's in)
+    const hold = (v, c) => Math.min(Math.max(v, Math.floor(c / CHUNK) * CHUNK + 0.4), Math.floor(c / CHUNK) * CHUNK + CHUNK - 0.4);
+    [box.cx, box.cz] = [hold(box.cx, b.cx), hold(box.cz, b.cz)];
+    at.writeUInt16LE(Math.round((box.cx - gridX0) * 4), 0);
+    at.writeUInt16LE(Math.round((box.cz - gridZ0) * 4), 2);
+    at.writeInt16LE(dm(b.y), 4);
+    at.writeUInt16LE(dm(h), 6);
+    at.writeUInt8(q(box.long), 8);
+    at.writeUInt8(q(box.short), 9);
+    at.writeUInt8(turn, 10);
+    at.writeUIntBE(c, 11, 3);
+    lots[(Math.floor(b.cz / CHUNK) - cj0) * gridCols + Math.floor(b.cx / CHUNK) - ci0]?.push(at);
+  }
+  const bin = Buffer.concat(lots.flat());
+  writeFileSync(join(outDir, 'town.bin'), bin);
+  town = lots.map((l) => l.length);
+  log(`town: ${bin.length / 14} boxes, ${(bin.length / 1e6).toFixed(1)} MB`);
+}
+
+/* The woods: the trees, for the same distance, seven bytes each. x and z in
+   metres from the chunk's corner (u8 each), the ground's height in
+   decimetres (i16), its own in quarter metres and its crown's half width in
+   eighths (u8 each), and a number of its own (u8). At most `most` to a
+   chunk: where there are more, one in so many stands for the rest, as much
+   wider. By the chunk as the town is, and counted in the manifest. */
+let woods;
+if (Object.keys(woodsOf).length) {
+  const most = 210;
+  const parts = [];
+  woods = [];
+  for (let j = 0; j < gridRows; j++)
+    for (let i = 0; i < gridCols; i++) {
+      const all = woodsOf[`${i + ci0}_${j + cj0}`] ?? [];
+      // (the biggest are the ones that are seen; but not only those)
+      const of = all.length > most ? all.map((t, k) => [t, t[2] * (0.6 + ((Math.imul(k + 1, 2654435761) >>> 8) % 1000) / 1000)]).sort((a, b) => b[1] - a[1]).slice(0, most).map((t) => t[0]) : all;
+      const wide = Math.min(1.7, Math.sqrt(all.length / Math.max(1, of.length)));
+      woods.push(of.length);
+      of.forEach(([x, z, h, r], k) => {
+        const at = Buffer.alloc(7);
+        const byte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+        at.writeUInt8(byte(x - (i + ci0) * CHUNK), 0);
+        at.writeUInt8(byte(z - (j + cj0) * CHUNK), 1);
+        at.writeInt16LE(dm(groundAt(x, z)), 2);
+        at.writeUInt8(byte(h * 4), 4);
+        at.writeUInt8(byte(r * wide * 8), 5);
+        at.writeUInt8((Math.imul(k + 7, 2654435761) >>> 13) & 255, 6);
+        parts.push(at);
+      });
+    }
+  const bin = Buffer.concat(parts);
+  writeFileSync(join(outDir, 'woods.bin'), bin);
+  log(`woods: ${parts.length} trees, ${(bin.length / 1e6).toFixed(1)} MB`);
+}
+
+/* The landmarks the engine builds by hand (`icons`): where each stands, and
+   its outline. */
+let icons;
+if (loc.icons) {
+  icons = {};
+  for (const b of buildings) {
+    if (!b.n || !loc.icons.includes(b.n) || icons[b.n]) continue;
+    icons[b.n] = { y: b.y, h: Math.max(b.h ?? 0, ...(b.tiers ?? []).map((t) => t.to)), p: b.ring.flatMap(([x, z]) => [round1(x), round1(z)]) };
+  }
+  const lost = loc.icons.filter((n) => !icons[n]);
+  if (lost.length) console.warn(`! no outline for ${lost.join(', ')}`);
+}
+
+/* The horizon: the land for tens of kilometres round, a height every few
+   hundred metres. */
+let horizon;
+if (loc.horizon) {
+  const { zoom, reach, cell } = loc.horizon;
+  const far = tilesAt(zoom);
+  const n = Math.round((reach * 2000) / cell) + 1;
+  const heights = new Int16Array(n * n);
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++) {
+      const [lat, lon] = unproject(c * cell - reach * 1000, r * cell - reach * 1000);
+      // (the highest of what's round it: a ridge between two samples is still a ridge)
+      let h = -Infinity;
+      for (const [dx, dz] of [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]]) {
+        const [a, o] = dx || dz ? unproject((c + dx) * cell - reach * 1000, (r + dz) * cell - reach * 1000) : [lat, lon];
+        const v = elevationAt(a, o, zoom, far);
+        if (Number.isFinite(v)) h = Math.max(h, v);
+      }
+      heights[r * n + c] = Math.round(Math.max(-20, Number.isFinite(h) ? h - base : -20));
+    }
+  horizon = { x0: -reach * 1000, z0: -reach * 1000, cols: n, rows: n, cell, m: Buffer.from(heights.buffer).toString('base64') };
+}
+
 const manifest = {
   v: 2,
   id: loc.id,
@@ -1353,6 +2167,14 @@ const manifest = {
   // (2 × 2 chunks a tile, in aerial/<I>_<J>.jpg; and the one picture of the whole place)
   aerial: aerialCount ? AERIAL_TILE : undefined,
   overview: overview ?? undefined,
+  // (its trees are all where the chunks say, none to be grown from the land cover; its tall buildings in skyline.json; the sea's level)
+  trees: lidar ? 1 : undefined,
+  skyline: skyline ? 1 : undefined,
+  town,
+  woods,
+  icons,
+  horizon,
+  sea: Number.isFinite(loc.sea) ? round1(loc.sea - base) : undefined,
 };
 const manifestJson = JSON.stringify(manifest);
 writeFileSync(join(outDir, 'manifest.json'), manifestJson);

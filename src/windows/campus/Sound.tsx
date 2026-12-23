@@ -1013,6 +1013,40 @@ class Soundscape {
         length = 0.5;
         break;
       }
+      case 'pickle': {
+        // a hollow plastic pock
+        const g = clamp(k, 0.4, 1.4);
+        sy.burst(o, t, { type: 'bandpass', f: 1250 + r() * 120, q: 5, gain: 0.5 * g, decay: 0.022 });
+        sy.tone(o, t, { type: 'triangle', f: 1180 + r() * 90, f2: 900, gain: 0.13 * g, decay: 0.035 });
+        sy.thud(o, t, 0.12 * g, 420, 0.02);
+        length = 0.2;
+        break;
+      }
+      case 'bell':
+        // the gripman's bell: two quick, two quick, one
+        for (const at of [0, 0.17, 0.42, 0.59, 0.86]) {
+          for (const [f, g, d] of [[1244, 0.11, 0.55], [2090, 0.05, 0.3], [3480, 0.03, 0.16], [5210, 0.015, 0.08]]) sy.tone(o, t + at, { type: 'sine', f, gain: g, decay: d });
+          sy.burst(o, t + at, { type: 'highpass', f: 4200, gain: 0.05, decay: 0.012 });
+        }
+        length = 1.8;
+        break;
+      case 'sealion': {
+        const n = 2 + Math.floor(r() * 4);
+        const f = 230 + r() * 130;
+        for (let i = 0; i < n; i++) {
+          const at = t + i * (0.27 + r() * 0.05);
+          sy.tone(o, at, { type: 'sawtooth', f: f * 1.15, f2: f * 0.8, gain: 0.05, attack: 0.02, decay: 0.16 });
+          sy.burst(o, at, { type: 'bandpass', f: 760 + r() * 160, q: 1.4, gain: 0.12, attack: 0.015, decay: 0.15 });
+        }
+        length = 2;
+        break;
+      }
+      case 'foghorn': {
+        const f = k >= 1.5 ? 98 : 147;
+        for (const [m, g] of [[1, 0.2], [2, 0.09], [3, 0.045], [1.006, 0.12]]) sy.tone(o, t, { type: m === 1 ? 'triangle' : 'sine', f: f * m, gain: g, attack: 0.16, decay: 2.3 });
+        length = 3.2;
+        break;
+      }
       case 'swish':
         // through the net, and a little chime for the basket
         sy.burst(o, t, { type: 'highpass', f: 2600, f2: 1400, gain: 0.22, attack: 0.02, decay: 0.28 });

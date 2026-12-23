@@ -42,7 +42,9 @@ import {
   terrainGeometry,
   STYLES,
   type Fall,
- lipStops } from './world';
+  lipStops,
+  CORE,
+} from './world';
 import { carAt, outOfCars } from './trafficSim';
 import { bumpPeople, outOfPeople, stopBy } from './crowdSim';
 import { standsFirm } from './hoopsGame';
@@ -160,6 +162,8 @@ import {
   type QualitySpec,
   type Season,
 } from './graphics';
+import { airReach, bayLight, farPlane, fogAt, hazeToward, hazeTurned } from './bayAir';
+import { worldAt } from './outskirts';
 import { ModernEffects, OneBitEffects } from './Effects';
 import { NightSky } from './NightSkyScene';
 import { softSky } from './softSky';
@@ -246,6 +250,9 @@ type SceneProps = {
   touch?: boolean;
 };
 
+/** Further off the campus than this (m), past where the haze ends, its ground, trees, lamps and grass aren't drawn */
+const SCENERY_REACH = 3600;
+
 export default function CampusScene({
   theme,
   graphics,
@@ -275,6 +282,7 @@ export default function CampusScene({
   // times a second; it only changes when you travel.
   const [climate, setClimate] = useState<Climate | undefined>(undefined);
   const climateClock = useRef(0);
+  const scenery = useRef<THREE.Group>(null);
   useFrame(({ camera }, delta) => {
     climateClock.current -= delta;
     if (climateClock.current > 0) return;
@@ -282,6 +290,9 @@ export default function CampusScene({
     // (where the eye is: in photo mode and from a shared view that's not where you stand)
     const here = regionAt(camera.position.x, camera.position.z)?.climate;
     if (here !== climate) setClimate(here);
+    // (in another city the camera can see for tens of kilometres, the campus's trees and grass with it)
+    const off = Math.hypot(Math.max(0, CORE.minX - camera.position.x, camera.position.x - CORE.maxX), Math.max(0, CORE.minZ - camera.position.z, camera.position.z - CORE.maxZ));
+    if (scenery.current) scenery.current.visible = off < SCENERY_REACH;
   });
   const season = seasonIn(seasonFor(graphics.season), climate);
   const [initial] = useState(() => lightingFor(modern ? graphics.time : 'afternoon', season));
@@ -311,16 +322,19 @@ export default function CampusScene({
         onNearPark={onNearPark}
         onThrown={onThrown}
       />
-      <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} quality={quality} player={player} light={light} />
-      <Ground modern={modern} fine={quality.ao > 0} />
+      <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} climate={climate} quality={quality} player={player} light={light} />
+      <group ref={scenery}>
+        <Ground modern={modern} fine={quality.ao > 0} />
+        <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
+        <Lamps modern={modern} light={light} player={player} />
+        {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
+      </group>
       <Sports />
       <Stadium modern={modern} light={light} />
       <Skatepark modern={modern} light={light} />
       <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
-      <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} grass={quality.grass} still={reducedMotion} />
-      <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
+      <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} grass={quality.grass} still={reducedMotion} water={graphics.water} people={graphics.quality === 'balanced' ? 14 : graphics.quality === 'high' ? 30 : 48} fog={graphics.seaFog && modern} />
       {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
-      <Lamps modern={modern} light={light} player={player} />
       <Landmarks fencePaint={fencePaint} />
       <ChessTable still={reducedMotion} />
       <Carnival light={light} />
@@ -347,14 +361,17 @@ export default function CampusScene({
       <Blood on={graphics.blood} />
       <Replays on={graphics.replays} />
       <CarDamage player={player} light={light} spec={spec} modern={modern} />
-      {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
       <HudFeed player={player} hud={hud} />
       <DashFeed player={player} />
       <Sound player={player} garage={garage} light={light} volume={volume} />
       <Buskers hud={hud} volume={volume * graphics.music} />
       <Anisotropy level={graphics.aniso} modern={modern} garage={garage} />
       <FrameCap cap={graphics.fpsCap} />
-      {modern ? <ModernEffects quality={quality} light={light} finish={finish} hdr={graphics.hdr && hdr === 'yes'} /> : <OneBitEffects finish={finish} />}
+      {modern ? (
+        <ModernEffects quality={quality} light={light} finish={finish} hdr={graphics.hdr && hdr === 'yes'} fog={climate === 'bay' && graphics.seaFog ? graphics.time : null} still={reducedMotion} />
+      ) : (
+        <OneBitEffects finish={finish} />
+      )}
     </>
   );
 }
@@ -490,16 +507,21 @@ type AtmosphereProps = {
   still: boolean;
   graphics: CampusGraphics;
   season: Season;
+  /** the climate where you are, if it isn't the campus's */
+  climate?: Climate;
   quality: QualitySpec;
   player: React.RefObject<PlayerState>;
   light: React.RefObject<Lighting>;
 };
 
-export function Atmosphere({ modern, still, graphics, season, quality, player, light }: AtmosphereProps) {
+export function Atmosphere({ modern, still, graphics, season, climate, quality, player, light }: AtmosphereProps) {
   const { scene, gl } = useThree();
   const sun = useRef<THREE.DirectionalLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
-  const target = useMemo(() => lightingFor(modern ? graphics.time : 'afternoon', season), [modern, graphics.time, season]);
+  const target = useMemo(() => {
+    const l = lightingFor(modern ? graphics.time : 'afternoon', season);
+    return climate === 'bay' && modern ? bayLight(l, graphics.time) : l;
+  }, [modern, graphics.time, season, climate]);
   const sky = useMemo(() => softSky(20000), []);
   // the night's moonlight comes from wherever the Moon really is, when it's up
   const presetLight = useMemo(() => target.light.clone(), [target]);
@@ -608,7 +630,7 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
       d.target.position.copy(focus);
       d.target.updateMatrixWorld();
       d.color.copy(modern ? l.lightColor : new THREE.Color('#ffffff'));
-      d.intensity = modern ? l.lightIntensity : 2.4;
+      d.intensity = modern ? l.lightIntensity * (climate === 'bay' && graphics.seaFog ? 1 - 0.85 * fogAt(focus.x, focus.y, focus.z, sim.time, graphics.time, worldAt(focus.x, focus.z)?.def.dx ?? 0) : 1) : 2.4;
     }
     const h = hemi.current;
     if (h) {
@@ -623,8 +645,11 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
     if (fog) {
       // Classic: paper white, so the far campus fades to sparse dots
       fog.color.copy(modern ? l.fog : new THREE.Color('#ffffff'));
-      fog.near = Math.min(modern ? l.fogNear : 260, reach * 0.3);
-      fog.far = Math.min(modern ? l.fogFar : 1700, reach);
+      hazeTurned.on = climate === 'bay' && modern && graphics.time === 'golden';
+      if (hazeTurned.on) hazeToward(fog.color, camera, l.skySun);
+      const air = modern ? airReach(reach, climate) : reach;
+      fog.near = Math.min(modern ? l.fogNear : 260, air * 0.3);
+      fog.far = Math.min(modern ? l.fogFar : 1700, air);
     }
     gl.toneMappingExposure = (modern ? l.exposure : 0.9) * brightnessScale(graphics.brightness);
     scene.environmentIntensity = l.envIntensity;
@@ -2059,7 +2084,7 @@ function flyPhoto(s: PlayerState, cam: THREE.PerspectiveCamera, dt: number, dist
   cam.rotation.set(p.pitch, p.yaw, 0, 'YXZ');
   const fov = THREE.MathUtils.clamp(p.fov, PHOTO_FOV[0], PHOTO_FOV[1]);
   const nextFov = cam.fov + (fov - cam.fov) * Math.min(1, dt * 10);
-  const far = Math.max(distance, 1200) * 1.06 + 40;
+  const far = farPlane(Math.max(distance, 1200), regionAt(cam.position.x, cam.position.z)?.climate);
   const near = fitNear(cam, nextFov);
   if (Math.abs(nextFov - cam.fov) > 0.01 || Math.abs(cam.far - far) > 0.5 || cam.near !== near) {
     cam.fov = nextFov;
@@ -3141,7 +3166,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     // (a game's camera opening up to keep you in: quickly, or you're out of it)
     const nextFov = cam.fov + (fov - cam.fov) * Math.min(1, real * (arena.on && arena.cam.fov && fov > cam.fov ? 12 : 4));
     // render distance: the far plane (the flyover always sees the whole campus)
-    const far = (s.mode === 'fly' || swooping ? Math.max(graphics.distance, 2200) : graphics.distance) * 1.06 + 40;
+    const far = farPlane(s.mode === 'fly' || swooping ? Math.max(graphics.distance, 2200) : graphics.distance, regionAt(cam.position.x, cam.position.z)?.climate);
     // and the near plane in close to a wall, so it never cuts into it
     // (nor into your own sleeve, in your own eyes with a hand to a skateboard)
     const near = Math.min(fitNear(cam, nextFov), skateEyes.on ? nearArm(s.ride) : Infinity);

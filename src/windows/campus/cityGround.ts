@@ -10,7 +10,7 @@
 
 import * as THREE from 'three';
 import { COVER, type Chunk, type Feature } from './outskirts';
-import type { Planned } from './city';
+import { inRing, type Planned } from './city';
 
 type RGB = [number, number, number];
 const hex = (h: string): RGB => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
@@ -31,7 +31,7 @@ const DRIVE = '#bdb8ad';
 
 /** A cell's colour: what the land cover says it is, in the shade of it the
     picture shows (r, g, b there, or null where there's no picture) */
-function cellColour(cover: number, r: number, g: number, b: number, known: boolean): RGB {
+function cellColour(cover: number, r: number, g: number, b: number, known: boolean, paved = false): RGB {
   const light = known ? (r * 0.3 + g * 0.6 + b * 0.1) / 255 : 0.5;
   const green = known ? g - (r + b) / 2 : 12;
   const warm = known ? r - b : 10;
@@ -53,7 +53,8 @@ function cellColour(cover: number, r: number, g: number, b: number, known: boole
       // paving, pale or dark; earth where the picture is brown; a lawn the map missed
       let c = mix(DARK, PAVING, ramp(0.34, 0.62, light));
       c = mix(c, EARTH, ramp(18, 44, warm) * ramp(0.3, 0.5, light));
-      return mix(c, LAWN, ramp(6, 18, green));
+      // (downtown, what's green from above is the trees of a paved square)
+      return paved ? c : mix(c, LAWN, ramp(6, 18, green));
     }
   }
 }
@@ -118,6 +119,61 @@ function paintFeatures(c: Ctx, features: Feature[], px: (x: number) => number, p
     c.restore();
   };
   const line = (w: number) => Math.max(1.2 / k, w);
+  /** A diamond whose dirt is on the map: the grass mown in stripes, and the
+      dirt where it is, with the infield's own grass inside the bases */
+  const mappedInfield = (f: Feature, all: Feature[]): boolean => {
+    const dirt = all.filter((o) => o.kind === 'sand' && o.ring.length > 2 && inRing(o.ring[0][0], o.ring[0][1], f.ring) && inRing(rectRound(o.ring).x, rectRound(o.ring).z, f.ring));
+    const main = dirt.reduce<Feature | null>((a, b) => (!a || rectRound(b.ring).len > rectRound(a.ring).len ? b : a), null);
+    if (!main || rectRound(main.ring).len < 24) return false;
+    // its two longest straight edges are the baselines; they meet at home
+    const edges = main.ring
+      .map(([ax, az], i) => {
+        const [bx, bz] = main.ring[(i + 1) % main.ring.length];
+        const l = Math.hypot(bx - ax, bz - az) || 1;
+        return { ax, az, ux: (bx - ax) / l, uz: (bz - az) / l, l };
+      })
+      .sort((a, b) => b.l - a.l);
+    const [p, q] = edges;
+    const cross = p.ux * q.uz - p.uz * q.ux;
+    if (q.l < 12 || Math.abs(cross) < 0.94) return false;
+    const t = ((q.ax - p.ax) * q.uz - (q.az - p.az) * q.ux) / cross;
+    const [hx, hz] = [p.ax + p.ux * t, p.az + p.uz * t];
+    const out = (e: typeof p): V2 => {
+      const s = (e.ax + (e.ux * e.l) / 2 - hx) * e.ux + (e.az + (e.uz * e.l) / 2 - hz) * e.uz > 0 ? 1 : -1;
+      return [e.ux * s, e.uz * s];
+    };
+    const [u, v] = [out(p), out(q)];
+    const on = (a: number, b: number): V2 => [hx + u[0] * a + v[0] * b, hz + u[1] * a + v[1] * b];
+    const shape = (ring: V2[], fill: string) => {
+      trace(ring);
+      c.fillStyle = fill;
+      c.fill();
+    };
+    c.save();
+    trace(f.ring);
+    c.clip();
+    for (let i = -12; i < 13; i++) for (let j = -12; j < 13; j++) if ((i + j) & 1) shape([on(i * 9, j * 9), on(i * 9 + 9, j * 9), on(i * 9 + 9, j * 9 + 9), on(i * 9, j * 9 + 9)], '#78a852');
+    c.restore();
+    // the warning track, round the edge
+    c.strokeStyle = '#a9764e';
+    trace(f.ring);
+    c.lineWidth = 6 * k;
+    c.save();
+    trace(f.ring);
+    c.clip();
+    c.stroke();
+    c.restore();
+    for (const d of dirt) shape(d.ring, '#a9764e');
+    shape([on(2.6, 2.6), on(25, 2.6), on(25, 25), on(2.6, 25)], '#6fa04c');
+    // home's circle, and the mound
+    for (const [[x, z], r] of [[on(0, 0), 3.9], [on(13, 13), 2.7]] as [V2, number][]) {
+      c.beginPath();
+      c.arc(px(x), pz(z), r * k, 0, Math.PI * 2);
+      c.fillStyle = '#a9764e';
+      c.fill();
+    }
+    return true;
+  };
   const order = ['lot', 'sand', 'green', 'pitch', 'track', 'pool', 'play'];
   for (const f of [...features].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))) {
     if ((f.kind === 'lot') !== first || f.ring.length < 3 || !order.includes(f.kind)) continue;
@@ -244,6 +300,7 @@ function paintFeatures(c: Ctx, features: Feature[], px: (x: number) => number, p
           trace(f.ring);
           c.fillStyle = '#6a9a48';
           c.fill();
+          if (mappedInfield(f, features)) break;
           // home plate is at the sharpest corner: the infield's dirt fans out from it
           let home = 0;
           let sharp = Infinity;
@@ -340,9 +397,11 @@ export function paintGround(
       seen = null;
     }
   }
+  const bay = !!chunk.world.def.bay;
+  const paved = bay && plan.filter((p) => 'tfcwb'.includes(p.b.quarter || '-')).length > plan.length * 0.4;
   const out = sc.createImageData(n, n);
   for (let i = 0; i < n * n; i++) {
-    const c = cellColour(chunk.cover[i], seen?.[i * 4] ?? 0, seen?.[i * 4 + 1] ?? 0, seen?.[i * 4 + 2] ?? 0, !!seen);
+    const c = cellColour(chunk.cover[i], seen?.[i * 4] ?? 0, seen?.[i * 4 + 1] ?? 0, seen?.[i * 4 + 2] ?? 0, !!seen, paved);
     out.data[i * 4] = c[0];
     out.data[i * 4 + 1] = c[1];
     out.data[i * 4 + 2] = c[2];
@@ -367,7 +426,8 @@ export function paintGround(
   c.strokeStyle = c.fillStyle = `rgb(${LAWN.map((v) => Math.round(v * 0.97)).join(',')})`;
   c.lineWidth = 11 * k;
   for (const p of plan) {
-    if (p.kind !== 'home') continue;
+    // (San Francisco's stand wall to wall on the pavement: only its few detached ones have gardens round them)
+    if (p.kind !== 'home' || (bay && p.b.quarter !== 'h' && p.b.quarter !== 'p')) continue;
     c.beginPath();
     p.b.ring.forEach(([x, z], i) => (i ? c.lineTo(px(x), pz(z)) : c.moveTo(px(x), pz(z))));
     c.closePath();
@@ -379,8 +439,8 @@ export function paintGround(
   c.lineCap = 'round';
   c.lineJoin = 'round';
   for (const s of chunk.strips) {
-    if (!s.road || s.bridge || s.half < 2.6 || s.half > 7.5) continue;
-    c.lineWidth = (s.half * 2 + 3.6) * k;
+    if (!s.road || s.bridge || s.half < 2.6 || (s.half > 7.5 && !s.kerb)) continue;
+    c.lineWidth = (s.half * 2 + (s.kerb ? s.kerb * 2 + 1.6 : 3.6)) * k;
     c.beginPath();
     c.moveTo(px(s.ax), pz(s.az));
     c.lineTo(px(s.bx), pz(s.bz));
@@ -451,7 +511,7 @@ export function mottlePatch(material: THREE.MeshStandardMaterial, key: string) {
     air (660 m from the street, where it would lie on the road as a blur). The
     photograph is sharpened a little (each pixel pushed away from its
     neighbours' average) and its flat midday light lifted, as the eye would. */
-export function photoPatch(material: THREE.MeshStandardMaterial, key: string, paint: { texture: THREE.Texture; x0: number; z0: number; size: number }) {
+export function photoPatch(material: THREE.MeshStandardMaterial, key: string, paint: { texture: THREE.Texture; x0: number; z0: number; size: number }, sand = '') {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uPaint = { value: paint.texture };
     shader.uniforms.uChunk = { value: new THREE.Vector3(paint.x0, paint.z0, paint.size) };
@@ -504,7 +564,8 @@ export function photoPatch(material: THREE.MeshStandardMaterial, key: string, pa
           // (grass takes the photograph's own green; paving keeps its own colour, whatever hangs over it)
           pPainted = mix(pPainted, diffuseColor.rgb, 0.08 + 0.26 * pTurf);
           diffuseColor.rgb = mix(diffuseColor.rgb, pPainted, pNear);
-        }`,
+        }
+        ${sand}`,
       );
   };
   material.customProgramCacheKey = () => key;
