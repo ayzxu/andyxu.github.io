@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WORLDS, chunkFromRaw, resetOutskirts, setWorlds, worldFromManifest, type Chunk, type World } from '../outskirts';
-import { floorAt, groundAt, standAt } from '../world';
+import { floorAt, groundAt, standAt, type Strip } from '../world';
 import { planChunk } from '../city';
 import { chunkTerrain } from '../outskirtsGeometry';
 import { newSheets, raise } from '../bayCity';
@@ -78,6 +78,16 @@ describe('San Francisco', () => {
       expect(hullOf(b).every(([x, z]) => wet(x, z))).toBe(true);
       expect(boats.every((o) => o === b || Math.hypot(o.x - b.x, o.z - b.z) >= 3.6)).toBe(true);
     }
+  });
+
+  it('draws one pavement along a street, not the map\'s over its own', () => {
+    const street = { road: true, half: 4, kerb: 3.4, ax: 0, az: 0, bx: 40, bz: 0, ya: 0, yb: 0, bridge: false, at: 0, rail: 0 } as Strip;
+    const walk = (ax: number, az: number, bx: number, bz: number) => ({ ...street, road: false, half: 1, kerb: undefined, ax, az, bx, bz }) as Strip;
+    const [beside, across, away] = [walk(2, 5.8, 30, 5.8), walk(20, 5, 20, 30), walk(2, 14, 30, 14)];
+    const kept = drawn([street, beside, across, away]);
+    expect(kept).toContain(across);
+    expect(kept).toContain(away);
+    expect(kept).not.toContain(beside);
   });
 
   it('gives each shop its own windows, in order along the wall', () => {

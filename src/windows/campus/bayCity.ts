@@ -560,7 +560,9 @@ function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: 
   // the ground floor
   if (shop) {
     const theirs = shopsBy(shop, lowerWalls);
-    lowerWalls.forEach((w, i) => w.len > 2 && shops(c, w, y0, y1, style, seed + i * 7, style.era === 'chinatown', theirs[i]));
+    // (their boards go under what the bays above come down to)
+    const under = plan.length && style.era !== 'new' && style.era !== 'plain' ? y1 - 0.43 : y1;
+    lowerWalls.forEach((w, i) => w.len > 2 && shops(c, w, y0, under, style, seed + i * 7, style.era === 'chinatown', theirs[i]));
     return;
   }
   const g = lowerWalls.reduce((a, w) => (w.len > a.len && w.nx * e.nx + w.nz * e.nz > 0.9 ? w : a), lowerWalls[0]);

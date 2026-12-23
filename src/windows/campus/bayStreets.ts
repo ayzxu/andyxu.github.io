@@ -310,10 +310,47 @@ export function cableHere([x, z]: V2, dx = 32768): boolean {
   return z < -520 - (lx - 960) * 0.93 + 40 && !(lx > 1960 && z < -1700);
 }
 
+const withoutDoubles = (strips: Strip[]) => {
+  const twice = doubled(strips);
+  return twice.size ? strips.filter((s) => !twice.has(s)) : strips;
+};
 /** Lombard Street's crooked block, by where it is (there's many another lane as narrow) */
 const crookedBlock = (s: Strip, dx = 32768) => s.road && s.one && !s.bridge && Math.abs(s.half - 2.3) < 0.01 && s.ax + dx > -40 && s.ax + dx < 125 && s.az > -2550 && s.az < -2490;
+
+/** The footpaths a map has beside a street that lie where its raised pavement
+    does: the pavement's drawn, and two of them would cut through each other */
+export function doubled(strips: Strip[]): Set<Strip> {
+  const cell = 32;
+  const key = (x: number, z: number) => (Math.floor(x / cell) & 0xffff) * 65536 + (Math.floor(z / cell) & 0xffff);
+  const at = new Map<number, Strip[]>();
+  for (const s of strips) {
+    if (!s.road || s.bridge || !s.kerb) continue;
+    const r = s.half + s.kerb + 2;
+    for (let x = Math.floor((Math.min(s.ax, s.bx) - r) / cell); x <= Math.floor((Math.max(s.ax, s.bx) + r) / cell); x++)
+      for (let z = Math.floor((Math.min(s.az, s.bz) - r) / cell); z <= Math.floor((Math.max(s.az, s.bz) + r) / cell); z++) {
+        const k = (x & 0xffff) * 65536 + (z & 0xffff);
+        const list = at.get(k);
+        if (list) list.push(s);
+        else at.set(k, [s]);
+      }
+  }
+  const out = new Set<Strip>();
+  for (const s of strips) {
+    if (s.road || s.bridge) continue;
+    // (all along it: its two ends and its middle on somebody's pavement, going the same way)
+    const on = [0.05, 0.5, 0.95].every((t) => {
+      const [x, z] = [s.ax + (s.bx - s.ax) * t, s.az + (s.bz - s.az) * t];
+      return (at.get(key(x, z)) ?? []).some((o) => {
+        const d = clearOf(o, x, z);
+        return d > -0.6 && d < o.kerb! + 0.4 && !other(o, s);
+      });
+    });
+    if (on) out.add(s);
+  }
+  return out;
+}
 
 /** A chunk's streets as they're drawn: this city's side streets have no
     paint down them (theirs is only at the corners, above), and the crooked
     one is brick (baySights.ts) */
-export const drawn = (strips: Strip[]): Strip[] => strips.filter((s) => !crookedBlock(s)).map((s) => (s.road && !s.bridge && !s.one && s.half < 6.3 ? { ...s, ja: -1, jb: -1, stop: false } : s.stop ? { ...s, stop: false } : s));
+export const drawn = (strips: Strip[]): Strip[] => withoutDoubles(strips).filter((s) => !crookedBlock(s)).map((s) => (s.road && !s.bridge && !s.one && s.half < 6.3 ? { ...s, ja: -1, jb: -1, stop: false } : s.stop ? { ...s, stop: false } : s));

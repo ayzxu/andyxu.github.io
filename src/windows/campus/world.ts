@@ -1476,8 +1476,13 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
     // (its corners are its neighbours' corners: mitred, where it has neighbours)
     const [max, maz] = s.ma ?? [nx, nz];
     const [mbx, mbz] = s.mb ?? [nx, nz];
+    // (one cut at a chunk's edge, where the next chunk has the rest of it, reaches a finger's
+    // breadth over: rounded each on its own side, the two left a hairline across the street)
+    const [ta, tb] = [s.road && !s.bridge && (s.ends ?? 0) & 1 && !((s.cap ?? 0) & 1) ? 0.06 : 0, s.road && !s.bridge && (s.ends ?? 0) & 2 && !((s.cap ?? 0) & 2) ? 0.06 : 0];
+    const [ux, uz] = [(s.bx - s.ax) / len, (s.bz - s.az) / len];
+    const [ax, az, bx, bz] = [s.ax - ux * ta, s.az - uz * ta, s.bx + ux * tb, s.bz + uz * tb];
     // corners 0 (a, +side), 1 (b, −side), 2 (a, −side), 3 (b, +side)
-    pos.push(s.ax + max * h, s.ya, s.az + maz * h, s.bx - mbx * h, s.yb, s.bz - mbz * h, s.ax - max * h, s.ya, s.az - maz * h, s.bx + mbx * h, s.yb, s.bz + mbz * h);
+    pos.push(ax + max * h, s.ya, az + maz * h, bx - mbx * h, s.yb, bz - mbz * h, ax - max * h, s.ya, az - maz * h, bx + mbx * h, s.yb, bz + mbz * h);
     // (across a slope the ground rises past the road's middle on the uphill side, and bit ragged
     // pieces out of its edge: there the edge comes up with it. Never down: the kerb covers that.)
     if (!s.bridge) for (let k = pos.length - 12; k < pos.length; k += 3) pos[k + 1] = Math.max(pos[k + 1], groundAt(pos[k], pos[k + 2]) + 0.1);
