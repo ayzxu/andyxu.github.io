@@ -420,9 +420,11 @@ describe('their dunks', () => {
       expect(PACKAGES.find((p) => p.id === match.pkgs.get(w))!.styles).toContain(style);
       expect(DUNKS[style].flip).toBe(0);
       // the ball goes round with the dunk's hands, never far from them
+      // (and then it's shown again: that's not the dunk itself)
       let hungFor = 0;
-      for (let t = 0; t < 3; t += DT) {
+      for (let t = 0; t < 3; t += match.replay ? 0 : DT) {
         stepBot(bot, { x: yx, z: yz, vx: 0, vz: 0 });
+        if (match.replay) continue;
         if (match.slam) expect(Math.hypot(match.ball!.x - w.x, match.ball!.z - w.z)).toBeLessThan(1.3);
         if (match.hang?.w === w) {
           hungFor += DT * sim.rate;

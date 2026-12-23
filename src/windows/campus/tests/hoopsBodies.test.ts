@@ -23,6 +23,8 @@ describe('2-on-2: solid bodies', () => {
       for (let t = 0; t < 120 && match.on && match.phase !== 'over'; t += DT) {
         const you = stepBot(bot);
         const ps = players();
+        // (a play shown again: they're where they were, and you're not drawn where the bot is)
+        if (match.replay) continue;
         const youDown = !arena.flight && you.up < 0.05;
         for (let i = 0; i < ps.length; i++) {
           if (!stood(ps[i]) || match.hang?.w === ps[i]) continue;
