@@ -9,7 +9,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Theme } from '../../lib/settings';
 import {
@@ -161,6 +160,7 @@ import {
 } from './graphics';
 import { ModernEffects, OneBitEffects } from './Effects';
 import { NightSky } from './NightSkyScene';
+import { softSky } from './softSky';
 import { CampusLife } from './CampusLifeScene';
 import { grassHeldDown } from './campusLife';
 import { LawnProps } from './LawnProps';
@@ -485,11 +485,7 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
   const sun = useRef<THREE.DirectionalLight>(null);
   const hemi = useRef<THREE.HemisphereLight>(null);
   const target = useMemo(() => lightingFor(modern ? graphics.time : 'afternoon', season), [modern, graphics.time, season]);
-  const sky = useMemo(() => {
-    const s = new Sky();
-    s.scale.setScalar(20000);
-    return s;
-  }, []);
+  const sky = useMemo(() => softSky(20000), []);
   // the night's moonlight comes from wherever the Moon really is, when it's up
   const presetLight = useMemo(() => target.light.clone(), [target]);
   useEffect(
@@ -517,8 +513,7 @@ export function Atmosphere({ modern, still, graphics, season, quality, player, l
     scene.background = null;
     const pmrem = new THREE.PMREMGenerator(gl);
     const envScene = new THREE.Scene();
-    const envSky = new Sky();
-    envSky.scale.setScalar(900);
+    const envSky = softSky(900, false);
     const u = envSky.material.uniforms;
     u.sunPosition.value.copy(target.skySun).multiplyScalar(400);
     u.turbidity.value = target.turbidity;
