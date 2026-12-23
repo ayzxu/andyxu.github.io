@@ -219,7 +219,7 @@ describe('your legs, every way you can go', () => {
         z += vz * dt;
         const sp = Math.hypot(vx, vz);
         const to = face === 'go' ? (sp > 0.6 ? Math.atan2(vx, vz) : yaw) : face;
-        const w = Math.max(-8.5, Math.min(8.5, Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)) * 11));
+        const w = Math.max(-10, Math.min(10, Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)) * 12));
         turning = Math.abs(w) < Math.abs(turning) && w * turning > 0 ? w : turning + Math.max(-150 * dt, Math.min(150 * dt, w - turning));
         yaw += turning * dt;
         rig.root.position.set(x, 0, z);
@@ -280,6 +280,81 @@ describe('your legs, every way you can go', () => {
         expect(w.flick * DEG, way).toBeLessThan(12);
       }
     });
+});
+
+describe('one leg, then the other', () => {
+  const ease = (x: number) => {
+    const t = Math.max(0, Math.min(1, x));
+    return t * t * (3 - 2 * t);
+  };
+  /** From stood square to the net (+z), off flat out towards (gx, gz) for a second, turning to it as volleyGame.ts
+      has you do; each thigh, frame by frame, from the first of it */
+  function off(gx: number, gz: number): [number, number][] {
+    const rig = buildRunner();
+    const flow = makeFlow();
+    const y = makeYourBody();
+    const anim = { phase: 0, time: 0, air: 0, bank: 0 };
+    const thighs: [number, number][] = [];
+    let [x, z, vx, vz, yaw, turning, t, ran] = [0, 0, 0, 0, 0, 0, 0, 0];
+    for (let k = 0; k < 78; k++) {
+      const go = k >= 18 ? 6.2 : 0;
+      let ax = (gx * go - vx) * DT * 7;
+      let az = (gz * go - vz) * DT * 7;
+      const a = Math.hypot(ax, az);
+      if (a > 20 * DT) [ax, az] = [(ax * 20 * DT) / a, (az * 20 * DT) / a];
+      vx += ax;
+      vz += az;
+      x += vx * DT;
+      z += vz * DT;
+      t += DT;
+      const sp = Math.hypot(vx, vz);
+      ran = sp > 3 ? ran + DT : 0;
+      const to = openTo(0, Math.atan2(vx, vz), yaw, ease((ran - 0.08) / 0.12) * ease((sp - 2.6) / 1.8));
+      const w = Math.max(-10, Math.min(10, Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)) * 12));
+      turning = Math.abs(w) < Math.abs(turning) && w * turning > 0 ? w : turning + Math.max(-150 * DT, Math.min(150 * DT, w - turning));
+      yaw += turning * DT;
+      rig.root.position.set(x, 0, z);
+      rig.root.rotation.set(0, yaw, 0);
+      rig.body.position.z = 0;
+      animateRunner(rig, anim, sp, false, 0, DT, () => 0);
+      poseArena(rig, 'ready', t, { speed: sp, air: 0, run: y.feet.run });
+      flowPose(rig, flow, { pose: 'ready', poseT: t, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: DT });
+      yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, DT, () => 0);
+      if (k >= 24) thighs.push([rig.hip[0].rotation.x, rig.hip[1].rotation.x]);
+    }
+    rig.dispose();
+    return thighs;
+  }
+  /** −1: one goes forward just as the other goes back; 0: nothing to do with each other; 1: together */
+  function together(w: [number, number][]) {
+    const mean = (i: 0 | 1) => w.reduce((p, q) => p + q[i], 0) / w.length;
+    const [a, b] = [mean(0), mean(1)];
+    let [c, d, e] = [0, 0, 0];
+    for (const [p, q] of w) {
+      c += (p - a) * (q - b);
+      d += (p - a) ** 2;
+      e += (q - b) ** 2;
+    }
+    return c / Math.sqrt(d * e);
+  }
+
+  it('from the first steps, whichever way you go: crossed over, thrown wide and brought together again is no way to run', () => {
+    const ways: Record<string, [number, number]> = { right: [-1, 0], left: [1, 0], 'up to the net': [0, 1], 'up and to one side': [0.7, 0.7], 'up and to the other': [-0.7, 0.7] };
+    const said: string[] = [];
+    for (const [way, [gx, gz]] of Object.entries(ways)) {
+      const k = together(off(gx, gz).slice(0, 27));
+      said.push(`${way} ${k.toFixed(2)}`);
+      // (going across, it was +0.08)
+      expect(k, way).toBeLessThan(-0.6);
+    }
+    // (back, once you've turned to run: a third of a second)
+    for (const [way, [gx, gz]] of Object.entries({ back: [0, -1], 'back and to one side': [-0.7, -0.7], 'back and to the other': [0.7, -0.7] })) {
+      const k = together(off(gx, gz).slice(20));
+      said.push(`${way} ${k.toFixed(2)}`);
+      expect(k, way).toBeLessThan(-0.6);
+    }
+    console.log(`one leg against the other: ${said.join(', ')}`);
+  });
 });
 
 describe('feet', () => {

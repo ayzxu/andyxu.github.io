@@ -2152,7 +2152,7 @@ const TURN_GATHER = 150;
 /** and in a game, where there's a ball to get round to */
 const TURN_GATHER_GAME = 260;
 /** and the quickest you turn on the volleyball court, stepping round (rad/s) */
-const TURN_STEPS = 8.5;
+const TURN_STEPS = 10;
 
 /** A sports car's camera shaking, just now */
 const trembling = { x: 0, y: 0, roll: 0 };
@@ -2825,7 +2825,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         s.facing += (Math.abs(w) < Math.abs(s.turnRate) && w * s.turnRate > 0 ? w : s.turnRate + THREE.MathUtils.clamp(w - s.turnRate, -gather * dt, gather * dt)) * dt;
       };
       // (where your feet are really put down, no quicker than they can step round)
-      const [turns, gathers, most] = arena.steps ? [11, TURN_GATHER, TURN_STEPS] : [14, TURN_GATHER_GAME, Infinity];
+      const [turns, gathers, most] = arena.steps ? [12, TURN_GATHER, TURN_STEPS] : [14, TURN_GATHER_GAME, Infinity];
       if (inArena && arena.face !== null) turnTo(arena.face, turns, gathers, most);
       else if (inArena) {
         if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), turns, gathers, most);

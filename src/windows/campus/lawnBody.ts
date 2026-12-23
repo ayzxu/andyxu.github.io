@@ -425,7 +425,9 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   stand.size = size;
   stand.half = HALF + 0.085 * drop + (legs.hx - 0.09) * 0.5;
   stand.air = air || (diving && offFeet(p.t));
-  stand.back = back - Math.sin(o.lean) * legs.hy * size;
+  const behind = back - Math.sin(o.lean) * legs.hy * size;
+  stand.hipX = stand.x - sin * behind;
+  stand.hipZ = stand.z - cos * behind;
   stand.thigh = legs.thigh;
   stand.shin = legs.shin;
   stepFeet(f, stand, dt);
@@ -622,6 +624,8 @@ export { SPIKE_HIT, ANKLE };
 type RigLegs = {
   root: THREE.Object3D;
   body: THREE.Object3D;
+  /** (the legs hang from it: turned, they turn with it, under a trunk that doesn't) */
+  pelvis: THREE.Object3D;
   spine: THREE.Object3D;
   neck: THREE.Object3D;
   hip: THREE.Object3D[];
@@ -632,8 +636,8 @@ type RigLegs = {
   hands: THREE.Object3D[];
 };
 
-export type YourBody = { /** how far your hips are behind your feet's middle (m), last frame; how high you were, how fast that's changing, and whether you were off the ground */ back: number; high: number; rise: number; up: boolean; feet: Feet; legs: Carry; look: Look; low: number; lowV: number; /** how high the pose has your hips, eased (m over your feet), and how fast that's changing */ hips: number; hipsV: number; turned: number; turnedV: number; lean: number; roll: number; on: boolean; /** how much of a dive you're in (0 … 1), and where it had got to */ down: number; downT: number };
-export const makeYourBody = (): YourBody => ({ back: 0, high: 0, rise: 0, up: false, feet: makeFeet(), legs: new Carry(8), look: { t: 0, tv: 0, n: 0, nv: 0 }, low: 0, lowV: 0, hips: 0, hipsV: 0, turned: 0, turnedV: 0, lean: 0, roll: 0, on: false, down: 0, downT: 0 });
+export type YourBody = { /** how far round your hips are from your chest (rad, + to the left), how fast that's changing, and whether they're turned to where you're going (or, back-pedalling, away from it) */ open: number; openV: number; fore: boolean; /** how far your hips are behind your feet's middle (m), last frame; how high you were, how fast that's changing, and whether you were off the ground */ back: number; high: number; rise: number; up: boolean; feet: Feet; legs: Carry; look: Look; low: number; lowV: number; /** how high the pose has your hips, eased (m over your feet), and how fast that's changing */ hips: number; hipsV: number; turned: number; turnedV: number; lean: number; roll: number; on: boolean; /** how much of a dive you're in (0 … 1), and where it had got to */ down: number; downT: number };
+export const makeYourBody = (): YourBody => ({ open: 0, openV: 0, fore: true, back: 0, high: 0, rise: 0, up: false, feet: makeFeet(), legs: new Carry(8), look: { t: 0, tv: 0, n: 0, nv: 0 }, low: 0, lowV: 0, hips: 0, hipsV: 0, turned: 0, turnedV: 0, lean: 0, roll: 0, on: false, down: 0, downT: 0 });
 
 /** Off the court: your legs are the scene's again */
 export function offSteps(rig: RigLegs, y: YourBody) {
@@ -645,6 +649,34 @@ export function offSteps(rig: RigLegs, y: YourBody) {
 
 /** how quickly your hips go where the pose has them (per second) */
 const HIPS = 16;
+
+/** The most your hips turn from under your chest (rad), going forwards and going back, and how quickly they do (per second) */
+const OPENS = 1.3;
+const OPENS_BACK = 0.9;
+const OPENING = 21;
+
+/** Your hips opened up to the way you're going, under a chest that's still on
+    the ball: so the legs run there from the first step, one past the other,
+    where square to the net they'd be crossed over, thrown wide and brought
+    together again, step after step. (Straight back they're square, and it's a
+    back-pedal, till you've turned to run.) */
+function openHips(y: YourBody, f: Feet, sin: number, cos: number, off: boolean, dt: number) {
+  if (dt <= 0) return;
+  const v = Math.hypot(f.vx, f.vz);
+  let to = 0;
+  if (!off && v > 0.05) {
+    const way = Math.atan2(f.vx * cos - f.vz * sin, f.vx * sin + f.vz * cos);
+    // (which it is only changes well past the side, or going straight across it'd be one and then the other)
+    if (Math.abs(way) < 2) y.fore = true;
+    else if (Math.abs(way) > 2.45) y.fore = false;
+    to = (y.fore ? clamp(way, -OPENS, OPENS) : clamp(wrap(way + Math.PI), -OPENS_BACK, OPENS_BACK)) * smooth(0.7, 1.9, v);
+  }
+  const e = Math.exp(-OPENING * dt);
+  const d = y.open - to;
+  const j = y.openV + OPENING * d;
+  y.open = to + (d + j * dt) * e;
+  y.openV = (y.openV - j * OPENING * dt) * e;
+}
 
 const v = new THREE.Vector3();
 const yourLegs: Legs = { hx: 0, hy: 0, hz: 0, thigh: 0, shin: 0 };
@@ -662,7 +694,8 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   const fresh = !y.on;
   if (fresh) {
     f.live = false;
-    y.low = y.lowV = y.lean = y.roll = y.down = y.turned = y.turnedV = y.back = y.rise = 0;
+    y.low = y.lowV = y.lean = y.roll = y.down = y.turned = y.turnedV = y.back = y.rise = y.open = y.openV = 0;
+    y.fore = true;
     y.high = rig.root.position.y;
     y.up = airborne;
     y.legs.reset();
@@ -676,15 +709,17 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   const yaw = facing + Math.PI;
   const sin = Math.sin(yaw);
   const cos = Math.cos(yaw);
+  openHips(y, f, sin, cos, airborne || diving !== null, dt);
   stand.x = x;
   stand.z = z;
-  stand.yaw = yaw;
+  stand.yaw = yaw + y.open;
   stand.size = 1;
   stand.half = HALF + 0.085 * crouch;
   stand.air = airborne || (diving !== null && offFeet(diving));
   yourLegs.thigh = -rig.knee[0].position.y;
   yourLegs.shin = -rig.ankle[0].position.y;
-  stand.back = y.back;
+  stand.hipX = x - sin * y.back;
+  stand.hipZ = z - cos * y.back;
   stand.thigh = yourLegs.thigh;
   stand.shin = yourLegs.shin;
   stepFeet(f, stand, dt);
@@ -731,6 +766,7 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
       rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, dive.toe, k);
     }
   } else rig.body.rotation.x = 0;
+  rig.pelvis.rotation.y = y.open * (1 - over);
 
   // the weight into it (the trunk, over hips that stay where they are)
   const fwd = f.ax * sin + f.az * cos;
