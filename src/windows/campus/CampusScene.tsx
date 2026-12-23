@@ -1849,6 +1849,7 @@ function Runner({
         air: anim.current.air,
         up: s.airborne && arena.pose === 'dunk' ? s.y - floorAt(s.x, s.z, s.y + 0.3).y : 0,
         save: arena.save,
+        stance: arena.stance,
         run: arena.steps ? stepped.current : undefined,
       });
       // (eased in from the pose before, rather than snapped to)

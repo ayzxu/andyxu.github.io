@@ -9,10 +9,13 @@
    chip key dinks it down the middle over a keeper who's gone; the stutter
    key checks your run, and now and then sends them early.
 
-   Their kick: you're in goal, seen from behind the taker as they are from
-   behind you. An arrow throws you that way (with up or down, high or low),
-   A and D take you along the line, and the button waves your arms at them.
-   Go early and they'll see it, and put it the other side.
+   Their kick: you're in goal, and it's seen from behind you. The arrows (or
+   A and D) take you along the line; the one that's held as they strike it,
+   or pressed after, throws you that way, there and then. A mark shows where
+   it's going, and time runs a little slow while it's on its way (less so the
+   longer it goes on), so there's a moment to see it and go. The hands find
+   the ball if you've gone the right way in time; up and down are for the
+   top corner and the foot of the post. One straight at you, you block.
 
    Everything's in the goal's frame (goal.ts: s across to a kicker's right,
    y up, d out from the line), and put into the world at the end of a step.
@@ -31,7 +34,7 @@ import { Act, SHIRTS, people, type Person } from './crowdSim';
 import { player, setMove, yawTo } from './fieldPlay';
 import { goalLocal, goalWorld, goals, hitGoal, type Goal, type InGoal } from './goal';
 import { claimArea, releaseArea } from './keepOff';
-import { bodyLine, diveAt, type Dive } from './keeping';
+import { PACE, bodyLine, diveAt, stanceAt, type Dive, type Stance } from './keeping';
 import { MATES, THEIRS, THEIR_KEEPER, nameOn, type Kit } from './kits';
 import { shotOn, type Scene, type View } from './penaltyShow';
 import { GOAL } from './pitches';
@@ -75,10 +78,17 @@ const AIM_RISE = 2.3;
 const KEEP_D = 0.28;
 const PALM = 0.17;
 const BODY = 0.13;
-/** as far out as you go in goal; and along the line, stood up, and how fast */
-const YOUR_REACH = 2.75;
+/** as far as you can throw yourself; along the line, stood up, how far and how fast; and theirs */
+const YOUR_REACH = 3.2;
 const ALONG = 1.15;
 const STEP = 1.9;
+const THEIR_STEP = 1.1;
+/** A dive of yours takes this long, by how long there is: no less than a body can, nor hung in the air for ever (s) */
+const DIVE: [number, number] = [0.3, 0.62];
+/** This near you, it's blocked where you stand (m) */
+const AT_YOU = 0.62;
+/** How slow time runs with one on its way to you: at first, and in the end; and by which round that is */
+const SLOW: [number, number, number] = [0.64, 0.88, 7];
 /** The two teams wait this far out, arm in arm, this far apart (m) */
 const LINE_D = 33;
 const LINE_GAP = 0.6;
@@ -132,6 +142,12 @@ export const penalty = {
   cup: false,
   /** the ball's streak: how much of one (0 … 1) */
   hot: 0,
+  /** where theirs is going to come by you (across, up), while it's on its way */
+  mark: null as { s: number; y: number } | null,
+  /** and which way to press for it, said outright for the first couple: as it looks from behind you */
+  way: '' as '' | '←' | '→',
+  /** you've gone the right way for it */
+  onto: false,
   version: 0,
 };
 
@@ -139,11 +155,9 @@ export type PenaltyYou = {
   /** the main button, just pressed, and held */
   press: boolean;
   hold?: boolean;
-  /** the arrows or the stick held: right, and up */
+  /** the arrows, A and D or the stick held: right, and up (as it looks) */
   aimX: number;
   aimY: number;
-  /** in goal, A and D: along the line */
-  stepX?: number;
   /** held: a chip, and a stutter in the run */
   chip?: boolean;
   stutter?: boolean;
@@ -331,28 +345,30 @@ export function theirShot(round: number, seen: -1 | 0 | 1 = 0, lean = 0, fuss = 
   return sentTo(s, y, rand(16, lerp(18.5, 22.5, keen)), y > 2.3 ? 0.75 : 0.32);
 }
 
-/** Your dive: `way` across the goal, `lift` up (1) or down (−1) or level */
-export function yourDive(from: number, way: -1 | 1, lift: number): Dive {
-  return { from, way, hs: from * 0.5 + way * 2.25, hy: lift > 0.4 ? 1.95 : lift < -0.4 ? 0.3 : 1.0, T: 0.37, rise: 1.0 };
+/** Your dive: `way` across the goal, `lift` up (1) or down (−1) or level,
+    with this long till it's there (s) */
+export function yourDive(from: number, way: -1 | 1, lift: number, left = 0.4): Dive {
+  return { from, way, hs: from * 0.5 + way * 2.25, hy: lift > 0.4 ? 1.95 : lift < -0.4 ? 0.3 : LEVEL, T: clamp(left, ...DIVE), rise: 1.35 };
 }
 
-/** How much of the height's found for you: from level, neither the floor nor the top corner (m) */
-const HELP = 0.5;
+/** Level, and how much of the height's found for you from it: nearly all of
+    it, but not the top corner; and from high or low, if you said (m) */
+const LEVEL = 1.0;
+const HELP = { level: 0.88, said: 0.6 };
 
-/** The hands to the ball, if they've gone the right way for it and about
-    the right height (you say which way; they're a keeper's hands), and
-    `left` seconds from when they went till it's there */
-export function handsTo(d: Dive, shot: { s: number; y: number }, left?: number) {
+/** The hands to the ball, if they've gone the right way for it (you say
+    which way; they're a keeper's hands) */
+export function handsTo(d: Dive, shot: { s: number; y: number }) {
   // (from where they were stood on the line)
   const from = d.from;
   if (!d.way || Math.sign(shot.s - from) !== d.way) return;
-  if (left !== undefined) d.wait = clamp(left - d.T, 0, 0.3);
   const a = Math.abs(shot.s - from);
-  if (a > YOUR_REACH + 0.35) return;
-  d.hs = from + d.way * clamp(a, 0.85, YOUR_REACH);
+  if (a > YOUR_REACH + 0.3) return;
+  d.hs = from + d.way * clamp(a, 0.5, YOUR_REACH);
   // (from what you said, however often it's asked)
   d.said ??= d.hy;
-  d.hy = clamp(d.said + clamp(shot.y - d.said, -HELP, HELP), 0.14, 2.5);
+  const help = d.said === LEVEL ? HELP.level : HELP.said;
+  d.hy = clamp(d.said + clamp(shot.y - d.said, -help, help), 0.14, 2.5);
 }
 
 /** The ball at (s, y), as it comes by the keeper: how near it is to the
@@ -405,8 +421,14 @@ const now = {
   /** their keeper's up to something on the line: since when (s; below 0: not), and when next */
   antic: -1,
   anticAt: 2,
-  /** you in goal: how far along the line you've gone, and how long you've waved your arms at them (s) */
-  along: 0,
+  /** you in goal, or them: where on the line, how fast along it, how far through a step (radians) */
+  line: 0,
+  lineV: 0,
+  step: 0,
+  /** where their keeper's stepping to, and when they next think better of it */
+  lineTo: 0,
+  lineAt: 0,
+  /** how long you've waved your arms at them (s) */
   waving: -1,
   fuss: 0,
   /** how long they stand over theirs */
@@ -550,7 +572,8 @@ export function endPenalties() {
   releaseArea('penalty');
   leaveArena();
   clearStands(false);
-  Object.assign(penalty, { on: false, goal: null, banner: null, timing: null, phase: 'set', meter: 0, power: null, verdict: null, ring: -1, hot: 0, replay: false, cup: false, choosing: false });
+  Object.assign(penalty, { on: false, goal: null, banner: null, timing: null, phase: 'set', meter: 0, power: null, verdict: null, ring: -1, hot: 0, replay: false, cup: false, choosing: false, mark: null, way: '', onto: false });
+  sim.rate = 1;
   changed();
 }
 
@@ -585,10 +608,10 @@ const setPose = (p: typeof arena.pose, t = 0) => {
 function begin(turn: Side) {
   tape.drop();
   arena.puppet = null;
-  Object.assign(penalty, { turn, phase: 'walk', t: 0, meter: 0, power: null, verdict: null, timing: null, banner: null, ring: -1, tapped: null, chip: false, replay: false, choosing: false, hot: 0, cup: false });
+  Object.assign(penalty, { turn, phase: 'walk', t: 0, meter: 0, power: null, verdict: null, timing: null, banner: null, ring: -1, tapped: null, chip: false, replay: false, choosing: false, hot: 0, cup: false, mark: null, way: '', onto: false });
   penalty.aim = { s: 0, y: 0.95, vs: 0, vy: 0 };
   Object.assign(now, { shot: null, dive: null, at: 0, clock: -9, saved: false, touchT: -1, wood: false, fresh: false, sway: 0, seed: Math.random() * 10, charging: false, stutter: 0, bait: 0 });
-  Object.assign(now, { antic: -1, anticAt: rand(0.7, 1.6), along: 0, waving: -1, fuss: 0, wait: rand(0.8, 1.7), party: null, partyAt: -1, way: rand(0.62, 0.86) });
+  Object.assign(now, { antic: -1, anticAt: rand(0.7, 1.6), line: 0, lineV: 0, step: 0, lineTo: 0, lineAt: rand(0.3, 0.9), waving: -1, fuss: 0, wait: rand(0.8, 1.7), party: null, partyAt: -1, way: rand(0.62, 0.86) });
   now.luck = luck();
   Object.assign(fly, { s: 0, y: R, d: SPOT, vs: 0, vy: 0, vd: 0, in: false, on: false, curl: 0 });
   Object.assign(you, { up: 0, roll: 0, speed: 0, air: false });
@@ -722,7 +745,7 @@ export function stepPenalties(dt: number, inp: PenaltyYou) {
 /** Everything put where it is, and the camera on it */
 function place(dt: number, inp: PenaltyYou) {
   placeBall(dt);
-  placeKeeper();
+  placeKeeper(dt);
   placeYou(dt, inp);
   placeSides(dt);
   placeCamera(dt);
@@ -807,7 +830,7 @@ function stepYourKick(dt: number, inp: PenaltyYou) {
       penalty.ring = penalty.power !== null && !penalty.tapped ? clamp((left - ON_TIME.at) / 0.62, 0, 1) : -1;
       // they've gone for the stutter: off early, before you've struck it
       if (now.bait && !now.dive && left < 0.2) {
-        now.dive = { from: swayAt(now.sway), way: now.bait, hs: now.bait * rand(1.7, 2.3), hy: rand(0.3, 1.5), T: 0.42, rise: 1.75 };
+        now.dive = { from: now.line, way: now.bait, hs: now.bait * rand(1.7, 2.3), hy: rand(0.3, 1.5), T: 0.42, rise: 1.75 };
         now.at = now.clock;
       }
       if (left <= LOCK && !now.shot) {
@@ -817,7 +840,7 @@ function stepYourKick(dt: number, inp: PenaltyYou) {
           const plan = keeperPlan(now.shot, penalty.kicks.you.length + 1, penalty.chip ? chips : 0);
           now.dive = plan.dive;
           now.at = plan.at;
-          now.dive.from = swayAt(now.sway);
+          now.dive.from = now.line;
         }
       }
       if (now.clock >= 0) strike();
@@ -854,12 +877,13 @@ function moveAim(dt: number, inp: PenaltyYou) {
 function stepTheirKick(dt: number, inp: PenaltyYou) {
   const w = takerNow();
   const p = w.play!;
-  // a way pressed since the run began (one still held from before doesn't count)
-  const pushed = Math.abs(inp.aimX) > 0.5;
-  if ((penalty.phase === 'set' || penalty.phase === 'run') && !now.dive) {
-    // along the line, and the arms waved at them
-    now.along = clamp(now.along + clamp(inp.stepX ?? 0, -1, 1) * STEP * dt, -ALONG, ALONG);
-    if (inp.press && now.waving < 0 && now.clock < -0.5) now.waving = 0;
+  // (the keys go the way it looks from behind you: right's to a kicker's left)
+  const way = inp.aimX > 0.5 ? -1 : inp.aimX < -0.5 ? 1 : 0;
+  const before = penalty.phase === 'set' || penalty.phase === 'run';
+  if (!now.dive) {
+    // along the line, till they're all but there: then the feet are set
+    alongLine(before && now.clock < -0.32 && now.waving < 0 ? way * STEP : 0, dt);
+    if (inp.press && before && now.waving < 0 && now.clock < -0.5) now.waving = 0;
     if (now.waving >= 0) {
       now.waving += dt;
       now.fuss += dt;
@@ -867,33 +891,16 @@ function stepTheirKick(dt: number, inp: PenaltyYou) {
     }
   }
   if (penalty.phase === 'set') {
-    now.fresh = false;
     if (penalty.t > now.wait) {
       penalty.phase = 'run';
       penalty.t = 0;
-      now.fresh = !pushed;
       now.clock = -THEIR_RUN;
       changed();
     }
-  } else if (penalty.phase === 'run' || penalty.phase === 'flight') {
-    now.clock += dt;
-    if (!pushed) now.fresh = true;
-    if (!now.dive && pushed && now.fresh && now.clock > -0.85) {
-      // (the keys go the way it looks from behind the taker: right's their right)
-      const way = inp.aimX > 0 ? 1 : -1;
-      now.dive = yourDive(you.s, way, inp.aimY);
-      now.at = now.clock;
-      now.waving = -1;
-      const g = penalty.goal!;
-      sfx('jump', g.x, g.y, g.z, 0.6);
-    }
-    // up or down, a moment after the way
-    const d = now.dive;
-    if (d && now.clock - now.at < 0.13 && Math.abs(inp.aimY) > 0.4) d.said = d.hy = yourDive(d.from, d.way as -1 | 1, inp.aimY).hy;
-  }
+  } else if (penalty.phase === 'run' || penalty.phase === 'flight') now.clock += dt;
   if (penalty.phase === 'run') {
     // they've made up their mind by now, unless you've shown them yours
-    if (!now.shot && now.clock > -0.42) now.shot = theirShot(penalty.kicks.them.length + 1, now.dive ? (now.dive.way as -1 | 0 | 1) : 0, now.along, clamp(now.fuss / 2, 0, 1));
+    if (!now.shot && now.clock > -0.42) now.shot = theirShot(penalty.kicks.them.length + 1, 0, now.line, clamp(now.fuss / 2, 0, 1));
     const u = clamp(1 + now.clock / THEIR_RUN, 0, 1);
     const k = stride(u);
     // (and their run bends to it: the tell)
@@ -910,11 +917,63 @@ function stepTheirKick(dt: number, inp: PenaltyYou) {
     p.pace *= Math.exp(-dt * 9);
     if (p.t > 0.62) setMove(w, 'none');
   }
-  // your hands to where it's going, if you've gone that way
-  if (penalty.phase === 'flight' && now.dive && now.shot && now.clock - now.at < 0.2) handsTo(now.dive, now.shot, now.shot.T * (1 - KEEP_D / SPOT) - now.at);
+  if (penalty.phase === 'flight') goalie(way, inp.aimY);
   if (penalty.phase === 'result' || penalty.phase === 'over') now.clock += dt;
   settle(inp);
 }
+/** You, with one on its way: off you go, the moment you say which way */
+function goalie(way: -1 | 0 | 1, up: number) {
+  const shot = now.shot!;
+  const there = shot.T * (1 - KEEP_D / SPOT);
+  const left = there - now.clock;
+  if (!now.dive && left > 0.02) {
+    if (way) {
+      now.dive = yourDive(now.line, way, up, left);
+      now.at = now.clock;
+      now.waving = -1;
+      handsTo(now.dive, shot);
+      penalty.onto = Math.sign(shot.s - now.line) === way;
+      const g = penalty.goal!;
+      sfx('jump', g.x, g.y, g.z, 0.8);
+    } else if (left < 0.3 && Math.abs(shot.s - now.line) < AT_YOU) {
+      // straight at you: that's yours without being asked
+      now.dive = { from: now.line, way: 0, hs: shot.s, hy: clamp(shot.y, 0.2, 2.4), T: Math.max(0.16, left), rise: 9 };
+      now.at = now.clock;
+      penalty.onto = true;
+    }
+  }
+  // up or down, a moment after the way
+  const d = now.dive;
+  if (d?.way && now.clock - now.at < 0.12 && Math.abs(up) > 0.4) {
+    d.said = d.hy = up > 0 ? 1.95 : 0.3;
+    handsTo(d, shot);
+  }
+}
+
+/** Along the line at `want` (m/s), a step at a time */
+function alongLine(want: number, dt: number) {
+  now.lineV += (want - now.lineV) * Math.min(1, dt * 9);
+  const was = now.line;
+  now.line = clamp(now.line + now.lineV * dt, -ALONG, ALONG);
+  if (Math.abs(now.line) === ALONG) now.lineV *= 0.5;
+  now.step += (Math.abs(now.line - was) / PACE) * Math.PI * 2;
+  // (stopped half way through one: it's finished, the feet back under them)
+  if (Math.abs(now.lineV) < 0.25) {
+    const whole = Math.ceil(now.step / (Math.PI * 2) - 0.02) * Math.PI * 2;
+    now.step += (whole - now.step) * Math.min(1, dt * 9);
+  }
+}
+/** How they're stood on the line just now, either of you: lower as the run comes on, and a little hop that lands as it's struck */
+const stood: Stance = { v: 0, step: 0, low: 0, hop: 0 };
+function stance(): Stance {
+  const running = penalty.phase === 'run' || penalty.phase === 'flight';
+  stood.v = now.lineV;
+  stood.step = now.step;
+  stood.low = running ? ease((now.clock + 1) / 0.8) : 0;
+  stood.hop = running && now.clock > -0.27 && now.clock < -0.02 ? 0.055 * Math.sin((Math.PI * (now.clock + 0.27)) / 0.25) : 0;
+  return stood;
+}
+
 /** When in a taker's 'kick' the foot's at the ball (fieldPlay's KICK_HIT) */
 const KICK_AT = 0.24;
 
@@ -941,6 +1000,15 @@ function strike() {
   spinAlong(b, vx, vz, penalty.chip ? -16 : shot.y < 0.5 ? 14 : -7, -clamp(shot.curl, -1.6, 1.6) * 7);
   sfx('kick', b.x, b.y, b.z, penalty.chip ? 0.8 : penalty.tapped === 'green' ? 2 : 1.5);
   if (penalty.tapped === 'green') arena.shake = Math.max(arena.shake, 0.3);
+  if (!mine) {
+    // (on its way to you: where it's going, and a moment to go and get it)
+    const round = penalty.kicks.them.length + 1;
+    sim.rate = lerp(SLOW[0], SLOW[1], clamp((round - 1) / (SLOW[2] - 1), 0, 1));
+    penalty.mark = { s: shot.s, y: clamp(shot.y, R, GOAL.height + 1.2) };
+    // (one that's straight at you is yours already)
+    penalty.onto = Math.abs(shot.s - now.line) <= AT_YOU;
+    penalty.way = round <= 2 && Math.abs(shot.s - now.line) > AT_YOU ? (shot.s > now.line ? '←' : '→') : '';
+  }
   stands.flash = Math.max(stands.flash, 0.8);
   changed();
 }
@@ -1044,6 +1112,9 @@ const WAITS = { you: [4.3, 3.1], them: [3.0, 3.7] };
 function decide(v: Verdict) {
   const mine = penalty.turn === 'you';
   const goal = v === 'goal';
+  sim.rate = 1;
+  penalty.mark = null;
+  penalty.way = '';
   penalty.verdict = v;
   penalty.phase = 'result';
   penalty.t = 0;
@@ -1134,9 +1205,6 @@ function next() {
   say(won ? 'You win the shootout!' : 'They win the shootout', won ? 'big' : 'bad');
 }
 
-/** Bouncing about the middle of the line before it's hit */
-const swayAt = (t: number) => 0.3 * Math.sin(t * 1.9 + now.seed) * Math.sin(t * 0.7 + now.seed * 2);
-
 /* --- Putting everything where it is ---------------------------------------------------------------- */
 
 function placeBall(dt: number) {
@@ -1168,7 +1236,7 @@ function saveTouch(): { w: number; at: [number, number, number] } | null {
   if (!d || !now.shot) return null;
   const g = penalty.goal!;
   // before it: where it'll come by; at it: where it did
-  const near = nearKeeper(d, d.T + (d.wait ?? 0), now.shot.s, now.shot.y);
+  const near = nearKeeper(d, d.T, now.shot.s, now.shot.y);
   if (!now.saved && (near > 0.1 || now.clock > now.shot.T)) return null;
   const t = now.saved ? now.clock - now.touchT : now.clock - now.shot.T * (1 - KEEP_D / SPOT);
   const w = strikeWeight(t, 0.2, 0.28);
@@ -1196,7 +1264,7 @@ function contacts() {
   else if (arena.pose === 'save') touchYou(...on.at, on.w, false, 0);
 }
 
-function placeKeeper() {
+function placeKeeper(dt: number) {
   const k = cast.keeper!;
   const p = k.play!;
   if (penalty.turn !== 'you' || penalty.phase === 'over') {
@@ -1213,7 +1281,7 @@ function placeKeeper() {
     const [x, z] = goalWorld(g, a.s, KEEP_D);
     k.home = [x, z, out];
     k.yaw = out;
-    k.hop = a.up;
+    k.hop = Math.max(0, a.up);
     // (up again, and it was theirs: they've something to say about it)
     if (penalty.phase === 'result' && into > now.dive.rise + 0.9) {
       p.roll = 0;
@@ -1230,25 +1298,35 @@ function placeKeeper() {
     contacts();
     return;
   }
-  // up on the toes, across the line and back, arms out; and now and then
-  // jumping about waving them, to give you something to think about
-  const s = now.dive ? now.dive.from : swayAt(now.sway);
-  const [x, z] = goalWorld(g, s, KEEP_D);
-  k.home = [x, z, out];
-  p.save = null;
+  // up on the toes, a step this way and a step back; and now and then
+  // jumping with the arms up, to give you something to think about
   const waiting = penalty.phase === 'walk' || penalty.phase === 'set';
+  if (!now.dive) {
+    if (now.sway > now.lineAt) {
+      now.lineTo = waiting && Math.abs(now.lineTo) < 0.1 ? rand(0.25, 0.42) * (Math.random() < 0.5 ? -1 : 1) : 0;
+      now.lineAt = now.sway + rand(0.8, 1.7);
+    }
+    const to = penalty.phase === 'run' ? 0 : now.lineTo;
+    const far = to - now.line;
+    alongLine(now.antic < 0 && Math.abs(far) > 0.05 && now.clock < -0.3 ? Math.sign(far) * THEIR_STEP * clamp(Math.abs(far) / 0.2, 0.3, 1) : 0, dt);
+  }
+  p.save = null;
+  p.stance = { ...stance() };
+  const a = stanceAt(p.stance, now.sway);
+  const [x, z] = goalWorld(g, now.line + a.s, KEEP_D);
+  k.home = [x, z, out];
   if (now.antic < 0 && waiting && now.sway > now.anticAt) now.antic = now.sway;
   if (now.antic >= 0) {
     const t = now.sway - now.antic;
-    if (t < 1.35 && waiting) {
+    if (t < 1.5 && waiting) {
       if (p.move !== 'taunt') setMove(k, 'taunt');
       k.hop = Math.max(0, partyAt('taunt', p.t, frame, k.seed).lift);
       return;
     }
     now.antic = -1;
-    now.anticAt = now.sway + rand(1.8, 3.6);
+    now.anticAt = now.sway + rand(2.4, 4.5);
   }
-  k.hop = 0;
+  k.hop = Math.max(0, a.up);
   if (p.move !== 'save') setMove(k, 'save');
   p.t = -1;
 }
@@ -1371,8 +1449,11 @@ function placeYou(dt: number, inp: PenaltyYou) {
       you.roll = a.roll;
       you.air = a.up > 0.02 || Math.abs(a.roll) > 0.05;
       you.speed = 0;
-      const up = into > now.dive.rise + 0.85;
-      if (up) setPose(penalty.verdict === 'goal' ? 'rue' : 'roar');
+      const up = into > (now.dive.way ? now.dive.rise + 0.86 : now.dive.T + 0.75);
+      if (up) {
+        you.up = 0;
+        setPose(penalty.verdict === 'goal' ? 'rue' : 'roar');
+      }
       else {
         arena.save = now.dive;
         setPose('save');
@@ -1380,13 +1461,19 @@ function placeYou(dt: number, inp: PenaltyYou) {
         contacts();
       }
     } else {
-      you.s = swayAt(now.sway) * 0.4 + now.along;
+      arena.stance = { ...stance() };
+      const a = stanceAt(arena.stance, arena.poseT);
+      you.s = now.line + a.s;
       you.up = you.roll = 0;
       if (now.waving >= 0) {
         setPose('taunt');
         you.up = Math.max(0, partyAt('taunt', arena.poseT, frame).lift);
       } else if (res && penalty.t > 0.2) setPose(penalty.verdict === 'goal' ? 'rue' : 'roar');
-      else setPose('save');
+      else {
+        setPose('save');
+        you.up = a.up;
+        you.air = arena.stance.hop > 0.02;
+      }
       you.speed = 0;
     }
   }
@@ -1450,7 +1537,7 @@ const tape = makeReplay({
   ball: () => cast.ball,
   // seconds since the strike; how far tipped over you are, and they are, and
   // whether either's diving; the net, where it's pushed out; the streak
-  extra: 12,
+  extra: 16,
   keep: (x) => {
     const n = penalty.goal!.net;
     x[0] = now.clock;
@@ -1465,6 +1552,11 @@ const tape = makeReplay({
     x[9] = n.out;
     x[10] = n.v;
     x[11] = penalty.hot;
+    const st = penalty.turn === 'you' ? cast.keeper!.play!.stance : arena.stance;
+    x[12] = st?.v ?? 0;
+    x[13] = st?.step ?? 0;
+    x[14] = st?.low ?? 0;
+    x[15] = st?.hop ?? 0;
   },
   put: (a, b, k) => {
     const n = penalty.goal!.net;
@@ -1483,6 +1575,9 @@ const tape = makeReplay({
     // (held where it was: it doesn't swing on its own while it's shown)
     n.held = true;
     penalty.hot = a[11];
+    const st: Stance = { v: a[12], step: lerp(a[13], b[13], k), low: lerp(a[14], b[14], k), hop: lerp(a[15], b[15], k) };
+    if (penalty.turn === 'you') cast.keeper!.play!.stance = st;
+    else arena.stance = st;
   },
 });
 
@@ -1589,10 +1684,10 @@ function viewNow(): View {
       if (t < 0.85) return 'kick';
       return verdict === 'saved' && t < 2 ? 'their keeper' : 'dejected';
     }
-    if (verdict === 'goal') return t > OFF_AT + 0.35 ? 'off they go' : 'kick';
-    return t > 0.8 ? 'saved it' : 'kick';
+    if (verdict === 'goal') return t > OFF_AT + 0.45 ? 'off they go' : 'goalie';
+    return t > 0.95 ? 'saved it' : 'goalie';
   }
-  return 'kick';
+  return mine ? 'kick' : 'goalie';
 }
 
 const scene: Scene = { view: 'kick', t: 0, aspect: 1.6, you: [0, 0, 0], them: [0, 0, 0], ball: [0, 0, 0], run: 0, gone: 0, way: [0, 1], side: 1, keeper: 0 };
@@ -1620,7 +1715,7 @@ function placeCamera(dt: number) {
   scene.run = live ? stride(clamp(1 + now.clock / (penalty.turn === 'you' ? RUN : THEIR_RUN), 0, 1)) : 0;
   scene.gone = live ? Math.max(0, now.clock) : 0;
   scene.way = [lastWay.s, lastWay.d];
-  scene.keeper = now.dive && now.clock >= now.at ? diveAt(now.dive, now.clock - now.at).s : 0;
+  scene.keeper = now.dive && now.clock >= now.at ? diveAt(now.dive, now.clock - now.at).hips[0] : now.line;
   scene.side = (now.saved ? now.touchAt[0] : now.shot?.s ?? 0) < 0 ? -1 : 1;
   const { at, look, fov } = shotOn(scene);
   const [cx, cz] = goalWorld(g, at[0], at[2]);

@@ -153,7 +153,7 @@ export const TECH: TechGroup[] = [
         id: 'penalty',
         title: 'A shootout in a full stadium',
         what: 'Five penalties each, then sudden death, filmed like a cup final: timed finishes, chips, celebrations and slow-motion replays.',
-        how: 'A few thousand fans are one instanced figure, moved in the vertex shader by a handful of numbers for the crowd’s mood: singing, holding its breath, up or with its head in its hands. The noise they make is synthesised from the same numbers. A save is one motion for you and for them, off the near leg with both hands to the ball.',
+        how: 'The fans are one figure drawn thousands of times, moved in the vertex shader by a few numbers for the crowd’s mood. Their noise goes by the same numbers: real football crowds, from the free games Eat the Whistle and Tux Football (GPL). A save is worked out from the hips.',
         try: 'Go to the soccer pitch and take the shootout.',
         go: '__penalty',
         from: 'penalty.ts, PenaltyStadium.tsx, crowdNoise.ts',

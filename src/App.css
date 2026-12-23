@@ -6136,6 +6136,40 @@ button.chess-move-san.current {
   }
 }
 
+/* which way to go for it, the first couple of times */
+.campus-pen-way {
+  position: absolute;
+  z-index: 3;
+  top: 42%;
+  margin: 0;
+  min-width: 74px;
+  padding: 12px 18px;
+  box-sizing: border-box;
+  border: 4px solid #ffffff;
+  border-radius: 14px;
+  background: #ffc72c;
+  color: #0e1218;
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1;
+  text-align: center;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+  animation: campus-pen-pip 0.22s ease-out;
+}
+
+.campus-pen-way[data-way="←"] {
+  left: 9%;
+}
+
+.campus-pen-way[data-way="→"] {
+  right: 9%;
+}
+
+.is-touch .campus-pen-way {
+  font-size: 22px;
+}
+
 /* over to a replay */
 .campus-pen-wipe {
   position: absolute;

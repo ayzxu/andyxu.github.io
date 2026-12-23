@@ -20,7 +20,7 @@ import { motionOf } from './npcMotion';
 import { rackets, strikeWeight, touch } from './contact';
 import { sim } from './sim';
 import { partyAt, partyFrame, type Party } from './celebrate';
-import { SET, diveAt, savePose, sinkOf, type Dive } from './keeping';
+import { STILL, keepAt, stanceAt, stanceWay, type Dive, type Stance } from './keeping';
 
 export type Move =
   | 'none'
@@ -106,6 +106,8 @@ export type Play = {
       (radians, + to their right) */
   save?: Dive | null;
   roll?: number;
+  /** and on the line before one: along it, how low they're set (keeping.ts) */
+  stance?: Stance;
   /** tennis: the stroke they're playing (the swing's clock is seconds from
       the strike: it starts before nought) */
   stroke?: Stroke;
@@ -1036,7 +1038,7 @@ function stepKick(g: Kickabout, dt: number, you: Watcher) {
 /* --- Posing ------------------------------------------------------------------------------- */
 
 type Limb = { rx: number; rz: number; bend: number; end: number };
-type PoseLike = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number; bend?: number; twist?: number };
+type PoseLike = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number; bend?: number; twist?: number; side?: number };
 
 const set = (l: Limb, rx: number, rz: number, bend: number, end: number) => {
   l.rx = rx;
@@ -1272,14 +1274,12 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       break;
     case 'save': {
       // a keeper, facing out: +s, across the goal, is on their left
-      const d = p.save ?? SET;
-      const s = savePose(d, t, 0.5 - 0.5 * Math.cos(sim.time * 7 + w.seed * 6));
-      const [l, r] = d.way < 0 ? [s.far, s.near] : [s.near, s.far];
+      const st = p.stance ?? STILL;
+      const k = p.save && t >= 0 ? keepAt(p.save, t) : stanceAt(st, sim.time + w.seed * 6);
+      const way = p.save && t >= 0 ? p.save.way : stanceWay(st);
+      const [l, r] = way < 0 ? [k.far, k.near] : [k.near, k.far];
       set(out.armL, l.arm.rx, l.arm.rz, l.arm.bend, 0);
       set(out.armR, r.arm.rx, -r.arm.rz, r.arm.bend, 0);
-      const a = diveAt(d, t);
-      // (flat on the ground while they're on it; the toes pointed, thrown out)
-      const flat = t < 0 ? 1 : 1 - Math.max(a.out, a.laid);
       for (const [leg, q, side] of [
         [out.legL, l.leg, 1],
         [out.legR, r.leg, -1],
@@ -1287,12 +1287,16 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
         leg.rx = q.rx;
         leg.rz = side * q.rz;
         leg.bend = q.bend;
-        leg.end = -(q.rx + q.bend) * flat + 0.5 * (1 - flat);
+        // (the sole flat, or the toes pointed)
+        leg.end = -(q.rx + q.bend) * k.flat + 0.5 * (1 - k.flat);
       }
-      out.lean = s.lean;
-      out.nod = s.nod;
+      // (bent at the waist; how high they are is where the legs put them, off the ground their hop)
+      out.lean = 0;
+      out.bend = k.lean;
+      out.side = -(way || 1) * k.side;
+      out.nod = k.nod;
       out.turn = 0;
-      out.lift = -sinkOf(s) * flat * (1 - a.rise);
+      out.lift = Math.min(0, k.up);
       break;
     }
     case 'slide':
