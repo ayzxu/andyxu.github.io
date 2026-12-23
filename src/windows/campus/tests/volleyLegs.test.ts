@@ -267,6 +267,8 @@ describe('which way you face', () => {
 });
 
 describe('a spike timed just right', () => {
+  /** near the top of your jump (m off the grass) */
+  const TOP = 1.25;
   /** A spike of yours, met `off` (m) from where it's best met, from `back` m off the net, holding (aimX, aimY) */
   function spike(seed: number, off: number, back = 1, aimX = 0, aimY = 0) {
     fresh(seed);
@@ -279,14 +281,19 @@ describe('a spike timed just right', () => {
     still();
     const [x, z] = volleyInside.world(-back - 0.2, 0);
     const y = groundAt(x, z);
-    const me: LawnYou = { ...NOBODY, x, z, y: y + 0.8, up: 0.8, airborne: true, aimX, aimY };
+    const me: LawnYou = { ...NOBODY, x, z, y: y + TOP, up: TOP, airborne: true, aimX, aimY };
     volleyInside.place(-back, 0.1, me.y - volleyInside.groundY() + 2.3 + off, 0, 0, -0.5, 1 - volleyInside.you());
     stepVolley(DT, { ...me, hit: true });
     const f = volleyInside.flight()!;
     const slam = f.slam;
     const down: LawnYou = { ...NOBODY, x, z, y };
+    // (which way it leaves your hand, and which way it's going as it gets to the grass: degrees below level)
+    const steep = () => (Math.atan2(-f.vh, Math.hypot(f.vu, f.vv)) * 180) / Math.PI;
+    const off0 = steep();
+    let off1 = off0;
     let t = 0;
     for (; t < 3 && f.live; t += DT) {
+      off1 = steep();
       still();
       stepVolley(DT, down);
     }
@@ -301,7 +308,7 @@ describe('a spike timed just right', () => {
     }
     endVolley();
     restoreRandom();
-    return { slam, u, v, t, top, drift };
+    return { slam, u, v, t, top, drift, off0, off1 };
   }
 
   it('comes down short, just the other side of the net, and goes straight up', () => {
@@ -314,10 +321,40 @@ describe('a spike timed just right', () => {
       expect(r.u).toBeLessThan(VOLLEY.hu * 0.4);
       expect(Math.abs(r.v)).toBeLessThan(VOLLEY.hv);
       expect(r.t).toBeLessThan(0.35);
+      // (a straight line down from your hand: not flat out of it and then a hook)
+      expect(r.off0).toBeGreaterThan(35);
+      expect(Math.abs(r.off1 - r.off0)).toBeLessThan(5);
       expect(r.top).toBeGreaterThan(3.5);
       expect(r.top).toBeLessThan(7);
       expect(r.drift).toBeLessThan(0.8);
     }
+  });
+
+  it('is met higher than you can jump from standing: the leap is for hitting, and only for that', () => {
+    fresh(5);
+    const c = lawnCourts().volley!;
+    startVolley(c.x - c.ux * 6, c.z - c.uz * 6);
+    arena.cut = false;
+    const [x, z] = volleyInside.world(-2, 0);
+    const me: LawnYou = { ...NOBODY, x, z, y: groundAt(x, z) };
+    // (yours to hit, off your partner's set; then theirs, coming over)
+    volleyInside.place(-1, 0, 2.2, 0, 0, 7, 1 - volleyInside.you());
+    stepVolley(DT, me);
+    stepVolley(DT, me);
+    const up = arena.jump ** 2 / 40;
+    expect(up).toBeGreaterThan(1.2);
+    expect(up).toBeLessThan(1.5);
+    // (square to the net going up for it, even with the ball a step behind you)
+    volleyInside.place(-2.8, 0, 3.6, 0, 0, 0, 1 - volleyInside.you());
+    stepVolley(DT, { ...me, y: me.y + 0.6, up: 0.6, airborne: true });
+    stepVolley(DT, { ...me, y: me.y + 0.7, up: 0.7, airborne: true });
+    expect(arena.face).toBeCloseTo(arena.yaw, 5);
+    volleyInside.place(3, 0, 2.9, 0, 0, 0, 2);
+    stepVolley(DT, me);
+    stepVolley(DT, me);
+    expect(arena.jump).toBeCloseTo(6, 5);
+    endVolley();
+    restoreRandom();
   });
 
   it('and has a little room for it: a hand or so either side of dead right, but not half an arm', () => {
