@@ -10,6 +10,7 @@
 
 import { useSyncExternalStore } from 'react';
 import * as THREE from 'three';
+import { FPS_CAPS, type FpsCap } from './frameCap';
 
 export type Quality = 'balanced' | 'high' | 'ultra';
 export type TimeOfDay = 'morning' | 'afternoon' | 'golden' | 'night';
@@ -46,6 +47,10 @@ export type CampusGraphics = {
   invertY: boolean;
   clouds: boolean;
   showFps: boolean;
+  /** frames a second at most, 0 for as many as the screen shows */
+  fpsCap: FpsCap;
+  /** highlights brighter than white, where the screen has them (hdr.ts) */
+  hdr: boolean;
   /** the map in the corner */
   radar: boolean;
   /** splashes of it when someone's run over, or you come off something */
@@ -147,6 +152,8 @@ function defaults(): CampusGraphics {
     invertY: false,
     clouds: true,
     showFps: false,
+    fpsCap: 0,
+    hdr: false,
     radar: true,
     blood: true,
     volume: 0.7,
@@ -179,6 +186,8 @@ function load(): CampusGraphics {
       invertY: bool(saved.invertY, base.invertY),
       clouds: bool(saved.clouds, base.clouds),
       showFps: bool(saved.showFps, base.showFps),
+      fpsCap: FPS_CAPS.find((n) => n === saved.fpsCap) ?? base.fpsCap,
+      hdr: bool(saved.hdr, base.hdr),
       radar: bool(saved.radar, base.radar),
       blood: bool(saved.blood, base.blood),
       volume: clampTo(saved.volume, 0, 1, base.volume),
@@ -205,6 +214,8 @@ export function resetViewSettings() {
     invertY: d.invertY,
     clouds: d.clouds,
     showFps: d.showFps,
+    fpsCap: d.fpsCap,
+    hdr: d.hdr,
     radar: d.radar,
     blood: d.blood,
   });

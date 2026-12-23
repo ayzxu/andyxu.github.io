@@ -5035,6 +5035,11 @@ button.chess-move-san.current {
   cursor: pointer;
 }
 
+.campus-toggle.is-off {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .campus-swatches {
   display: flex;
   flex-wrap: wrap;

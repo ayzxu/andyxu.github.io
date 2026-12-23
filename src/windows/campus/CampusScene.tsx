@@ -161,6 +161,8 @@ import {
 import { ModernEffects, OneBitEffects } from './Effects';
 import { NightSky } from './NightSkyScene';
 import { softSky } from './softSky';
+import { FrameCap } from './FrameCap';
+import { useHdrCan } from './hdr';
 import { CampusLife } from './CampusLifeScene';
 import { grassHeldDown } from './campusLife';
 import { LawnProps } from './LawnProps';
@@ -284,6 +286,7 @@ export default function CampusScene({
   const light = useRef<Lighting>(initial);
   const spec = useMemo(() => specFor(garage), [garage]);
   const seat = useRef<THREE.Object3D | null>(null);
+  const hdr = useHdrCan();
   const finish = { vignette: graphics.vignette, sharpness: graphics.sharpness };
   useLayoutEffect(() => {
     SEASON.now = season;
@@ -347,7 +350,8 @@ export default function CampusScene({
       <Sound player={player} garage={garage} light={light} volume={volume} />
       <Buskers hud={hud} volume={volume * graphics.music} />
       <Anisotropy level={graphics.aniso} modern={modern} garage={garage} />
-      {modern ? <ModernEffects quality={quality} light={light} finish={finish} /> : <OneBitEffects finish={finish} />}
+      <FrameCap cap={graphics.fpsCap} />
+      {modern ? <ModernEffects quality={quality} light={light} finish={finish} hdr={graphics.hdr && hdr === 'yes'} /> : <OneBitEffects finish={finish} />}
     </>
   );
 }

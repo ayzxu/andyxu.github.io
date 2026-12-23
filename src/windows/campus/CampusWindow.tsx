@@ -103,6 +103,8 @@ import {
   type TimeOfDay,
   type View,
 } from './graphics';
+import { FPS_CAP_LABEL, type FpsCap } from './frameCap';
+import { useHdrCan, type HdrCan } from './hdr';
 import { CONTROLS_KEY, CURSOR_KEY, FULL_KEY, keyLabel, MAP_KEY, MOVE_KEYS, MUTE_KEY, PHOTO_KEYS, SKATE_KEYS, SWAP_KEY, TOPPLE_KEY, type SectionId } from './controls';
 import { CampusMap, type Picked } from './CampusMap';
 import { MiniMap } from './MiniMap';
@@ -273,12 +275,28 @@ function Slider({
 }
 
 /** An on/off setting, the System 1 checkbox */
-function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({ label, checked, disabled, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   return (
-    <label className="campus-toggle">
+    <label className={`campus-toggle${disabled ? ' is-off' : ''}`}>
       <span>{label}</span>
-      <input type="checkbox" role="switch" className="settings-switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" role="switch" className="settings-switch" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
     </label>
+  );
+}
+
+const NO_HDR: Record<Exclude<HdrCan, 'yes'>, string> = {
+  screen: "HDR needs an HDR screen, with HDR turned on in the computer's display settings. This one isn't showing it.",
+  browser: "This browser can't draw in HDR. An up-to-date Chrome, Edge or Safari can.",
+};
+/** The HDR switch, and what's in the way of it if something is */
+function Hdr({ on, modern }: { on: boolean; modern: boolean }) {
+  const can = useHdrCan();
+  if (!modern) return null;
+  return (
+    <>
+      <Toggle label="HDR" checked={on && can === 'yes'} disabled={can !== 'yes'} onChange={(hdr) => setCampusGraphics({ hdr })} />
+      {can !== 'yes' && <p className="campus-panel-note">{NO_HDR[can]}</p>}
+    </>
   );
 }
 
@@ -2622,7 +2640,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                           />
                           <Toggle label="Clouds" checked={graphics.clouds} onChange={(clouds) => setCampusGraphics({ clouds })} />
                           <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
-
+                          <Hdr on={graphics.hdr} modern={modern} />
+                          <Segmented<`${FpsCap}`>
+                            label="FPS cap"
+                            value={`${graphics.fpsCap}`}
+                            options={FPS_CAP_LABEL}
+                            onChange={(n) => setCampusGraphics({ fpsCap: Number(n) as FpsCap })}
+                          />
                           <Toggle label="Show FPS" checked={graphics.showFps} onChange={(showFps) => setCampusGraphics({ showFps })} />
                         </>
                       ),
