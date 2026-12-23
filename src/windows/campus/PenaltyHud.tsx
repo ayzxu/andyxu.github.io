@@ -82,13 +82,13 @@ function cue(touch: boolean): string {
     return tapped ? '' : touch ? 'Tap as the ring shuts on the ball' : 'Tap Space as the ring shuts on the ball';
   }
   if (phase !== 'set' && phase !== 'run') return '';
-  return touch ? 'Push the stick the way they shoot: up for high, down for low' : '← → dive as they shoot, with ↑ high or ↓ low · A D along the line · Space to put them off';
+  return touch ? 'As they shoot, tap the side it’s going' : 'As they shoot, press ← or → the way it’s going';
 }
 
 export function PenaltyHud({ touch, onPress, onLift, onRematch, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribePenalty, penaltyVersion);
   if (!penalty.on) return null;
-  const { kicks, banner, timing, phase, turn, winner, taker, number, replay, view, chip } = penalty;
+  const { kicks, banner, timing, phase, turn, winner, taker, number, replay, view, chip, way } = penalty;
   const over = phase === 'over';
   const you = goalsOf(kicks.you);
   const them = goalsOf(kicks.them);
@@ -149,6 +149,11 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onLeave, onOver 
       {timing && mine && live && phase !== 'set' && (
         <p key={`timing-${timing.id}`} className="campus-spike-timing campus-pen-timing" data-tone={timing.tone} aria-live="polite">
           {timing.text}
+        </p>
+      )}
+      {way && phase === 'flight' && !replay && (
+        <p className="campus-pen-way" data-way={way} aria-live="assertive">
+          {touch ? (way === '←' ? 'Tap left' : 'Tap right') : way}
         </p>
       )}
       {replay && (

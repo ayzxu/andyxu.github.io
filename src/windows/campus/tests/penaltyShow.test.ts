@@ -10,7 +10,7 @@ import { KICK_CAM, shotOn, type Scene, type View } from '../penaltyShow';
 import { GOAL } from '../pitches';
 import { clearStands, erupt, stands, stepStands } from '../stands';
 
-const VIEWS: View[] = ['sweep', 'line', 'you', 'keeper', 'taker', 'you in goal', 'kick', 'off you go', 'off they go', 'dejected', 'saved it', 'their keeper', 'cup', 'beaten', 'again low', 'again net', 'again post'];
+const VIEWS: View[] = ['sweep', 'line', 'you', 'keeper', 'taker', 'you in goal', 'kick', 'goalie', 'off you go', 'off they go', 'dejected', 'saved it', 'their keeper', 'cup', 'beaten', 'again low', 'again net', 'again post'];
 const scene = (view: View, more: Partial<Scene> = {}): Scene => ({ view, t: 0.5, aspect: 1.6, you: [-1.4, 0, 15], them: [-1.5, 0, 15.1], ball: [0, 0.11, SPOT], run: 0, gone: 0, way: [-0.7, 0.7], side: 1, keeper: 0, ...more });
 
 /** where a point is in the picture: across and up from its middle, 1 at the edges (null: behind the camera) */

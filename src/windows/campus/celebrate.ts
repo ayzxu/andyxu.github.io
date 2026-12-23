@@ -123,11 +123,12 @@ export function partyAt(kind: Party, t: number, f: PartyFrame, seed = 0): PartyF
       break;
     }
     case 'taunt': {
-      // up and down on the line with the arms waved wide: look how much of the goal there is
-      const s = Math.sin((t + seed) * 8.2);
-      const hop = Math.abs(Math.sin((t + seed) * 4.1));
-      put(f.armL, -0.3, 1.75 + 0.55 * s, -0.22);
-      put(f.armR, -0.3, 1.75 - 0.55 * s, -0.22);
+      // two jumps on the line with the arms flung up wide: look how much of the goal there is
+      const up = smooth(0, 0.18, t);
+      const s = Math.sin((t + seed) * 5);
+      const hop = Math.max(0, Math.sin(t * 7.6 - 0.9)) * up;
+      put(f.armL, mix(-0.6, -0.25, up), mix(0.5, 2.35 + 0.16 * s, up), mix(-0.8, -0.16, up));
+      put(f.armR, mix(-0.6, -0.25, up), mix(0.5, 2.35 - 0.16 * s, up), mix(-0.8, -0.16, up));
       put(f.legL, -0.28 * (1 - hop), 0.26, 0.55 * (1 - hop) + 0.1);
       put(f.legR, -0.28 * (1 - hop), 0.26, 0.55 * (1 - hop) + 0.1);
       f.legs = 1;

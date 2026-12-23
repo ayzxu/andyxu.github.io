@@ -20,6 +20,7 @@ export type View =
   | 'taker'
   | 'you in goal'
   | 'kick'
+  | 'goalie'
   | 'off you go'
   | 'off they go'
   | 'dejected'
@@ -95,7 +96,7 @@ export function shotOn(c: Scene): Shot {
     case 'taker': {
       const [s, , d] = c.them;
       const k = c.t;
-      return { at: [s - (1.9 - 0.14 * k) * room, 0.84, d - 2.35 * room], look: [s + 0.05, 1.32, d], fov: 38 };
+      return { at: [s + (1.75 - 0.14 * k) * room, 0.84, d - 2.45 * room], look: [s - 0.05, 1.32, d], fov: 38 };
     }
     case 'keeper':
       return { at: [-0.9 + 0.3 * c.t, 1.0, 6.2 * room], look: [0, 1.16, 0.2], fov: 31 };
@@ -112,6 +113,18 @@ export function shotOn(c: Scene): Shot {
         at,
         look: [lerp(-0.75 * (1 - tall), 0.02, c.run) + s * 0.3 * go, lerp(lerp(0.72, 0.85, c.run), 0.95 + 0.1 * clamp(c.ball[1], 0, 3), go), 0],
         fov: clamp(wide(half, KICK_CAM.back + 6 * tall - 0.8, aspect) * lerp(1, 0.94, go), 22, 62),
+      };
+    }
+    case 'goalie': {
+      // from well behind you, over your head, the stand there taken away:
+      // on a long lens, so the taker and the ball are as big as they can be
+      // with the whole goal still in it. Coming in a little as they run up
+      const back = lerp(13.5, 19, tall) - 0.8 * ease(c.run);
+      const across = clamp(c.ball[0], -4, 4) * ease(c.gone / 0.5);
+      return {
+        at: [ys * 0.3 - 0.35, lerp(4.15, 5, tall), -back],
+        look: [ys * 0.3 + across * 0.18, lerp(1.6, 2.5, tall), 3],
+        fov: clamp(wide(GOAL.half + 0.75, back, aspect), 20, 62),
       };
     }
     case 'off you go':
