@@ -196,7 +196,7 @@ export function placeProps(chunk: Chunk, plan: Planned[], west: boolean): { prop
         if (share(Math.floor(gx / 4) * 4, Math.floor(gz / 4) * 4, 13) < 0.35 || share(gx, gz, 14) > 0.5) continue;
         const x = (gx + 0.15 + 0.7 * share(gx, gz, 15)) * step;
         const z = (gz + 0.15 + 0.7 * share(gx, gz, 16)) * step;
-        if (!mine(x, z) || !inRing(x, z, f.ring) || taken.some((t) => inRing(x, z, t.ring)) || !clear(x, z, 2) || !offRoad(x, z, 2)) continue;
+        if (!mine(x, z) || !inRing(x, z, f.ring) || taken.some((t) => inRing(x, z, t.ring)) || !clear(x, z, 2) || !offRoad(x, z, 2) || underDeck(x, z)) continue;
         if (walks.some((s) => Math.abs((x - s.ax) * (s.bz - s.az) - (z - s.az) * (s.bx - s.ax)) / (Math.hypot(s.bx - s.ax, s.bz - s.az) || 1) < s.half + 1.5 && (x - s.ax) * (x - s.bx) + (z - s.az) * (z - s.bz) < 4)) continue;
         trees.push({ x, z, scale: 0.9 + 0.9 * share(x, z, 7), id: hashOf(x, z, 6) });
       }
