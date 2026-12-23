@@ -176,6 +176,9 @@ function holds(W: Watch) {
 
 /* --- You, at the keys ------------------------------------------------------------------------------ */
 
+/** Near the top of your jump, going up to hit one (m off the grass) */
+const TOP = 1.25;
+
 /** You, at the keys: a body that runs and jumps as the scene's would, and a head that reads the ring */
 type Bot = { facing: number; x: number; z: number; y: number; up: number; vy: number; air: boolean; vx: number; vz: number; tossT: number; rand: () => number; smart: boolean; seen: object | null; react: number; masher: boolean; away: number; cut: boolean };
 
@@ -298,7 +301,7 @@ function botFrame(bot: Bot): LawnYou {
     }
   }
   if (jump && !bot.air) {
-    bot.vy = 6;
+    bot.vy = arena.jump;
     bot.air = true;
   }
   if (bot.air) {
@@ -1015,7 +1018,7 @@ describe('grass doubles: dives and hammered spikes', () => {
     expect(good.rate).toBe(1);
     expect(good.hot).toBe(0);
     expect(good.boom).toBe(false);
-    const perfect = spikeAt(51, 0.8);
+    const perfect = spikeAt(51, TOP);
     expect(perfect.slam).toBe(true);
     expect(perfect.flagged).toBe(true);
     expect(perfect.rate).toBeLessThan(0.5);
@@ -1038,7 +1041,7 @@ describe('grass doubles: dives and hammered spikes', () => {
   function kill(seed: number) {
     const you = alone(seed, -1.2, 0);
     const base = you();
-    const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    const me = { ...base, y: base.y + TOP, up: TOP, airborne: true };
     // (a rally's worth of frames kept first, as there would be)
     for (let k = 0; k < 90; k++) {
       volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
@@ -1151,7 +1154,7 @@ describe('grass doubles: dives and hammered spikes', () => {
     // a swing: up in the air under a ball that's yours, the arm drawn back and held till you hit it
     you = alone(122, -1.2, 0);
     const base = you();
-    const up = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    const up = { ...base, y: base.y + TOP, up: TOP, airborne: true };
     volleyInside.place(-1.0, 0.1, up.y - volleyInside.groundY() + 3.6, 0, 0, 0, 1 - volleyInside.you());
     early = 0;
     t0 = volleyStats.yourSpikes;
@@ -1190,7 +1193,7 @@ describe('grass doubles: dives and hammered spikes', () => {
   it('a swing at nothing plays out, and your arms come down', () => {
     const you = alone(124, -1.2, 0);
     const base = you();
-    const up = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    const up = { ...base, y: base.y + TOP, up: TOP, airborne: true };
     // (yours, but you never press)
     volleyInside.place(-1.0, 0.1, up.y - volleyInside.groundY() + 3.6, 0, 0, 0, 1 - volleyInside.you());
     let swung = false;
@@ -1207,7 +1210,7 @@ describe('grass doubles: dives and hammered spikes', () => {
     for (let seed = 200; seed < 260 && !named; seed++) {
       const you = alone(seed, -1.2, 0);
       const base = you();
-      const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+      const me = { ...base, y: base.y + TOP, up: TOP, airborne: true };
       // one of them up at the net in front of you, hands up
       const w = volleyInside.players()[2]!;
       const [x, z] = volleyInside.world(0.3, 0.1);
@@ -1284,7 +1287,7 @@ describe('grass doubles: dives and hammered spikes', () => {
       const you = alone(53, -1.2, 0);
       volleyInside.score(volley.to - 1, 3);
       const base = you();
-      const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+      const me = { ...base, y: base.y + TOP, up: TOP, airborne: true };
       for (let k = 0; k < 1.5 / DT2; k++) {
         volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
         stepVolley(DT2, k + 1 < 1.5 / DT2 ? me : { ...me, hit: true });
@@ -1439,7 +1442,7 @@ describe('grass doubles: dives and hammered spikes', () => {
   it('leaving mid-slam puts the clock back', () => {
     const you = alone(61, -1.2, 0);
     const base = you();
-    const me = { ...base, y: base.y + 0.8, up: 0.8, airborne: true };
+    const me = { ...base, y: base.y + TOP, up: TOP, airborne: true };
     volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
     stepVolley(DT, { ...me, hit: true });
     expect(sim.rate).toBeLessThan(1);

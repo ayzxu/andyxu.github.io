@@ -412,6 +412,8 @@ const JOG = 4.4;
 const RUN = 6.2;
 const SPRINT = 8.2;
 const JUMP = 6.0;
+/** and going up to hit one, off a run at it: about 1.35 m, so it's met well over the tape and can be hit straight down */
+const LEAP = 7.35;
 /** your reach: sideways, and up over your feet (hands up); a press this early still counts */
 const REACH = 1.6;
 const REACH_UP = 2.55;
@@ -442,13 +444,10 @@ const SLAM_BOUNCE = 0.82;
 const SLAM_UP = 10.6;
 /** how much of its speed over the ground it keeps off that bounce (it goes straight up, not away) */
 const SLAM_CARRY = 0.03;
-/** straight down, just the other side of the net: the topspin that has it
-    dive (m/s², over gravity), how clear of the tape it goes (m), and how
-    fast over the ground from right at the net, and from further back (m/s) */
-const STEEP_DIP = 80;
-const STEEP_CLEAR = 0.03;
-const STEEP_SPEED = 14.5;
-const STEEP_BACK = 4;
+/** straight down, just the other side of the net: how clear of the tape it
+    goes (m). Hit this hard, from this high, it's as good as a straight line
+    from your hand to the grass */
+const STEEP_CLEAR = 0.04;
 const SLAM_RATE = 0.3;
 const SLAM_HOLD = 0.07;
 const SLAM_DIG = 0.4;
@@ -456,8 +455,10 @@ const SLAM_STUFF = 0.4;
 /** the setter's spot off the net, and the hitter's */
 const SET_SPOT = 1.6;
 const HIT_SPOT = 1.0;
-/** the ball's height over the grass where you're best off spiking it (the top of your jump) */
-const YOU_SPIKE = 3.15;
+/** yours is set a little tighter: the nearer the net it's met, the steeper it goes down */
+const YOUR_SPOT = 0.8;
+/** the ball's height over the grass where you're best off spiking it (the top of your leap) */
+const YOU_SPIKE = 3.6;
 const NPC_SPIKE = 3.0;
 /** and where one of the others is, by how tall they are */
 const hitsAt = (i: number) => NPC_SPIKE * (S.slots[i].w?.look.size ?? 1);
@@ -1111,7 +1112,8 @@ export function stepVolley(dt: number, you: LawnYou) {
     }
     arena.run = down ? 0 : RUN;
     arena.sprint = down ? 0 : SPRINT;
-    arena.jump = down ? 0 : JUMP;
+    // (your side's to attack with: up to hit it, not just off the ground)
+    arena.jump = down ? 0 : attacking() ? LEAP : JUMP;
     if (you.hit) S.press = { alt: false, t: 0 };
     if (you.alt) S.press = { alt: true, t: 0 };
     if (down || (S.press && (S.press.t += dt) > BUFFER)) S.press = null;
@@ -3284,7 +3286,8 @@ function npcTouch(i: number, kind: Touch) {
     if (Math.random() < K.badSet) send(s * pick([rand(0.15, 0.4), rand(2.5, 3.6)]), tv + rand(-1, 1), 2.6, { top: rand(3.4, 4.2) });
     else {
       const err = K.set;
-      send(s * clamp(HIT_SPOT + rand(-err, err), 0.45, 2.5), clamp(tv + rand(-err, err), -HV + 0.4, HV - 0.4), youHit ? YOU_SPIKE : hitsAt(partner(i)), { top: rand(4.3, 4.6) });
+      // (as long coming down to you as to them, from higher)
+      send(s * clamp((youHit ? YOUR_SPOT : HIT_SPOT) + rand(-err, err), 0.45, 2.5), clamp(tv + rand(-err, err), -HV + 0.4, HV - 0.4), youHit ? YOU_SPIKE : hitsAt(partner(i)), { top: rand(4.3, 4.6) + (youHit ? YOU_SPIKE - NPC_SPIKE - 0.15 : 0) });
     }
     touchMove(w, 'set');
     sfx('volley', b.x, b.y, b.z, 0.3);
@@ -3713,21 +3716,21 @@ function yourOver(you: LawnYou, how: 'bump' | 'set') {
 }
 
 /**
- * How short a ball from where it is can be put down at `tv` along the far
- * half and still go over the tape: hit hard, down, with all the topspin
- * there is. How far past the net (m), and how long it takes (s).
+ * How short a ball from where it is can be hammered down at `tv` along the
+ * far half and still go over the tape: how far past the net (m), and how
+ * long it takes (s). There's no bending it: the higher and the nearer the
+ * net it's met, the steeper it is.
  */
 function steepest(tv: number): { u: number; T: number } {
   const f = S.f!;
-  const g = G + STEEP_DIP;
-  const spd = clamp(STEEP_SPEED + STEEP_BACK * (-f.u - 1), STEEP_SPEED, SLAM_SPEED);
   let u = 0.9;
   let T = 0;
-  for (; u < 6.5; u += 0.05) {
-    T = Math.hypot(u - f.u, tv - f.v) / spd;
-    const [vu, vv, vh] = velocityFor(u - f.u, tv - f.v, down(u, tv) - f.h, T, g);
+  for (; u < HU - 0.6; u += 0.05) {
+    const dh = down(u, tv) - f.h;
+    T = Math.hypot(u - f.u, tv - f.v, dh) / SLAM_SPEED;
+    const [vu, vv, vh] = velocityFor(u - f.u, tv - f.v, dh, T);
     const tn = netTime(f.u, vu);
-    if (tn < 0 || rise(f.h, vh, tn, g) > netTop(f.v + (vv * decay(tn)) / DRAG) + R + STEEP_CLEAR) break;
+    if (tn < 0 || rise(f.h, vh, tn) > netTop(f.v + (vv * decay(tn)) / DRAG) + R + STEEP_CLEAR) break;
   }
   return { u, T };
 }
@@ -3737,7 +3740,7 @@ function steepest(tv: number): { u: number; T: number } {
  * deep and short), hardest and truest met near the top of your jump with
  * the ball just above your hand. Standing (a third touch you didn't jump
  * for) it's a down ball: put over firmly, not hammered. Timed just right
- * (PERFECT) it is hammered: straight down, just the other side of the net
+ * (PERFECT) it is hammered: a straight line down, just the other side of the net
  * (left or right's yours still; it's as short as it goes), a slam (hard to
  * dig, through a block, straight up off the grass), the world slowed for a
  * beat as your hand goes through it.
@@ -3750,7 +3753,7 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
     return;
   }
   const qh = clamp(1 - Math.abs(rel - 2.3) / 1.1, 0, 1);
-  const qu = clamp(you.up / 0.75, 0, 1);
+  const qu = clamp(you.up / 1.1, 0, 1);
   const q = standing ? 0.3 : clamp(0.35 + 0.65 * qh * (0.4 + 0.6 * qu) - stretch * 0.15, 0, 1);
   const perfect = !standing && q > PERFECT;
   if (!yours('spike', 'spike', standing ? 0.8 : perfect ? 1.5 : 0.9 + q * 0.6)) return;
@@ -3763,7 +3766,7 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
   if (perfect) {
     const v = clamp(you.aimX * 2.8, -3, 3) + rand(-0.12, 0.12);
     const { u, T } = steepest(v);
-    send(u, v, R, { T, clear: STEEP_CLEAR * 0.5, dip: STEEP_DIP });
+    send(u, v, R, { T, clear: STEEP_CLEAR * 0.5 });
   } else if (!standing && q < 0.2 && Math.random() < 0.3) send(0.3, f.v, netTop(f.v) - 0.5, { T: Math.max(0.08, Math.abs(f.u) / spd) });
   else send(tu, tv, R, { T: Math.hypot(tu - f.u, tv - f.v) / spd, clear: 0.06 });
   f.kind = 'spike';
@@ -3793,6 +3796,9 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
   }
 }
 
+/** Your side's ball, passed already: one to attack with */
+const attacking = () => volley.phase === 'rally' && !!S.f?.live && S.next.team === 0 && S.next.n > 1;
+
 /** A run of yours has gone on this long (s) before you turn to it, and this long going back: till then it's a shuffle, or a back-pedal */
 const TURN_IN = 0.1;
 const TURN_BACK = 0.3;
@@ -3815,7 +3821,9 @@ function yourFacing(you: LawnYou, dt: number) {
   }
   const b = volley.ball!;
   const lead = Math.hypot(volley.lead.vx, volley.lead.vz);
-  if (volley.phase === 'rally' && f.live && f.u < 1 && Math.hypot(b.x - you.x, b.z - you.z) > 0.4) arena.face = Math.atan2(-(b.x - you.x), -(b.z - you.z));
+  // (going up to hit, it's the net you're square to, wherever the ball is over you: no spinning round in the air to look for it)
+  if (volley.phase === 'rally' && f.live && ((you.airborne && attacking()) || (S.myT < 0.6 && arena.pose === 'spike'))) arena.face = arena.yaw;
+  else if (volley.phase === 'rally' && f.live && f.u < 1 && Math.hypot(b.x - you.x, b.z - you.z) > 0.4) arena.face = Math.atan2(-(b.x - you.x), -(b.z - you.z));
   else if (volley.phase !== 'rally' && (lead > 2.2 || Math.hypot(you.vx, you.vz) > 3)) arena.face = null;
   else arena.face = arena.yaw;
   const pace = Math.hypot(you.vx, you.vz);
@@ -3840,7 +3848,7 @@ function updateCue(you: LawnYou) {
     c.t = leap ? S.toss!.t : f.t - S.cueFrom;
     // (yours, and now's the moment: jump for a spike, press for anything else)
     const left = c.T - c.t;
-    c.go = mine && (S.cueKind === 'spike' ? left < 0.42 && left > 0.1 : left < 0.3 && left > -0.1);
+    c.go = mine && (S.cueKind === 'spike' ? left < 0.5 && left > 0.16 : left < 0.3 && left > -0.1);
   }
   volley.pull.vx = volley.pull.vz = 0;
   if (S.dive > DIVE_DOWN - DIVE_SLIDE) {
