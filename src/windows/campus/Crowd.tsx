@@ -11,6 +11,7 @@
    fist, winding up a throw, and sprawled on the ground after being knocked
    down, then getting up. Only those in view are drawn. */
 
+import { anyClaimed, clearedAt, playersOnAreas } from './keepOff';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
@@ -226,20 +227,32 @@ export function Crowd({ player, walkers, near, still }: Props) {
       white: new THREE.Color(1, 1, 1),
       drawAt: { gx: 0, gz: 0 },
       hairN: [0, 0, 0, 0],
+      ours: new Set<Person>(),
     }),
     [],
   );
+
+  /** which figure someone's drawn as: any of them, or in a football kit
+      one of those in short sleeves (the kit's painted over the rest) */
+  const modelOf = useMemo(() => {
+    const models = human?.models ?? [];
+    const bare = models.flatMap((m, i) => (m.name === 'tee-jeans' ? [i] : []));
+    return (w: Person) => {
+      const from = w.look.kit && bare.length ? bare : null;
+      return from ? from[Math.floor(w.look.body * from.length)] : Math.floor(w.look.body * models.length);
+    };
+  }, [human]);
 
   /** the figure someone's drawn as: its joints, and how big it is */
   const lookOf = useMemo(() => {
     const out = { sk: null as Skeleton | null, size: 1 };
     return (w: Person) => {
-      out.sk = human ? human.models[Math.floor(w.look.body * human.models.length)].skeleton : null;
+      out.sk = human ? human.models[modelOf(w)].skeleton : null;
       // (the figures are made at their own heights, so vary them less)
       out.size = out.sk ? 1 + (w.look.size - 1) * 0.6 : w.look.size;
       return out;
     };
-  }, [human]);
+  }, [human, modelOf]);
 
   useFrame((_, delta) => {
     const s = player.current;
@@ -299,6 +312,8 @@ export function Crowd({ player, walkers, near, still }: Props) {
       return tmp.torso.multiply(tmp.local.makeTranslation(0, -hy - WAIST, 0));
     };
 
+    const cleared = anyClaimed();
+    if (cleared) playersOnAreas(tmp.ours);
     if (human) human.begin();
     for (const list of EVERYONE) for (const w of list) {
       if (n >= kit.max) break;
@@ -308,8 +323,10 @@ export function Crowd({ player, walkers, near, still }: Props) {
       if (far > DRAW) continue;
       tmp.sphere.center.set(w.x, w.y + w.hop + (w.limp ? 0.3 : 1), w.z);
       if (!tmp.frustum.intersectsSphere(tmp.sphere)) continue;
+      // (on ground a game's cleared for itself, and not one of its own)
+      if (cleared && !tmp.ours.has(w) && clearedAt(w.x, w.z)) continue;
       const L = w.look;
-      const model = human ? Math.floor(L.body * human.models.length) : -1;
+      const model = human ? modelOf(w) : -1;
       const { sk, size } = lookOf(w);
       if (w.busk) w.busk.sk = sk;
       if (w.aloft) w.aloft.sk = sk;
@@ -449,7 +466,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         const [nx, ny, nz] = sk.neck;
         hung(Part.Head, tmp.a, trunk, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
         human.joint(row, Joint.Head, tmp.a, nx, ny, nz);
-        human.colours(row, skin, palette.hairs[L.hair], shirt, pants, Math.max(0, (L.girth - 0.92) / 0.22) ** 1.5 * 0.75);
+        human.colours(row, skin, palette.hairs[L.hair], shirt, pants, Math.max(0, (L.girth - 0.92) / 0.22) ** 1.5 * 0.75, L.kit);
         human.draw(model, far < near ? 0 : far < LOD_MID ? 1 : 2, row);
         if (L.pack >= 0) {
           tmp.local.makeTranslation(0, ay - 0.24, sk.back - 0.075);

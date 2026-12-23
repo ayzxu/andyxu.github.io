@@ -1,21 +1,37 @@
-/* PenaltyHud — a penalty shootout over the view: each side's kicks as they
-   go in or don't, the power as you run up (with the green to stop it in),
-   the button that starts the run and then shoots, what to do right now,
-   and who won. It reads penalty.ts, re-rendering when that bumps its
-   version; the power's drawn straight to the page each frame. It uses the
-   2-on-2's HUD's classes, so it looks like the other games. */
+/* PenaltyHud — a penalty shootout's graphics, as a match on television has
+   them: the two sides and their kicks along the top, a title over the
+   opening shot and a name strip under each face before a kick, the taker's
+   name with the power under it while it's on, what's just happened in big
+   letters, and a wipe into a replay. And, since it's you playing, what to
+   press just now, and who won.
+
+   It reads penalty.ts, re-rendering when that bumps its version; the power
+   is drawn straight to the page each frame. */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { CursorFree } from './CursorFree';
-import { KICKS, PERFECT, SWEET, goalsOf, penalty, penaltyButton, penaltyStats, penaltyVersion, roundOf, subscribePenalty, type Kick } from './penalty';
+import { YOU_KIT, nameOn } from './kits';
+import { KICKS, PERFECT, SWEET, goalsOf, matchKick, penalty, penaltyButton, penaltyStats, penaltyVersion, roundOf, subscribePenalty, type Kick } from './penalty';
+import { ReplayTag } from './ReplayTag';
 
-type Props = { touch: boolean; onPress: () => void; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
+type Props = {
+  touch: boolean;
+  /** the button's down, and up again: the power fills for as long as it's held */
+  onPress: () => void;
+  onLift: () => void;
+  onRematch: () => void;
+  onLeave: () => void;
+  /** the result's up, with its buttons: the cursor's wanted */
+  onOver?: () => void;
+};
+
+const YOU = nameOn(YOU_KIT);
 
 /** Their kicks, as marks: the five, and any after them */
 function Pips({ kicks, next }: { kicks: Kick[]; next: boolean }) {
   const n = Math.max(KICKS, kicks.length + (next && kicks.length >= KICKS ? 1 : 0));
   // (in sudden death only the last few: there's no room for them all)
-  const from = Math.max(0, n - 6);
+  const from = Math.max(0, n - KICKS);
   return (
     <span className="campus-pen-pips">
       {Array.from({ length: n - from }, (_, i) => {
@@ -28,7 +44,7 @@ function Pips({ kicks, next }: { kicks: Kick[]; next: boolean }) {
 
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 
-/** The power, filling as you run; stopped, it stays where it was */
+/** The power, filling while it's held; let go of, it stays where it was */
 function Power() {
   const bar = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -47,102 +63,138 @@ function Power() {
   }, []);
   return (
     <span className="campus-pen-power" ref={bar} aria-hidden>
+      <i className="campus-pen-fill" />
       <i className="campus-pen-sweet" style={{ left: pct(SWEET[0]), width: pct(SWEET[1] - SWEET[0]) }} />
       <i className="campus-pen-perfect" style={{ left: pct(PERFECT[0]), width: pct(PERFECT[1] - PERFECT[0]) }} />
-      <i className="campus-pen-fill" />
       <i className="campus-pen-needle" />
     </span>
   );
 }
 
-export function PenaltyHud({ touch, onPress, onRematch, onLeave, onOver }: Props) {
+/** What to do just now */
+function cue(touch: boolean): string {
+  const { phase, turn, power, tapped, choosing } = penalty;
+  if (choosing) return touch ? 'Push the stick to celebrate' : 'Celebrate: ← slide · ↑ leap · → aeroplane · ↓ ear';
+  if (turn === 'you') {
+    if (phase === 'set') return touch ? 'The stick aims. Then Run up' : 'Arrow keys aim · Space to run up';
+    if (phase !== 'run') return '';
+    if (power === null) return touch ? 'Hold Shoot, and let go in the green' : 'Hold Space, and let go in the green';
+    return tapped ? '' : touch ? 'Tap as the ring shuts on the ball' : 'Tap Space as the ring shuts on the ball';
+  }
+  if (phase !== 'set' && phase !== 'run') return '';
+  return touch ? 'Push the stick the way they shoot: up for high, down for low' : '← → dive as they shoot, with ↑ high or ↓ low · A D along the line · Space to put them off';
+}
+
+export function PenaltyHud({ touch, onPress, onLift, onRematch, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribePenalty, penaltyVersion);
   if (!penalty.on) return null;
-  const { kicks, banner, timing, phase, turn, winner, taker } = penalty;
+  const { kicks, banner, timing, phase, turn, winner, taker, number, replay, view, chip } = penalty;
   const over = phase === 'over';
   const you = goalsOf(kicks.you);
   const them = goalsOf(kicks.them);
   const round = roundOf();
   const mine = turn === 'you';
   /** a kick's to come, or on its way */
-  const live = phase === 'set' || phase === 'run' || phase === 'flight';
+  const live = !replay && (phase === 'set' || phase === 'run' || phase === 'flight');
   const button = penaltyButton();
-  const now = over
-    ? ''
-    : mine
-      ? phase === 'set'
-        ? touch
-          ? 'The stick aims. Then Run up'
-          : 'Arrow keys aim · Space to run up'
-        : phase === 'run'
-          ? `${touch ? 'Shoot' : 'Space again'} in the green`
-          : ''
-      : phase === 'set' || phase === 'run'
-        ? touch
-          ? 'Push the stick the way they shoot: up for high, down for low'
-          : '← or → to dive as they shoot, with ↑ high or ↓ low'
-        : '';
+  const now = replay ? '' : cue(touch);
+  const decider = live ? matchKick() : null;
   const s = penaltyStats;
+  // (whose face it is, under it: theirs in goal, or whoever's taking it)
+  const strip = phase !== 'walk' ? null : view === 'keeper' ? { n: 1, who: 'OTTO', side: 'them' } : view === 'you' ? { n: YOU.number, who: YOU.name, side: 'us' } : view === 'you in goal' ? { n: 1, who: YOU.name, side: 'us' } : { n: number, who: taker, side: 'them' };
+  const keeping = view === 'keeper' || view === 'you in goal';
   return (
     <>
-      <div
-        className="campus-hoops campus-pen"
-        role="status"
-        aria-label={`Penalty shootout: you ${you} from ${kicks.you.length}, them ${them} from ${kicks.them.length}, ${round > KICKS ? 'sudden death' : `round ${round} of ${KICKS}`}`}
-      >
-        <div className="campus-hoops-team" data-side="us">
-          <span className="campus-pen-side">
-            <span className="campus-hoops-names">You</span>
+      {phase === 'intro' ? (
+        <div className="campus-pen-title">
+          <span data-side="us">CMU</span>
+          <b>Penalty shootout</b>
+          <span data-side="them">PITT</span>
+          <small>Best of five, then sudden death</small>
+        </div>
+      ) : phase !== 'walk' && !over && !replay ? (
+        <div
+          className="campus-pen-bug"
+          role="status"
+          aria-label={`Penalty shootout: you ${you} from ${kicks.you.length}, them ${them} from ${kicks.them.length}, ${round > KICKS ? 'sudden death' : `round ${round} of ${KICKS}`}`}
+        >
+          <div data-side="us" data-up={mine && live ? 'yes' : undefined}>
+            <b>CMU</b>
             <Pips kicks={kicks.you} next={mine && live} />
+          </div>
+          <span className="campus-pen-score">
+            {you}
+            <i>–</i>
+            {them}
           </span>
-          <b>{you}</b>
-        </div>
-        <div className="campus-hoops-mid">
-          <small>{round > KICKS ? 'sudden death' : `${round} of ${KICKS}`}</small>
-        </div>
-        <div className="campus-hoops-team" data-side="them">
-          <b>{them}</b>
-          <span className="campus-pen-side">
-            <span className="campus-hoops-names">Them</span>
+          <div data-side="them" data-up={!mine && live ? 'yes' : undefined}>
             <Pips kicks={kicks.them} next={!mine && live} />
-          </span>
+            <b>PITT</b>
+          </div>
+          <small>{decider === 'win' ? (mine ? 'Score to win it' : 'Save it or it’s over') : decider === 'must' ? (mine ? 'You have to score' : 'Save it to win') : round > KICKS ? 'Sudden death' : `Round ${round} of ${KICKS}`}</small>
         </div>
-      </div>
-      {banner && !over && (
-        <p key={`banner-${banner.id}`} className="campus-hoops-banner" data-tone={banner.tone} aria-live="polite">
-          {banner.text}
+      ) : null}
+      {strip && (
+        <div key={`${view}-${kicks.you.length}-${kicks.them.length}`} className="campus-pen-strip" data-side={strip.side}>
+          <b>{strip.n}</b>
+          <span>{strip.who}</span>
+          <small>{strip.side === 'us' ? 'Carnegie Mellon' : 'Pittsburgh'}{keeping ? ' · In goal' : ''}</small>
+        </div>
+      )}
+      {banner && !over && !replay && (
+        <p key={`banner-${banner.id}`} className="campus-pen-call" data-tone={banner.tone} aria-live="polite">
+          <span>{banner.text}</span>
         </p>
       )}
-      {timing && mine && (phase === 'run' || phase === 'flight') && (
-        <p key={`timing-${timing.id}`} className="campus-spike-timing" data-tone={timing.tone} aria-live="polite">
+      {timing && mine && live && phase !== 'set' && (
+        <p key={`timing-${timing.id}`} className="campus-spike-timing campus-pen-timing" data-tone={timing.tone} aria-live="polite">
           {timing.text}
         </p>
       )}
-      {!over && (
+      {replay && (
+        <>
+          <ReplayTag skip={touch ? 'Skip to go on' : 'Space to skip'} />
+          <div key={view} className="campus-pen-wipe" aria-hidden />
+        </>
+      )}
+      {!over && (now || (mine && live)) && (
         <div className="campus-pen-foot">
-          {now && (
-            <p className="campus-pen-now">
-              {!mine && phase === 'set' && taker ? `${taker}’s kick. ` : ''}
-              {now}
-            </p>
-          )}
+          {now && <p className="campus-pen-now">{now}</p>}
           {mine && live && (
             <div className="campus-pen-row">
-              <Power />
+              <div className="campus-pen-card">
+                <span className="campus-pen-who">
+                  <b>{YOU.number}</b>
+                  {YOU.name}
+                  {chip && <em>Chip</em>}
+                </span>
+                <Power />
+              </div>
               {!touch && (
                 <button
                   type="button"
                   className="mac-button default campus-pen-button"
-                  disabled={!button}
-                  // (on the way down: a click's a moment late for a thing that's timed)
+                  // (never `disabled`: let go of while it was, it'd be held for good)
+                  aria-disabled={!button}
+                  // (on the way down, and up again: the power's how long it's held)
                   onPointerDown={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    if (e.button === 0) onPress();
+                    if (e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    onPress();
                   }}
-                  onClick={(e) => {
-                    // (from the keyboard, or a screen reader)
-                    if (e.detail === 0) onPress();
+                  onPointerUp={onLift}
+                  onPointerCancel={onLift}
+                  onKeyDown={(e) => {
+                    // (from the keyboard, with it focused: held is held)
+                    if ((e.key !== ' ' && e.key !== 'Enter') || e.repeat) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onPress();
+                  }}
+                  onKeyUp={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') onLift();
                   }}
                 >
                   {button || 'Shoot'}

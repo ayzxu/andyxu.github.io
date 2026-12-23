@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { floorAt, groundAt } from './world';
 import { pitchWorld } from './pitches';
+import { stands } from './stands';
 import { BENCH, BENCHES, ENCLOSURES, FENCE_BAY, fenceRuns, gateLeaves, POOLS, SCOREBOARD, STANDS, TOWERS, type Tower } from './venues';
 import { snowPatch } from './materials';
 import { tally } from './ballPhysics';
@@ -494,7 +495,8 @@ export function Stadium({ modern, light }: { modern: boolean; light: React.RefOb
     built.lampMat.emissiveIntensity = night * 14;
     built.poolMat.color.setRGB(1, 0.9, 0.74).multiplyScalar(night * 6);
     built.washMat.opacity = night * 0.05;
-    for (const m of [built.pools, built.wash]) if (m) m.visible = night > 0.03;
+    // (not under a shootout's stadium, which has lights of its own)
+    for (const m of [built.pools, built.wash]) if (m) m.visible = night > 0.03 && !stands.on;
     for (const p of built.glows) {
       (p.material as THREE.PointsMaterial).opacity = night * 0.9;
       p.visible = night > 0.03;

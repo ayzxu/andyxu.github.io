@@ -6,6 +6,8 @@ import { NET_FOOT, NET_GIVE, goalLocal, goalWorld, goals, hitGoal, stepNets, typ
 import { REACH, bodyLine, diveAt, type Dive } from '../keeping';
 import { playAreas } from '../keepOff';
 import {
+  FILL,
+  ON_TIME,
   PERFECT,
   RUN,
   SPOT,
@@ -13,6 +15,7 @@ import {
   endPenalties,
   goalsOf,
   handsTo,
+  matchKick,
   keeperPlan,
   penalty,
   penaltyButton,
@@ -21,6 +24,7 @@ import {
   shotOf,
   startPenalties,
   stepPenalties,
+  tapAt,
   theirShot,
   timed,
   winnerOf,
@@ -29,6 +33,9 @@ import {
   type PenaltyYou,
 } from '../penalty';
 import { GOAL } from '../pitches';
+import { replays } from '../replay';
+import { sim } from '../sim';
+import { stands } from '../stands';
 import { mulberry as seeded } from './seeded';
 
 const R = 0.11;
@@ -36,12 +43,14 @@ const DT = 1 / 60;
 const g = goals()[1];
 const none: PenaltyYou = { press: false, aimX: 0, aimY: 0 };
 const press = { ...none, press: true };
+const hold = { ...none, hold: true };
 
 beforeEach(() => {
   vi.spyOn(Math, 'random').mockImplementation(seeded(7));
 });
 afterEach(() => {
   endPenalties();
+  replays.on = true;
   vi.restoreAllMocks();
 });
 
@@ -49,20 +58,41 @@ const start = () => {
   const [x, z] = goalWorld(g, 0, 15);
   startPenalties(x, z);
 };
-/** Take your kick: aim (keys held this long), run up, and stop the power at `power` */
-function kick(power: number, aim: { x?: number; y?: number; t?: number } = {}, each?: () => void) {
+/** The opening, or the faces before a kick, skipped */
+const skip = () => {
+  for (let i = 0; i < 200 && (penalty.phase === 'intro' || penalty.phase === 'walk'); i++) stepPenalties(DT, i % 30 === 25 ? press : none);
+};
+type Way = { x?: number; y?: number; t?: number; tap?: number; chip?: boolean; stutter?: number };
+/** Take your kick: aim (keys held this long), run up, hold the power till
+    it's `power` and let go, and `tap` this long before the strike */
+function kick(power: number, way: Way = {}, each?: () => void) {
   const go = (inp: PenaltyYou) => {
     stepPenalties(DT, inp);
     each?.();
   };
+  skip();
   for (let t = 0; t < 0.3; t += DT) go(none);
-  for (let t = 0; t < (aim.t ?? 0); t += DT) go({ press: false, aimX: aim.x ?? 0, aimY: aim.y ?? 0 });
+  for (let t = 0; t < (way.t ?? 0); t += DT) go({ press: false, aimX: way.x ?? 0, aimY: way.y ?? 0 });
+  if (way.chip) go({ ...none, chip: true });
   go(press);
   expect(penalty.phase).toBe('run');
-  for (let i = 0; i < 200 && penalty.phase === 'run'; i++) go(penalty.power === null && penalty.meter >= power ? press : none);
+  let ran = 0;
+  for (let i = 0; i < 300 && penalty.phase === 'run'; i++) {
+    ran += DT;
+    const left = -penaltyNow().clock;
+    const now = { ...none, stutter: ran < (way.stutter ?? 0) };
+    if (penalty.power === null) go({ ...now, hold: penalty.meter < power });
+    else go({ ...now, press: way.tap !== undefined && !penalty.tapped && left - DT <= way.tap });
+  }
   for (let i = 0; i < 400 && penalty.phase === 'flight'; i++) go(none);
   expect(penalty.phase).toBe('result');
 }
+/** What comes after a kick, let run (or skipped), to the next one's faces, or the end of it all */
+const onward = (inp = none) => {
+  const n = penalty.kicks.you.length + penalty.kicks.them.length;
+  for (let i = 0; i < 2000 && (penalty.phase === 'result' || penalty.replay); i++) stepPenalties(DT, i % 40 === 39 ? { ...inp, press: true } : inp);
+  expect(penalty.kicks.you.length + penalty.kicks.them.length).toBe(n);
+};
 /** On until it's `turn`'s kick, or it's over */
 const until = (phase: string, inp = none, max = 1200) => {
   for (let i = 0; i < max && penalty.phase !== phase; i++) stepPenalties(DT, inp);
@@ -231,6 +261,38 @@ describe('the kick', () => {
     for (let i = 0; i < 50; i++) if (shotOf({ s: 0, y: 1 }, 1).y > GOAL.height) over++;
     expect(over).toBe(50);
   });
+  it('is truer and harder tapped on the instant, and wilder tapped off it', () => {
+    const wide = (tapped: 'green' | 'off' | null) => {
+      let n = 0;
+      for (let i = 0; i < 300; i++) {
+        const shot = shotOf({ s: 2.5, y: 1 }, 0.74, { tapped });
+        n += Math.hypot(shot.s - 2.5, shot.y - 1);
+      }
+      return n / 300;
+    };
+    expect(wide('green')).toBeLessThan(wide(null) * 0.3);
+    expect(wide('off')).toBeGreaterThan(wide(null) * 1.2);
+    expect(shotOf({ s: 2, y: 1 }, 0.8, { tapped: 'green' }).T).toBeLessThan(shotOf({ s: 2, y: 1 }, 0.8).T);
+    expect(tapAt(ON_TIME.at)).toBe('green');
+    expect(tapAt(ON_TIME.at + ON_TIME.near)).toBe('near');
+    expect(tapAt(0.5)).toBe('off');
+  });
+  it('chipped, goes up over a keeper’s head and comes down under the bar', () => {
+    const shot = shotOf({ s: 0, y: 0.95 }, 0.8, { chip: true, luck: [0, 0] });
+    let top = 0;
+    for (let t = 0; t < shot.T; t += 0.01) top = Math.max(top, R + shot.vy * t - 4.905 * t * t);
+    expect(top).toBeGreaterThan(2.2);
+    expect(shot.y).toBeLessThan(GOAL.height - 0.3);
+    expect(shot.T).toBeGreaterThan(0.95);
+    // a keeper's mostly gone by then, till they've seen a couple
+    const stood = (chips: number) => {
+      let n = 0;
+      for (let i = 0; i < 400; i++) if (!keeperPlan(shot, 2, chips).dive.way) n++;
+      return n / 400;
+    };
+    expect(stood(1)).toBeLessThan(0.35);
+    expect(stood(3)).toBeGreaterThan(stood(1) + 0.25);
+  });
   it('says how the power was timed', () => {
     expect(timed((PERFECT[0] + PERFECT[1]) / 2).word).toBe('Perfect!');
     expect(timed(SWEET[0] + 0.01).word).toBe('Good');
@@ -285,10 +347,13 @@ describe('the shootout', () => {
     expect(arena.on).toBe(false);
     expect(arena.puppet).toBe(null);
     expect(arena.roll).toBe(0);
+    expect(stands.on).toBe(false);
+    expect(sim.rate).toBe(1);
   });
 
   it('aims with the arrows, inside the frame', () => {
     start();
+    skip();
     for (let i = 0; i < 20; i++) stepPenalties(DT, { press: false, aimX: 1, aimY: 0 });
     expect(penalty.aim.s).toBeGreaterThan(0.5);
     const y = penalty.aim.y;
@@ -298,31 +363,88 @@ describe('the shootout', () => {
     expect(penalty.aim.y).toBeLessThan(GOAL.height - R);
   });
 
-  it('runs up on the button, fills the power as you go, and shoots when it’s pressed again', () => {
+  it('runs up on the button, fills the power for as long as it’s held, and it’s yours when you let go', () => {
     start();
+    expect(penalty.phase).toBe('intro');
+    expect(penaltyButton()).toBe('Skip');
+    skip();
     expect(penaltyButton()).toBe('Run up');
     for (let i = 0; i < 20; i++) stepPenalties(DT, none);
-    stepPenalties(DT, press);
+    stepPenalties(DT, { ...press, hold: true });
     expect(penaltyButton()).toBe('Shoot');
-    // (the same press again at once isn't the shot)
-    stepPenalties(DT, press);
+    // (only a tap, to run up: that isn't the power)
+    for (let i = 0; i < 9; i++) stepPenalties(DT, hold);
+    for (let i = 0; i < 5; i++) stepPenalties(DT, none);
     expect(penalty.power).toBe(null);
+    expect(penalty.meter).toBe(0);
     let m = 0;
+    let t = 0;
     while (penalty.meter < 0.8) {
-      stepPenalties(DT, none);
-      expect(penalty.meter).toBeGreaterThanOrEqual(m);
+      stepPenalties(DT, hold);
+      t += DT;
+      expect(penalty.meter).toBeGreaterThan(m);
       m = penalty.meter;
     }
-    stepPenalties(DT, press);
+    expect(t).toBeCloseTo(0.8 * FILL, 1);
+    stepPenalties(DT, none);
     expect(penalty.power).toBeGreaterThan(0.79);
-    // you get to the ball before it goes
+    expect(penaltyButton()).toBe('Time it');
+    // you get to the ball before it goes, the ring closing on it as you do
     expect(penalty.phase).toBe('run');
-    until('flight');
+    let ring = 2;
+    for (let i = 0; i < 200 && (penalty.phase as string) === 'run'; i++) {
+      stepPenalties(DT, none);
+      if ((penalty.phase as string) !== 'run') break;
+      expect(penalty.ring).toBeLessThanOrEqual(ring);
+      ring = penalty.ring;
+    }
+    expect(ring).toBeLessThan(0.05);
+    expect(penalty.phase).toBe('flight');
     expect(penaltyNow().clock).toBeLessThan(0.05);
     expect(penaltyButton()).toBe('');
   });
 
-  it('left to run out, goes over the bar', () => {
+  it('one press held does for the lot: up to the ball, and the power', () => {
+    start();
+    skip();
+    for (let i = 0; i < 20; i++) stepPenalties(DT, none);
+    stepPenalties(DT, { ...press, hold: true });
+    while (penalty.meter < 0.8 && penalty.phase === 'run') stepPenalties(DT, hold);
+    stepPenalties(DT, none);
+    expect(penalty.power).toBeGreaterThan(0.79);
+    expect(penalty.phase).toBe('run');
+  });
+
+  it('a tap as the ring shuts is on time; well before, it’s early', () => {
+    start();
+    kick(0.8, { tap: ON_TIME.at });
+    expect(penalty.tapped).toBe('green');
+    expect(penalty.hot).toBeGreaterThan(0);
+    endPenalties();
+    start();
+    kick(0.8, { tap: 0.35 });
+    expect(penalty.tapped).toBe('off');
+  });
+
+  it('a stutter holds the run up, and has a keeper off early now and then', () => {
+    let early = 0;
+    for (let k = 0; k < 16; k++) {
+      vi.spyOn(Math, 'random').mockImplementation(seeded(700 + k));
+      start();
+      let ran = 0;
+      kick(0.8, { stutter: 0.6 }, () => {
+        if (penalty.phase !== 'run') return;
+        ran += DT;
+        if (penaltyNow().dive && penaltyNow().clock < -0.1) early++;
+      });
+      expect(ran).toBeGreaterThan(RUN + 0.3);
+      expect(ran).toBeLessThan(RUN + 0.7);
+      endPenalties();
+    }
+    expect(early).toBeGreaterThan(0);
+  });
+
+  it('held to the last, goes over the bar', () => {
     start();
     kick(2);
     expect(penalty.power).toBe(1);
@@ -346,6 +468,7 @@ describe('the shootout', () => {
   it('has you run up to the ball and through it with no jumps, and the ball go with the foot', () => {
     start();
     stepPenalties(DT, none);
+    skip();
     let was = { ...penaltyNow().you };
     let gone = false;
     kick(0.8, {}, () => {
@@ -360,10 +483,10 @@ describe('the shootout', () => {
     });
     expect(gone).toBe(true);
     // and off after, no faster than a run
-    for (let i = 0; i < 180 && penalty.turn === 'you'; i++) {
+    for (let i = 0; i < 240 && penalty.turn === 'you'; i++) {
       stepPenalties(DT, none);
       const now = penaltyNow();
-      if ((penalty.turn as string) !== 'you') break;
+      if ((penalty.turn as string) !== 'you' || penalty.replay) break;
       expect(Math.hypot(now.you.s - was.s, now.you.d - was.d)).toBeLessThan(0.14);
       was = { ...now.you };
     }
@@ -376,7 +499,8 @@ describe('the shootout', () => {
       vi.spyOn(Math, 'random').mockImplementation(seeded(100 + k));
       start();
       kick(2);
-      until('set');
+      onward();
+      skip();
       expect(penalty.turn).toBe('them');
       expect(penalty.taker).not.toBe('');
       until('flight');
@@ -386,8 +510,8 @@ describe('the shootout', () => {
         continue;
       }
       reached++;
-      // a tenth of a second to see it, then that way (the keys go as it looks from behind the goal)
-      const aimX = shot.s > 0 ? -1 : 1;
+      // a tenth of a second to see it, then that way (the keys go as it looks from behind the taker)
+      const aimX = shot.s > 0 ? 1 : -1;
       const aimY = shot.y > 1.6 ? 1 : shot.y < 0.45 ? -1 : 0;
       for (let t = 0; t < 0.1; t += DT) stepPenalties(DT, none);
       for (let i = 0; i < 200 && penalty.phase === 'flight'; i++) stepPenalties(DT, { press: false, aimX, aimY });
@@ -404,7 +528,8 @@ describe('the shootout', () => {
       vi.spyOn(Math, 'random').mockImplementation(seeded(300 + k));
       start();
       kick(2);
-      until('set');
+      onward();
+      for (let i = 0; i < 200 && penalty.phase === 'walk'; i++) stepPenalties(DT, { press: i % 30 === 25, aimX: 1, aimY: 0 });
       until('flight', { press: false, aimX: 1, aimY: 0 });
       expect(penaltyNow().dive).toBe(null);
       until('result');
@@ -419,9 +544,48 @@ describe('the shootout', () => {
     handsTo(d, { s: 1.6, y: 1.3 });
     expect(d.hs).toBeCloseTo(1.6, 5);
     expect(d.hy).toBeCloseTo(1.3, 5);
+    // (helped as far as an arm goes from the height you said, however many times it's asked)
+    const low = yourDive(0, 1, -1);
+    for (let i = 0; i < 12; i++) handsTo(low, { s: 1.6, y: 2.2 });
+    expect(low.hy).toBeLessThan(0.9);
     const wrong = yourDive(0, -1, 0);
     handsTo(wrong, { s: 1.6, y: 1.3 });
     expect(wrong.hs).toBeCloseTo(-2.25, 5);
+  });
+
+  it('goes from where you’re stood: along the line, and no further than you can throw yourself', () => {
+    const d = yourDive(0.9, 1, 0);
+    handsTo(d, { s: 3.4, y: 1 });
+    expect(d.hs).toBeCloseTo(3.4, 5);
+    const far = yourDive(-0.9, 1, 0);
+    const was = far.hs;
+    handsTo(far, { s: 3.4, y: 1 });
+    expect(far.hs).toBe(was);
+    // (and they've seen you leave that side open)
+    let there = 0;
+    for (let i = 0; i < 300; i++) if (theirShot(1, 0, -0.9).s > 0.8) there++;
+    expect(there / 300).toBeGreaterThan(0.6);
+  });
+
+  it('along the line on A and D, no further than the posts, and waved at they miss a little more', () => {
+    start();
+    kick(2);
+    onward();
+    skip();
+    for (let i = 0; i < 240 && penalty.phase === 'set'; i++) stepPenalties(DT, { ...none, stepX: 1 });
+    expect(penaltyNow().you.s).toBeGreaterThan(0.6);
+    expect(penaltyNow().you.s).toBeLessThan(1.4);
+    expect(penaltyNow().dive).toBe(null);
+    const off = (fuss: number) => {
+      let n = 0;
+      for (let i = 0; i < 3000; i++) {
+        const shot = theirShot(1, 0, 0, fuss);
+        if (Math.abs(shot.s) > GOAL.half || shot.y > GOAL.height) n++;
+      }
+      return n / 3000;
+    };
+    expect(off(1)).toBeGreaterThan(off(0) + 0.03);
+    expect(off(1)).toBeLessThan(0.25);
   });
 
   it('puts it the other side of someone who’s gone early', () => {
@@ -440,9 +604,11 @@ describe('the shootout', () => {
       start();
       let i = 0;
       const rng = seeded(k + 1);
+      let want = 0.8;
       while (penalty.phase !== 'over' && i++ < 60 * 60 * 6) {
-        const want = 0.6 + 0.35 * rng();
-        stepPenalties(DT, { press: penalty.phase === 'set' ? true : penalty.phase === 'run' ? penalty.meter > want : true, aimX: rng() * 2 - 1, aimY: rng() * 2 - 1 });
+        if (penalty.phase === 'set') want = 0.6 + 0.35 * rng();
+        stepPenalties(DT, { press: rng() < 0.05, hold: penalty.meter < want, aimX: rng() * 2 - 1, aimY: rng() * 2 - 1, stepX: rng() * 2 - 1, chip: rng() < 0.01, stutter: rng() < 0.2 });
+        expect(Object.values(arena.cam).every(Number.isFinite)).toBe(true);
         const b = penaltyNow().ball;
         expect(Number.isFinite(b.s + b.y + b.d + b.vs + b.vy + b.vd)).toBe(true);
         expect(b.y).toBeGreaterThanOrEqual(R - 1e-6);
@@ -455,14 +621,15 @@ describe('the shootout', () => {
   });
 
   it('is about as hard as it should be: a fair shot in the corner mostly goes in, straight at them mostly doesn’t', () => {
-    const rate = (s: number, y: number, power: number) => {
+    const rate = (s: number, y: number, power: number, tap?: number) => {
       let n = 0;
       for (let k = 0; k < 60; k++) {
         vi.spyOn(Math, 'random').mockImplementation(seeded(1000 + k));
         start();
+        skip();
         penalty.aim.s = s;
         penalty.aim.y = y;
-        kick(power);
+        kick(power, { tap });
         if (penalty.verdict === 'goal') n++;
         endPenalties();
       }
@@ -472,15 +639,19 @@ describe('the shootout', () => {
     const good = rate(2.6, 1.0, 0.75);
     const middling = rate(1.6, 1.0, 0.75);
     const soft = rate(2.2, 0.6, 0.4);
-    expect(corner).toBeGreaterThan(0.9);
-    expect(good).toBeGreaterThan(0.55);
-    expect(middling).toBeLessThanOrEqual(good);
+    expect(corner).toBeGreaterThan(0.7);
+    expect(corner).toBeLessThan(0.95);
+    expect(good).toBeGreaterThan(0.5);
+    expect(middling).toBeLessThan(corner);
     expect(middling).toBeGreaterThan(0.4);
-    expect(soft).toBeLessThan(0.5);
+    expect(soft).toBeLessThan(0.45);
+    // timed to the instant, it's the best there is
+    expect(rate(2.6, 1.0, 0.8, ON_TIME.at)).toBeGreaterThan(0.8);
   });
 
   it('gives you as long to run up as it says', () => {
     start();
+    skip();
     for (let i = 0; i < 20; i++) stepPenalties(DT, none);
     stepPenalties(DT, press);
     let t = 0;
@@ -489,5 +660,110 @@ describe('the shootout', () => {
       t += DT;
     }
     expect(t).toBeCloseTo(RUN, 1);
+  });
+
+  it('shows a goal of yours again, and a save, slowed down, and carries on from there', () => {
+    let shown = 0;
+    let goals = 0;
+    for (let k = 0; k < 6; k++) {
+      vi.spyOn(Math, 'random').mockImplementation(seeded(900 + k));
+      start();
+      kick(0.8, { x: k % 2 ? 1 : -1, y: 1, t: 0.6 });
+      const scored = penalty.verdict === 'goal';
+      if (scored) goals++;
+      let slow = 1;
+      const views = new Set<string>();
+      for (let i = 0; i < 4000 && penalty.turn === 'you'; i++) {
+        stepPenalties(DT * sim.rate, none);
+        if (!penalty.replay) continue;
+        views.add(penalty.view);
+        slow = Math.min(slow, sim.rate);
+        expect(arena.puppet).not.toBe(null);
+      }
+      if (views.size) shown++;
+      if (scored) {
+        expect([...views]).toContain('again net');
+        expect(slow).toBeLessThan(0.3);
+      }
+      expect(penalty.turn).toBe('them');
+      expect(penalty.replay).toBe(false);
+      expect(sim.rate).toBe(1);
+      endPenalties();
+    }
+    expect(goals).toBeGreaterThan(1);
+    expect(shown).toBeGreaterThanOrEqual(goals);
+    // (and with them turned off, none)
+    replays.on = false;
+    vi.spyOn(Math, 'random').mockImplementation(seeded(901));
+    start();
+    kick(0.8, { x: 1, y: 1, t: 0.6 });
+    for (let i = 0; i < 2000 && penalty.turn === 'you'; i++) {
+      stepPenalties(DT, none);
+      expect(penalty.replay).toBe(false);
+    }
+    expect(penalty.turn).toBe('them');
+  });
+
+  it('is celebrated how you say: down on your knees, or up and round and down again', () => {
+    for (const [inp, pose, check] of [
+      [{ ...none, aimX: -1 }, 'slide', (up: number[]) => Math.min(...up) < -0.4],
+      [{ ...none, aimY: 1 }, 'leap', (up: number[]) => Math.max(...up) > 0.6],
+      [{ ...none, aimX: 1 }, 'soar', (up: number[]) => up.every((y) => y === 0)],
+      [{ ...none, aimY: -1 }, 'ear', (up: number[]) => up.every((y) => y === 0)],
+    ] as const) {
+      for (let k = 0; k < 20; k++) {
+        vi.spyOn(Math, 'random').mockImplementation(seeded(900 + k));
+        start();
+        kick(0.8, { x: 1, y: 1, t: 0.6 });
+        if (penalty.verdict === 'goal') break;
+        endPenalties();
+      }
+      const up: number[] = [];
+      const poses = new Set<string>();
+      let was = penaltyNow().you.up;
+      for (let i = 0; i < 400 && penalty.phase === 'result' && !penalty.replay; i++) {
+        stepPenalties(DT, penalty.t > 0.6 ? inp : none);
+        if ((penalty.phase as string) !== 'result' || penalty.replay) break;
+        const y = penaltyNow().you.up;
+        // (no jumps on the way down, or up)
+        expect(Math.abs(y - was)).toBeLessThan(0.12);
+        was = y;
+        up.push(y);
+        poses.add(arena.pose);
+      }
+      expect([...poses]).toContain(pose);
+      expect(check(up), pose).toBe(true);
+      endPenalties();
+    }
+  });
+
+  it('has the crowd up at a goal, quiet as you run at it, and says when a kick can settle it', () => {
+    start();
+    expect(stands.on).toBe(true);
+    skip();
+    let tense = 0;
+    let swell = 0;
+    kick(0.8, { x: 1, y: -1, t: 0.7 }, () => {
+      if (penalty.phase !== 'run') return;
+      tense = Math.max(tense, stands.tense);
+      swell = Math.max(swell, stands.swell);
+    });
+    expect(tense).toBeGreaterThan(0.5);
+    expect(swell).toBeGreaterThan(0.5);
+    const scored = penalty.verdict === 'goal';
+    expect(stands.joy[scored ? 'us' : 'them']).toBeGreaterThan(0.6);
+    expect(stands.woe[scored ? 'them' : 'us']).toBeGreaterThan(0.6);
+    onward();
+    expect(matchKick()).toBe(null);
+    penalty.kicks = { you: [G, G, G, G, G], them: [G, G, G, G] };
+    penalty.turn = 'them';
+    penalty.phase = 'set';
+    expect(matchKick()).toBe('must');
+    penalty.kicks = { you: [G, G, G], them: [X, X, X] };
+    penalty.kicks = { you: [G, G], them: [X, X] };
+    penalty.turn = 'you';
+    expect(matchKick()).toBe(null);
+    penalty.kicks = { you: [G, G, X, G], them: [G, G, X, G] };
+    expect(matchKick()).toBe(null);
   });
 });

@@ -24,7 +24,8 @@ import { lawnInput } from './lawn';
 import { spike, spikeKeep, spikeNear, stepSpike, type LawnYou } from './spikeballGame';
 import { stepVolley, volley, volleyKeep, volleyNear } from './volleyGame';
 import { courtNear, endMatch, hoopsBody, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
-import { endPenalties, penalty, penaltyNear, stepPenalties } from './penalty';
+import { clearedAt } from './keepOff';
+import { penalty, penaltyNear } from './penalty';
 import { stepNets } from './goal';
 import type { PlayerState } from './runner';
 import { sfx } from './sfx';
@@ -282,7 +283,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
        F and Q are the game's */
     const game = match.on ? match.ball : null;
     // (a dunk's slow motion never outlives the game; nor a hammered spike's, on the lawn)
-    if (!match.on && !volley.on && sim.rate !== 1) sim.rate = 1;
+    if (!match.on && !volley.on && !penalty.on && sim.rate !== 1) sim.rate = 1;
     if (game) {
       if (mine && mine !== game) {
         launch(mine, 0, 0, 0, 'you');
@@ -357,20 +358,6 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         s.x = keep[0];
         s.z = keep[1];
       }
-    }
-
-    /* a penalty shootout: F (Space, a click, the button) runs up and shoots,
-       the keys aim it, or throw you across the goal; it says where you are */
-    if (penalty.on) {
-      const k = (code: string) => (s.keys.has(code) ? 1 : 0);
-      if (!walking) endPenalties();
-      else
-        stepPenalties(dt, {
-          press: s.throwAsk,
-          aimX: Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)),
-          aimY: Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)),
-        });
-      s.throwAsk = false;
     }
 
     /* the lawn games: grass volleyball on the Cut and spikeball beside it play
@@ -650,6 +637,8 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
     const n = tmp.n;
     n.basket = n.soccer = n.tennis = n.volley = n.spike = 0;
     for (const b of balls) {
+      // (a kick-about's, on ground a shootout's cleared)
+      if (penalty.on && b.held !== 'script' && clearedAt(b.x, b.z)) continue;
       const m = parts.meshes[b.kind];
       const i = n[b.kind]++;
       if (i >= MAX) continue;

@@ -10,6 +10,7 @@
    back. Walkers that end up far away are brought back somewhere out of
    sight nearer you. Crowd.tsx draws them. */
 
+import type { Kit } from './kits';
 import * as THREE from 'three';
 import { LANDMARKS, clearOfBuildings, floorAt, groundAt, isFree } from './world';
 import { network, pointOn, spotAround, waysOn, type Network, type Point } from './routes';
@@ -66,6 +67,8 @@ export type Look = {
   /** which of the figures (humans.ts) they are, 0 … 1 */
   body: number;
   girth: number;
+  /** a football kit over it (kits.ts): in a penalty shootout */
+  kit?: Kit;
 };
 
 /** What someone's doing about you */

@@ -151,12 +151,12 @@ export const TECH: TechGroup[] = [
       },
       {
         id: 'penalty',
-        title: 'Keepers that read your run-up',
-        what: 'Five penalties each, then sudden death. In goal, dive early and the taker sees it and goes the other way.',
-        how: 'A save is one motion for you and for them: a load onto the near leg, a push off it, the body thrown sideways with both hands to the ball, down onto the side and back up.',
+        title: 'A shootout in a full stadium',
+        what: 'Five penalties each, then sudden death, filmed like a cup final: timed finishes, chips, celebrations and slow-motion replays.',
+        how: 'A few thousand fans are one instanced figure, moved in the vertex shader by a handful of numbers for the crowd’s mood: singing, holding its breath, up or with its head in its hands. The noise they make is synthesised from the same numbers. A save is one motion for you and for them, off the near leg with both hands to the ball.',
         try: 'Go to the soccer pitch and take the shootout.',
         go: '__penalty',
-        from: 'penalty.ts, keeping.ts',
+        from: 'penalty.ts, PenaltyStadium.tsx, crowdNoise.ts',
       },
       {
         id: 'kick',

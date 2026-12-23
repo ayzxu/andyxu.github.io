@@ -29,6 +29,8 @@ export type Dive = {
       in it, so they're at full stretch when the ball's there and not on the
       ground already (seconds) */
   wait?: number;
+  /** yours: how high you said, before the hands were helped to the ball */
+  said?: number;
 };
 
 export type DiveAt = {
@@ -64,7 +66,9 @@ export function tipOf(d: Dive): number {
   if (!d.way) return 0;
   const across = Math.abs(d.hs - d.from) - stepOf(d);
   const flat = lerp(1.5, 0.82, clamp((d.hy - 0.3) / 1.7, 0, 1));
-  return Math.min(flat, Math.asin(clamp((across + 0.35 + 0.4 * lowOf(d)) / REACH, 0, 1)));
+  // (and over far enough that the hands are down at it, for one that's near and low)
+  const down = Math.acos(clamp((d.hy - 0.1) / REACH, 0, 1));
+  return Math.min(flat, Math.max(down, Math.asin(clamp((across + 0.35 + 0.4 * lowOf(d)) / REACH, 0, 1))));
 }
 
 /** The body `t` seconds into a dive */

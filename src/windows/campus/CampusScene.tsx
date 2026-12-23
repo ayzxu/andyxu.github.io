@@ -6,7 +6,7 @@
    (or the flyover). Modern finishes it in full colour, Classic in one bit
    (Effects.tsx). */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -115,8 +115,11 @@ import { Pushers } from './PusherCrew';
 import { pushView } from './pushers';
 import { FieldGoal } from './FieldGoal';
 import { GoalNets } from './GoalNets';
-import { PenaltyFx } from './PenaltyFx';
-import { SPOT, kickWay, penalty, yourKickT } from './penalty';
+import { PenaltyFx, PenaltyStep } from './PenaltyFx';
+import { PenaltyStadium } from './PenaltyStadium';
+import { stands } from './stands';
+import { SPOT, kickWay, penalty, subscribePenalty, yourKickT } from './penalty';
+import { YOU_KEEPING, YOU_KIT } from './kits';
 import { goalWorld } from './goal';
 import { Topple } from './ToppleScene';
 import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
@@ -353,7 +356,9 @@ export default function CampusScene({
       <Pushers player={player} />
       <FieldGoal />
       <GoalNets />
+      <PenaltyStep player={player} />
       <PenaltyFx />
+      <PenaltyStadium light={light} full={Math.min(1, quality.crowd / 200)} still={reducedMotion} />
       <Topple />
       <Crowd player={player} walkers={quality.crowd} near={quality.figures} still={reducedMotion} />
       <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
@@ -514,6 +519,14 @@ type AtmosphereProps = {
   light: React.RefObject<Lighting>;
 };
 
+/** A stadium's floodlights: from up behind the taker, so it's their back
+    and the front of the goal that are lit, white, and how bright (its
+    lamps, and all that comes back off the stands) */
+const FLOOD_WHITE = new THREE.Color('#fff6e6');
+const FLOOD_SUN = 1.25;
+const FLOOD_SKY = 0.6;
+const floodFrom = new THREE.Vector3();
+
 export function Atmosphere({ modern, still, graphics, season, climate, quality, player, light }: AtmosphereProps) {
   const { scene, gl } = useThree();
   const sun = useRef<THREE.DirectionalLight>(null);
@@ -624,13 +637,19 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
     const over = walking || !s ? FLY_CENTRE : flyCentre(s);
     focus.set(Math.round((walking ? s.x : over.x) / texel) * texel, 0, Math.round((walking ? s.z : over.z) / texel) * texel);
     focus.y = groundAt(focus.x, focus.z);
+    // (at night, in the stadium a shootout's played in: under its lights, not the moon's)
+    const lit = stands.on && modern ? l.night : 0;
     const d = sun.current;
     if (d) {
-      d.position.copy(focus).addScaledVector(l.light, 700);
+      d.position.copy(focus).addScaledVector(lit && penalty.goal ? floodFrom.set(penalty.goal.ox * 0.8, 0.62, penalty.goal.oz * 0.8).lerp(l.light, 1 - lit).normalize() : l.light, 700);
       d.target.position.copy(focus);
       d.target.updateMatrixWorld();
       d.color.copy(modern ? l.lightColor : new THREE.Color('#ffffff'));
       d.intensity = modern ? l.lightIntensity * (climate === 'bay' && graphics.seaFog ? 1 - 0.85 * fogAt(focus.x, focus.y, focus.z, sim.time, graphics.time, worldAt(focus.x, focus.z)?.def.dx ?? 0) : 1) : 2.4;
+      if (lit) {
+        d.color.lerp(FLOOD_WHITE, lit);
+        d.intensity += (FLOOD_SUN - d.intensity) * lit;
+      }
     }
     const h = hemi.current;
     if (h) {
@@ -638,6 +657,10 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
       if (modern) h.groundColor.copy(l.hemiGround).add(bounce(l, up));
       else h.groundColor.set('#888888');
       h.intensity = modern ? l.hemiIntensity : 1.1;
+      if (lit) {
+        h.color.lerp(FLOOD_WHITE, lit);
+        h.intensity += (FLOOD_SKY - h.intensity) * lit;
+      }
     }
     const fog = scene.fog as THREE.Fog | null;
     // the render distance draws the haze in, so the world ends in it
@@ -1499,7 +1522,7 @@ function Runner({
   view,
   seat,
   body,
-  closet,
+  closet: own,
   still,
 }: {
   player: React.RefObject<PlayerState>;
@@ -1511,6 +1534,11 @@ function Runner({
 }) {
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
+  // (at a penalty shootout you're in a football kit: a T-shirt of your build
+  // with it painted on, the backpack left behind; and a keeper's in goal)
+  const kitted = useSyncExternalStore(subscribePenalty, () => (!penalty.on ? null : penalty.turn === 'them' && penalty.phase !== 'over' ? YOU_KEEPING : YOU_KIT));
+  const inKit = !!kitted;
+  const closet = useMemo<Closet>(() => (inKit ? { ...own, fit: FITS[own.fit].build === 'f' ? 'jeans' : 'tee', pack: false } : own), [own, inKit]);
   /** how much of the jetpack's hang is in the body (eased) */
   const jetW = useRef(0);
   // how much of each there is on your back, as you put them on and off
@@ -1565,7 +1593,7 @@ function Runner({
     const human = new HumanCrowd({ models: [{ ...worn, lods: [whole, limbs] }], atlas: people.atlas }, 1);
     human.meshes[0][1].castShadow = false;
     // (in its colours before it's ever drawn)
-    human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
+    human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15, kitted);
     setFigure({ human, rest: fitRig(rig, worn.skeleton) });
     return () => {
       human.dispose();
@@ -1576,8 +1604,8 @@ function Runner({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rig, people, closet.fit, closet.hair]);
   useEffect(() => {
-    figure?.human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15);
-  }, [figure, closet.skin, closet.hairColour, closet.top, closet.bottom]);
+    figure?.human.colours(0, new THREE.Color(closet.skin), new THREE.Color(closet.hairColour), new THREE.Color(closet.top), new THREE.Color(closet.bottom), 0.15, kitted);
+  }, [figure, closet.skin, closet.hairColour, closet.top, closet.bottom, kitted]);
 
   useFrame((state, delta) => {
     const s = player.current;
@@ -2158,13 +2186,16 @@ const arenaLook = new THREE.Vector3();
 const arenaFollow = makeFollow();
 const arenaFloor = (x: number, z: number) => floorAt(x, z).y;
 let arenaLast = -1;
+/** cut to this frame: its angle of view with it, not eased to after */
+let arenaCut = false;
 function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
   arena.aspect = (camera as THREE.PerspectiveCamera).aspect;
   // (the first frame of a game, or back after a while away: straight there)
   const now = performance.now();
   const fresh = arenaLast < 0 || now - arenaLast > 250;
   arenaLast = now;
-  follow(arenaFollow, arena.cam, dt, arena.cut || fresh, solidAt, arenaFloor);
+  arenaCut = arena.cut || fresh;
+  follow(arenaFollow, arena.cam, dt, arenaCut, solidAt, arenaFloor);
   arena.cut = false;
   const [x, y, z] = arenaFollow.p;
   camera.position.set(x, y, z);
@@ -3164,7 +3195,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     // (sat at the chess table: a long lens, from overhead)
     const fov = arena.on && arena.cam.fov ? arena.cam.fov : s.mode === 'walk' && s.seat ? SEAT_FOV : graphics.fov + kick * effects;
     // (a game's camera opening up to keep you in: quickly, or you're out of it)
-    const nextFov = cam.fov + (fov - cam.fov) * Math.min(1, real * (arena.on && arena.cam.fov && fov > cam.fov ? 12 : 4));
+    const nextFov = arena.on && arena.cam.fov && arenaCut ? fov : cam.fov + (fov - cam.fov) * Math.min(1, real * (arena.on && arena.cam.fov && fov > cam.fov ? 12 : 4));
     // render distance: the far plane (the flyover always sees the whole campus)
     const far = farPlane(s.mode === 'fly' || swooping ? Math.max(graphics.distance, 2200) : graphics.distance, regionAt(cam.position.x, cam.position.z)?.climate);
     // and the near plane in close to a wall, so it never cuts into it
