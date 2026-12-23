@@ -1575,11 +1575,18 @@ function Runner({
   const [people, setPeople] = useState<HumanSet | null>(null);
   useEffect(() => {
     let live = true;
-    void loadHumans().then((set) => {
-      if (live) setPeople(set);
-    });
+    let again = 0;
+    // (not to be had: you're the stand-in for now, and it's asked for again every so often)
+    const ask = () =>
+      void loadHumans().then((set) => {
+        if (!live) return;
+        if (set) setPeople(set);
+        else again = window.setTimeout(ask, 20000);
+      });
+    ask();
     return () => {
       live = false;
+      window.clearTimeout(again);
     };
   }, []);
   const [figure, setFigure] = useState<{ human: HumanCrowd; rest: FigureRest } | null>(null);

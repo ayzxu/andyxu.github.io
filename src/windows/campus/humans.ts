@@ -64,10 +64,11 @@ const TYPES = { int8: Int8Array, uint8: Uint8Array, int16: Int16Array, uint16: U
 
 let loading: Promise<HumanSet | null> | null = null;
 
-/** The figures, fetched once (null if they can't be had) */
+/** The figures, fetched once (null if they can't be had: whoever asks next, asks again) */
 export function loadHumans(): Promise<HumanSet | null> {
   loading ??= load().catch((err) => {
     console.warn('campus: people stay simple figures;', err);
+    loading = null;
     return null;
   });
   return loading;

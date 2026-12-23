@@ -25,7 +25,7 @@ import { FarLand } from './FarLand';
 import { LAND, landPatch } from './landPatch';
 import { concretePatch, groundTexture, mottlePatch, paintGround, photoPatch, roadPhotoPatch, roofPhotoPatch, waterPatch } from './cityGround';
 import { PROPS, placeProps, propShapes } from './cityProps';
-import { chunksNear, loadChunk, onChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk, type World } from './outskirts';
+import { groundDrawn, chunksNear, loadChunk, onChunk, loadOutskirts, outskirts, setOutskirtsActive, subscribeOutskirts, unloadChunk, type Chunk, type World } from './outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry, type CoverColours, type TreeSpot } from './outskirtsGeometry';
 import { CROWN_SHAPES, TREE_DETAIL, barkPatch, coniferCrown, foliagePatch, leafyCrown, trunkGeometry } from './trees';
 import { palettes } from './palettes';
@@ -430,6 +430,7 @@ export function Outskirts({
       if (p && p !== 'loading') p.dispose();
       return;
     }
+    outskirts.drawn.delete(key);
     root.current?.remove(s.group);
     // (an instanced mesh keeps a colour buffer of its own)
     s.group.traverse((o) => (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose());
@@ -903,8 +904,11 @@ export function Outskirts({
     // still missing and start on a chunk that's in
     // (San Francisco's come in many small ones: as many as fit in a few milliseconds)
     const began = performance.now();
+    // (and flat out while there's no ground under you: just arrived, with nothing to look at, or
+    // gone faster than it comes in)
+    const rush = (x < CORE.minX || x > CORE.maxX || z < CORE.minZ || z > CORE.maxZ) && !groundDrawn(x, z);
     do todo.current.shift()?.();
-    while (bay.current && todo.current.length && performance.now() - began < 4);
+    while ((rush || bay.current) && todo.current.length && performance.now() - began < (rush ? 60 : 4));
     for (const key of s.want) {
       if (shown.current.has(key)) continue;
       const chunk = outskirts.chunks.get(key);
@@ -954,7 +958,7 @@ export function Outskirts({
       shown.current.set(key, made);
       pictures.current.set(key, null);
       // (a chunk hidden before it's finished leaves its last steps to do nothing visible)
-      todo.current.push(...build(chunk, made, picture ?? null, tile).map((work) => () => shown.current.get(key) === made && work()));
+      todo.current.push(...[...build(chunk, made, picture ?? null, tile), () => outskirts.drawn.add(key)].map((work) => () => shown.current.get(key) === made && void work()));
     }
     seeBay(still ? 0 : sim.time);
     outskirts.left = todo.current.length + (beyond.current?.far.steps.length ?? 0) + s.want.filter((key) => !shown.current.has(key)).length;

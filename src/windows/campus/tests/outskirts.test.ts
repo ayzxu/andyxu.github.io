@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { BUILDINGS, CORE, addBuildings, addPaths, buildingGeometry, clearOfBuildings, floorAt, groundAt, isFree, placeNear, regionAt, removeBuildings, removePaths, setOuterGround } from '../world';
-import { COVER, WORLDS, chunkFromRaw, chunkKeyAt, chunksNear, easedInto, onChunk, outskirts, resetOutskirts, setWorlds, unloadChunk, worldFromManifest, worldNamed, type Chunk, type World } from '../outskirts';
+import { COVER, WORLDS, chunkFromRaw, chunkKeyAt, chunksNear, easedInto, groundDrawn, onChunk, outskirts, resetOutskirts, setWorlds, unloadChunk, worldFromManifest, worldNamed, type Chunk, type World } from '../outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry } from '../outskirtsGeometry';
 import { BOUND } from '../onlineProtocol';
 import { lightingFor, seasonIn } from '../graphics';
@@ -356,5 +356,19 @@ describe('the fixtures', () => {
       // (San Francisco's are three: Lombard Street's two and Pier 39's)
       expect(have(d.id).length).toBeGreaterThan(d.id === 'sanfrancisco' ? 2 : 10);
     }
+  });
+
+  it('knows whether there\'s ground drawn under a place out in a world', () => {
+    // (nothing's known of any world yet: not that there is)
+    expect(groundDrawn(-34000, 300)).toBe(false);
+    const { sanfrancisco: w } = open();
+    const { x, z } = w.spawn!;
+    expect(groundDrawn(x, z)).toBe(false);
+    outskirts.drawn.add(chunkKeyAt(x, z)!);
+    expect(groundDrawn(x, z)).toBe(true);
+    // (where no world has a chunk there's nothing to wait for)
+    expect(groundDrawn(9e5, 9e5)).toBe(true);
+    resetOutskirts();
+    expect(outskirts.drawn.size).toBe(0);
   });
 });

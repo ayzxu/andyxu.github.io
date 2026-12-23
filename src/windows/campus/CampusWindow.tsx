@@ -32,7 +32,7 @@ import { foldWings } from './glide';
 import { CHESS_SEAT, CHESS_TABLE, CORE, LANDMARKS, floorAt, isFree, viewpointFor, type Viewpoint } from './world';
 import ChessIntro from './ChessIntro';
 import { ACTIVITIES, activityFor, type ActivityId } from './activities';
-import { loadOutskirts, outskirtPlaces, readyAt, subscribeOutskirts, worldNamed, type Place } from './outskirts';
+import { groundDrawn, loadOutskirts, outskirtPlaces, readyAt, subscribeOutskirts, worldNamed, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
 import { chessLive } from '../../lib/chessLive';
@@ -518,6 +518,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     return s;
   });
   const player = useRef<PlayerState>(first);
+  /** a link to a world, till you've been taken there (or it turns out there's no such place to go) */
+  const away = useRef(!!worldNamed(launchQuery.get('world') ?? ''));
+  /** whether there's ground under you yet: opened out beyond the campus, it has to be fetched (the loading screen waits for it) */
+  const standing = useCallback(() => {
+    const { x, z } = player.current;
+    if (x > CORE.minX && x < CORE.maxX && z > CORE.minZ && z < CORE.maxZ) return !away.current;
+    return groundDrawn(x, z);
+  }, []);
   // a link to somewhere out beyond the campus: there's no ground there to
   // stand on until its surroundings are in, so you're set down there then
   useEffect(() => {
@@ -1277,6 +1285,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       launchQuery.delete('world');
       const first = outskirtPlaces().find((g) => g.world === world)?.places[0];
       if (first) goToRef.current(farId(world, first.n));
+      else away.current = false;
     });
     return () => {
       live = false;
@@ -2238,7 +2247,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
         camera={{ fov: graphics.fov, near: 0.25, far: 3200, position: [0, 30, 0] }}
       >
-        <BootWatch boot={boot} />
+        <BootWatch boot={boot} ground={standing} />
         <CampusScene
           theme={theme}
           graphics={graphics}

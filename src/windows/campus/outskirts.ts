@@ -280,7 +280,14 @@ export function faceted(ground: (x: number, z: number) => number) {
 }
 
 /** `left`: how much of what's in reach is still to be fetched or drawn (the scene keeps it, for whoever's waiting to take a picture) */
-export const outskirts: { worlds: World[]; chunks: Map<string, Chunk>; left: number } = { worlds: [], chunks: new Map(), left: 0 };
+export const outskirts: { worlds: World[]; chunks: Map<string, Chunk>; left: number; /** the chunks whose own ground is on screen, and what stands on it (OutskirtsScene.tsx) */ drawn: Set<string> } = { worlds: [], chunks: new Map(), left: 0, drawn: new Set() };
+
+/** Whether there's ground drawn under a place out in a world: until its chunk's in, there's a hole there, and sky or sea in it */
+export const groundDrawn = (x: number, z: number): boolean => {
+  if (!outskirts.worlds.length) return false;
+  const key = chunkKeyAt(x, z);
+  return key === null || outskirts.drawn.has(key);
+};
 
 /** The chunk whose own ground answers for everything within its apron, while
     its buildings and roads are being stood on it or its meshes made: a
@@ -625,5 +632,6 @@ export function resetOutskirts() {
   starting = null;
   for (const key of [...outskirts.chunks.keys()]) unloadChunk(key);
   loading.clear();
+  outskirts.drawn.clear();
   setWorlds([], false);
 }
