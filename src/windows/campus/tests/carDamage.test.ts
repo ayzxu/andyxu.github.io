@@ -15,6 +15,7 @@ import { lookAround } from '../falls';
 import { initialPlayer } from '../runner';
 import { PITCHES, clearOfBuildings, groundAt, isFree } from '../world';
 import { network, pointOn } from '../routes';
+import { restoreRandom, seedRandom } from './seeded';
 
 /* Cars running into things: what they do to each other (a bounce, shared
    out by weight), what it does to them, and what happens when there's
@@ -41,12 +42,15 @@ const ride = (back: number, speed: number, aside = 0): RideState => {
 const v = (r: RideState) => ({ x: -Math.sin(r.heading) * r.speed + r.kx, z: -Math.cos(r.heading) * r.speed + r.kz });
 const on = (p: { x: number; z: number }) => p.x * field.ux + p.z * field.uz;
 
+// (the same traffic every run; SEED=n for another lot)
 beforeEach(() => {
+  seedRandom(Number(process.env.SEED ?? 1));
   cars.length = people.length = 0;
   resetJack();
   resetBlasts();
 });
 afterEach(() => {
+  restoreRandom();
   cars.length = people.length = 0;
   resetJack();
   resetBlasts();
@@ -215,6 +219,8 @@ describe('driving into one', () => {
 
   it('gets back in its lane afterwards, driving there rather than sliding across', () => {
     const net = network(true);
+    // (this lot has three knocked round to face the wall beside the road: they back up and pull out)
+    seedRandom(2);
     let gaveUp = 0;
     for (let n = 0; n < 16; n++) {
       const c = newCar();
@@ -250,7 +256,7 @@ describe('driving into one', () => {
       pointOn(net.routes[c.route], c.d, p);
       if (back) expect(Math.hypot(c.x - p.x, c.z - p.z)).toBeLessThan(net.routes[c.route].half + 2);
     }
-    expect(gaveUp).toBeLessThan(3);
+    expect(gaveUp).toBe(0);
   });
 });
 

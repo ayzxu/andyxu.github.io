@@ -107,6 +107,10 @@ export type Car = {
   vy: number;
   /** finding its way back to its lane after that, 0 … 1 (it's there, or never will be) */
   back: number;
+  /** nose up to a wall on its way there: reversing out, for this much longer (s) */
+  reversing: number;
+  /** how sharply it's making for its lane, since (1 … 0: straight across the road to it, easing back to a gentle slant) */
+  tight: number;
   /** what running into things has done to it (nothing yet: none) */
   harm: Harm | null;
   /** its ride's moving it this frame, not the traffic (carjack.ts) */
@@ -194,6 +198,7 @@ export function placeCar(c: Car, net: Network, route: number, d: number) {
   c.kx = c.kz = c.kw = c.hop = c.vy = 0;
   c.loose = c.held = c.extra = false;
   c.back = 1;
+  c.reversing = c.tight = 0;
   c.harm = null;
   c.braking = false;
   c.driven = c.parked = false;
@@ -236,6 +241,8 @@ export function newCar(): Car {
     hop: 0,
     vy: 0,
     back: 1,
+    reversing: 0,
+    tight: 0,
     harm: null,
     held: false,
     extra: false,
@@ -457,7 +464,7 @@ export function driveCars(dt: number, blockers: Hazard[]) {
     /* speed up gently, brake harder; the body pitches on its springs */
     const before = c.speed;
     // (shaken up: a moment before it's off again, and gently at first)
-    if (c.back < 1) want = c.hazard > 2 ? 0 : Math.min(want, 4.5);
+    if (c.back < 1) want = c.hazard > 2 ? 0 : c.reversing > 0 ? BACKS_OUT : Math.min(want, 4.5);
     c.braking = want < c.speed - 0.3;
     c.speed += Math.max(-7 * dt, Math.min(2.6 * dt, want - c.speed));
     c.speed = Math.max(0, c.speed);
@@ -500,30 +507,45 @@ export function driveCars(dt: number, blockers: Hazard[]) {
 /** Seconds it'll spend trying to get back on the road before it's left where it is */
 const GIVES_UP = 14;
 
+/** how fast it reverses off a wall it's come up against (m/s), and for how long at a time (s) */
+const BACKS_OUT = 2.2;
+const BACKING = 1.7;
+/** and how long after that it's still swinging its nose out toward the road (s): the way it was going there's a wall */
+const SWINGS_OUT = 5;
+
 /** Knocked off its line: driven back to it, steering for a point a little way
-    along its lane, round in a circle first if it's been left facing the wrong way */
+    along its lane, round in a circle first if it's been left facing the wrong
+    way, and backing up and having another go if there's a wall in its way */
 function rejoin(net: Network, c: Car, t: CarType, dt: number) {
   target(net, c, p);
   const off = Math.hypot(p.x - c.x, p.z - c.z);
   const [ux, uz] = [p.ux * c.dir, p.uz * c.dir];
   // (far enough along that it can't be stuck going round and round it)
-  const far = 5 + Math.min(4, off * 1.2);
+  const far = (5 + Math.min(4, off * 1.2)) * (1 - 0.8 * c.tight);
   const past = (c.x - p.x) * ux + (c.z - p.z) * uz;
   const ax = p.x + ux * (far + Math.max(0, past)) - c.x;
   const az = p.z + uz * (far + Math.max(0, past)) - c.z;
   const turn = Math.atan2(ax, az) - c.yaw;
   const err = Math.atan2(Math.sin(turn), Math.cos(turn));
-  const steer = Math.max(-0.62, Math.min(0.62, err * 1.4));
+  // (the wheels the other way in reverse: it comes round to the same side)
+  const gear = c.reversing > 0 ? -1 : 1;
+  const steer = gear * Math.max(-0.62, Math.min(0.62, err * 1.4));
   c.steer += (steer - c.steer) * Math.min(1, dt * 5);
-  c.yawRate = (c.speed * Math.tan(c.steer)) / t.wheelbase;
+  c.yawRate = (gear * c.speed * Math.tan(c.steer)) / t.wheelbase;
   c.yaw += c.yawRate * dt;
   c.lean += (0 - c.lean) * Math.min(1, dt * 4);
   const fx = Math.sin(c.yaw);
   const fz = Math.cos(c.yaw);
   const nose = t.len / 2 - t.wid / 2;
-  if (c.speed > 0.3 && !clearOfBuildings(c.x + fx * nose, c.z + fz * nose, t.wid / 2 - 0.3, c.y)) c.back = 1.01;
-  c.x += fx * c.speed * dt;
-  c.z += fz * c.speed * dt;
+  // (whichever end's going first: a wall in front of it, it stops and changes gear)
+  if (gear < 0) c.rolled -= 2 * c.speed * dt;
+  const walled = c.speed > 0.3 && !clearOfBuildings(c.x + fx * nose * gear, c.z + fz * nose * gear, t.wid / 2 - 0.3, c.y);
+  c.reversing = walled ? (gear > 0 ? BACKING : 0) : Math.max(0, c.reversing - dt);
+  if (walled && gear > 0) c.tight = 1;
+  else if (c.reversing === 0) c.tight = Math.max(0, c.tight - dt / SWINGS_OUT);
+  if (walled || (gear < 0 && c.reversing === 0)) c.speed = 0;
+  c.x += fx * gear * c.speed * dt;
+  c.z += fz * gear * c.speed * dt;
   // (it's as far along the road as it's got, not as far as it's driven)
   advance(net, c, Math.min(1.5 * c.speed * dt + 0.01, Math.max(0, past)));
   if (off < 0.45 && fx * ux + fz * uz > 0.95) c.back = 1;
@@ -768,6 +790,7 @@ function slide(net: Network, c: Car, dt: number) {
   }
   c.d = d;
   c.back = 0;
+  c.reversing = c.tight = 0;
   target(net, c, tp);
   // (too far off it, or something in the way: there it stays)
   const off = Math.hypot(tp.x - c.x, tp.z - c.z);
