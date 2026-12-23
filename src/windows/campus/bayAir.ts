@@ -34,21 +34,23 @@ export function bayLight(l: Lighting, time: TimeOfDay): Lighting {
 export const airReach = (distance: number, climate?: Climate) => (climate === 'bay' ? distance * (16500 / 3200) : distance);
 export const farPlane = (distance: number, climate?: Climate) => (climate === 'bay' ? Math.max(distance * 1.06 + 40, distance * 17) : distance * 1.06 + 40);
 
-/** How much fog there is at each time of day: how thick, and how high its top stands in the Gate (m) */
-export const FOG: Record<TimeOfDay, { thick: number; top: number; inland: number }> = {
-  morning: { thick: 0.95, top: 150, inland: 0.72 },
-  afternoon: { thick: 0.7, top: 62, inland: 0.1 },
-  golden: { thick: 0.85, top: 104, inland: 0.12 },
-  night: { thick: 0.8, top: 120, inland: 0.55 },
+/** How much fog there is at each time of day: how thick, how high its top
+    stands in the Gate (m), how far in over the city it's come, and where on
+    the ocean it starts (how far in from the beach, m: less than 0 is out at sea) */
+export const FOG: Record<TimeOfDay, { thick: number; top: number; inland: number; shore: number }> = {
+  morning: { thick: 0.95, top: 150, inland: 0.72, shore: 2160 },
+  afternoon: { thick: 0.7, top: 62, inland: 0.1, shore: -2300 },
+  golden: { thick: 0.85, top: 104, inland: 0.12, shore: -1200 },
+  night: { thick: 0.8, top: 120, inland: 0.55, shore: 1200 },
 };
 
 const smooth = (a: number, b: number, v: number) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-/** Where the bank lies (the city's own metres), 0…1: all over the ocean, a tongue in through the Gate, and over the Sunset as far as `inland` lets it */
-const cover = (x: number, z: number, inland: number) => {
-  const ocean = smooth(-6900 + 3000 * inland, -9400 + 3000 * inland, x + Math.max(0, z - 3000) * 0.15);
+/** Where the bank lies (the city's own metres), 0…1: all over the ocean, a tongue in through the Gate, and over the Sunset as far as `shore` lets it */
+const cover = (x: number, z: number, inland: number, shore: number) => {
+  const ocean = smooth(-6900 + shore, -9400 + shore, x + Math.max(0, z - 3000) * 0.15);
   // (the strait's middle, running in from the west-south-west)
   const along = smooth(-1200 - 2200 * (1 - inland), -5600, x);
   const middle = -4480 - (x + 5200) * 0.17;
@@ -63,7 +65,7 @@ const lump = (x: number, z: number, t: number) => 0.5 + 0.25 * Math.sin(x * 0.00
 /** How deep in the fog a place is, 0…1 (x in the campus's frame, `dx` the city's shift) */
 export function fogAt(x: number, y: number, z: number, t: number, time: TimeOfDay, dx: number): number {
   const f = FOG[time];
-  const k = cover(x - dx, z, f.inland);
+  const k = cover(x - dx, z, f.inland, f.shore);
   if (k <= 0.02) return 0;
   const top = f.top * (0.35 + 0.65 * k) * (0.72 + 0.5 * lump(x - dx, z, t));
   return k * f.thick * (1 - smooth(top - 30, top + 8, y));
@@ -144,6 +146,7 @@ export class BayFogPass extends Pass {
         uTop: { value: 0 },
         uThick: { value: 0 },
         uInland: { value: 0 },
+        uShore: { value: 0 },
         uSun: { value: new THREE.Vector3() },
         uGlow: { value: new THREE.Color() },
         uShade: { value: new THREE.Color() },
@@ -156,11 +159,11 @@ export class BayFogPass extends Pass {
         varying vec2 vUv;
         uniform sampler2D tDepth; uniform float uNear; uniform float uFar;
         uniform sampler2D uNoise; uniform mat4 uView; uniform vec2 uRay; uniform vec3 uEyeAt;
-        uniform float uTime; uniform float uTop; uniform float uThick; uniform float uInland;
+        uniform float uTime; uniform float uTop; uniform float uThick; uniform float uInland; uniform float uShore;
         uniform vec3 uSun; uniform vec3 uGlow; uniform vec3 uShade; uniform vec3 uLit; uniform vec2 uHaze; uniform vec3 uHazeColour;
         ${FAR_OFF}
         float cover(vec2 p) {
-          float ocean = 1.0 - smoothstep(-9400.0 + 3000.0 * uInland, -6900.0 + 3000.0 * uInland, p.x + max(0.0, p.y - 3000.0) * 0.15);
+          float ocean = 1.0 - smoothstep(-9400.0 + uShore, -6900.0 + uShore, p.x + max(0.0, p.y - 3000.0) * 0.15);
           float along = 1.0 - smoothstep(-5600.0, -1200.0 - 2200.0 * (1.0 - uInland), p.x);
           float middle = -4480.0 - (p.x + 5200.0) * 0.17;
           float width = 900.0 + max(0.0, -5200.0 - p.x) * 0.6;
@@ -268,6 +271,7 @@ export class BayFogPass extends Pass {
     u.uTop.value += (want.top - u.uTop.value) * k;
     u.uThick.value += (want.thick - u.uThick.value) * k;
     u.uInland.value += (want.inland - u.uInland.value) * k;
+    u.uShore.value += (want.shore - u.uShore.value) * k;
     const cam = this.camera;
     u.uEyeAt.value.set(cam.position.x - dx, cam.position.y, cam.position.z);
     // lit by the sun on top, by the sky beneath

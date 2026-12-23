@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WORLDS, chunkFromRaw, resetOutskirts, setWorlds, worldFromManifest, type Chunk, type World } from '../outskirts';
-import { groundAt, standAt } from '../world';
+import { floorAt, groundAt, standAt } from '../world';
 import { planChunk } from '../city';
 import { newSheets, raise } from '../bayCity';
 import { bayIcons } from '../bayIcons';
@@ -77,6 +77,22 @@ describe('San Francisco', () => {
           g.dispose();
         }
       }
+  });
+
+  it('keeps your feet on its steepest streets', () => {
+    const { chunks } = open();
+    let steep = 0;
+    for (const c of chunks)
+      for (const s of c.strips) {
+        const len = Math.hypot(s.bx - s.ax, s.bz - s.az);
+        if (!s.road || s.bridge || len < 3 || Math.abs(s.yb - s.ya) / len < 0.14) continue;
+        const [x, z] = [(s.ax + s.bx) / 2, (s.az + s.bz) / 2];
+        // (another street, or the pavement of one, may cross it a little higher)
+        if (c.strips.some((o) => o !== s && Math.hypot((o.ax + o.bx) / 2 - x, (o.az + o.bz) / 2 - z) < o.half + 9 && Math.abs((o.bx - o.ax) * (s.bz - s.az) - (o.bz - o.az) * (s.bx - s.ax)) > 0.3 * len * Math.hypot(o.bx - o.ax, o.bz - o.az))) continue;
+        steep++;
+        expect(Math.abs(floorAt(x, z).y - (s.ya + s.yb) / 2)).toBeLessThan(0.3);
+      }
+    expect(steep).toBeGreaterThan(20);
   });
 
   it("winds Lombard's crooked block down one lane, in brick", () => {

@@ -2,7 +2,7 @@
 
 Turns any patch of the map, up to a whole city, into a world the campus engine can stream: ground, water, buildings, roads, bridges and trees, cut into 256 m chunks that load as you get near them and are let go behind you.
 
-The 3D campus is one hand-finished map (`src/data/campus.json`, built by `tools/campus`). Everything beyond it comes from here: today all of Pittsburgh round the campus, and San Jose.
+The 3D campus is one hand-finished map (`src/data/campus.json`, built by `tools/campus`). Everything beyond it comes from here: today all of Pittsburgh round the campus, San Jose, and San Francisco.
 
 The built files are too big for this repo (a city is tens of megabytes). They live in a repo of their own, `world-data`, which GitHub Pages serves under the site's address at `/world-data/`.
 
@@ -43,10 +43,10 @@ The built files are too big for this repo (a city is tens of megabytes). They li
 4. Refresh the few chunks the tests keep in this repo, if a world they use changed:
 
    ```sh
-   node tools/world/make-fixtures.mjs
+   node tools/world/make-fixtures.mjs [<data dir> [<id>]]
    ```
 
-Everything needs only Node. A build is deterministic for the same cache.
+Everything needs only Node, but for a measured city (below), which needs Python to fetch. A build is deterministic for the same cache.
 
 ## Location options
 
@@ -64,6 +64,17 @@ Everything needs only Node. A build is deterministic for the same cache.
 | `autoPlaces` | `{ "first": "<name>", "max": 8 }`: add named schools, parks and libraries to the Go to… menu, the biggest first. |
 | `places` | Named spots for the Go to… menu: `{ "find": "<name on the map>" }`, or `n`, `lat`, `lon` with `look: [lat, lon]` or `shore: true` (stand on the nearest bank, facing the water). Long bridges named "… Bridge" are added by themselves. |
 | `spawn` | The place a link to the world opens on. Defaults to the first. |
+| `lidar`, `dem`, `ustopo` | What a measured city is fetched from (below). |
+| `cell`, `coarse` | Metres between a chunk's heights (16), and between those the manifest carries for the whole region (128). San Francisco's hills want 8 and 64. |
+| `sea` | The sea's level, for a place on one: its water is all at that height, and the engine draws it with waves. |
+| `widths` | Road widths in metres, by kind of road or by a road's own name. The rest are fitted to the room between the buildings either side, and a one-way street that winds down its block is one car wide. |
+| `steel` | Names of bridges with nothing drawn under the deck, because the engine hangs them from its own towers. |
+| `whole` | Names of buildings to keep as one outline, whatever parts the map has them in. |
+| `icons` | Names of the buildings the engine makes by hand (`bayIcons.ts`): their outline, ground and height go in the manifest, to be seen from anywhere. |
+| `quarters` | `{ "s": "<letter>", "ring": [[x, z], …] }`: which part of town a building is in, for the engine to dress it by. |
+| `skyline` | Buildings at least this tall (m) are listed in `skyline.json`, for the far view. The rest go in as plain boxes (`town.bin`), and the trees in `woods.bin`. |
+| `horizon` | `{ "reach": <km>, "zoom", "cell" }`: the land for this far round, coarsely, for the hills past the edge. |
+| `bridgePlaces` | How many long bridges are added to Go to… by themselves (4). |
 
 ## What the builder decides
 
@@ -72,8 +83,25 @@ Everything needs only Node. A build is deterministic for the same cache.
 - **Water** sits at the level the elevation data gives it; the ground under it is dug out a metre, so you wade in up to the waist.
 - **Roads** are graded into the hillside, and cut exactly at chunk edges so each chunk's roads lie on its own ground.
 - **Bridges** mapped as several ways are joined into one run and kept whole in one chunk. Over water, the deck climbs from the ground at each end to a level span 13 m above the water. `bridge:structure=truss` gets steel.
-- **Building heights** come from `height`, then `building:levels`, then a default for the kind of building. Nothing is measured from LiDAR, unlike the campus.
+- **Building heights** come from `height`, then `building:levels`, then a default for the kind of building. A measured city (below) has its real ones instead.
 - **Left out**: tunnels, pavements mapped beside their road, crossings, driveways and parking aisles, railways.
+
+## A measured city
+
+San Francisco is built from what a laser saw, not from guesses: each building's height, the tiers a tower steps up in, whether a roof is pitched and which way, every bridge's deck, and each tree's height and spread (`measure.mjs`). Everything comes from open buckets, so nothing leans on a shared query service. In a Python environment with `numpy laspy lazrs requests rasterio pyarrow shapely pikepdf pillow pyproj`:
+
+```sh
+node tools/world/fetch-world.mjs sanfrancisco --no-osm   # terrain round about, for the horizon
+python3 tools/world/fetch-overture.py sanfrancisco       # the map, with the sea, building parts and piers
+python3 tools/world/fetch-dem.py sanfrancisco            # bare ground at a metre
+python3 tools/world/fetch-lidar.py sanfrancisco          # the surface, a metre a cell
+python3 -I tools/world/fetch-ustopo.py sanfrancisco      # the ground from the air, at 1.5 m a pixel
+node --max-old-space-size=8192 tools/world/build-world.mjs sanfrancisco
+```
+
+`fetch-ustopo.py` stands in for `fetch-aerial.mjs` where the USGS's imagery service can't be reached. The service's own photographs are sharper (about 0.6 m), and go in the same place.
+
+The engine's half is in the `bay*.ts` files: houses and towers (`bayCity`), landmarks (`bayIcons`, `bayBridges`, `baySights`), streets, the far view (`bayFar`), the sea (`baySea`), fog and light (`bayAir`), and the people, boats and cable cars (`bayLife`). They run for a world marked `bay` in `WORLDS`.
 
 ## Where it plugs into the site
 
@@ -81,7 +109,7 @@ Everything needs only Node. A build is deterministic for the same cache.
 - `src/windows/campus/OutskirtsScene.tsx` draws the chunks within the render distance, one meshing step a frame, each in a group at its own corner.
 - `src/windows/campus/world.ts` has the hooks: `setOuterGround`, `addBuildings`, `removeBuildings`, `addPaths`, `removePaths`.
 
-Every world shares the campus's one frame of metres, so a world that isn't round the campus is moved well clear of it by whole chunks. San Jose sits 16,384 m east. A world appears in the Go to… menu under its `menu` heading, and `/cmu/?world=<id>` opens straight onto its spawn.
+Every world shares the campus's one frame of metres, so a world that isn't round the campus is moved well clear of it by whole chunks. San Jose sits 16,384 m east, and San Francisco 32,768 m west. A world appears in the Go to… menu under its `menu` heading, and `/cmu/?world=<id>` opens straight onto its spawn.
 
 For work on this machine, `public/world-data` is a link (gitignored) to the checkout of `world-data`.
 

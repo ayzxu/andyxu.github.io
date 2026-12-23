@@ -185,7 +185,20 @@ function seaMaterial(setting: WaterSetting, uniforms: Record<string, { value: un
         ${mirror ? 'uniform sampler2D uMirror; varying vec4 vMirror;' : ''}
         varying vec3 vSea; varying float vOpen;
         vec2 sSlope; float sFoam; float sGust;
-        vec3 sTap(float size, vec2 drift) { return texture2D(uChop, (vSea.xz + drift * uTime) / size).rgb * 2.0 - 1.0; }`,
+        vec3 sTap(float size, vec2 drift) { return texture2D(uChop, (vSea.xz + drift * uTime) / size).rgb * 2.0 - 1.0; }
+        // a whitecap: one to a cell at most, breaking, spreading and gone in a few seconds
+        vec3 sHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+        float sCap(vec2 at, float cell, float chance, float ragged) {
+          vec2 q = at / cell;
+          vec2 i = floor(q);
+          float beat = uTime * (0.16 + 0.1 * sHash(vec3(i, 3.0)).x) + sHash(vec3(i, 9.0)).y * 7.0;
+          vec3 h = sHash(vec3(i, 20.0 + mod(floor(beat), 500.0)));
+          float age = fract(beat);
+          vec2 d = (fract(q) - 0.5 - (h.xy - 0.5) * 0.45) * cell;
+          d = vec2(d.x + 0.25 * d.y * (h.x - 0.5), d.y);
+          float reach = length(d / (cell * vec2(0.055 + 0.05 * age, 0.16 + 0.08 * h.y)));
+          return step(h.z, chance) * (1.0 - smoothstep(0.35, 1.0, reach + ragged)) * smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.3, 1.0, age));
+        }`,
       )
       .replace(
         '#include <map_fragment>',
@@ -217,10 +230,10 @@ function seaMaterial(setting: WaterSetting, uniforms: Record<string, { value: un
             ? `// white horses, where it blows
         vec3 sFine = texture2D(uChop, vec2(vSea.x * 0.7, vSea.z) / 3.1 + vec2(uTime * 0.05, 0.0)).rgb * 2.0 - 1.0;
         float sWeb = smoothstep(0.05, 0.42, abs(sFine.z) * 0.6 + sA.z * 0.5 + 0.12);
-        // (small ones and few of them inside the Gate: only where a gust's on the water)
-        float sCrest = sA.z * 0.62 + sB.z * 0.3 + sFine.z * 0.34;
-        float sCalm = 1.0 - vOpen;
-        sFoam = smoothstep(0.66 + 0.16 * sCalm, 0.9 + 0.12 * sCalm, sCrest + (sGust - 0.5) * 0.9) * mix(1.0, sWeb, sNear) * (1.0 - smoothstep(500.0, 1800.0, sAway)) * mix(0.8, 0.55, sCalm);
+        // (few of them inside the Gate: only where a gust's on the water)
+        float sBlow = smoothstep(0.46, 0.68, sGust + 0.12 * vOpen) * mix(0.16, 0.5, vOpen);
+        float sRag = 0.55 * (0.5 - 0.5 * sFine.z) + 0.25 * sD.z;
+        sFoam = max(sCap(vSea.xz + 3.7, 6.5, sBlow * 0.7, sRag), sCap(vSea.xz * vec2(0.93, 1.0), 15.0, sBlow, sRag)) * (1.0 - smoothstep(350.0, 1100.0, sAway)) * 0.85;
         // a line of it along the shore, and on the ocean side the breakers coming in
         float sLace = 0.5 + 0.5 * (sA.z * 0.6 + sB.z * 0.6);
         sFoam = max(sFoam, (1.0 - smoothstep(2.0, 11.0, sOff + sB.z * 5.0 + 2.0 * sin(uTime * 0.7 + vSea.z * 0.05))) * smoothstep(0.3, 0.75, sLace) * mix(0.35, 1.0, sWeb) * mix(0.0, 0.75, smoothstep(0.05, 0.5, vOpen)));
@@ -249,10 +262,10 @@ function seaMaterial(setting: WaterSetting, uniforms: Record<string, { value: un
         `#include <lights_fragment_maps>
         #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
           #ifdef ENVMAP_TYPE_PMREM
-            // what a rough sea gives back: never the ground, and more of the sky overhead than of the pale edge of it
+            // what a rough sea gives back: never the ground, more of the sky overhead than of the pale edge of it, and no cloud's outline
             vec3 sBack = transformDirectionByInverseViewMatrix(reflect(-geometryViewDir, geometryNormal), viewMatrix);
             sBack = normalize(vec3(sBack.x, abs(sBack.y) + 0.16, sBack.z));
-            radiance = textureLod(envMap, envMapRotation * sBack, roughnessToMip(material.roughness)).rgb * envMapIntensity;
+            radiance = textureLod(envMap, envMapRotation * sBack, roughnessToMip(max(material.roughness, 0.34))).rgb * envMapIntensity;
           #endif
           // (the bay's silty: it never quite gives back the sky's own blue)
           radiance = mix(radiance, dot(radiance, vec3(0.3, 0.55, 0.15)) * vec3(0.9, 1.02, 1.0), 0.38);

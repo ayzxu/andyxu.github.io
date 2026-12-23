@@ -1747,18 +1747,46 @@ export function floorAt(x: number, z: number, y = Infinity): { y: number; deck: 
   // (a pavement stops where another road's carriageway crosses it)
   let paved = -Infinity;
   let inRoad = false;
+  // A strip's round ends lap over the next one: up a steep street that's the
+  // road from half its width further up the hill, so they only count where
+  // nothing's beside you (the outside of a bend). (The campus's own streets
+  // keep them: everything on it is set down on the floor as it is.) On the
+  // ground, on a bridge, and on the pavement:
+  const hills = x < CORE.minX || x > CORE.maxX || z < CORE.minZ || z > CORE.maxZ;
+  const ends = [-Infinity, -Infinity, -Infinity];
+  const beside = [false, false, false];
   for (const s of stripGrid.at(x, z)) {
     const { d, t } = toSegment(x, z, s.ax, s.az, s.bx, s.bz);
     const top = s.ya + (s.yb - s.ya) * t;
+    const end = hills && (t <= 0 || t >= 1);
     if (d > s.half) {
-      if (s.kerb && d < s.half + s.kerb) paved = Math.max(paved, pavementTop(top, ground, (d - s.half) / s.kerb));
+      if (!s.kerb || d >= s.half + s.kerb) continue;
+      const up = pavementTop(top, ground, (d - s.half) / s.kerb);
+      if (end) ends[2] = Math.max(ends[2], up);
+      else {
+        paved = Math.max(paved, up);
+        beside[2] = true;
+      }
       continue;
     }
     if (s.road && !s.bridge) inRoad = true;
-    if ((s.bridge && top > y + STEP) || top <= floor) continue;
+    if (s.bridge && top > y + STEP) continue;
+    const k = s.bridge ? 1 : 0;
+    if (end) {
+      ends[k] = Math.max(ends[k], top);
+      continue;
+    }
+    beside[k] = true;
+    if (top <= floor) continue;
     floor = top;
     deck = s.bridge && top > ground + 1;
   }
+  for (const k of [0, 1])
+    if (!beside[k] && ends[k] > floor) {
+      floor = ends[k];
+      deck = k === 1 && floor > ground + 1;
+    }
+  if (!beside[2]) paved = ends[2];
   if (!inRoad && paved > floor) floor = paved;
   if (floor < ground + LOT_LIFT && lotGrid.at(x, z).some((ring) => inRing(x, z, ring))) floor = ground + LOT_LIFT;
   // a stand's tier, if it's no more than a step up (blocks.ts)

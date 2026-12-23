@@ -7,7 +7,7 @@ set on S3, public domain) for a location that names one in its JSON:
     "lidar": { "ept": "CA_SanFrancisco_1_B23", "depth": 8 }
 
 and writes rasters a metre a cell in the location's own frame (x east, z
-south, metres from its origin) into cache/<id>/lidar/, for measure-lidar.py:
+south, metres from its origin) into cache/<id>/lidar/, for measure.mjs:
 
     top.npy       the highest thing in each cell (m above sea level), NaN where nothing was hit
     ground.npy    the lowest return classed as ground, NaN where there's none
