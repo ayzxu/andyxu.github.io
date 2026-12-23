@@ -78,8 +78,12 @@ export type ReplayOpts = {
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const turn = (a: number, b: number, k: number) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
 
-/** Someone who'd rather things didn't lurch about: no replays for them */
-export const noReplays = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Whether plays are shown again at all: a setting (Highlight replays), and
+    only that. (It used to be the system's reduced motion too, so on a
+    machine set to that there never was one, and nothing to say why. With it
+    on, the camera's still spared the jolts: CampusScene.tsx arenaCamera.) */
+export const replays = { on: true };
+export const noReplays = () => !replays.on;
 
 export function makeReplay(o: ReplayOpts) {
   const tape: Frame[] = [];
