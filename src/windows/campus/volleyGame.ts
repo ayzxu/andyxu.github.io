@@ -1416,7 +1416,7 @@ function run(w: Person, vel: Vel, tx: number, tz: number, speed: number, dt: num
   p.pace = Math.hypot(vel.vx, vel.vz);
   // (at a shuffle they face it; the faster they go, the more they open up
   // and run, the eyes still on it)
-  const open = shuffle ? smooth01((p.pace - 2.6) / 1.8) * smooth01((d - 0.7) / 0.9) : smooth01((p.pace - 0.8) / 0.9) * smooth01((d - 0.25) / 0.5);
+  const open = shuffle ? smooth01((p.pace - 1.9) / 1.4) * smooth01((d - 0.6) / 0.7) : smooth01((p.pace - 0.8) / 0.9) * smooth01((d - 0.25) / 0.5);
   w.home[2] = open > 0 && p.pace > 0.05 ? openTo(p.face, Math.atan2(vel.vx, vel.vz), w.yaw, open) : p.face;
 }
 
@@ -3805,8 +3805,8 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
 const attacking = () => volley.phase === 'rally' && !!S.f?.live && S.next.team === 0 && S.next.n > 1;
 
 /** A run of yours has gone on this long (s) before you turn to it, and this long going back: till then it's a shuffle, or a back-pedal */
-const TURN_IN = 0.1;
-const TURN_BACK = 0.3;
+const TURN_IN = 0.08;
+const TURN_BACK = 0.08;
 /** Going up to hit, you're square to the net from this long before the ball's there (s): the last two steps of the run in, and the jump */
 const SQUARE_UP = 0.95;
 
