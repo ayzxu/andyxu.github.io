@@ -9,9 +9,10 @@
 import * as THREE from 'three';
 import { makeBayLook, type BayLook } from './bayLook';
 import { newSheets, raise, type BayCtx } from './bayCity';
-import { crosswalks, pavements, streetsOf, tracks } from './bayStreets';
+import { crosswalks, pavements, streetsOf, tracks, turntables } from './bayStreets';
 import { BAY_PROPS, bayShapes, palmHere, standing, type BayProp, type Stand } from './bayProps';
 import { bayIcons } from './bayIcons';
+import { lampMaterial, poolMaterial, streetLights } from './bayLamps';
 import { onChunk, type Chunk } from './outskirts';
 import type { Planned } from './city';
 import type { V2 } from './bayMesh';
@@ -28,6 +29,9 @@ export type BayKit = {
   shapes: Record<BayProp, THREE.BufferGeometry>;
   props: THREE.MeshStandardMaterial;
   wires: THREE.LineBasicMaterial;
+  /** its lamps' light: the glow, and what falls on the road */
+  glow: THREE.Material;
+  pool: THREE.Material;
   dispose(): void;
 };
 
@@ -36,16 +40,21 @@ export function makeBay(aniso: number, modern: boolean, detail: boolean): BayKit
   const shapes = bayShapes();
   const props = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.12, envMapIntensity: 1.6 });
   const wires = new THREE.LineBasicMaterial({ color: '#23262a', transparent: true, opacity: 0.55, depthWrite: false });
+  const [glow, pool] = [lampMaterial(), poolMaterial()];
   return {
     look,
     shapes,
     props,
     wires,
+    glow,
+    pool,
     dispose() {
       look.dispose();
       for (const g of Object.values(shapes)) g.dispose();
       props.dispose();
       wires.dispose();
+      glow.dispose();
+      pool.dispose();
     },
   };
 }
@@ -71,6 +80,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
   const group = new THREE.Group();
   group.matrixAutoUpdate = false;
   const geometries: THREE.BufferGeometry[] = [];
+  let lit: { dispose(): void }[] = [];
   const add = (g: THREE.BufferGeometry | null, material: THREE.Material, cast: boolean) => {
     if (!g) return;
     geometries.push(g);
@@ -85,6 +95,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
     pavements(S, chunk, streets, near);
     crosswalks(S, chunk, streets);
     tracks(S, chunk);
+    turntables(S, chunk);
     own.about(ctx, chunk);
     const { stands, wires } = standing(chunk, plan, streets, cuts, chunk.world.def.dx, chunk.world.def.dz);
     const { look, shapes, props } = kit;
@@ -118,6 +129,11 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
       mesh.computeBoundingSphere();
       group.add(mesh);
     }
+    const lights = mono ? null : streetLights(stands, [chunk.x0, chunk.z0], kit.glow, kit.pool);
+    if (lights) {
+      group.add(...lights.things);
+      lit = lights.own;
+    }
     if (near && wires.length) {
       const g = new THREE.BufferGeometry();
       const pos = new Float32Array(wires.length);
@@ -146,7 +162,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
       group,
       dispose() {
         group.traverse((o) => (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose());
-        for (const g of geometries) g.dispose();
+        for (const g of [...geometries, ...lit]) g.dispose();
       },
     });
   });

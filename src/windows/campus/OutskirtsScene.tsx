@@ -32,6 +32,7 @@ import { palettes } from './palettes';
 import { BAY_FULL, bayLeaf, bayTree, buildBay, makeBay, type BayKit, type BayShown } from './bayScene';
 import { drawn as bayStrips } from './bayStreets';
 import { makeBayFar, standing, type BayFar } from './bayFar';
+import { hazeTurned } from './bayAir';
 import { BEACH_EAST, beachSand, makeSea, type BaySea } from './baySea';
 import { makeBayLife, type BayLife } from './bayLife';
 import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, SNOW, snowPatch, type GrassField } from './materials';
@@ -958,8 +959,12 @@ export function Outskirts({
     seeBay(still ? 0 : sim.time);
     outskirts.left = todo.current.length + (beyond.current?.far.steps.length ?? 0) + s.want.filter((key) => !shown.current.has(key)).length;
     materials.city.night(light.current?.night ?? 0);
-    bay.current?.look.night(light.current?.night ?? 0);
-    LAND.uDusk.value = Math.min(1, (light.current?.night ?? 0) / 0.18);
+    if (bay.current) {
+      const { look, glow, pool } = bay.current;
+      look.night(light.current?.night ?? 0);
+      glow.visible = pool.visible = (light.current?.night ?? 0) > 0.3;
+    }
+    LAND.uDusk.value = hazeTurned.on ? 0 : Math.min(1, (light.current?.night ?? 0) / 0.18);
     if (!still) waterTime.value = sim.time;
   });
 

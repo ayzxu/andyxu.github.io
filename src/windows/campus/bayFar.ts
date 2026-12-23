@@ -14,6 +14,7 @@
 
 import * as THREE from 'three';
 import { LAND } from './landPatch';
+import { LAMP_LIGHT, lampMaterial } from './bayLamps';
 import { GRAND_BRIDGES, inBridge, type Works } from './bayBridges';
 import { GRAND_BUILDINGS } from './bayIcons';
 import { inSight, SIGHTS } from './baySights';
@@ -191,36 +192,6 @@ function thinMaterial(uPixel: { value: number }) {
   return m;
 }
 
-/** Lamps, far or near: a glow that's never smaller than a pixel or two, lit by night */
-function lampMaterial(uNight: { value: number }, uHeight: { value: number }) {
-  return new THREE.ShaderMaterial({
-    uniforms: { uNight, uHeight },
-    vertexShader: `
-      attribute vec3 color; uniform float uHeight; varying vec3 vC; varying float vFade;
-      void main() {
-        vec4 at = modelViewMatrix * vec4(position, 1.0);
-        float away = length(at.xyz);
-        gl_Position = projectionMatrix * at;
-        float px = 1.5 * uHeight / max(1.0, away);
-        gl_PointSize = clamp(px, 2.2, 90.0);
-        vFade = min(1.0, px / 2.2 + 0.4) * (1.0 - smoothstep(7000.0, 13000.0, away));
-        vC = color;
-      }`,
-    fragmentShader: `
-      uniform float uNight; varying vec3 vC; varying float vFade;
-      void main() {
-        float d = length(gl_PointCoord - 0.5) * 2.0;
-        float a = pow(max(0.0, 1.0 - d), 1.8) * vFade * uNight;
-        if (a < 0.004) discard;
-        gl_FragColor = vec4(vC * a * 1.6, a);
-        #include <colorspace_fragment>
-      }`,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-}
-
 type SkyBlocks = Record<string, number[][]>;
 
 /* The hills far round the bay are drawn on a wide net of heights: what grows
@@ -249,10 +220,9 @@ export function makeBayFar(world: World, look: BayLook, detail: boolean, mono: b
   let live = true;
   const steps: (() => void)[] = [];
   const uPixel = { value: 0.0006 };
-  const uNight = { value: 0 };
-  const uHeight = { value: 900 };
+  const { uNight, uHeight } = LAMP_LIGHT;
   const lines = thinMaterial(uPixel);
-  const lamps = lampMaterial(uNight, uHeight);
+  const lamps = lampMaterial();
   gone.push(lines, lamps);
 
   const add = (g: THREE.BufferGeometry | null, material: THREE.Material, at: V2, cast = false) => {

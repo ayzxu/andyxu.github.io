@@ -160,7 +160,7 @@ import {
   type QualitySpec,
   type Season,
 } from './graphics';
-import { airReach, bayLight, farPlane, fogAt } from './bayAir';
+import { airReach, bayLight, farPlane, fogAt, hazeToward, hazeTurned } from './bayAir';
 import { worldAt } from './outskirts';
 import { ModernEffects, OneBitEffects } from './Effects';
 import { NightSky } from './NightSkyScene';
@@ -634,6 +634,8 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
     if (fog) {
       // Classic: paper white, so the far campus fades to sparse dots
       fog.color.copy(modern ? l.fog : new THREE.Color('#ffffff'));
+      hazeTurned.on = climate === 'bay' && modern && graphics.time === 'golden';
+      if (hazeTurned.on) hazeToward(fog.color, camera, l.skySun);
       const air = modern ? airReach(reach, climate) : reach;
       fog.near = Math.min(modern ? l.fogNear : 260, air * 0.3);
       fog.far = Math.min(modern ? l.fogFar : 1700, air);

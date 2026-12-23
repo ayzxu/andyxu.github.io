@@ -1261,7 +1261,7 @@ export type BayLook = {
 /** What the walls and the kit do with their picture: the paint goes on what
     takes it; the rest is itself; and glass is dark, reflects, has a blind
     down here and there, and after dark is lit where it's lit */
-function glaze(material: THREE.MeshStandardMaterial, uniforms: { uNight: { value: number }; uWalls?: { value: THREE.Texture } }, modules: boolean, key: string) {
+function glaze(material: THREE.MeshStandardMaterial, uniforms: { uNight: { value: number }; uWalls?: { value: THREE.Texture }; uShare?: { value: Float32Array } }, modules: boolean, key: string) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
@@ -1275,7 +1275,7 @@ function glaze(material: THREE.MeshStandardMaterial, uniforms: { uNight: { value
         varying vec2 vPart;
         flat varying vec2 vKind;
         uniform float uNight;
-        ${modules ? 'precision mediump sampler2DArray;\nuniform sampler2DArray uWalls;' : ''}
+        ${modules ? `precision mediump sampler2DArray;\nuniform sampler2DArray uWalls;\nuniform float uShare[${LAYERS.length}];` : ''}
         float bHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`,
       )
       .replace(
@@ -1307,7 +1307,19 @@ function glaze(material: THREE.MeshStandardMaterial, uniforms: { uNight: { value
       .replace(
         '#include <emissivemap_fragment>',
         `vec3 bWarm = mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.86, 0.66), bHash(vec2(vKind.y, 3.1)));
-        totalEmissiveRadiance += bWarm * (dot(bPic.rgb, vec3(0.6)) + 0.45) * bGlass * bLit * uNight * 1.5;
+        float bShine = (dot(bPic.rgb, vec3(0.6)) + 0.45) * bGlass * bLit;
+        ${
+          modules
+            ? `// far off a window's smaller than a pixel: a few rooms together, some lit; further still, a floor or two
+        float bWide = max(fwidth(vPart.x), fwidth(vPart.y));
+        if (bWide > 0.3) {
+          float bGroup = mix(0.42, step(0.58, bHash(floor(vPart / vec2(2.0, 1.0)) + vKind.y + 2.9)), 1.0 - smoothstep(1.0, 2.6, bWide));
+          float bBlock = mix(0.42, step(0.52, bHash(floor(vPart / vec2(7.0, 5.0)) + vKind.y + 8.1)), 1.0 - smoothstep(3.0, 8.0, bWide));
+          bShine = mix(bShine, uShare[int(vKind.x + 0.5)] * vTint.a * (0.45 * bGroup + 0.4 * bBlock) * 1.5, smoothstep(0.3, 0.9, bWide));
+        }`
+            : ''
+        }
+        totalEmissiveRadiance += bWarm * bShine * uNight * 0.8;
         ${modules ? '' : 'totalEmissiveRadiance += bPic.rgb * (1.0 - bGlass) * (1.0 - bPaint) * step(0.55, vTint.a) * uNight * 0.7;'}`,
       );
   };
@@ -1358,6 +1370,8 @@ export function makeBayLook(aniso: number, modern: boolean, detail: boolean): Ba
 
   // the walls
   const wallData = new Uint8Array(size * size * 4 * LAYERS.length);
+  // (how much of each is glass: far off, where a window's less than a pixel, that's how much of it shines)
+  const uShare = { value: new Float32Array(LAYERS.length) };
   const wallTexture = array(wallData, size, LAYERS.length);
   const [, wc, , wm] = canvasPair(size);
   LAYERS.forEach(([name, wide, high], k) =>
@@ -1367,6 +1381,9 @@ export function makeBayLook(aniso: number, modern: boolean, detail: boolean): Ba
       b.wall(0.95, 0, 0, wide, high);
       WALLS[name](b, wide, high);
       store(wc, wm, size, wallData, k * size * size * 4);
+      let glass = 0;
+      for (let i = k * size * size * 4 + 3, n = 0; n < size * size; n += 7, i += 28) if (wallData[i] < 64) glass += 7;
+      uShare.value[k] = glass / (size * size);
     }),
   );
 
@@ -1432,9 +1449,9 @@ export function makeBayLook(aniso: number, modern: boolean, detail: boolean): Ba
   });
 
   const walls = new THREE.MeshStandardMaterial({ roughness: 0.9 });
-  glaze(walls, { uNight, uWalls: { value: wallTexture } }, true, `bay-walls-${modern ? 1 : 0}`);
+  glaze(walls, { uNight, uWalls: { value: wallTexture }, uShare }, true, `bay-walls-${modern ? 1 : 0}`);
   const marks = new THREE.MeshStandardMaterial({ roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-  glaze(marks, { uNight, uWalls: { value: wallTexture } }, true, `bay-walls-${modern ? 1 : 0}`);
+  glaze(marks, { uNight, uWalls: { value: wallTexture }, uShare }, true, `bay-walls-${modern ? 1 : 0}`);
   const kitMaterial = new THREE.MeshStandardMaterial({ map: kitTexture, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   glaze(kitMaterial, { uNight }, false, `bay-kit-${modern ? 1 : 0}`);
   const iron = new THREE.MeshStandardMaterial({ roughness: 0.6, side: THREE.DoubleSide });

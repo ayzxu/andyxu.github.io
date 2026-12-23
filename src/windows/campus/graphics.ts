@@ -295,7 +295,8 @@ export type Lighting = {
 
 /** Direction toward a body at an azimuth (degrees clockwise from north) and
     an elevation above the horizon. North is −z, east is +x. */
-function toward(azimuth: number, elevation: number): THREE.Vector3 {
+/** The way to something in the sky, a compass bearing and an elevation in degrees */
+export function toward(azimuth: number, elevation: number): THREE.Vector3 {
   const a = THREE.MathUtils.degToRad(azimuth);
   const e = THREE.MathUtils.degToRad(elevation);
   return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)).normalize();

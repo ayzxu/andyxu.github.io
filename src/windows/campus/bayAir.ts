@@ -11,7 +11,7 @@
 
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
-import type { Climate, Lighting, TimeOfDay } from './graphics';
+import { toward, type Climate, type Lighting, type TimeOfDay } from './graphics';
 
 const c = (s: string) => new THREE.Color(s);
 
@@ -26,7 +26,28 @@ export function bayLight(l: Lighting, time: TimeOfDay): Lighting {
     l.turbidity = Math.min(l.turbidity, 2.8);
     l.rayleigh = Math.max(l.rayleigh, 1.45);
   }
+  if (time === 'golden') {
+    // (a little earlier in the evening than on the campus: with the sun any
+    // lower the hills would have every street in shadow)
+    l.light = toward(262, 15);
+    l.skySun = toward(262, 6);
+    l.hemiIntensity = 0.95;
+    l.envIntensity = 0.5;
+    l.exposure = 0.84;
+  }
   return l;
+}
+
+/** Whether the haze is lit from one side (hazeToward), so nothing further off needs to dim it again */
+export const hazeTurned = { on: false };
+const AWAY = new THREE.Vector3(0.3, 0.34, 0.46);
+const forward = new THREE.Vector3();
+/** The haze at the end of the day, in place, for where the camera looks: gold toward the sun, a dim mauve with your back to it */
+export function hazeToward(fog: THREE.Color, camera: THREE.Camera, sun: THREE.Vector3) {
+  camera.getWorldDirection(forward);
+  const [a, b] = [Math.hypot(forward.x, forward.z) || 1, Math.hypot(sun.x, sun.z) || 1];
+  const away = smooth(0.1, 0.9, 0.5 - (0.5 * (forward.x * sun.x + forward.z * sun.z)) / (a * b));
+  fog.setRGB(fog.r * (1 + (AWAY.x - 1) * away), fog.g * (1 + (AWAY.y - 1) * away), fog.b * (1 + (AWAY.z - 1) * away));
 }
 
 /** How far the haze may reach, and the camera's far plane, for a render
@@ -290,6 +311,7 @@ export class BayFogPass extends Pass {
     u.uSun.value.copy(l.light);
     u.uHaze.value.set(l.fogNear, l.fogFar);
     u.uHazeColour.value.copy(l.fog);
+    if (hazeTurned.on) hazeToward(u.uHazeColour.value, cam, l.skySun);
   }
 
   render(gl: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {

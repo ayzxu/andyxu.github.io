@@ -238,6 +238,65 @@ export function tracks(S: Sheets, chunk: Chunk) {
   }
 }
 
+/** Where the cable cars are turned round by hand, from the city's corner: Powell at Market, Hyde at Beach, Taylor at Bay; and the way the track comes on to each */
+const TURNS: { at: V2; from: V2; apron: Paint; /** how wide its paved ring is */ ring: number }[] = [
+  { at: [1019.8, -600.6], from: [1002, -717], apron: paint('#9a6a58'), ring: 1.1 },
+  { at: [-167.7, -3066.3], from: [-160, -3010], apron: paint('#b9b3a6'), ring: 3 },
+  { at: [363.9, -2866.4], from: [375, -2775], apron: paint('#b9b3a6'), ring: 3 },
+];
+const DECK = ['#6d5644', '#7a6250', '#64503f', '#735b49'].map((c) => paint(c));
+
+/** The turntables in a chunk: a round timber deck let into the ground, its rails and its slot, an iron rim, and a paved ring where people wait */
+export function turntables(S: Sheets, chunk: Chunk) {
+  const { dx, dz } = chunk.world.def;
+  for (const { at, from, apron, ring } of TURNS) {
+    const [x, z] = [at[0] + dx, at[1] + dz];
+    if (x < chunk.x0 || x >= chunk.x0 + chunk.size || z < chunk.z0 || z >= chunk.z0 + chunk.size) continue;
+    const R = 5.4;
+    // (in line with the track that runs on to it, where that crosses the rim)
+    let [ux, uz] = [at[0] - from[0], at[1] - from[1]];
+    for (const { line } of chunk.rails)
+      for (let k = 0; k + 1 < line.length; k++) {
+        const [a, b] = [line[k], line[k + 1]];
+        const [da, db] = [Math.hypot(a[0] - x, a[1] - z), Math.hypot(b[0] - x, b[1] - z)];
+        if ((da - R - 1) * (db - R - 1) > 0) continue;
+        const t = (R + 1 - da) / (db - da || 1);
+        const [vx, vz] = [x - a[0] - (b[0] - a[0]) * t, z - a[1] - (b[1] - a[1]) * t];
+        if (vx * ux + vz * uz > 0) [ux, uz] = [vx, vz];
+      }
+    const l = Math.hypot(ux, uz);
+    [ux, uz] = [ux / l, uz / l];
+    const y = floorAt(x, z).y + 0.05;
+    /** a place so far along the way in, and so far across it */
+    const p = (along: number, across: number, up: number): V3 => [x + ux * along - uz * across, y + up, z + uz * along + ux * across];
+    const strip = (a: number, b: number, across: number, w: number, up: number, c: Paint, seed = 0, wood = false) => {
+      const layer = wood ? LAYER.planks : LAYER.smooth;
+      S.marks.quad(p(a, across + w / 2, up), p(b, across + w / 2, up), p(b, across - w / 2, up), p(a, across - w / 2, up), 0, 0, (b - a) / layer.wide, w / layer.high, c, layer.index, 0, seed);
+    };
+    // the ring round it, and its rim
+    const n = 40;
+    for (let i = 0; i < n; i++) {
+      const [a, b] = [(i / n) * Math.PI * 2, ((i + 1) / n) * Math.PI * 2];
+      const on = (t: number, r: number, lay: number | null): V3 => {
+        const [px, pz] = [x + Math.cos(t) * r, z + Math.sin(t) * r];
+        return [px, lay === null ? Math.max(y - 0.02, streetTop(px, pz) + 0.03) : y + lay, pz];
+      };
+      const brick = LAYER.brick;
+      const arc = (r: number) => (((b - a) * r) / brick.wide);
+      S.marks.quad(on(a, R, 0), on(b, R, 0), on(b, R + ring, null), on(a, R + ring, null), 0, 0, arc(R + ring / 2), ring / brick.high, apron, brick.index);
+      S.marks.quad(on(a, R - 0.2, 0.02), on(b, R - 0.2, 0.02), on(b, R + 0.12, 0.02), on(a, R + 0.12, 0.02), 0, 0, 0.1, 0.1, STEEL, LAYER.smooth.index);
+    }
+    // the deck, a board at a time across the way in
+    const wide = 0.45;
+    for (let k = -Math.floor(R / wide); k <= Math.floor(R / wide); k++) {
+      const across = k * wide;
+      const half = Math.sqrt(Math.max(0, R * R - (Math.abs(across) + wide / 2) ** 2));
+      if (half > 0.3) strip(-half, half, across, wide - 0.02, 0.01, DECK[(((k * 7) % 4) + 4) % 4], k + 40, true);
+    }
+    for (const [off, w, c] of [[-0.533, 0.075, STEEL], [0.533, 0.075, STEEL], [0, 0.05, SLOT]] as [number, number, Paint][]) strip(-R, R, off, w, 0.025, c);
+  }
+}
+
 /** The road's surface under a track */
 const streetTop = (x: number, z: number) => floorAt(x, z).y;
 

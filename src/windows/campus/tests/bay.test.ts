@@ -10,9 +10,12 @@ import { drawn, pavements, streetsOf } from '../bayStreets';
 import { COURSES, fixOf } from '../bayBoats';
 import { CAR_LINES, carAt } from '../bayCars';
 import { COURTS, newRally, stepRally } from '../bayCourts';
-import { fogAt } from '../bayAir';
+import { bayLight, fogAt, hazeToward } from '../bayAir';
+import { streetLights } from '../bayLamps';
+import { BAY_PROPS, standing, type BayProp, type Stand } from '../bayProps';
 import { seaAt } from '../baySea';
-import { WATER_LABEL, getCampusGraphics } from '../graphics';
+import * as THREE from 'three';
+import { WATER_LABEL, getCampusGraphics, lightingFor } from '../graphics';
 
 const fixtures = join(process.cwd(), 'src', 'windows', 'campus', 'tests', 'fixtures', 'worlds');
 const DX = 32768;
@@ -51,6 +54,53 @@ describe('San Francisco', () => {
     }
     const s = world.spawn!;
     expect(standAt(s.x, s.z).y).toBeGreaterThan(20);
+  });
+
+  it('has the haze gold toward the evening sun and dim with your back to it', () => {
+    const l = bayLight(lightingFor('golden', 'summer'), 'golden');
+    // (high enough to reach into the streets)
+    expect(l.light.y).toBeGreaterThan(0.2);
+    const look = (x: number, z: number) => {
+      const camera = new THREE.PerspectiveCamera();
+      camera.lookAt(x, 0, z);
+      camera.updateMatrixWorld();
+      const fog = l.fog.clone();
+      hazeToward(fog, camera, l.skySun);
+      return fog;
+    };
+    const [west, east] = [look(l.skySun.x, l.skySun.z), look(-l.skySun.x, -l.skySun.z)];
+    expect(west.r).toBeCloseTo(l.fog.r, 3);
+    expect(east.r).toBeLessThan(west.r * 0.4);
+    // (and bluer)
+    expect(east.b / east.r).toBeGreaterThan(west.b / west.r);
+  });
+
+  it('lights a lamp over the road, and a pool under it that lies on the hill', () => {
+    const { chunks } = open();
+    const c = chunks.find((k) => /_-10$/.test(k.key))!;
+    const { stands } = standing(c, planChunk(c.buildings, c.strips, false), streetsOf(c), [], c.world.def.dx, c.world.def.dz);
+    const lamps = (['lamp', 'gold', 'dragon'] as const).reduce((n, k) => n + stands[k].length, 0);
+    expect(lamps).toBeGreaterThan(20);
+    // (Russian Hill: some of its streets climb one in four)
+    expect(Math.max(...stands.lamp.map((s) => Math.abs(s.grade ?? 0)))).toBeGreaterThan(0.15);
+    const material = new THREE.MeshBasicMaterial();
+    const lights = streetLights(stands, [c.x0, c.z0], material, material)!;
+    const pools = lights.things[0] as THREE.InstancedMesh;
+    expect(pools.count).toBe(lamps);
+    // up the street from a lamp and down it, its pool keeps to the ground
+    const m = new THREE.Matrix4();
+    const off: number[] = [];
+    for (let i = 0; i < pools.count; i++) {
+      pools.getMatrixAt(i, m);
+      for (const along of [-0.4, 0.4]) {
+        const p = new THREE.Vector3(0, 0, along).applyMatrix4(m);
+        off.push(Math.abs(p.y - floorAt(p.x + c.x0, p.z + c.z0).y));
+      }
+    }
+    off.sort((a, b) => a - b);
+    expect(off[Math.floor(off.length / 2)]).toBeLessThan(0.35);
+    const none = Object.fromEntries(BAY_PROPS.map((k) => [k, []])) as unknown as Record<BayProp, Stand[]>;
+    expect(streetLights(none, [0, 0], material, material)).toBeNull();
   });
 
   it('builds a chunk from the ground up, every wall where its house is', () => {

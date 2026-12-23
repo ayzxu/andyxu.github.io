@@ -268,7 +268,7 @@ function walls2(S: Sheet, a: V2, b: V2, y0: number, y1: number, w: Wear) {
   if (len < 0.05) return;
   const across = Math.max(1, Math.round(len / l.wide));
   const plain = w.floors === undefined;
-  S.quad(up(a, y0), up(b, y0), up(b, y1), up(a, y1), 0, plain ? y0 / l.high : 0, plain ? len / l.wide : across, plain ? y1 / l.high : w.floors!, w.c, l.index, w.glow ?? 0);
+  S.quad(up(a, y0), up(b, y0), up(b, y1), up(a, y1), 0, plain ? y0 / l.high : 0, plain ? len / l.wide : across, plain ? y1 / l.high : w.floors!, w.c, l.index, w.glow ?? 0.7);
 }
 
 function clockFace(S: Sheet, [x, y, z]: V3, nx: number, nz: number, r: number) {

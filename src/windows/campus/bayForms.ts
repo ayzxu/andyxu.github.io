@@ -20,6 +20,8 @@ export const oblong = (x: number, z: number, ux: number, uz: number, l: number, 
 /** A ring drawn in (or out) toward a point */
 export const scaled = (ring: V2[], x: number, z: number, k: number): V2[] => ring.map(([a, b]) => [x + (a - x) * k, z + (b - z) * k]);
 
+/** How brightly a wall's windows are lit after dark, if it doesn't say (a wall with no glass in it has none to light) */
+const LIT = 0.7;
 export type Wear = { layer: Layer; c: Paint; /** a module's: how many floors up and bays across (else by its own size) */ floors?: number; bays?: number; glow?: number; seed?: number; low?: number };
 
 /** Walls between one ring at y0 and another (as many corners) at y1 */
@@ -35,7 +37,7 @@ export function walls(S: Sheet, lo: V2[], hi: V2[], y0: number, y1: number, w: W
     const across = w.bays ?? (w.floors ? Math.max(1, Math.round(Math.max(len, top) / l.wide)) : Math.max(len, top) / l.wide);
     const up = w.floors ?? (y1 - y0) / l.high;
     const u = w.floors || w.bays ? 0 : -run / l.wide;
-    S.quad([b[0], y0, b[1]], [a[0], y0, a[1]], [a1[0], y1, a1[1]], [b1[0], y1, b1[1]], u - across, w.floors ? 0 : y0 / l.high, u, w.floors ? up : y1 / l.high, w.c, l.index, w.glow ?? 0, (w.seed ?? 0) + i * 7, w.low ?? 1);
+    S.quad([b[0], y0, b[1]], [a[0], y0, a[1]], [a1[0], y1, a1[1]], [b1[0], y1, b1[1]], u - across, w.floors ? 0 : y0 / l.high, u, w.floors ? up : y1 / l.high, w.c, l.index, w.glow ?? LIT, (w.seed ?? 0) + i * 7, w.low ?? 1);
     run += len;
   }
 }
@@ -73,7 +75,7 @@ export function turned(S: Sheet, x: number, z: number, line: V2[], n: number, w:
     for (let i = 0; i <= n; i++) {
       const a = (i * 2 * Math.PI) / n;
       const [c, s] = [Math.cos(a), Math.sin(a)];
-      row.push(S.vert(x + r * c, y, z + r * s, nr * c, ny, nr * s, -(w.bays ? (i * w.bays) / n : (i * 2 * Math.PI * Math.max(1, line[0][0])) / n / l.wide), y / l.high, w.c, w.glow ?? 0, l.index, w.seed ?? 0));
+      row.push(S.vert(x + r * c, y, z + r * s, nr * c, ny, nr * s, -(w.bays ? (i * w.bays) / n : (i * 2 * Math.PI * Math.max(1, line[0][0])) / n / l.wide), y / l.high, w.c, w.glow ?? LIT, l.index, w.seed ?? 0));
     }
     rows.push(row);
   };

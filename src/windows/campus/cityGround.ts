@@ -31,7 +31,7 @@ const DRIVE = '#bdb8ad';
 
 /** A cell's colour: what the land cover says it is, in the shade of it the
     picture shows (r, g, b there, or null where there's no picture) */
-function cellColour(cover: number, r: number, g: number, b: number, known: boolean): RGB {
+function cellColour(cover: number, r: number, g: number, b: number, known: boolean, paved = false): RGB {
   const light = known ? (r * 0.3 + g * 0.6 + b * 0.1) / 255 : 0.5;
   const green = known ? g - (r + b) / 2 : 12;
   const warm = known ? r - b : 10;
@@ -53,7 +53,8 @@ function cellColour(cover: number, r: number, g: number, b: number, known: boole
       // paving, pale or dark; earth where the picture is brown; a lawn the map missed
       let c = mix(DARK, PAVING, ramp(0.34, 0.62, light));
       c = mix(c, EARTH, ramp(18, 44, warm) * ramp(0.3, 0.5, light));
-      return mix(c, LAWN, ramp(6, 18, green));
+      // (downtown, what's green from above is the trees of a paved square)
+      return paved ? c : mix(c, LAWN, ramp(6, 18, green));
     }
   }
 }
@@ -396,9 +397,11 @@ export function paintGround(
       seen = null;
     }
   }
+  const bay = !!chunk.world.def.bay;
+  const paved = bay && plan.filter((p) => 'tfcwb'.includes(p.b.quarter || '-')).length > plan.length * 0.4;
   const out = sc.createImageData(n, n);
   for (let i = 0; i < n * n; i++) {
-    const c = cellColour(chunk.cover[i], seen?.[i * 4] ?? 0, seen?.[i * 4 + 1] ?? 0, seen?.[i * 4 + 2] ?? 0, !!seen);
+    const c = cellColour(chunk.cover[i], seen?.[i * 4] ?? 0, seen?.[i * 4 + 1] ?? 0, seen?.[i * 4 + 2] ?? 0, !!seen, paved);
     out.data[i * 4] = c[0];
     out.data[i * 4 + 1] = c[1];
     out.data[i * 4 + 2] = c[2];
@@ -422,7 +425,6 @@ export function paintGround(
   c.lineJoin = 'round';
   c.strokeStyle = c.fillStyle = `rgb(${LAWN.map((v) => Math.round(v * 0.97)).join(',')})`;
   c.lineWidth = 11 * k;
-  const bay = !!chunk.world.def.bay;
   for (const p of plan) {
     // (San Francisco's stand wall to wall on the pavement: only its few detached ones have gardens round them)
     if (p.kind !== 'home' || (bay && p.b.quarter !== 'h' && p.b.quarter !== 'p')) continue;

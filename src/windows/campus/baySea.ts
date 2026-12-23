@@ -272,8 +272,17 @@ function seaMaterial(setting: WaterSetting, uniforms: Record<string, { value: un
           radiance *= uBright * mix(1.0, 0.62, pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.0));
           ${
             mirror
-              ? `vec2 sSeen = vMirror.xy / vMirror.w + vec2(sSlope.x, sSlope.y * 0.6 - abs(sSlope.x) * 0.4) * mix(0.34, 0.1, sFar);
-          radiance = mix(texture2D(uMirror, clamp(sSeen, 0.002, 0.998)).rgb, radiance, 0.15 + 0.5 * smoothstep(1500.0, 6000.0, sAway));`
+              ? `// (all the little faces a pixel holds, each tipped its own way, draw what's mirrored out up and down)
+          vec2 sBend = vec2(sSlope.x, sSlope.y * 0.6 - abs(sSlope.x) * 0.4) * mix(0.15, 0.05, sFar);
+          vec3 sSeen = vec3(0.0);
+          for (int i = -3; i <= 3; i++) {
+            float k = float(i) / 3.0;
+            vec2 sIn = vMirror.xy / vMirror.w + sBend * (1.0 + 0.5 * k) + vec2(0.012 * k, mix(0.1, 0.03, sFar) * k);
+            sSeen += textureLod(uMirror, clamp(sIn, 0.01, 0.99), 2.2).rgb * (1.0 - 0.6 * abs(k));
+          }
+          sSeen /= 4.6;
+          sSeen = mix(sSeen, dot(sSeen, vec3(0.3, 0.55, 0.15)) * vec3(0.9, 1.02, 1.0), 0.25);
+          radiance = mix(sSeen, radiance, 0.28 + 0.42 * smoothstep(1500.0, 6000.0, sAway));`
               : ''
           }
         #endif`,
@@ -325,7 +334,7 @@ export function makeSea(world: World, setting: WaterSetting): BaySea {
   // the mirror: the whole scene again from under the water, at half size
   let target: THREE.WebGLRenderTarget | null = null;
   if (setting === 'reflections') {
-    target = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, samples: 0 });
+    target = new THREE.WebGLRenderTarget(512, 512, { type: THREE.HalfFloatType, samples: 0, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     uMirror.value = target.texture;
     const eye = new THREE.PerspectiveCamera();
     const size = new THREE.Vector2();

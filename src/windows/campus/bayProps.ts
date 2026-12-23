@@ -16,7 +16,7 @@ import type { V2 } from './bayMesh';
 
 export const BAY_PROPS = ['sedan', 'hatch', 'suv', 'van', 'block', 'lamp', 'gold', 'dragon', 'pole', 'hydrant', 'meter', 'bin', 'stop', 'signal', 'shelter', 'news', 'rack', 'planter', 'table', 'bench', 'tub'] as const;
 export type BayProp = (typeof BAY_PROPS)[number];
-export type Stand = { x: number; y: number; z: number; yaw: number; scale: number; colour: string; /** how far it leans up or down the hill (rad) */ tip?: number };
+export type Stand = { x: number; y: number; z: number; yaw: number; scale: number; colour: string; /** how far it leans up or down the hill (rad) */ tip?: number; /** a lamp: how steep its street is, to the left of its arm */ grade?: number };
 
 /* --- Streets with something of their own (from the city's corner) ----------------------- */
 
@@ -100,8 +100,8 @@ export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: 
     const at = (d: number, o: number): V2 => [s.ax + tx * d + nx * o, s.az + tz * d + nz * o];
     const roadTop = (d: number) => s.ya + ((s.yb - s.ya) * d) / len;
     const paved = (x: number, z: number, d: number, o: number) => (s.kerb ? pavementTop(roadTop(d), groundAt(x, z), (o - s.half) / s.kerb) : groundAt(x, z) + 0.02);
-    const put = (what: BayProp, x: number, y: number, z: number, turn: number, scale = 1, colour = '#ffffff', lean?: number) => {
-      if (mine(x, z)) stands[what].push({ x, y, z, yaw: turn, scale, colour, ...(lean ? { tip: lean } : {}) });
+    const put = (what: BayProp, x: number, y: number, z: number, turn: number, scale = 1, colour = '#ffffff', lean?: number, grade?: number) => {
+      if (mine(x, z)) stands[what].push({ x, y, z, yaw: turn, scale, colour, ...(lean ? { tip: lean } : {}), ...(grade ? { grade } : {}) });
     };
 
     for (const side of [1, -1]) {
@@ -130,7 +130,7 @@ export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: 
         if (!clear(x, z, d, 2)) return;
         const [lx, lz] = [x - dx, z - dz];
         const kind: BayProp = off(MARKET, lx, lz) < 22 ? 'gold' : off(GRANT, lx, lz) < 14 ? 'dragon' : 'lamp';
-        put(kind, x, paved(x, z, d, o), z, back);
+        put(kind, x, paved(x, z, d, o), z, back, 1, '#ffffff', 0, (side * (s.yb - s.ya)) / len);
       });
       // hydrants (white here), bins, meters where there are shops
       spots(78, side > 0 ? 17 : 58, (d) => {
