@@ -42,10 +42,22 @@ describe('gliding', () => {
     expect(g.climb).toBeLessThan(0);
   });
 
-  it('the jetpack pushes along the flight, up to a top speed', () => {
-    const { g } = fly(8, () => 0, { boost: true });
-    expect(g.speed).toBeGreaterThan(50);
-    expect(g.speed).toBeLessThanOrEqual(62);
+  it('the jetpack pushes along the flight, and never tops out', () => {
+    const speeds = [8, 12, 24, 48].map((t) => fly(t, () => 0, { boost: true }).g.speed);
+    expect(speeds[0]).toBeGreaterThan(80);
+    // (as much again for every second it fires, however fast it's going)
+    expect(speeds[2] - speeds[1]).toBeGreaterThan(12 * 10);
+    expect(speeds[3] - speeds[2]).toBeGreaterThan(24 * 10);
+    // a dive alone keeps gaining too
+    expect(fly(16, () => -1.3).g.speed).toBeGreaterThan(fly(8, () => -1.3).g.speed + 40);
+  });
+
+  it('and lets its speed go again, coasting', () => {
+    const g = initialGlide();
+    openWings(g, 0, 0, -200, 0);
+    for (let t = 0; t < 20; t += 1 / 60) stepGlide(g, 0, 0, false, 1 / 60);
+    expect(g.speed).toBeLessThan(170);
+    expect(g.speed).toBeGreaterThan(60);
   });
 
   it('turns toward where you look', () => {

@@ -468,10 +468,11 @@ function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: 
   else for (const w of lowerWalls) plain(S, w, 0, w.len, y1, top, style.baseWall, style.base, 0, 1, seed);
   // the false front's back, seen from the hill above
   if (style.parapet > 0.25 && !b.roofs.some((r) => r.kind)) for (const w of wallsAlong([...lower].reverse())) plain(S, w, 0, w.len, eave - 0.1, top, style.wall, dim(style.body, 0.85));
-  // the bays' undersides, drawn in to the wall
+  // the bays' roofs, and their undersides drawn in to the wall
   for (const { s, wide } of plan) {
     const { out, splay } = style.bay!;
     const [a, z] = [s - wide / 2, s + wide / 2];
+    S.walls.quad(spot(e, z - splay, top - 0.02, out), spot(e, a + splay, top - 0.02, out), spot(e, a, top - 0.02, 0), spot(e, z, top - 0.02, 0), 0, 0, wide / 4, out / 4, dim(style.trim, 0.8), LAYER.smooth.index);
     const drop = style.era === 'new' || style.era === 'plain' ? 0 : 0.42;
     const l = LAYER.smooth;
     const col = drop ? style.trim : dim(style.body, 0.7);
@@ -649,15 +650,18 @@ function sides(c: Ctx, p: Planned, fronts: Front[], eave: number, layer: Layer, 
       const e = edgeOf(ring, i);
       if (e.len < 0.05) continue;
       const hid = ri === 0 && b.party?.[i] ? b.base + b.party[i] : -Infinity;
-      if (hid > eave - 0.4) continue;
-      const y0 = Math.max(foot, hid - 0.3);
+      // (up against next door: no windows, but a wall all the same, since there may be a slot between the two to look down)
+      if (hid > eave - 0.4) {
+        plain(S, e, 0, e.len, foot, eave, layer, colour, 0, 0.86, seed);
+        continue;
+      }
       const g = Math.max(hid, raised ? b.bottom : Math.max(b.base, groundAt((e.ax + e.bx) / 2 + e.nx * 0.7, (e.az + e.bz) / 2 + e.nz * 0.7)));
       const floors = Math.round((eave - g) / fh);
       if (!module || e.len < 2.5 || floors < 1 || eave - g < 2.4) {
-        plain(S, e, 0, e.len, y0, eave, layer, colour, 0, 0.86, seed);
+        plain(S, e, 0, e.len, foot, eave, layer, colour, 0, 0.86, seed);
         continue;
       }
-      plain(S, e, 0, e.len, y0, g + 0.02, layer, colour, 0, 0.86, seed);
+      plain(S, e, 0, e.len, foot, g + 0.02, layer, colour, 0, 0.86, seed);
       units(S, e, 0, e.len, g, eave, module, colour, floors, 0, 1, seed + i * 3);
     }
   });
@@ -694,6 +698,25 @@ function flatRoof(c: Ctx, p: Planned, y: number, big = false) {
   if (c.near && p.kind !== 'minor' && p.area > 40) clutter(c, p, y, big);
 }
 
+type Wing = Building['roofs'][number];
+/** A wing of a roof no bigger than the walls under it: it's measured as a
+    rectangle, and an outline that isn't one would leave its gable standing in the air */
+function trimmed(w: Wing, ring: V2[]): Wing {
+  const over = (a: number, q: number) => inRing(w.cx + w.ux * a - w.uz * q, w.cz + w.uz * a + w.ux * q, ring);
+  const SPREAD = [-0.75, -0.4, 0, 0.4, 0.75];
+  /** how far out this way the walls go, for at least two of five places across */
+  const reach = (most: number, at: (d: number, k: number) => boolean) => {
+    let d = most;
+    while (d > most * 0.35 && SPREAD.filter((k) => at(d - 0.3, k)).length < 2) d -= 0.3;
+    return d > most * 0.35 ? d : most;
+  };
+  const [a1, a0] = [reach(w.long, (d, k) => over(d, k * w.short)), reach(w.long, (d, k) => over(-d, k * w.short))];
+  const [q1, q0] = [reach(w.short, (d, k) => over(k * w.long, d)), reach(w.short, (d, k) => over(k * w.long, -d))];
+  if (a1 + a0 > 2 * w.long - 0.5 && q1 + q0 > 2 * w.short - 0.5) return w;
+  const [a, q] = [(a1 - a0) / 2, (q1 - q0) / 2];
+  return { ...w, cx: w.cx + w.ux * a - w.uz * q, cz: w.cz + w.uz * a + w.ux * q, long: (a1 + a0) / 2, short: (q1 + q0) / 2 };
+}
+
 /** A pitched roof, wing by wing, and its gables */
 function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
   const { S, near } = c;
@@ -701,11 +724,12 @@ function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
   const clay = style.era === 'post' ? share(seed, 110) < 0.9 : style.era === 'villa' ? share(seed, 110) < 0.45 : style.era === 'marina' && share(seed, 110) < 0.7;
   const layer: Layer = clay ? 'tiles' : SHINGLED;
   const roof = clay ? some(CLAY, seed, 111) : roofPaint(b, seed, true);
-  for (const w of b.roofs) {
-    if (w.kind === 0) {
-      flatRoof(c, p, w.ridge);
+  for (const wing of b.roofs) {
+    if (wing.kind === 0) {
+      flatRoof(c, p, wing.ridge);
       continue;
     }
+    const w = trimmed(wing, b.ring);
     const k = (w.ridge - w.eave) / Math.max(0.5, w.short);
     // (between party walls it stops at them; in the open it reaches past its walls)
     const free = !b.party?.some((v) => v > 2);
@@ -715,7 +739,12 @@ function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
     const at = (a: number, q: number, y: number): V3 => [w.cx + w.ux * a - w.uz * q, y, w.cz + w.uz * a + w.ux * q];
     const gabled = w.kind === 2;
     const end = gabled ? L : Math.max(0, w.long - w.short);
-    const slope = (a: V3, q: V3, r: V3, s: V3, tx: number, tz: number) => S.walls.shape([a, q, r, s].filter((v, i, l) => !i || Math.hypot(v[0] - l[i - 1][0], v[1] - l[i - 1][1], v[2] - l[i - 1][2]) > 1e-3), tx, tz, layer, roof, seed);
+    const slope = (a: V3, q: V3, r: V3, s: V3, tx: number, tz: number) => {
+      const pts = [a, q, r, s].filter((v, i, l) => !i || Math.hypot(v[0] - l[i - 1][0], v[1] - l[i - 1][1], v[2] - l[i - 1][2]) > 1e-3);
+      S.walls.shape(pts, tx, tz, layer, roof, seed);
+      // (and its underside: from the pavement you look up into the eaves)
+      S.walls.shape([...pts].reverse(), tx, tz, 'smooth', dim(style.trim, 0.72), seed);
+    };
     slope(at(-L, D, low), at(L, D, low), at(end, 0, w.ridge), at(-end, 0, w.ridge), w.ux, w.uz);
     slope(at(L, -D, low), at(-L, -D, low), at(-end, 0, w.ridge), at(end, 0, w.ridge), -w.ux, -w.uz);
     if (!gabled) {
@@ -749,6 +778,8 @@ function pitched(c: Ctx, p: Planned, style: Style, fronts: Front[]) {
       }
     // the walls' tops, and the underside of the eaves
     if (near) lid(S, b.ring, b.holes, w.eave - 0.02, false, 'smooth', dim(style.trim, 0.75));
+    // (and a flat roof under it all, for any corner of the outline it doesn't reach)
+    lid(S, b.ring, b.holes, w.eave - 0.01, true, 'roof', roof, seed);
     if (near && share(seed, 112) < 0.4) {
       const a = (share(seed, 113) - 0.5) * w.long * 1.2;
       const [x, , z] = at(a, w.short * 0.3, 0);
@@ -875,7 +906,11 @@ function massing(c: Ctx, p: Planned) {
       if (e.len < 0.05) continue;
       const facing = ri === 0 && street.has(i);
       const hid = ri === 0 && b.party?.[i] ? b.base + b.party[i] : -Infinity;
-      if (!raised && hid < base) plain(S, e, 0, e.len, b.foot, base, m.wall, dim(m.base, 0.85), 0, 1, seed);
+      if (!raised) plain(S, e, 0, e.len, b.foot, base, m.wall, dim(m.base, 0.85), 0, 1, seed);
+      // (its parapet's inside, over the roof)
+      if (top > eave + 0.05) plain(S, wallOf(e.bx, e.bz, e.ax, e.az), 0, e.len, eave - 0.1, top, m.wall, dim(m.body, 0.85));
+      // (what's up against next door still has a wall: there may be a slot between the two)
+      if (hid > base) plain(S, e, 0, e.len, base, Math.min(top, hid > top - 0.5 ? top : hid - 0.3), m.wall, dim(m.body, 0.92), 0, 1, seed);
       if (hid > top - 0.5) continue;
       const blank = !facing && !raised && (hid > base + 1 || share(seed, 150 + i) < 0.35) && b.party !== undefined && upper < 14;
       const lo = Math.max(base, hid - 0.3);
@@ -908,8 +943,6 @@ function massing(c: Ctx, p: Planned) {
         else units(S, e, 0, e.len, from, eave, m.upper, m.body, left, 0, 1, seed);
       }
       plain(S, e, 0, e.len, eave, top, m.wall, m.mass === 'glass' ? m.trim : m.body, 0, 1, seed);
-      // (its inside, over the roof)
-      plain(S, wallOf(e.bx, e.bz, e.ax, e.az), 0, e.len, eave - 0.1, top, m.wall, dim(m.body, 0.85));
     }
   });
   if (m.cornice === 'grand' && !raised) {
@@ -942,7 +975,7 @@ function shed(c: Ctx, p: Planned) {
   const raised = b.bottom > b.base + 0.5;
   for (let i = 0; i < b.ring.length; i++) {
     const e = edgeOf(b.ring, i);
-    if (e.len < 0.05 || (b.party?.[i] && b.base + b.party[i] > b.eave - 0.3)) continue;
+    if (e.len < 0.05) continue;
     plain(S, e, 0, e.len, raised ? b.bottom : b.foot, b.eave, wall, colour, 0, 0.85, seed);
     if (i === p.front && e.len > 2.6 && b.eave - b.base > 2.3 && !raised) part(S, e, 'garageBoards', e.len / 2, Math.max(b.base, footing(e)), some(TRIM, seed, 163), 0, Math.min(2.6, e.len - 0.3), 2.1, 0.03, seed);
   }

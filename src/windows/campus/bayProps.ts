@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { boxAt, join, paint, rod } from './cityProps';
 import { chance, inRoadway, type Streets } from './bayStreets';
-import { groundAt, pavementTop } from './world';
+import { groundAt, pavementTop, type Building } from './world';
 import type { Chunk } from './outskirts';
 import type { Planned } from './city';
 import type { V2 } from './bayMesh';
@@ -49,10 +49,54 @@ const BINS = ['#1f5fa0', '#3a7a3c', '#2b2b2b'];
 
 export type Standing = { stands: Record<BayProp, Stand[]>; /** overhead wires, end to end: x, y, z of each end */ wires: number[] };
 
-export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: V2[], dx: number, dz: number): Standing {
+/** How much room each takes up, from its middle (m): nothing's put where something else is, or through a wall */
+const ROOM: Record<BayProp, number> = { sedan: 1.7, hatch: 1.6, suv: 1.7, van: 1.8, block: 1.7, lamp: 0.2, gold: 0.36, dragon: 0.28, pole: 0.2, hydrant: 0.2, meter: 0.12, bin: 0.35, stop: 0.12, signal: 0.2, shelter: 1.7, news: 0.75, rack: 0.4, planter: 0.65, table: 0.85, bench: 0.75, tub: 0.36 };
+
+const within = (x: number, z: number, ring: V2[]) => {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [[a, b], [c, d]] = [ring[i], ring[j]];
+    if (b > z !== d > z && x < ((c - a) * (z - b)) / (d - b) + a) hit = !hit;
+  }
+  return hit;
+};
+/** Asks whether a place is in a building's walls, at the pavement */
+export function wallsOf(buildings: Building[]): (x: number, z: number) => boolean {
+  const cell = 16;
+  const at = new Map<number, Building[]>();
+  for (const b of buildings) {
+    if (b.kind === 'pier' || b.kind === 'rocks' || b.bottom > b.base + 2.5) continue;
+    for (let i = Math.floor(b.box[0] / cell); i <= Math.floor(b.box[2] / cell); i++)
+      for (let j = Math.floor(b.box[1] / cell); j <= Math.floor(b.box[3] / cell); j++) {
+        const k = (i & 0xffff) * 65536 + (j & 0xffff);
+        const list = at.get(k);
+        if (list) list.push(b);
+        else at.set(k, [b]);
+      }
+  }
+  return (x, z) => (at.get((Math.floor(x / cell) & 0xffff) * 65536 + (Math.floor(z / cell) & 0xffff)) ?? []).some((b) => x > b.box[0] && x < b.box[2] && z > b.box[1] && z < b.box[3] && within(x, z, b.ring) && !b.holes.some((h) => within(x, z, h)));
+}
+
+export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: V2[], dx: number, dz: number, /** where its trees' trunks are */ trunks: { x: number; z: number }[] = []): Standing {
   const stands = Object.fromEntries(BAY_PROPS.map((p) => [p, [] as Stand[]])) as Record<BayProp, Stand[]>;
   const wires: number[] = [];
   const mine = (x: number, z: number) => x >= chunk.x0 && x < chunk.x0 + chunk.size && z >= chunk.z0 && z < chunk.z0 + chunk.size;
+  const walled = wallsOf(chunk.buildings);
+  // (what's down already, by 4 m square: [x, z, room])
+  const down = new Map<number, [number, number, number][]>();
+  const cellOf = (x: number, z: number) => (Math.floor(x / 4) & 0xffff) * 65536 + (Math.floor(z / 4) & 0xffff);
+  const claim = (x: number, z: number, room: number) => {
+    const list = down.get(cellOf(x, z));
+    if (list) list.push([x, z, room]);
+    else down.set(cellOf(x, z), [[x, z, room]]);
+  };
+  for (const t of trunks) claim(t.x, t.z, 0.3);
+  // (two cars, or a car and a bus shelter, are longer than they're wide)
+  const free = (x: number, z: number, room: number) => {
+    for (const [a, b] of [[0, 0], [room, 0], [-room, 0], [0, room], [0, -room]]) if (walled(x + a, z + b)) return false;
+    for (let a = -4; a <= 4; a += 4) for (let b = -4; b <= 4; b += 4) for (const [ox, oz, or] of down.get(cellOf(x + a, z + b)) ?? []) if (Math.hypot(ox - x, oz - z) < (room > 1.5 && or > 1.5 ? 4.4 : room + or)) return false;
+    return true;
+  };
 
   // each garage's mouth, and which quarter the nearest building's in, by 8 m square
   const key = (i: number, j: number) => (i & 0xffff) * 65536 + (j & 0xffff);
@@ -101,7 +145,9 @@ export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: 
     const roadTop = (d: number) => s.ya + ((s.yb - s.ya) * d) / len;
     const paved = (x: number, z: number, d: number, o: number) => (s.kerb ? pavementTop(roadTop(d), groundAt(x, z), (o - s.half) / s.kerb) : groundAt(x, z) + 0.02);
     const put = (what: BayProp, x: number, y: number, z: number, turn: number, scale = 1, colour = '#ffffff', lean?: number, grade?: number) => {
-      if (mine(x, z)) stands[what].push({ x, y, z, yaw: turn, scale, colour, ...(lean ? { tip: lean } : {}), ...(grade ? { grade } : {}) });
+      if (!mine(x, z) || !free(x, z, ROOM[what])) return;
+      claim(x, z, ROOM[what]);
+      stands[what].push({ x, y, z, yaw: turn, scale, colour, ...(lean ? { tip: lean } : {}), ...(grade ? { grade } : {}) });
     };
 
     for (const side of [1, -1]) {
@@ -272,6 +318,8 @@ function carShape({ body, cabin, wheels, tyre }: CarPlan): THREE.BufferGeometry 
     both([x1, l1, w1 * 0.95], [x0, l0, w0 * 0.95], [x0, mid0, w0], [x1, mid1, w1], W);
     both([x1, mid1, w1], [x0, mid0, w0], [x0, h0, w0 * 0.93], [x1, h1, w1 * 0.93], W);
     both([x1, h1, w1 * 0.93], [x0, h0, w0 * 0.93], [x0, h0 + 0.03, 0], [x1, h1 + 0.03, 0], W);
+    // (and its floor: from low down you'd see in)
+    both([x1, l1, 0], [x0, l0, 0], [x0, l0, w0 * 0.95], [x1, l1, w1 * 0.95], DARK);
   }
   const [n, t] = [body[0], body[body.length - 1]];
   const mid = (b: [number, number, number, number]) => b[1] + (b[2] - b[1]) * 0.52;
@@ -315,7 +363,7 @@ function carShape({ body, cabin, wheels, tyre }: CarPlan): THREE.BufferGeometry 
       ];
     }),
   );
-  const mirror = [-1, 1].map((k) => boxAt(0.12, 0.13, 0.2, x0 - 0.42, y0 + 0.1, k * (w0 + 0.12), '#ffffff'));
+  const mirror = [-1, 1].map((k) => boxAt(0.12, 0.13, 0.22, x0 - 0.42, y0 + 0.1, k * (w0 + 0.05), '#ffffff'));
   return join([made, ...wheel, ...mirror]);
 }
 
@@ -338,6 +386,56 @@ const SUV: CarPlan = {
   tyre: 0.37,
 };
 
+/** A delivery van: a tall box, and a cab in front with a raked windscreen and a snub nose */
+function vanShape(): THREE.BufferGeometry {
+  const [W, GLASS, DARK] = ['#ffffff', '#1c242b', '#1a1b1c'];
+  const list: [P3, P3, P3, P3, string][] = [];
+  const both = (a: P3, b: P3, c: P3, d: P3, hex: string) => {
+    list.push([a, b, c, d, hex]);
+    const m = (p: P3): P3 => [p[0], p[1], -p[2]];
+    list.push([m(b), m(a), m(d), m(c), hex]);
+  };
+  // down the front, from the roof: x, y, half its width
+  const cab: P3[] = [[1.02, 2.22, 0.86], [1.42, 2.2, 0.86], [2.05, 1.42, 0.93], [2.5, 1.2, 0.92], [2.56, 0.46, 0.92]];
+  for (let i = 0; i + 1 < cab.length; i++) {
+    const [[x0, y0, w0], [x1, y1, w1]] = [cab[i], cab[i + 1]];
+    both([x1, y1, w1], [x1, y1, 0], [x0, y0, 0], [x0, y0, w0], W);
+    // its side below this stretch of it
+    if (i + 2 < cab.length) both([x0, 0.46, 0.92], [x1, 0.46, 0.92], [x1, y1, w1], [x0, y0, w0], W);
+    else both([x0, 0.46, 0.92], [x1, 0.46, 0.92], [x0, y0, w0], [x0, y0, w0], W);
+  }
+  both([1.02, 0.46, 0], [2.56, 0.46, 0], [2.56, 0.46, 0.92], [1.02, 0.46, 0.92], DARK);
+  // the windscreen, let into its slope, and the doors' windows
+  const e = 0.014;
+  both([1.98 + e, 1.507 + e, 0.8], [1.98 + e, 1.507 + e, 0], [1.48 + e, 2.126 + e, 0], [1.48 + e, 2.126 + e, 0.76], GLASS);
+  const out = (y: number) => 0.93 - (0.07 * Math.max(0, y - 1.42)) / 0.8 + e;
+  both([1.16, 1.46, out(1.46)], [1.92, 1.46, out(1.46)], [1.44, 2.06, out(2.06)], [1.16, 2.06, out(2.06)], GLASS);
+  // the grille, its lamps, the bumper
+  both([2.545 + e, 0.66, 0.6], [2.545 + e, 0.66, 0], [2.515 + e, 1.02, 0], [2.515 + e, 1.02, 0.6], DARK);
+  both([2.532 + e, 0.84, 0.88], [2.532 + e, 0.84, 0.64], [2.515 + e, 1.04, 0.64], [2.515 + e, 1.04, 0.88], '#eef2f4');
+  const wheel = [-1.62, 1.72].flatMap((x) =>
+    [-1, 1].flatMap((k) => [
+      paint(new THREE.CircleGeometry(0.46, 14, 0, Math.PI).rotateY(k < 0 ? Math.PI : 0).translate(x, 0.38, k * 0.988), DARK),
+      paint(new THREE.CylinderGeometry(0.37, 0.37, 0.24, 14).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#161617'),
+      paint(new THREE.CylinderGeometry(0.22, 0.22, 0.255, 10).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#9a9da0'),
+    ]),
+  );
+  return join([
+    faces(list),
+    boxAt(3.66, 2.1, 1.96, -0.78, 1.51, 0, W),
+    boxAt(3.4, 0.24, 1.985, -0.78, 1.62, 0, '#3f6fa8'),
+    boxAt(3.6, 0.14, 1.8, -0.78, 0.42, 0, DARK),
+    boxAt(0.12, 0.2, 2.02, 2.56, 0.5, 0, DARK),
+    boxAt(0.05, 0.5, 0.12, -2.62, 1, 0.9, '#a3161a'),
+    boxAt(0.05, 0.5, 0.12, -2.62, 1, -0.9, '#a3161a'),
+    // the doors at the back: the line between them, and a handle
+    boxAt(0.02, 1.8, 0.03, -2.615, 1.5, 0, '#b9bcbe'),
+    boxAt(0.05, 0.05, 0.26, -2.62, 1.3, 0.18, '#7d8184'),
+    ...[-1, 1].map((k) => boxAt(0.08, 0.3, 0.2, 1.86, 1.6, k * 1.02, DARK)),
+    ...wheel,
+  ]);
+}
+
 /** The letters of STOP, five squares high */
 const STOP = ['.### ##### .###. ####.', '#... ..#.. #...# #...#', '.##. ..#.. #...# ####.', '...# ..#.. #...# #....', '###. ..#.. .###. #....'];
 
@@ -350,20 +448,7 @@ export function bayShapes(): Record<BayProp, THREE.BufferGeometry> {
   const ball = (r: number, x: number, y: number, z: number, hex: string, n = 1) => paint(new THREE.IcosahedronGeometry(r, n).translate(x, y, z), hex);
 
   // a delivery van: a box behind a snub nose
-  const van = join([
-    boxAt(3.7, 2.05, 1.96, -0.75, 1.5, 0, '#ffffff'),
-    boxAt(1.35, 1.15, 1.9, 1.75, 1.02, 0, '#ffffff'),
-    paint(new THREE.BoxGeometry(0.06, 0.95, 1.7).rotateZ(0.42).translate(1.62, 1.98, 0), '#1c242b'),
-    boxAt(0.75, 0.62, 1.93, 1.5, 1.78, 0, '#1c242b'),
-    boxAt(0.05, 0.3, 1.5, 2.44, 0.95, 0, '#1a1b1c'),
-    boxAt(0.05, 0.16, 0.34, 2.45, 1.12, 0.72, '#eef2f4'),
-    boxAt(0.05, 0.16, 0.34, 2.45, 1.12, -0.72, '#eef2f4'),
-    boxAt(0.05, 0.5, 0.12, -2.62, 1, 0.9, '#a3161a'),
-    boxAt(0.05, 0.5, 0.12, -2.62, 1, -0.9, '#a3161a'),
-    boxAt(3.4, 0.24, 1.99, -0.75, 1.62, 0, '#3f6fa8'),
-    boxAt(5, 0.12, 1.8, -0.1, 0.46, 0, '#1a1b1c'),
-    ...[-1.6, 1.6].flatMap((x) => [-0.88, 0.88].map((z) => paint(new THREE.CylinderGeometry(0.37, 0.37, 0.24, 12).rotateX(Math.PI / 2).translate(x, 0.37, z), '#161617'))),
-  ]);
+  const van = vanShape();
   // any car, a long way off
   const block = join([boxAt(4.3, 0.6, 1.78, 0, 0.62, 0, '#ffffff'), boxAt(2.4, 0.5, 1.5, -0.25, 1.15, 0, '#1c242b'), boxAt(1.6, 0.05, 1.3, -0.3, 1.42, 0, '#ffffff')]);
 

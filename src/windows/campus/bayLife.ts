@@ -43,7 +43,7 @@ const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 /* --- Things ---------------------------------------------------------------------------- */
 
 /** What people hold, sit on and stand by */
-function things() {
+export function things() {
   const paddle = new Parts().in('#20242a').bar([0, 0.03, 0], [0, -0.12, 0], 0.017).in('#d94f30').box(0.2, 0.25, 0.013, 0, -0.245, 0).in('#1d2126').box(0.21, 0.03, 0.016, 0, -0.13, 0);
   const racket = new Parts().in('#2b2f36').bar([0, 0.04, 0], [0, -0.24, 0], 0.016).bar([0, -0.24, 0], [0.07, -0.34, 0], 0.01).bar([0, -0.24, 0], [-0.07, -0.34, 0], 0.01);
   for (let i = 0; i < 14; i++) {
@@ -65,19 +65,19 @@ function things() {
   // a kite on a string, and its tail
   const kite = new Parts();
   kite.in('#e8412f').tri([0, 0.9, 0], [-0.75, 0, 0], [0, 0, 0.05]).tri([0, 0, 0.05], [0.75, 0, 0], [0, 0.9, 0]).in('#f4c430').tri([-0.75, 0, 0], [0, -1.1, 0], [0, 0, 0.05]).tri([0, 0, 0.05], [0, -1.1, 0], [0.75, 0, 0]);
-  kite.in('#e8412f').tri([0, 0.9, -0.01], [0, 0, 0.04], [-0.75, 0, -0.01]).tri([0, 0, 0.04], [0, 0.9, -0.01], [0.75, 0, -0.01]).in('#f4c430').tri([-0.75, 0, -0.01], [0, 0, 0.04], [0, -1.1, -0.01]).tri([0, 0, 0.04], [0.75, 0, -0.01], [0, -1.1, -0.01]);
+  kite.in('#e8412f').tri([0, 0.9, 0], [0, 0, 0.05], [-0.75, 0, 0]).tri([0, 0, 0.05], [0, 0.9, 0], [0.75, 0, 0]).in('#f4c430').tri([-0.75, 0, 0], [0, 0, 0.05], [0, -1.1, 0]).tri([0, 0, 0.05], [0.75, 0, 0], [0, -1.1, 0]);
   kite.in('#3a78c2');
   for (let i = 0; i < 9; i++) kite.box(0.17, 0.11, 0.02, 0.14 * Math.sin(i * 1.3), -1.35 - i * 0.36, 0.05 * i);
   return { paddle, racket, rod, bucket, box, chair, fish, ball, float, blade, kite };
 }
 
 /** A sea lion on its belly, from its hind flippers to its shoulders; and its neck and head apart, so it can lift them */
-function seaLion() {
+export function seaLion() {
   /** rounds along a line: how far along, how high its middle is, half its width and its height */
   const loft = (p: Parts, rows: [number, number, number, number][]) =>
     p.skin(rows.map(([z, y, w, h]) => Array.from({ length: 13 }, (_, i): [number, number, number] => {
       const a = (i / 12) * TAU;
-      return [-Math.cos(a) * w, y + Math.sin(a) * h * (Math.sin(a) < 0 ? 0.75 : 1), z];
+      return [Math.cos(a) * w, y + Math.sin(a) * h * (Math.sin(a) < 0 ? 0.75 : 1), z];
     })));
   const body = new Parts().in('#6b4b36');
   loft(body, [[-1.28, 0.1, 0.02, 0.02], [-1.2, 0.11, 0.09, 0.07], [-0.95, 0.14, 0.15, 0.12], [-0.6, 0.2, 0.25, 0.2], [-0.2, 0.26, 0.32, 0.28], [0.15, 0.29, 0.34, 0.31], [0.45, 0.3, 0.29, 0.29], [0.66, 0.3, 0.21, 0.23], [0.76, 0.3, 0.02, 0.02]]);
@@ -87,7 +87,7 @@ function seaLion() {
   const neck: [number, number, number, number][] = [[0.0, -0.12, 0.23, 0.02], [0.02, -0.02, 0.25, 0.23], [0.12, 0.2, 0.19, 0.2], [0.21, 0.42, 0.145, 0.16], [0.27, 0.56, 0.12, 0.13]];
   head.skin(neck.map(([z, y, w, d]) => Array.from({ length: 13 }, (_, i): [number, number, number] => {
     const a = (i / 12) * TAU;
-    return [Math.cos(a) * w, y - Math.sin(a) * d * 0.35, z + Math.sin(a) * d];
+    return [-Math.cos(a) * w, y - Math.sin(a) * d * 0.35, z + Math.sin(a) * d];
   })));
   head.ball(0, 0.63, 0.32, 0.125, 0.115, 0.17, 10, 7).in('#5f4331').ball(0, 0.6, 0.47, 0.068, 0.055, 0.1, 8, 6).in('#120e0c').ball(0, 0.625, 0.565, 0.026, 0.02, 0.018, 6, 4).ball(0.092, 0.665, 0.4, 0.019, 0.02, 0.019, 6, 4).ball(-0.092, 0.665, 0.4, 0.019, 0.02, 0.019, 6, 4);
   head.in('#4a3527').ball(0.125, 0.63, 0.27, 0.012, 0.03, 0.03, 5, 4).ball(-0.125, 0.63, 0.27, 0.012, 0.03, 0.03, 5, 4);

@@ -45,29 +45,35 @@ function hull(p: Parts, long: number, wide: number, deep: number, free: number, 
   }
   // the transom, and the deck
   const s0 = rows[0];
-  p.in(sides).quad([s0.beam, 0, s0.rake(0)], [-s0.beam, 0, s0.rake(0)], [-s0.beam, s0.top, s0.rake(s0.top)], [s0.beam, s0.top, s0.rake(s0.top)]);
+  const shut = (y0: number, y1: number, in0: number, in1: number) => p.quad([s0.beam * in0, y0, s0.rake(y0)], [-s0.beam * in0, y0, s0.rake(y0)], [-s0.beam * in1, y1, s0.rake(y1)], [s0.beam * in1, y1, s0.rake(y1)]);
+  p.in(bottom);
+  shut(s0.keel, s0.keel * 0.35, 0.08, 0.72);
+  shut(s0.keel * 0.35, 0.06, 0.72, 0.93);
+  p.in(sides);
+  shut(0.06, s0.top * 0.62, 0.93, 0.995);
+  shut(s0.top * 0.62, s0.top, 0.995, 1);
   p.in(deck);
   for (let i = 0; i < n; i++) {
     const [a, b] = [rows[i], rows[i + 1]];
-    p.quad([-a.beam, a.top - 0.03, a.rake(a.top)], [a.beam, a.top - 0.03, a.rake(a.top)], [b.beam, b.top - 0.03, b.rake(b.top)], [-b.beam, b.top - 0.03, b.rake(b.top)]);
+    p.quad([a.beam, a.top, a.rake(a.top)], [-a.beam, a.top, a.rake(a.top)], [-b.beam, b.top, b.rake(b.top)], [b.beam, b.top, b.rake(b.top)]);
   }
   return rows;
 }
 
-/** A sail: from its foot's two ends (tack and clew) to its head, bellied out to +x by `belly`; a side each way, so it's lit on both */
+/** A sail: from its foot's two ends (tack and clew) to its head, bellied out to +x by `belly`; a side each way, so it's lit on both (and no gap between the two: each is seen from its own side only) */
 function sail(p: Parts, tack: V3, clew: V3, head: V3, belly: number, hex: string, roach = 0) {
   const [nu, nv] = [5, 9];
-  const at = (u: number, v: number, off: number): V3 => {
+  const at = (u: number, v: number): V3 => {
     // up the luff from tack to head, and across to the leech
     const [ax, ay, az] = [tack[0] + (head[0] - tack[0]) * v, tack[1] + (head[1] - tack[1]) * v, tack[2] + (head[2] - tack[2]) * v];
     const out = 1 + roach * Math.sin(v * Math.PI);
     const [lx, ly, lz] = [clew[0] + (head[0] - clew[0]) * v, clew[1] + (head[1] - clew[1]) * v, clew[2] + (head[2] - clew[2]) * v];
     const b = belly * Math.sin(Math.PI * Math.min(1, u * 0.92 + 0.02)) ** 0.8 * (1 - 0.75 * v) * 1.1;
-    return [ax + (lx - ax) * u * out + b + off, ay + (ly - ay) * u, az + (lz - az) * u * out];
+    return [ax + (lx - ax) * u * out + b, ay + (ly - ay) * u, az + (lz - az) * u * out];
   };
   p.in(hex);
-  for (const off of [0.012, -0.012]) {
-    const rows = Array.from({ length: nv + 1 }, (_, j) => Array.from({ length: nu + 1 }, (_, i) => at(off > 0 ? i / nu : 1 - i / nu, j / nv, off)));
+  for (const way of [1, -1]) {
+    const rows = Array.from({ length: nv + 1 }, (_, j) => Array.from({ length: nu + 1 }, (_, i) => at(way > 0 ? i / nu : 1 - i / nu, j / nv)));
     p.skin(rows);
   }
 }
@@ -249,8 +255,12 @@ export function kayak(): Parts {
 /** A coast guard boat, 14 m: orange tube and white house (it's moored) */
 export function cutter(): Parts {
   const p = new Parts();
-  hull(p, 14, 4.4, 0.7, 1.6, 0.92, '#b9bfc2', '#2a333a', '#9aa1a4', 0.35);
-  p.in('#d8552b').box(4.5, 0.4, 12, 0, 1.55, -0.6);
+  const rows = hull(p, 14, 4.4, 0.7, 1.6, 0.92, '#b9bfc2', '#2a333a', '#9aa1a4', 0.35);
+  // the orange fender, all the way round at the deck's edge
+  p.in('#d8552b');
+  const rim = (r: (typeof rows)[number], s: number): V3 => [s * r.beam, r.top - 0.06, r.rake(r.top)];
+  for (const s of [1, -1]) for (let i = 0; i + 1 < rows.length; i++) p.bar(rim(rows[i], s), rim(rows[i + 1], s), 0.24, 0.24, 8);
+  p.bar(rim(rows[0], 1), rim(rows[0], -1), 0.24, 0.24, 8);
   p.in('#e9ebea').box(2.9, 2.4, 4, 0, 2.9, 0.4, [0.88, 0.8]).in('#1a262e').box(2.75, 0.8, 3.75, 0, 3.35, 0.4, [0.94, 0.92]);
   p.in('#d6d9d8').bar([0, 4, -0.6], [0, 6.6, -0.8], 0.08, 0.04).box(1.5, 0.12, 0.3, 0, 5.4, -0.7);
   return p;
@@ -272,16 +282,16 @@ export function board(long = 2.3): Parts {
 export function wing(): Parts {
   const p = new Parts();
   const n = 12;
-  const rows = (off: number) =>
+  const rows = () =>
     Array.from({ length: n + 1 }, (_, i) => {
       const a = ((i / n - 0.5) * Math.PI) / 1.25;
       const chord = 1.7 * Math.cos(a * 0.95) ** 0.5 + 0.25;
-      return [0, 0.35, 0.7, 1].map((k): V3 => [Math.sin(a) * 4.4, Math.cos(a) * 3 - 3 + 0.18 * Math.sin(k * Math.PI) + off, (0.5 - k) * chord]);
+      return [0, 0.35, 0.7, 1].map((k): V3 => [Math.sin(a) * 4.4, Math.cos(a) * 3 - 3 + 0.18 * Math.sin(k * Math.PI), (0.5 - k) * chord]);
     });
-  p.in('#e6402f').skin(rows(0.01).map((r) => [...r].reverse()));
-  p.in('#f2c230').skin(rows(-0.01));
+  p.in('#e6402f').skin(rows().map((r) => [...r].reverse()));
+  p.in('#f2c230').skin(rows());
   p.in('#23272b');
-  const edge = rows(0);
+  const edge = rows();
   for (let i = 0; i < n; i++) p.bar(edge[i][0], edge[i + 1][0], 0.1, 0.1, 5);
   return p;
 }

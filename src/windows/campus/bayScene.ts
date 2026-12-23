@@ -16,7 +16,7 @@ import { lampMaterial, poolMaterial, streetLights } from './bayLamps';
 import { onChunk, type Chunk } from './outskirts';
 import type { Planned } from './city';
 import type { V2 } from './bayMesh';
-import type { TreeSpot } from './outskirtsGeometry';
+import { chunkTrees, type TreeSpot } from './outskirtsGeometry';
 
 /** Chunks whose middle is nearer than the first are drawn in full; one that
     is goes back past the second (m) */
@@ -39,6 +39,10 @@ export function makeBay(aniso: number, modern: boolean, detail: boolean): BayKit
   const look = makeBayLook(aniso, modern, detail);
   const shapes = bayShapes();
   const props = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.12, envMapIntensity: 1.6 });
+  // (one's own colour goes on what's white in its shape, its paint, and leaves its glass, lamps and tyres be)
+  props.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', PAINTED);
+  };
   const wires = new THREE.LineBasicMaterial({ color: '#23262a', transparent: true, opacity: 0.55, depthWrite: false });
   const [glow, pool] = [lampMaterial(), poolMaterial()];
   return {
@@ -58,6 +62,14 @@ export function makeBay(aniso: number, modern: boolean, detail: boolean): BayKit
     },
   };
 }
+
+const PAINTED = /* glsl */ `
+  vColor = vec4(1.0);
+  vColor.rgb *= color.rgb;
+  #ifdef USE_INSTANCING_COLOR
+    vColor.rgb *= mix(vec3(1.0), instanceColor.rgb, step(0.99, min(color.r, min(color.g, color.b))));
+  #endif
+`;
 
 /** What's up of a chunk's city, one way or the other */
 export type BayShown = { near: boolean; group: THREE.Group; dispose(): void };
@@ -97,7 +109,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
     tracks(S, chunk);
     turntables(S, chunk);
     own.about(ctx, chunk);
-    const { stands, wires } = standing(chunk, plan, streets, cuts, chunk.world.def.dx, chunk.world.def.dz);
+    const { stands, wires } = standing(chunk, plan, streets, cuts, chunk.world.def.dx, chunk.world.def.dz, near ? chunkTrees(chunk).map((t) => ({ x: t.x + chunk.x0, z: t.z + chunk.z0 })) : []);
     const { look, shapes, props } = kit;
     if (!near) {
       // (all the cars there are, as one lot of blocks)

@@ -368,6 +368,8 @@ export function slab(S: Sheets, e: Wall, s0: number, s1: number, o0: number, o1:
   q(spot(e, s1, y0, o1), spot(e, s0, y0, o1), spot(e, s0, y1, o1), spot(e, s1, y1, o1), w, h);
   if (!open.includes('t')) q(spot(e, s1, y1, o1), spot(e, s0, y1, o1), spot(e, s0, y1, o0), spot(e, s1, y1, o0), w, d);
   if (!open.includes('u')) q(spot(e, s1, y0, o0), spot(e, s0, y0, o0), spot(e, s0, y0, o1), spot(e, s1, y0, o1), w, d, dim(c, 0.8));
+  // (against a wall there's nothing behind it to see; standing clear of one, it has a back)
+  if (o0 < 0 || o0 > 0.02) q(spot(e, s0, y0, o0), spot(e, s1, y0, o0), spot(e, s1, y1, o0), spot(e, s0, y1, o0), w, h, dim(c, 0.9));
   if (!open.includes('e')) {
     q(spot(e, s1, y0, o0), spot(e, s1, y0, o1), spot(e, s1, y1, o1), spot(e, s1, y1, o0), d, h);
     q(spot(e, s0, y0, o1), spot(e, s0, y0, o0), spot(e, s0, y1, o0), spot(e, s0, y1, o1), d, h);
