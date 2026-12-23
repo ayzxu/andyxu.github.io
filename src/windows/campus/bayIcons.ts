@@ -888,7 +888,7 @@ const castro: Build = (g, ring, y, h) => {
     for (const side of [-1, 1])
       for (const [x0, h0, x1, h1] of strokes) {
         // (it reads left to right from either side)
-        const u = (x: number) => 0.6 + 1.1 * (side > 0 ? 1 - x : x);
+        const u = (x: number) => 0.6 + 1.1 * (side > 0 ? x : 1 - x);
         beam(S, blade(u(x0), side * 0.4, y0 + h0 * 1.7), blade(u(x1), side * 0.4, y0 + h1 * 1.7), 0.2, 0.2, { layer: 'smooth', c: paint('#ffe9ea'), glow: 1 }, true);
       }
     for (const side of [-1, 1]) g.lights.push(...blade(1.1, side * 0.8, y0 + 0.9), 1, 0.35, 0.45);

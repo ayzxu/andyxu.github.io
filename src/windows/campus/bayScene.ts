@@ -12,6 +12,7 @@ import { newSheets, raise, type BayCtx } from './bayCity';
 import { crosswalks, pavements, streetsOf, tracks, turntables } from './bayStreets';
 import { BAY_PROPS, bayShapes, palmHere, standing, type BayProp, type Stand } from './bayProps';
 import { bayIcons } from './bayIcons';
+import { signMesh } from './bayShops';
 import { lampMaterial, poolMaterial, streetLights } from './bayLamps';
 import { onChunk, type Chunk } from './outskirts';
 import type { Planned } from './city';
@@ -25,6 +26,8 @@ export const BAY_FULL = { detail: [330, 420], plain: [210, 290] } as const;
 const SLICE = { near: 26, far: 90 };
 
 export type BayKit = {
+  /** the high tier: names are lettered finer */
+  detail: boolean;
   look: BayLook;
   shapes: Record<BayProp, THREE.BufferGeometry>;
   props: THREE.MeshStandardMaterial;
@@ -46,6 +49,7 @@ export function makeBay(aniso: number, modern: boolean, detail: boolean): BayKit
   const wires = new THREE.LineBasicMaterial({ color: '#23262a', transparent: true, opacity: 0.55, depthWrite: false });
   const [glow, pool] = [lampMaterial(), poolMaterial()];
   return {
+    detail,
     look,
     shapes,
     props,
@@ -92,7 +96,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
   const group = new THREE.Group();
   group.matrixAutoUpdate = false;
   const geometries: THREE.BufferGeometry[] = [];
-  let lit: { dispose(): void }[] = [];
+  const lit: { dispose(): void }[] = [];
   const add = (g: THREE.BufferGeometry | null, material: THREE.Material, cast: boolean) => {
     if (!g) return;
     geometries.push(g);
@@ -144,7 +148,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
     const lights = mono ? null : streetLights(stands, [chunk.x0, chunk.z0], kit.glow, kit.pool);
     if (lights) {
       group.add(...lights.things);
-      lit = lights.own;
+      lit.push(...lights.own);
     }
     if (near && wires.length) {
       const g = new THREE.BufferGeometry();
@@ -164,9 +168,15 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
     add(S.kit.geometry(), look.kit, false);
   });
   steps.push(() => {
-    const { look } = kit;
+    const { look, detail } = kit;
     add(S.iron.geometry(), look.iron, near);
     add(S.marks.geometry(), look.marks, false);
+    const boards = near ? signMesh(S.signs, [chunk.x0, chunk.z0], detail, mono, look.aniso) : null;
+    if (boards) {
+      const material = look.signs(boards.texture);
+      add(boards.geometry, material, false);
+      lit.push(boards.texture, material);
+    }
     const roof = roofs();
     if (roof) add(S.roof.geometry(), roof, true);
     done({

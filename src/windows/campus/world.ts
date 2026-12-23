@@ -72,6 +72,7 @@ type RawWorld = {
     a?: string;
     g?: number;
     j?: number[];
+    z?: [number, number, number, string][];
     o?: number;
     /** its walls on a street, and how far off the kerb is: wall, dm, wall, dm… the longest first */
     f?: number[];
@@ -614,6 +615,8 @@ export type Building = {
   quarter?: string;
   /** a shop at the pavement, whatever's above */
   shopfront?: boolean;
+  /** the shops in it that have their name over the door: where on its walls, what sort (bayShops.ts SHOP_KINDS), and the name */
+  shops?: { x: number; z: number; kind: number; name: string }[];
   /** how high up each wall of its ring another building stands against it (m, over its base): 0 in the open */
   party?: number[];
   /** its walls on a street, the longest first: which, and how far off the kerb is (m) */
@@ -682,6 +685,7 @@ function makeBuilding(b: RawBuilding): Building {
     tint: b.c,
     ...(b.a ? { quarter: b.a } : {}),
     ...(b.g ? { shopfront: true } : {}),
+    ...(b.z ? { shops: b.z.map(([x, z, kind, name]) => ({ x: x / 10, z: z / 10, kind, name })) } : {}),
     ...(b.j ? { party: b.j.map((v) => v / 10) } : {}),
     ...(b.f ? { fronts: Array.from({ length: b.f.length >> 1 }, (_, i) => ({ wall: b.f![i * 2], kerb: b.f![i * 2 + 1] / 10 })) } : {}),
     box: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)],
@@ -1477,6 +1481,9 @@ export function pathGeometry(palette: PathPalette, strips: Strip[] = STRIPS, ori
     // (across a slope the ground rises past the road's middle on the uphill side, and bit ragged
     // pieces out of its edge: there the edge comes up with it. Never down: the kerb covers that.)
     if (!s.bridge) for (let k = pos.length - 12; k < pos.length; k += 3) pos[k + 1] = Math.max(pos[k + 1], groundAt(pos[k], pos[k + 2]) + 0.1);
+    // (two streets that cross, at the very same height, shimmer from up in the air: the one that
+    // runs up the map goes under the one across it, by less than you'd notice)
+    if (s.road && !s.bridge && Math.abs(s.bz - s.az) > Math.abs(s.bx - s.ax)) for (let k = pos.length - 12; k < pos.length; k += 3) pos[k + 1] -= 0.014;
     att.push(h, a, h, kind, -h, b, h, kind, -h, a, h, kind, h, b, h, kind);
     const [ja, jb, one] = [s.ja ?? 99, s.jb ?? 99, (s.one ? 1 : 0) + (s.stop ? 2 : 0)];
     road.push(ja, one, jb, one, ja, one, jb, one);

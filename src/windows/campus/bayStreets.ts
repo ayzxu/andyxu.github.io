@@ -82,8 +82,10 @@ const onward = (s: Strip, o: Strip) => {
   return Math.min(gap(o.ax, o.az), gap(o.bx, o.bz)) < 2.5;
 };
 
-/** Whether a point is in some street's roadway, a street other than `but` (by `room` m) */
-export const inRoadway = (streets: Streets, x: number, z: number, room = 0, but?: Strip) => streets.near(x, z).some((o) => o !== but && clearOf(o, x, z) < room && !(but && onward(but, o)));
+/** Whether a point is in some street's roadway, a street other than `but` (by `room` m). The same
+    street carrying on doesn't count, for the little their edges overlap at a bend; well out into it
+    does (where two halves of a divided street come together, each one's pavement would run on into the other) */
+export const inRoadway = (streets: Streets, x: number, z: number, room = 0, but?: Strip) => streets.near(x, z).some((o) => o !== but && clearOf(o, x, z) < (but && onward(but, o) ? Math.min(room, -0.4) : room));
 
 /** The pavements and their kerbs, into the walls' sheet */
 export function pavements(S: Sheets, chunk: Chunk, streets: Streets, near: boolean) {
@@ -308,7 +310,10 @@ export function cableHere([x, z]: V2, dx = 32768): boolean {
   return z < -520 - (lx - 960) * 0.93 + 40 && !(lx > 1960 && z < -1700);
 }
 
+/** Lombard Street's crooked block, by where it is (there's many another lane as narrow) */
+const crookedBlock = (s: Strip, dx = 32768) => s.road && s.one && !s.bridge && Math.abs(s.half - 2.3) < 0.01 && s.ax + dx > -40 && s.ax + dx < 125 && s.az > -2550 && s.az < -2490;
+
 /** A chunk's streets as they're drawn: this city's side streets have no
     paint down them (theirs is only at the corners, above), and the crooked
     one is brick (baySights.ts) */
-export const drawn = (strips: Strip[]): Strip[] => strips.filter((s) => !(s.road && s.one && !s.bridge && Math.abs(s.half - 2.3) < 0.01)).map((s) => (s.road && !s.bridge && !s.one && s.half < 6.3 ? { ...s, ja: -1, jb: -1, stop: false } : s.stop ? { ...s, stop: false } : s));
+export const drawn = (strips: Strip[]): Strip[] => strips.filter((s) => !crookedBlock(s)).map((s) => (s.road && !s.bridge && !s.one && s.half < 6.3 ? { ...s, ja: -1, jb: -1, stop: false } : s.stop ? { ...s, stop: false } : s));

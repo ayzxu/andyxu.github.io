@@ -138,6 +138,8 @@ export type RawChunk = {
   c: number[];
   wl?: number;
   g?: 1;
+  /** the shops in it by name: [x, z, kind, name] */
+  z?: [number, number, number, string][];
   b?: Parameters<typeof addBuildings>[0];
   /** t: a truss; g: which ends of a bridge's deck sit on the ground */
   p?: (Parameters<typeof addPaths>[0][number] & { t?: 1; g?: [number, number]; /** v: a deck as it was measured; o: one-way; np: no piers under it */ v?: 1; o?: 1; np?: 1 })[];
@@ -423,7 +425,7 @@ export function chunkFromRaw(key: string, raw: RawChunk, w: World): Chunk {
   const place = (flat: number[]) => flat.map((v, k) => v + (k % 2 ? z0 : x0) * 10);
   onChunk(chunk, () => {
     // (a roof's wing is [kind, four corners, eaves, ridge]: only the corners are places)
-    chunk.buildings = addBuildings((raw.b ?? []).map((b) => ({ ...b, ...(w.def.bay && b.k === 'pier' && !b.n ? afloat(place(b.p), w.sea ?? 0) : {}), p: place(b.p), q: b.q?.map(place), r: b.r?.map((wing) => [wing[0], ...place(wing.slice(1, 9)), ...wing.slice(9)]) })));
+    chunk.buildings = addBuildings((raw.b ?? []).map((b) => ({ ...b, ...(w.def.bay && b.k === 'pier' && !b.n ? afloat(place(b.p), w.sea ?? 0) : {}), p: place(b.p), q: b.q?.map(place), ...(b.z ? { z: b.z.map(([x, z, k, n]): [number, number, number, string] => [...(place([x, z]) as [number, number]), k, n]) } : {}), r: b.r?.map((wing) => [wing[0], ...place(wing.slice(1, 9)), ...wing.slice(9)]) })));
     // a bridge's ends that sit on the ground meet the ground as it is here,
     // where that's this chunk's to say (near the campus it's eased into the campus's)
     const mine = (x: number, z: number) => x >= x0 - CELL && x <= x0 + w.chunk + CELL && z >= z0 - CELL && z <= z0 + w.chunk + CELL;

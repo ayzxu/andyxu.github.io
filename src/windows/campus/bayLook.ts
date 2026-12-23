@@ -98,26 +98,6 @@ class Brush {
     this.m.fillStyle = this.m.strokeStyle = mask;
     draw(this.m);
   }
-  /** lettering, in the middle of a box, as big as fits */
-  text(words: string, x: number, y: number, w: number, h: number, col: string, font: string, mask = OWN, spacing = 0) {
-    for (const [ctx, fill] of [[this.c, col], [this.m, mask]] as const) {
-      ctx.save();
-      const t = ctx.getTransform();
-      ctx.setTransform(1, 0, 0, 1, t.e + x * t.a, t.f + y * t.d);
-      const [pw, ph] = [w * t.a, h * t.d];
-      ctx.font = font.replace('$', `${Math.floor(ph * 0.86)}px`);
-      if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacing * ph}px`;
-      const wide = ctx.measureText(words).width;
-      ctx.fillStyle = fill;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.translate(pw / 2, ph / 2);
-      const fit = Math.min(1, pw / (wide || 1));
-      ctx.scale(fit, Math.min(1, fit * 1.35));
-      ctx.fillText(words, 0, ph * 0.04);
-      ctx.restore();
-    }
-  }
 }
 
 /** Fine speckle, in metres */
@@ -731,34 +711,6 @@ const warm = (b: Brush, x: number, y: number, w: number, h: number, a = 0.32) =>
   b.c.fillRect(x, y, w, h);
 };
 
-const sign = (words: string, font: string, plate?: string, ink = '#f7efd9'): Draw => (b, w, h) => {
-  if (plate) b.own(plate, 0, 0, w, h);
-  else b.wall(0.95, 0, 0, w, h);
-  b.shade(0.3, 0, h - 0.03, w, 0.03);
-  b.shade(-0.25, 0, 0, w, 0.025);
-  b.c.strokeStyle = 'rgba(255,255,255,0.35)';
-  b.c.lineWidth = 0.018;
-  b.c.strokeRect(0.06, 0.06, w - 0.12, h - 0.12);
-  b.text(words, 0.2, 0.06, w - 0.4, h - 0.12, ink, font, OWN, 0.08);
-};
-
-const SERIF = "bold $ Georgia, 'Times New Roman', serif";
-const SANS = "bold $ 'Helvetica Neue', Arial, sans-serif";
-const NARROW = "900 $ 'Arial Narrow', Impact, 'Helvetica Neue', sans-serif";
-const SCRIPT = "italic bold $ Georgia, serif";
-const HAN = "bold $ 'Songti SC', 'Noto Serif CJK SC', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', SimSun, sans-serif";
-
-/** Lettering down a sign, one under the next */
-const hung2 = (letters: string[], font: string, ink: string, plate?: string): Draw => (b, w, h) => {
-  if (plate) b.own(plate, 0, 0, w, h);
-  else b.wall(0.95, 0, 0, w, h);
-  b.c.strokeStyle = ink;
-  b.c.lineWidth = 0.03;
-  b.c.strokeRect(0.05, 0.05, w - 0.1, h - 0.1);
-  const each = (h - 0.3) / letters.length;
-  letters.forEach((l, i) => b.text(l, 0.08, 0.15 + i * each, w - 0.16, each, ink, font));
-};
-
 const PARTS: Record<Part, Draw> = {
   hood: sash(0.52, { hood: true, cloth: 1 }),
   arch: sash(0.6, { arch: true, cloth: 1 }),
@@ -1047,26 +999,6 @@ const PARTS: Record<Part, Draw> = {
     b.c.strokeRect(x + w * 0.2, y + h * 0.4, w * 0.6, h * 0.14);
     dots(b, x, y + h * 0.7, w, 0.1, r, ['#ffcf7a', '#8fe0a0', '#ff8f6a'], 9, 0.03);
   }, 65),
-  shut(b, w, h) {
-    // rolled down, and written on
-    b.wall(0.95, 0, 0, w, h);
-    b.own('#8f9496', 0.12, 0.12, w - 0.24, h - 0.12);
-    for (let i = 0; i < 24; i++) b.shade(i % 2 ? 0.22 : -0.1, 0.12, 0.12 + (i * (h - 0.12)) / 24, w - 0.24, (h - 0.12) / 48);
-    const r = rng(66);
-    for (const col of ['#2a5fa8', '#d9502e', '#e8e4da', '#1d1d1f']) {
-      b.c.strokeStyle = col;
-      b.c.lineWidth = 0.05 + 0.05 * r();
-      b.c.beginPath();
-      let [x, y] = [0.4 + r() * 1.4, 1 + r() * 1.2];
-      b.c.moveTo(x, y);
-      for (let i = 0; i < 6; i++) {
-        const [nx, ny] = [x + 0.15 + 0.35 * r(), 0.9 + r() * 1.5];
-        b.c.quadraticCurveTo(x + 0.3 * r(), y + 0.6 * (r() - 0.5), nx, ny);
-        [x, y] = [nx, ny];
-      }
-      b.c.stroke();
-    }
-  },
   import: front(1, (b, x, y, w, h, r) => {
     // a window full of everything, lanterns along the top
     warm(b, x, y, w, h, 0.42);
@@ -1082,27 +1014,79 @@ const PARTS: Record<Part, Draw> = {
       b.c.fillRect(cx - 0.05, y + 0.95, 0.1, 0.03);
     }
   }, 67),
-  s_cafe: sign('COFFEE', SERIF),
-  s_market: sign('MARKET · PRODUCE', SANS),
-  s_books: sign('BOOKS', SERIF),
-  s_taqueria: sign('TAQUERIA', NARROW, '#1f7a4c', '#ffe9a8'),
-  s_laundry: sign('LAUNDROMAT', SANS, '#e9ecee', '#1f4f8c'),
-  s_bakery: sign('Bakery', SCRIPT),
-  s_flowers: sign('Flowers', SCRIPT),
-  s_pizza: sign('PIZZA', NARROW, '#a82a20', '#fff3d8'),
-  s_noodles: sign('NOODLE HOUSE  麵', SANS),
-  s_records: sign('RECORDS', NARROW),
-  s_hardware: sign('HARDWARE', SANS, '#d9a324', '#22201c'),
-  s_gallery: sign('GALLERY', SERIF, '#f1eee6', '#26282a'),
-  s_tea: sign('茶 TEA 茶', HAN),
-  s_dimsum: sign('點心 DIM SUM', HAN, '#a8221b', '#ffd97a'),
-  s_herbs: sign('中藥 HERBS', HAN, '#1f5f43', '#ffe49a'),
-  s_jewel: sign('珠寶 JEWELRY', HAN, '#8f1a16', '#ffd36a'),
-  b_open: hung2(['OPEN'], NARROW, '#fff1cf'),
-  b_hotel: hung2(['H', 'O', 'T', 'E', 'L'], NARROW, '#fff1cf', '#8c241d'),
-  b_tea: hung2(['茶', '樓'], HAN, '#ffdf8a'),
-  b_food: hung2(['F', 'O', 'O', 'D'], NARROW, '#fff1cf'),
-  b_parking: hung2(['P'], SANS, '#ffffff', '#1f5fa8'),
+  washers: front(2, (b, x, y, w, h) => {
+    // a row of machines, their round doors, and dryers over them
+    b.c.fillStyle = 'rgba(214,226,232,0.55)';
+    b.c.fillRect(x, y, w, h);
+    for (let j = 0; j < 2; j++)
+      for (let i = 0; i < 2; i++) {
+        const [cx, cy] = [x + (i + 0.5) * (w / 2), y + h * (0.52 + j * 0.27)];
+        b.c.fillStyle = 'rgba(244,246,246,0.92)';
+        b.c.fillRect(cx - w * 0.23, cy - h * 0.125, w * 0.46, h * 0.25);
+        b.c.fillStyle = 'rgba(58,74,88,0.9)';
+        b.c.beginPath();
+        b.c.arc(cx, cy + 0.02, 0.17, 0, Math.PI * 2);
+        b.c.fill();
+        b.c.strokeStyle = 'rgba(150,160,168,0.95)';
+        b.c.lineWidth = 0.04;
+        b.c.stroke();
+      }
+  }, 68),
+  chairs: front(0, (b, x, y, w, h) => {
+    // mirrors along a wall, a chair at each
+    warm(b, x, y, w, h, 0.26);
+    for (let i = 0; i < 2; i++) {
+      const cx = x + (i + 0.5) * (w / 2);
+      b.c.fillStyle = 'rgba(226,236,240,0.85)';
+      b.c.fillRect(cx - 0.17, y + h * 0.28, 0.34, h * 0.26);
+      b.c.fillStyle = 'rgba(36,30,34,0.85)';
+      b.c.fillRect(cx - 0.15, y + h * 0.55, 0.3, 0.38);
+      b.c.fillRect(cx - 0.2, y + h * 0.55 + 0.36, 0.4, 0.12);
+      b.c.fillRect(cx - 0.03, y + h * 0.55 + 0.46, 0.06, 0.4);
+    }
+  }, 69),
+  desk: front(1, (b, x, y, w, h) => {
+    // a bright room, a counter across the back, blinds half down
+    warm(b, x, y, w, h, 0.22);
+    b.c.fillStyle = 'rgba(236,232,222,0.55)';
+    b.c.fillRect(x, y + h * 0.3, w, h * 0.7);
+    b.c.fillStyle = 'rgba(110,82,58,0.85)';
+    b.c.fillRect(x + w * 0.08, y + h * 0.6, w * 0.84, h * 0.22);
+    b.c.fillStyle = 'rgba(40,46,52,0.8)';
+    b.c.fillRect(x + w * 0.3, y + h * 0.5, w * 0.26, h * 0.09);
+    dots(b, x + 0.1, y + 0.62, w - 0.2, 0.05, () => 0.5, ['rgba(255,246,220,0.95)'], 1, 0.06);
+  }, 70),
+  goods: front(1, (b, x, y, w, h, r) => {
+    // shelves of it
+    warm(b, x, y, w, h, 0.3);
+    const cols = ['#c9b48a', '#7f97a8', '#b85a3c', '#e6dfcb', '#5f7f63', '#8a6a86', '#d9a441', '#4a5560'];
+    for (let j = 0; j < 4; j++) {
+      const top = y + h * (0.3 + j * 0.17);
+      let q = x + 0.03;
+      while (q < x + w - 0.08) {
+        const [t, tall] = [0.08 + 0.14 * r(), h * (0.06 + 0.07 * r())];
+        b.c.fillStyle = cols[Math.floor(r() * cols.length)];
+        b.c.fillRect(q, top + h * 0.135 - tall, t, tall);
+        q += t + 0.02 + 0.04 * r();
+      }
+      b.c.fillStyle = 'rgba(60,48,38,0.85)';
+      b.c.fillRect(x, top + h * 0.135, w, 0.03);
+    }
+  }, 71),
+  blooms: front(2, (b, x, y, w, h, r) => {
+    warm(b, x, y, w, h, 0.28);
+    dots(b, x, y + h * 0.5, w, h * 0.42, r, ['#3f6b3a', '#5a8a4a', '#2f5a34'], 60, 0.08);
+    dots(b, x, y + h * 0.45, w, h * 0.4, r, ['#e05a7a', '#f2c23a', '#f4f0e6', '#c43a4a', '#a86ac0', '#f08a4a'], 46, 0.055);
+  }, 72),
+  // (nobody's known to be there: plain glass, a pale room behind it)
+  blank: front(1, (b, x, y, w, h) => {
+    const g = b.c.createLinearGradient(0, y, 0, y + h);
+    g.addColorStop(0, 'rgba(120,132,138,0.1)');
+    g.addColorStop(0.55, 'rgba(190,190,180,0.3)');
+    g.addColorStop(1, 'rgba(150,142,128,0.4)');
+    b.c.fillStyle = g;
+    b.c.fillRect(x, y, w, h);
+  }, 73),
   sunburst(b, w, h) {
     b.wall(0.86, 0, 0, w, h);
     for (let i = 0; i < 13; i++) {
@@ -1246,6 +1230,9 @@ const IRONWORK: Record<Iron, (c: C2, w: number, h: number) => void> = {
 /* --- The materials ----------------------------------------------------------------------------------- */
 
 export type BayLook = {
+  /** the shops' boards: a material for a chunk's picture of them */
+  signs(map: THREE.Texture): THREE.Material;
+  aniso: number;
   walls: THREE.MeshStandardMaterial;
   kit: THREE.MeshStandardMaterial;
   iron: THREE.MeshStandardMaterial;
@@ -1473,6 +1460,18 @@ export function makeBayLook(aniso: number, modern: boolean, detail: boolean): Ba
   iron.customProgramCacheKey = () => 'bay-iron';
 
   return {
+    aniso,
+    signs(map) {
+      const m = new THREE.MeshStandardMaterial({ map, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uNight = uNight;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform float uNight;')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n// (lit from over it after dark)\ntotalEmissiveRadiance += diffuseColor.rgb * uNight * 0.6;');
+      };
+      m.customProgramCacheKey = () => 'bay-signs';
+      return m;
+    },
     walls,
     kit: kitMaterial,
     iron,

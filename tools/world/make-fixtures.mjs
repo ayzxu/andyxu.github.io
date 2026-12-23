@@ -5,7 +5,7 @@
 
    Each world's manifest, and the chunks round the places the tests walk:
    the campus's southern edge and the Hot Metal Bridge in Pittsburgh, the
-   school San Jose opens on, Lombard Street and Pier 39 in San Francisco. Run
+   school San Jose opens on, Lombard Street, Pier 39 and the Castro in San Francisco. Run
    it again after rebuilding a world (naming that one leaves the rest alone). */
 
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -25,6 +25,7 @@ const WANT = {
   sanfrancisco: [
     [-100, -2540, 100, -2450], // Lombard Street's crooked block
     [600, -3500, 700, -3400], // the sea lions' floats, and Pier 39
+    [-1420, 1850, -1380, 1900], // Castro Street's shops
   ],
 };
 

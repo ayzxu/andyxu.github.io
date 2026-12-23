@@ -11,6 +11,7 @@ import { boxAt, join, paint, rod } from './cityProps';
 import { chance, inRoadway, type Streets } from './bayStreets';
 import { groundAt, pavementTop, type Building } from './world';
 import type { Chunk } from './outskirts';
+import { EATS, SHOP_KINDS } from './bayShops';
 import type { Planned } from './city';
 import type { V2 } from './bayMesh';
 
@@ -123,6 +124,8 @@ export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: 
     const [i, j] = [Math.floor(x / 48), Math.floor(z / 48)];
     return quarters.get(key(i, j)) ?? quarters.get(key(i + 1, j)) ?? quarters.get(key(i, j + 1)) ?? quarters.get(key(i - 1, j)) ?? quarters.get(key(i, j - 1));
   };
+  // where there's something to eat, and so tables out
+  const eats: V2[] = plan.flatMap((p) => (p.b.shops ?? []).filter((s) => EATS.has(SHOP_KINDS[s.kind])).map((s): V2 => [s.x, s.z]));
   const busy = (x: number, z: number) => shops.has(key(Math.floor(x / 48), Math.floor(z / 48)));
 
   let lastPole: { x: number; y: number; z: number; run: string } | null = null;
@@ -200,7 +203,7 @@ export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: 
         spots(4.1, 2, (d) => {
           const o = s.half + (s.kerb ?? 3.4) - 0.75;
           const [x, z] = at(d, side * o);
-          if (chance(Math.round(x / 18) * 18, Math.round(z / 18) * 18, 48) < 0.16 && clear(x, z, d, 4)) put('table', x, paved(x, z, d, o), z, chance(x, z, 49) * 6.28, 1, ['#c9382c', '#2f6f4f', '#e8e2d2', '#24476e'][Math.floor(chance(Math.round(x / 18) * 18, Math.round(z / 18) * 18, 50) * 4)]);
+          if (eats.some(([ex, ez]) => Math.hypot(ex - x, ez - z) < 5 && chance(ex, ez, 48) < 0.5) && clear(x, z, d, 4)) put('table', x, paved(x, z, d, o), z, chance(x, z, 49) * 6.28, 1, ['#c9382c', '#2f6f4f', '#e8e2d2', '#24476e'][Math.floor(chance(Math.round(x / 18) * 18, Math.round(z / 18) * 18, 50) * 4)]);
         });
         spots(150, side > 0 ? 34 : 104, (d) => {
           const o = s.half + 1.25;

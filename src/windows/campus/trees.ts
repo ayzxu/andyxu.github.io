@@ -438,7 +438,11 @@ export function foliagePatch(material: THREE.Material, detail: TreeDetail) {
         vLeafAt = position;
         vec3 lobeN = lobe;
         #ifdef USE_INSTANCING
-          lobeN = mat3(instanceMatrix) * lobeN;
+          // (as a normal goes: a tree drawn out tall would have its top's all but lying down, and the
+          // ragged edge would cut the whole of the top away)
+          mat3 lobeM = mat3(instanceMatrix);
+          lobeN /= vec3(dot(lobeM[0], lobeM[0]), dot(lobeM[1], lobeM[1]), dot(lobeM[2], lobeM[2]));
+          lobeN = lobeM * lobeN;
         #endif
         vLobe = normalMatrix * lobeN;`,
       );

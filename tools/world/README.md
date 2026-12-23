@@ -101,7 +101,9 @@ node --max-old-space-size=8192 tools/world/build-world.mjs sanfrancisco
 
 `fetch-ustopo.py` stands in for `fetch-aerial.mjs` where the USGS's imagery service can't be reached. The service's own photographs are sharper (about 0.6 m), and go in the same place.
 
-The engine's half is in the `bay*.ts` files: houses and towers (`bayCity`), landmarks (`bayIcons`, `bayBridges`, `baySights`), streets, the far view (`bayFar`), the sea (`baySea`), fog and light (`bayAir`), and the people, boats and cable cars (`bayLife`). They run for a world marked `bay` in `WORLDS`.
+**Shops** are the real ones. `fetch-overture.py` also writes `shops.json`: places open to the public at a street address, by name, out of Overture's places (closed ones, company registers and anything that might be somebody working from home are left out). The builder puts each on the street wall nearest it, and a chunk's building lists them as `z`: `[x, z, kind, name]`, the kinds numbered as in `KINDS` there and `SHOP_KINDS` in `bayShops.ts`. The engine letters each name over its own windows; where nobody's known to be, there's glass and no sign. Homes are never marked.
+
+The engine's half is in the `bay*.ts` files: houses and towers (`bayCity`), landmarks (`bayIcons`, `bayBridges`, `baySights`), shops (`bayShops`), streets, the far view (`bayFar`), the sea (`baySea`), fog and light (`bayAir`), and the people, boats and cable cars (`bayLife`). They run for a world marked `bay` in `WORLDS`.
 
 ## Where it plugs into the site
 

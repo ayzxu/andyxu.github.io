@@ -63,8 +63,10 @@ describe('San Francisco holds together', () => {
         if (p.b.kind === 'pier' || p.b.kind === 'rocks') continue;
         const S = newSheets([chunk.x0, chunk.z0], false);
         raise({ S, near: true, tile: null }, p, own);
+        // (a landmark made by hand is drawn on its own)
+        if (S.walls.empty) continue;
         // (it stands on the ground, which nobody sees under)
-        lid(S, p.b.ring, [], (p.b.bottom > p.b.base + 0.5 ? p.b.bottom : p.b.foot) + 0.02, false, 'smooth', [90, 90, 90]);
+        for (const up of [true, false]) lid(S, p.b.ring, [], (p.b.bottom > p.b.base + 0.5 ? p.b.bottom : p.b.foot) + 0.02, up, 'smooth', [90, 90, 90]);
         expect(seenInto(S.walls.geometry()!, { across: 90, from: [...ROUND.slice(4), ...BELOW] }), `${chunk.key} ${p.kind} ${p.b.name ?? ''} at ${p.b.centre.map((v) => v.toFixed(0))}`).toBeLessThan(0.035);
       }
   });
