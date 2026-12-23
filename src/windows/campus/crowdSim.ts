@@ -468,9 +468,10 @@ export function ejectDriver(x: number, y: number, z: number, vx: number, vz: num
 /**
  * Something solid (the ride, or you on foot) of radius r at (x, z), feet at
  * y, going (vx, vz): knock over (`hard`) or shove anyone it's run into.
- * Only those near the player are checked. How many it hit.
+ * Only those near the player are checked, and not whoever stands their
+ * ground (`firm`: stopBy is for them). How many it hit.
  */
-export function bumpPeople(x: number, z: number, r: number, y: number, vx: number, vz: number, hard: boolean, by: Struck['by'] = 'ride'): number {
+export function bumpPeople(x: number, z: number, r: number, y: number, vx: number, vz: number, hard: boolean, by: Struck['by'] = 'ride', firm?: (w: Person) => boolean): number {
   let n = 0;
   for (const w of people) {
     if (w.far > 30 || floored(w) || (!hard && w.react === Act.Stagger)) continue;
@@ -479,11 +480,32 @@ export function bumpPeople(x: number, z: number, r: number, y: number, vx: numbe
     const reach = r + 0.25 * w.look.size * w.look.girth;
     if (Math.abs(dx) > reach || Math.abs(dz) > reach || Math.hypot(dx, dz) > reach) continue;
     if (w.y + w.hop > y + 1.2 || w.y + w.hop + 1.7 * w.look.size < y) continue;
+    if (firm?.(w)) continue;
     knockPerson(w, vx, vz, hard, false, by);
     ranInto(w, Math.hypot(vx, vz), hard);
     n++;
   }
   return n;
+}
+
+/** You, run into someone who stands their ground (`firm`): what's left of
+    your speed, with none of it into them. Null if there's nobody there */
+export function stopBy(x: number, z: number, r: number, y: number, vx: number, vz: number, firm: (w: Person) => boolean): [number, number] | null {
+  let hit = false;
+  for (const w of people) {
+    if (w.far > 30 || floored(w)) continue;
+    const dx = w.x - x;
+    const dz = w.z - z;
+    const d = Math.hypot(dx, dz);
+    if (d > r + 0.25 * w.look.size * w.look.girth || d < 1e-4) continue;
+    if (w.y + w.hop > y + 1.2 || w.y + w.hop + 1.7 * w.look.size < y || !firm(w)) continue;
+    const into = (vx * dx + vz * dz) / d;
+    if (into <= 0) continue;
+    vx -= (dx / d) * into;
+    vz -= (dz / d) * into;
+    hit = true;
+  }
+  return hit ? [vx, vz] : null;
 }
 
 /* Running into people out loud: a squish, and them yelling. Kept in step

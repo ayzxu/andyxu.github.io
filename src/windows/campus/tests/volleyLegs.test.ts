@@ -4,6 +4,7 @@
    like a spider's. And your best spike: down short, and straight up. */
 
 import { afterEach, describe, expect, it } from 'vitest';
+import * as THREE from 'three';
 import '../venues';
 import { arena } from '../arena';
 import { balls } from '../ballPhysics';
@@ -19,7 +20,7 @@ import { groundAt } from '../world';
 import { HIP } from '../crowdPose';
 import { tickMotion } from '../npcMotion';
 import { drawn } from './drawn';
-import { restoreRandom, seedRandom } from './seeded';
+import { mulberry, restoreRandom, seedRandom } from './seeded';
 
 const DT = 1 / 60;
 const DEG = 180 / Math.PI;
@@ -167,6 +168,118 @@ describe('your legs', () => {
     for (let k = 1; k < r.hips.length; k++) most = Math.max(most, Math.abs(r.hips[k] - r.hips[k - 1]));
     expect(most).toBeLessThan(0.04);
   });
+});
+
+/* Every way there is of getting about a court, at whatever rate the frames
+   come. The legs used to be thrown off by an ordinary run (a swing taken for a
+   jolt, and carried off somewhere else), a foot half a metre from where it
+   was meant to be, over the grass or under it. */
+type Go = [vx: number, vz: number, secs: number, face: number | 'go'];
+const WAYS: Record<string, Go[]> = {
+  'a run': [[0, 5.8, 2.5, 'go']],
+  'a jog': [[0, 3.2, 2.5, 'go']],
+  'off, and pulled up': [[0, 0, 0.5, 0], [0, 5.8, 0.5, 0], [0, 0, 0.6, 0]],
+  'turned and run to one side': [[0, 0, 0.5, 0], [5.8, 0, 0.6, 'go'], [0, 0, 0.6, 0]],
+  'across, square to the net': [[0, 0, 0.5, 0], [5.8, 0, 0.35, 0], [0, 0, 0.6, 0]],
+  'turned and run back': [[0, 0, 0.5, 0], [0, -5.8, 0.7, 'go'], [0, 0, 0.6, 0]],
+  'back-pedalled': [[0, 0, 0.5, 0], [0, -4, 0.5, 0], [0, 0, 0.6, 0]],
+  'off to a corner': [[0, 0, 0.5, 0], [4.1, 4.1, 0.5, 0], [0, 0, 0.6, 0]],
+  'one way and back the other': [[5.8, 0, 0.5, 'go'], [-5.8, 0, 0.5, 'go'], [5.8, 0, 0.5, 'go']],
+  'a shuffle': [[2.2, 0, 1, 0], [-2.2, 0, 1, 0], [0, 0, 0.5, 0]],
+  'turned on the spot': [[0, 0, 0.4, 0], [0, 0, 0.8, 1.6], [0, 0, 0.8, -1.2]],
+  'run in, and square to the net': [[5.8, 0, 0.5, 'go'], [5.8, 0, 0.25, 0], [0, 0, 0.6, 0]],
+};
+
+describe('your legs, every way you can go', () => {
+  /** One of them, `frames` long each (s): the worst of it */
+  function goes(way: Go[], frames: () => number) {
+    const rig = buildRunner();
+    const flow = makeFlow();
+    const y = makeYourBody();
+    const anim = { phase: 0, time: 0, air: 0, bank: 0 };
+    const at = new THREE.Vector3();
+    const worst = { off: 0, under: 0, over: 0, out: 0, jolt: 0, knee: 0, reach: 0, flick: 0 };
+    const tips = [[NaN, NaN, NaN], [NaN, NaN, NaN]];
+    let [x, z, vx, vz, yaw, turning, t] = [0, 0, 0, 0, 0, 0, 0];
+    let was: number[] | null = null;
+    let rate: number[] | null = null;
+    for (const [wx, wz, secs, face] of way)
+      for (let left = secs; left > 0; ) {
+        const dt = frames();
+        left -= dt;
+        t += dt;
+        // (as the scene moves you, and turns you)
+        let ax = (wx - vx) * Math.min(1, dt * (wx || wz ? 7 : 11));
+        let az = (wz - vz) * Math.min(1, dt * (wx || wz ? 7 : 11));
+        const a = Math.hypot(ax, az);
+        if (a > 20 * dt) [ax, az] = [(ax * 20 * dt) / a, (az * 20 * dt) / a];
+        vx += ax;
+        vz += az;
+        x += vx * dt;
+        z += vz * dt;
+        const sp = Math.hypot(vx, vz);
+        const to = face === 'go' ? (sp > 0.6 ? Math.atan2(vx, vz) : yaw) : face;
+        const w = Math.max(-8.5, Math.min(8.5, Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)) * 11));
+        turning = Math.abs(w) < Math.abs(turning) && w * turning > 0 ? w : turning + Math.max(-150 * dt, Math.min(150 * dt, w - turning));
+        yaw += turning * dt;
+        rig.root.position.set(x, 0, z);
+        rig.root.rotation.set(0, yaw, 0);
+        rig.body.position.z = 0;
+        animateRunner(rig, anim, sp, false, 0, dt, () => 0);
+        poseArena(rig, 'ready', t, { speed: sp, air: 0, run: y.feet.run });
+        flowPose(rig, flow, { pose: 'ready', poseT: t, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt });
+        yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, dt, () => 0);
+        anim.phase = (Math.PI * 2 * (y.feet.phase + 0.25)) % (Math.PI * 2);
+        rig.root.updateMatrixWorld(true);
+        const f = y.feet;
+        const j = [0, 1].flatMap((i) => [rig.hip[i].rotation.x, rig.hip[i].rotation.z, rig.knee[i].rotation.x]);
+        // (nor does a foot flick up and back in a frame or two)
+        for (const i of [0, 1]) {
+          const [p, q, r] = tips[i];
+          const now = f.tip[i];
+          if (!Number.isNaN(p)) worst.flick = Math.max(worst.flick, Math.min(Math.abs(q - p), Math.abs(r - now)) * ((q - p) * (now - r) < 0 ? 1 : 0));
+          tips[i] = [q, r, now];
+        }
+        const up = [0, 1].map((i) => {
+          rig.ankle[i].getWorldPosition(at);
+          if (f.down[i]) worst.off = Math.max(worst.off, Math.hypot(at.x - f.ankle[i * 3], at.y - f.ankle[i * 3 + 1], at.z - f.ankle[i * 3 + 2]));
+          worst.reach = Math.max(worst.reach, Math.hypot(at.x - x, at.z - z));
+          return at.y;
+        });
+        if (t > 0.3) {
+          worst.under = Math.max(worst.under, 0.065 - Math.min(...up));
+          worst.over = Math.max(worst.over, Math.min(...up) - 0.065);
+          worst.out = Math.max(worst.out, Math.abs(j[1]), Math.abs(j[4]));
+          worst.knee = Math.max(worst.knee, j[2], j[5]);
+        }
+        const now = was && j.map((q, i) => (q - was![i]) / dt);
+        if (now && rate) worst.jolt = Math.max(worst.jolt, ...now.map((q, i) => Math.abs(q - rate![i])));
+        rate = now;
+        was = j;
+      }
+    rig.dispose();
+    return worst;
+  }
+
+  const r = mulberry(5);
+  const RATES: Record<string, () => number> = { '60 a second': () => 1 / 60, '144 a second': () => 1 / 144, '35 a second': () => 1 / 35, 'all over the place': () => (r() < 0.12 ? 2 : r() < 0.3 ? 1.4 : 0.8) / 60 };
+  for (const [name, frames] of Object.entries(RATES))
+    it(`the feet are where they're put, on the grass and not in it, and nothing's flung about: ${name}`, () => {
+      const all = Object.entries(WAYS).map(([way, go]) => [way, goes(go, frames)] as const);
+      const most = (k: 'off' | 'under' | 'over' | 'out' | 'jolt' | 'knee' | 'reach' | 'flick') => Math.max(...all.map(([, w]) => w[k]));
+      console.log(`legs at ${name}: ${(most('off') * 100).toFixed(0)} cm off the foot, ${(most('under') * 100).toFixed(1)} under, ${(most('over') * 100).toFixed(0)} over; out ${(most('out') * DEG).toFixed(0)}°, knee ${(most('knee') * DEG).toFixed(0)}°, jolt ${most('jolt').toFixed(0)} rad/s, reach ${most('reach').toFixed(2)} m, flick ${(most('flick') * DEG).toFixed(0)}°`);
+      for (const [way, w] of all) {
+        // (it was 49 cm, 33 over the grass, 6 under it, and 59° out)
+        expect(w.off, way).toBeLessThan(0.15);
+        expect(w.under, way).toBeLessThan(0.02);
+        expect(w.over, way).toBeLessThan(0.15);
+        expect(w.out * DEG, way).toBeLessThan(42);
+        expect(w.knee * DEG, way).toBeLessThan(125);
+        expect(w.reach, way).toBeLessThan(0.85);
+        expect(w.jolt, way).toBeLessThan(27);
+        expect(w.flick * DEG, way).toBeLessThan(12);
+      }
+    });
 });
 
 describe('feet', () => {

@@ -1282,6 +1282,75 @@ describe('grass doubles: dives and hammered spikes', () => {
     expect(softened).toBeGreaterThan(0);
   });
 
+  it('every point you win outright is shown again, whatever you press after it, and nobody else’s is', () => {
+    const n = { yours: 0, shown: 0, others: 0, wrong: 0 };
+    const kinds: Record<string, number> = {};
+    for (let seed = 1; seed <= 4; seed++) {
+      fresh(60 + seed);
+      const c = court();
+      const [x0, z0] = [c.x - c.ux * 6, c.z - c.uz * 6];
+      Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
+      startVolley(x0, z0);
+      arena.cut = false;
+      const bot = makeBot(x0, z0, seed, true);
+      let gen = -1;
+      // your last hit (jumped for, a serve, or a block stuffed down), and how often they've had it since
+      let mine: string | null = null;
+      let theirs = 0;
+      let due: { yours: boolean; how: string; t: number } | null = null;
+      let phase = volley.phase as string;
+      let k = 0;
+      for (let t = 0; t < 400 && volley.phase !== 'over'; t += DT) {
+        const me = botFrame(bot);
+        // (every key, over and over, once it's down)
+        if (volley.phase === 'point' && !volley.replay) {
+          me.hit = k % 3 === 0;
+          me.alt = k % 4 === 0;
+        }
+        k++;
+        const f = volleyInside.flight()!;
+        const you = volleyInside.you();
+        stepVolley(DT * sim.rate, me);
+        if (f.gen !== gen && volley.phase !== 'serve') {
+          gen = f.gen;
+          const team = f.by < 0 ? -1 : volleyInside.teams()[f.by];
+          if (f.by === you && (f.kind === 'serve' || (f.kind === 'spike' && me.airborne) || (f.kind === 'block' && f.slam))) [mine, theirs] = [f.kind, 0];
+          else if (f.kind === 'block') void 0;
+          else if (team === 0 || ++theirs > 1) mine = null;
+        }
+        afterFrame(bot);
+        world();
+        arena.cut = false;
+        const now = volley.phase as string;
+        if (phase === 'rally' && now !== 'rally') {
+          const won = volleyInside.poss() && volley.banner?.tone === 'good';
+          due = { yours: !!won && !!mine, how: mine ?? '-', t: 0 };
+          mine = null;
+        }
+        phase = now;
+        if (due) {
+          due.t += DT * sim.rate;
+          if (volley.replay || due.t > 1.4) {
+            if (due.yours) {
+              n.yours++;
+              kinds[due.how] = (kinds[due.how] ?? 0) + 1;
+              if (volley.replay) n.shown++;
+            } else {
+              n.others++;
+              if (volley.replay) n.wrong++;
+            }
+            due = null;
+          }
+        }
+      }
+      endVolley();
+    }
+    console.log(`volley highlights: ${n.shown} of ${n.yours} of yours shown ${JSON.stringify(kinds)}, ${n.wrong} of ${n.others} others`);
+    expect(n.yours).toBeGreaterThan(12);
+    expect(n.shown).toBe(n.yours);
+    expect(n.wrong).toBe(0);
+  });
+
   it('the kill that wins the match is shown again before the result', () => {
     for (const DT2 of [DT, 1 / 144, 1 / 240]) {
       const you = alone(53, -1.2, 0);
