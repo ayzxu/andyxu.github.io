@@ -63,7 +63,6 @@
   /* Focus ring: ≥ 3:1 against white (3.5:1), as non-text contrast requires */
   --m-focus-ring: 0 0 0 3px rgba(0, 102, 214, 0.75);
   --m-danger: #d70015;
-  --m-success: #248a3d;
 
   /* Window controls */
   --m-close: #ff5f57;

@@ -81,11 +81,6 @@
   margin-top: -2px;
 }
 
-:root[data-theme="modern"] .menu-glyph--note {
-  width: 11px;
-  height: 13px;
-}
-
 :root[data-theme="modern"] .menu-glyph--speaker {
   width: 19px;
   height: 15px;
@@ -888,19 +883,5 @@
   from {
     opacity: 0;
     transform: scale(0.97);
-  }
-}
-
-@keyframes m-chrome-toast-in {
-  from {
-    opacity: 0;
-    transform: translateX(calc(100% + 24px));
-  }
-}
-
-@keyframes m-chrome-toast-out {
-  to {
-    opacity: 0;
-    transform: translateX(24px);
   }
 }

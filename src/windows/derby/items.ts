@@ -8,13 +8,3 @@
    push for speed; and the Basso beep, a shockwave round you. */
 
 export type ItemId = 'snowball' | 'rook' | 'knight' | 'paint' | 'jetpack' | 'buggy' | 'basso';
-
-export const ITEM_LABEL: Record<ItemId, string> = {
-  snowball: 'Snowball',
-  rook: 'Rook',
-  knight: 'Knight',
-  paint: 'Fence paint',
-  jetpack: 'Jetpack',
-  buggy: 'Buggy push',
-  basso: 'Basso beep',
-};

@@ -31,8 +31,6 @@ const EARTH_RADIUS_KM = 6378.14;
 /** A 3 × 3 matrix, row-major */
 export type Mat3 = [number, number, number, number, number, number, number, number, number];
 
-export const vec = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
-
 export function mul(m: Mat3, v: Vec3): Vec3 {
   return {
     x: m[0] * v.x + m[1] * v.y + m[2] * v.z,
@@ -65,13 +63,6 @@ export function separation(a: Vec3, b: Vec3): number {
 export function fromRaDec(ra: number, dec: number): Vec3 {
   const c = Math.cos(dec);
   return { x: c * Math.cos(ra), y: c * Math.sin(ra), z: Math.sin(dec) };
-}
-
-export function toRaDec(v: Vec3): { ra: number; dec: number } {
-  const n = normalize(v);
-  let ra = Math.atan2(n.y, n.x);
-  if (ra < 0) ra += 2 * Math.PI;
-  return { ra, dec: Math.asin(Math.max(-1, Math.min(1, n.z))) };
 }
 
 /** Julian centuries since J2000 */

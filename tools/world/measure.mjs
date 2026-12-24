@@ -254,7 +254,7 @@ export function openLidar(cache) {
       // holes a cell or two across filled, slivers and masts taken off
       mask = step(step(mask, nu, nv, inside, true), nu, nv, inside, false);
       mask = step(step(mask, nu, nv, inside, false), nu, nv, inside, true);
-      for (const piece of pieces(mask, nu, nv)) {
+      for (const piece of pieces(mask, nu)) {
         if (piece.n < 45) continue;
         const outline = trace(piece.mask, nu, nv);
         if (!outline) continue;
@@ -389,7 +389,7 @@ function step(mask, w, h, inside, grow) {
 }
 
 /** A mask's separate pieces */
-function pieces(mask, w, h) {
+function pieces(mask, w) {
   const seen = new Uint8Array(mask.length);
   const out = [];
   for (let q0 = 0; q0 < mask.length; q0++) {

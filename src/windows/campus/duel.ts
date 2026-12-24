@@ -12,7 +12,6 @@
    has. */
 
 import {
-  GRACE,
   PING,
   PING_EVERY,
   PONG,
@@ -309,6 +308,3 @@ export class DuelLink {
     }
   }
 }
-/** (your place is kept this long; the tries are over well before) */
-export const TRIED_FOR = TRIES.reduce((a, b) => a + b, 0);
-export const KEPT_FOR = GRACE;

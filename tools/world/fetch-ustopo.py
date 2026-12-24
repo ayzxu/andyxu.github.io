@@ -18,7 +18,6 @@ the first one winning where two overlap). Writes what those two scripts do:
 
 (The photographs are USDA NAIP's, public domain.)"""
 
-import io
 import json
 import math
 import re

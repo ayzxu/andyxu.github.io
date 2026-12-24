@@ -51,10 +51,3 @@ export function publishChess(fen: string, userColor: 'white' | 'black' = chessLi
 export function markChess(marks: ChessMarks) {
   chessLive.marks = marks;
 }
-
-/** Who made the move that just changed the position (null for a new game) */
-export function lastMover(): 'user' | 'andy' | null {
-  if (chessLive.fen === START_POSITION) return null;
-  const toMove = chessLive.fen.split(' ')[1] === 'w' ? 'white' : 'black';
-  return toMove === chessLive.userColor ? 'andy' : 'user';
-}

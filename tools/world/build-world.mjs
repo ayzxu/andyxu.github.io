@@ -1404,7 +1404,7 @@ const axes = (ring) => {
 
 /** A building as the laser has it: its height, its tiers, its roof (all in
     metres over the ground under it). Null where there's nothing to go by. */
-function measured(b, i) {
+function measured(b) {
   const rings = [b.ring, ...b.holes];
   const area = Math.abs(signedArea(b.ring));
   const y = b.y + base;
@@ -1438,7 +1438,7 @@ for (const [i, b] of buildings.entries()) {
   const deck = onPier(b.cx, b.cz);
   // (what it stands on: its pier's deck, or the lowest ground under its walls)
   if (lidar) b.y = deck !== null && coverAt(b.cx, b.cz) === COVER.water ? round1(deck - base) : round1(lowestAlong(b.ring));
-  const m = lidar ? measured(b, i) : null;
+  const m = lidar ? measured(b) : null;
   let kind = kindOf(b);
   let h = m ? m.h : heightOf(b, kind);
   const t = trade.get(i);

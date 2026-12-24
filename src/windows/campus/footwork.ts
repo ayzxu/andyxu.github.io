@@ -531,10 +531,6 @@ export function bob(f: Feet, size: number): number {
   return -(0.006 * smooth(0.3, 1.2, v) + 0.028 * smooth(2, 5, v)) * Math.cos(2 * TAU * (f.phase - f.duty / 2));
 }
 
-/** The arms swing against the legs: the left arm back as the left foot
-    comes down (−1 forward … 1 back; the right's the other way) */
-export const armSwing = (f: Feet) => Math.cos(TAU * f.phase);
-
 /* --- One way of moving into the next ------------------------------------------------------------ */
 
 /** The most of its speed an angle keeps when it's told to be somewhere else (rad/s) */

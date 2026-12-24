@@ -75,7 +75,6 @@ export const STANCES = {
   chi3: { hipL: 0.2, hipR: -0.85, outL: 0.26, outR: 0.2, kneeL: 0.35, kneeR: 1.05, footL: -0.3, footR: -0.2, armL: -0.4, armR: -1.55, armOutL: 0.75, armOutR: 0.15, elbowL: -0.25, elbowR: -0.2, twist: -0.35 },
   chi4: { hipL: -0.3, hipR: -0.3, kneeL: 0.5, kneeR: 0.5, footL: -0.2, footR: -0.2, armL: -2.1, armR: -2.1, armOutL: 0.75, armOutR: 0.75, elbowL: -0.5, elbowR: -0.5, nod: -0.15 },
 } satisfies Record<string, Partial<Stance>>;
-export type StanceName = keyof typeof STANCES;
 
 const leg: Leg = { hip: 0, knee: 0, ankle: 0 };
 const aim = new THREE.Vector3();

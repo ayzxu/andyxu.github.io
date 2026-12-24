@@ -587,7 +587,6 @@ def build(base, atlas, name, sex, items, brows):
         key = {}
         start = len(P)
         for t_v, t_t in zip(pc.tri_v, pc.tri_t):
-            tri = []
             for vi, ti in zip(t_v, t_t):
                 k = (vi, ti)
                 if k not in key:

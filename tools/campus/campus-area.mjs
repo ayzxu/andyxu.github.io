@@ -35,15 +35,6 @@ export function latToTileY(lat, z) {
   return ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z;
 }
 
-export function tileXToLon(x, z) {
-  return (x / 2 ** z) * 360 - 180;
-}
-
-export function tileYToLat(y, z) {
-  const n = Math.PI - (2 * Math.PI * y) / 2 ** z;
-  return (180 / Math.PI) * Math.atan(Math.sinh(n));
-}
-
 export function tileRange(z) {
   return {
     x0: Math.floor(lonToTileX(BBOX.west, z)),

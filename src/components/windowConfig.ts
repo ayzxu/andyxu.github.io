@@ -8,8 +8,8 @@
      titles come from the content data. Use getWindowMeta / routeForWindow /
      windowForRoute, which understand both kinds. */
 
-import { getProject, projects } from '../data/projects';
-import { getWriting, writings } from '../data/writings';
+import { getProject } from '../data/projects';
+import { getWriting } from '../data/writings';
 
 export type StaticWindowId =
   | 'readme'
@@ -216,6 +216,3 @@ export function windowForRoute(path: string): WindowId | undefined {
   }
   return undefined;
 }
-
-/* Re-export the content lists for callers that build window menus/icons */
-export { projects, writings };

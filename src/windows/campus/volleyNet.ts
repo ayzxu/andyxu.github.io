@@ -25,8 +25,6 @@ const STRAGGLERS = 7;
 /** How long you've all got to take in how it ended, before whoever's waiting is brought on (s) */
 const TAKE_IT_IN = 7;
 
-export type Together = ReturnType<typeof makeTogether>;
-
 /** (made to order for the tests: each with a room, and a clock, of its own) */
 export function makeTogether(o: { options?: DuelOptions; ready?: () => void; over?: (won: boolean) => void; out?: () => void; changed?: () => void; later?: (f: () => void, s: number) => () => void } = {}) {
   const later = o.later ?? ((f: () => void, s: number) => {
