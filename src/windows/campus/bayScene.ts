@@ -115,7 +115,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
     own.about(ctx, chunk);
     const trunks = near ? chunkTrees(chunk).map((t) => ({ x: t.x + chunk.x0, z: t.z + chunk.z0 })) : [];
     const { stands, wires } = standing(chunk, plan, streets, cuts, chunk.world.def.dx, chunk.world.def.dz, trunks);
-    if (near) laid.set(chunk.key, { table: stands.table, shelter: stands.shelter, all: [...Object.values(stands).flat(), ...trunks] });
+    if (near) laid.set(chunk.key, { table: stands.table, shelter: stands.shelter, signal: stands.signal, all: [...Object.values(stands).flat(), ...trunks] });
     const { look, shapes, props } = kit;
     if (!near) {
       // (all the cars there are, as one lot of blocks)

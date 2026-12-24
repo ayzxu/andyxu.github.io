@@ -15,7 +15,7 @@
 import type { Kit } from './kits';
 import * as THREE from 'three';
 import { LANDMARKS, clearOfBuildings, floorAt, groundAt, isFree, standAt } from './world';
-import { network, pointOn, spotAround, waysOn, type Network, type Point } from './routes';
+import { network, pointOn, spotAround, waysOn, type Network, type Point, type Route } from './routes';
 import { CAR_TYPES, carAt } from './trafficSim';
 import type { PlayerState } from './runner';
 import { sfx, type YellWord } from './sfx';
@@ -27,6 +27,9 @@ import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
 import { cityWalks, underfoot, type CityRoute } from './cityWalks';
 import { newDog, type Dog } from './dogs';
 import { ABOUT, canAppear, stepTown, town, townSpot, tramNear } from './cityCrowd';
+import { walkSign } from './cityRoads';
+import { carComing } from './cityTraffic';
+import { sim } from './sim';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
 export const HAIRS = ['#17120e', '#2b1d15', '#47301f', '#6a4a2c', '#a47a48', '#d3b27c', '#8c8c8c', '#7c321e'];
@@ -149,8 +152,9 @@ export type Person = {
   limp?: Limp | null;
   /** out in a city: the path they're on is one of its (cityWalks.ts), not the campus's */
   city?: boolean;
-  /** seconds stood at a kerb, looking both ways */
+  /** seconds stood at a kerb, looking both ways; and how many times it's looked and stayed there */
   wait?: number;
+  kerb?: number;
   /** sat on a chair or a bench this high (m), and not on the ground */
   seat?: number;
   /** out with a dog (dogs.ts) */
@@ -238,6 +242,7 @@ export function blank(kind: Person['kind']): Person {
 }
 
 const p0 = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
+const p1 = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
 /** a little way up the path, and a point off taken ground */
 const ahead = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
 const offPt: [number, number] = [0, 0];
@@ -377,6 +382,18 @@ export function populate(walkers: number, x: number, z: number, room: (x: number
 }
 
 /** Carry a walker along the paths by `dist` metres */
+/** Somewhere along a kerb to wait that nobody else is stood: metres to the right of the middle of the crossing */
+function roomAtKerb(w: Person, r: Route, d: number, dir: 1 | -1): number {
+  pointOn(r, d + dir * 0.2, p1);
+  const [fx, fz] = [p1.ux * dir, p1.uz * dir];
+  const first = w.lane;
+  for (const lane of [first, first - 0.75, first + 0.75, first - 1.5, first + 1.4]) {
+    const [x, z] = [p1.x - fz * lane, p1.z + fx * lane];
+    if (!people.some((o) => o !== w && o.wait && Math.abs(o.x - x) < 0.62 && Math.abs(o.z - z) < 0.62)) return lane;
+  }
+  return first;
+}
+
 function advance(net: Network, w: Person, dist: number) {
   for (let guard = 0; dist > 0 && guard < 6; guard++) {
     const r = net.routes[w.route];
@@ -404,7 +421,10 @@ function advance(net: Network, w: Person, dist: number) {
     if (q.route !== w.route) {
       w.lane = laneFor(net.routes[q.route].half);
       // at the kerb: over, once they've looked both ways and there's nothing coming
-      if (w.city && (net.routes[q.route] as CityRoute).cross && !(net.routes[w.route] as CityRoute).cross) w.wait = tramNear(w.x, w.z, 22) ? 2.5 + Math.random() * 2 : Math.random() < 0.6 ? 0.5 + Math.random() * 2.2 : 0;
+      if (w.city && (net.routes[q.route] as CityRoute).cross && !(net.routes[w.route] as CityRoute).cross) {
+        w.wait = 0.25 + (Math.random() < 0.6 ? Math.random() * 1.6 : 0);
+        w.lane = roomAtKerb(w, net.routes[q.route], net.routes[q.route].cum[q.vertex], q.dir);
+      }
     }
     w.route = q.route;
     w.dir = q.dir;
@@ -819,7 +839,15 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       if (w.wait) {
         // (and not till it's gone by)
         w.wait = Math.max(0, w.wait - dt);
-        if (!w.wait && tramNear(w.x, w.z, 14)) w.wait = 0.8;
+        // (by the lights where there are any, and not in front of a car; though nobody stands there for ever)
+        if (!w.wait && w.city && cityWalks.routes[w.route]) {
+          w.kerb = (w.kerb ?? 0) + 1;
+          pointOn(cityWalks.routes[w.route], w.d, p0);
+          const [ux, uz] = [p0.ux * w.dir, p0.uz * w.dir];
+          const sign = walkSign(w.x, w.z, ux, uz, sim.time);
+          if (tramNear(w.x, w.z, 14) || (w.kerb < 70 && (sign === false || (!sign && w.kerb < 14 && carComing(w.x, w.z, ux, uz))))) w.wait = 0.5 + Math.random() * 0.4;
+          else w.kerb = 0;
+        }
       }
       if (w.pause > 0) w.pause -= dt;
       else if (close && !w.dog && w.react === Act.None && Math.random() < dt * 0.006) w.pause = 3 + Math.random() * 6;

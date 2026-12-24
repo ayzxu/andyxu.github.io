@@ -87,6 +87,9 @@ const onward = (s: Strip, o: Strip) => {
     does (where two halves of a divided street come together, each one's pavement would run on into the other) */
 export const inRoadway = (streets: Streets, x: number, z: number, room = 0, but?: Strip) => streets.near(x, z).some((o) => o !== but && clearOf(o, x, z) < (but && onward(but, o) ? Math.min(room, -0.4) : room));
 
+/** Whether somewhere in a street is in (or within `room` m of) another one's roadway: not the same street's a few metres on */
+export const acrossAnother = (streets: Streets, x: number, z: number, room: number, but: Strip) => streets.near(x, z).some((o) => o !== but && !onward(but, o) && clearOf(o, x, z) < room);
+
 /** The pavements and their kerbs, into the walls' sheet */
 export function pavements(S: Sheets, chunk: Chunk, streets: Streets, near: boolean) {
   const W = LAYER.walk;

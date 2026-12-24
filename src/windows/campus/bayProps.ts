@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { boxAt, join, paint, rod } from './cityProps';
-import { chance, inRoadway, type Streets } from './bayStreets';
+import { chance, acrossAnother, inRoadway, type Streets } from './bayStreets';
 import { groundAt, pavementTop, type Building } from './world';
 import type { Chunk } from './outskirts';
 import { EATS, SHOP_KINDS } from './bayShops';
@@ -49,7 +49,7 @@ const PAINTS = ['#e9eaea', '#f1f1ef', '#d5d8da', '#b4b8bc', '#8a8f94', '#54585d'
 const BINS = ['#1f5fa0', '#3a7a3c', '#2b2b2b'];
 
 /** What's stood along the streets of each chunk that's drawn in full: the tables and shelters people are at (cityStay.ts), and where all of it is */
-export const laid = new Map<string, { table: Stand[]; shelter: Stand[]; all: { x: number; z: number }[] }>();
+export const laid = new Map<string, { table: Stand[]; shelter: Stand[]; signal: Stand[]; all: { x: number; z: number }[] }>();
 
 export type Standing = { stands: Record<BayProp, Stand[]>; /** overhead wires, end to end: x, y, z of each end */ wires: number[] };
 
@@ -165,7 +165,7 @@ export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: 
           if (j(d) < 8.5) return;
           const [x, z] = at(d, side * (s.half - 1.12));
           const c = chance(x, z, 41);
-          if (c > full || blocked(x + nx * side * 1.2, z + nz * side * 1.2) || inRoadway(streets, x, z, 2.5, s)) return;
+          if (c > full || blocked(x + nx * side * 1.2, z + nz * side * 1.2) || acrossAnother(streets, x, z, 2.5, s)) return;
           const kind: BayProp = c < full * 0.36 ? 'hatch' : c < full * 0.64 ? 'sedan' : c < full * 0.95 ? 'suv' : 'van';
           const way = s.one || side > 0 ? 0 : Math.PI;
           const colour = kind === 'van' ? '#f0f0ee' : PAINTS[Math.floor(chance(x, z, 42) * PAINTS.length)];
@@ -487,13 +487,13 @@ export function bayShapes(): Record<BayProp, THREE.BufferGeometry> {
   const across = STOP[0].length;
   STOP.forEach((line, r) => [...line].forEach((ch, c) => ch === '#' && letters.push(boxAt(0.008, 0.043, 0.026, 0.033, 2.43 - r * 0.043, (across / 2 - c - 0.5) * 0.0265, '#ffffff'))));
   const stop = join([cyl(0.03, 0.03, 2.7, 0, 0, 0, steel, 6), plate(0.4, 0.016, '#f4f4f2'), plate(0.375, 0.022, '#b3161c'), ...letters]);
-  // a signal: its head on a post, a walk signal beside it, facing +x
+  // a signal: its head on a post, a walk signal beside it, facing +x (what's lit on it is citySignals.ts's)
   const signal = join([
     cyl(0.07, 0.1, 3.9, 0, 0, 0, '#3b4a44'),
     boxAt(0.26, 1.05, 0.36, 0.05, 3.5, 0, '#20302a'),
-    ...([['#c5261f', 3.84], ['#4a3a12', 3.5], ['#123a26', 3.16]] as const).map(([c, y]) => paint(new THREE.CylinderGeometry(0.115, 0.115, 0.03, 10).rotateZ(Math.PI / 2).translate(0.19, y, 0), c)),
+    ...([['#48130f', 3.84], ['#4a3a12', 3.5], ['#123a26', 3.16]] as const).map(([c, y]) => paint(new THREE.CylinderGeometry(0.115, 0.115, 0.03, 10).rotateZ(Math.PI / 2).translate(0.19, y, 0), c)),
     boxAt(0.2, 0.42, 0.4, 0, 2.6, 0.26, '#20302a'),
-    boxAt(0.02, 0.26, 0.26, 0.11, 2.6, 0.26, '#e8842a'),
+    boxAt(0.02, 0.26, 0.26, 0.11, 2.6, 0.26, '#15100c'),
   ]);
   // Muni's shelter: glass, a red roof like a wave
   const shelter = join([

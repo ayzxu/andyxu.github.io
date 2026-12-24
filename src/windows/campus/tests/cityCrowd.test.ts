@@ -43,7 +43,7 @@ const you = (c: Chunk) => {
 };
 const lay = (c: Chunk) => {
   const { stands } = standing(c, planChunk(c.buildings, c.strips, true), streetsOf(c), [], def.dx, def.dz);
-  laid.set(c.key, { table: stands.table, shelter: stands.shelter, all: Object.values(stands).flat() });
+  laid.set(c.key, { table: stands.table, shelter: stands.shelter, signal: stands.signal, all: Object.values(stands).flat() });
 };
 
 beforeEach(() => {

@@ -23,6 +23,10 @@ import type { PlayerState } from './runner';
 import type { Lighting } from './graphics';
 import { sim, stepOf } from './sim';
 import { jack, syncJack } from './carjack';
+import { bringToTown, cityCars, cityExtra, stepCityCars } from './cityTraffic';
+import { SignalLamps } from './citySignals';
+import { photo } from './photo';
+import { groundAt } from './world';
 
 /** Cars this far away aren't drawn; this far, they're brought back nearer */
 const DRAW = 520;
@@ -30,6 +34,8 @@ const RECYCLE = 760;
 /** A car you took and left is given back to the traffic once it's out of
     sight and this far off */
 const ABANDONED = 60;
+/** A city has this many times as many cars about as the campus */
+const IN_TOWN = 2.1;
 /** Headlight pools are drawn on the road this close */
 const BEAMS = 160;
 
@@ -170,6 +176,44 @@ function beamTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** What a car that drives itself has on its roof: a turret with a dark band round it that sees every way */
+function domeGeometry(): THREE.BufferGeometry {
+  return merge([tint(new THREE.CylinderGeometry(0.3, 0.42, 0.1, 16).translate(0, 0.03, 0), 0.92), tint(new THREE.CylinderGeometry(0.19, 0.21, 0.16, 16).translate(0, 0.15, 0), 0.08), tint(new THREE.CylinderGeometry(0.12, 0.2, 0.06, 16).translate(0, 0.26, 0), 0.92)]);
+}
+
+/** Keep a city's streets as busy as they should be round (x, z): bringing the ones that have gone too far back where nobody's looking, and more if there aren't enough */
+function fillTown(x: number, z: number, max: number, unseen: (x: number, z: number) => boolean) {
+  let here = 0;
+  for (const c of cars) if (c.town && !c.town.lost && c.far <= cityCars.reach) here++;
+  const short = here < cityCars.want * 0.7;
+  let budget = cityCars.arriving ? 8 : short ? 3 : 1;
+  let misses = budget;
+  for (const c of cars) {
+    if (budget <= 0 || misses <= 0) break;
+    if (c.driven || c.held || c === jack.left?.car) continue;
+    const gone = c.town ? c.far > cityCars.reach || (c.town.lost && unseen(c.x, c.z)) || !Number.isFinite(c.x) : c.far > RECYCLE;
+    const left = c.parked && c.far > ABANDONED && unseen(c.x, c.z);
+    if (!(gone || left)) continue;
+    if (c.extra) {
+      cars.splice(cars.indexOf(c), 1);
+      break;
+    }
+    if (here >= cityCars.want) continue;
+    if (bringToTown(c, x, z, short, unseen)) {
+      here++;
+      budget--;
+    } else misses--;
+  }
+  while (here < cityCars.want && cars.length < max && budget > 0 && misses > 0) {
+    const c = cityExtra();
+    if (bringToTown(c, x, z, short, unseen)) {
+      cars.push(c);
+      here++;
+      budget--;
+    } else misses--;
+  }
+}
+
 /** The most cars with dents in drawn at once, of each sort */
 const DENTED = 16;
 const DENTS = ['carDent', 'boxDent', 'carBurnt', 'boxBurnt'] as const;
@@ -179,7 +223,9 @@ type Props = { player: React.RefObject<PlayerState>; light: React.RefObject<Ligh
 
 export function Traffic({ player, light, count, modern }: Props) {
   const { camera } = useThree();
+  const max = Math.round(count * IN_TOWN);
   const parts = useMemo(() => {
+    const count = max;
     const beamMap = beamTexture();
     const mats = {
       paint: bending(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.45, envMapIntensity: 0.9 })),
@@ -191,6 +237,8 @@ export function Traffic({ player, light, count, modern }: Props) {
       rim: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.85, envMapIntensity: 1 }),
       lamp: bending(new THREE.MeshBasicMaterial({ color: '#ffffff' })),
       shadow: bentShadow(),
+      livery: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.2, envMapIntensity: 0.8 }),
+      glow: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
       beam: new THREE.MeshBasicMaterial({
         map: beamMap,
         color: '#fff1d6',
@@ -223,6 +271,8 @@ export function Traffic({ player, light, count, modern }: Props) {
       left: indicators(1),
       right: indicators(-1),
       beam: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5),
+      plain: tint(new THREE.BoxGeometry(1, 1, 1), 1),
+      dome: domeGeometry(),
     };
     const make = (geo: THREE.BufferGeometry, mat: THREE.Material, n: number, shadow: boolean, coloured: boolean) => {
       const m = new THREE.InstancedMesh(geo, mat, n);
@@ -253,8 +303,12 @@ export function Traffic({ player, light, count, modern }: Props) {
       left: make(geos.left, mats.lamp, count, false, true),
       right: make(geos.right, mats.lamp, count, false, true),
       beams: make(geos.beam, mats.beam, count, false, false),
+      // what some of them do for a living: a bus's stripe, a cab's sign, the eyes on the roof of one that drives itself
+      stripes: make(geos.plain, mats.livery, count, false, true),
+      signs: make(geos.plain, mats.glow, count, false, true),
+      domes: make(geos.dome, mats.livery, count, true, true),
     };
-    for (const m of [meshes.head, meshes.tail, meshes.left, meshes.right, meshes.beams]) m.userData.noAO = true;
+    for (const m of [meshes.head, meshes.tail, meshes.left, meshes.right, meshes.beams, meshes.signs]) m.userData.noAO = true;
     meshes.beams.renderOrder = 2;
     // what's been in a crash is bent (crumple.ts): each says how much
     const bends: Partial<Record<keyof typeof meshes, Bent>> = {};
@@ -263,7 +317,7 @@ export function Traffic({ player, light, count, modern }: Props) {
       if (meshes[k].castShadow) meshes[k].customDepthMaterial = mats.shadow;
     }
     return { mats, geos, meshes, bends, beamMap };
-  }, [count]);
+  }, [max]);
   useEffect(
     () => () => {
       for (const g of Object.values(parts.geos)) g.dispose();
@@ -272,6 +326,10 @@ export function Traffic({ player, light, count, modern }: Props) {
     },
     [parts],
   );
+
+  const about = useRef<THREE.Group>(null);
+  const signals = useMemo(() => new SignalLamps(), []);
+  useEffect(() => () => signals.dispose(), [signals]);
 
   // the sports cars among them, drawn their own way
   const fleet = useMemo(() => new SportsFleet(), []);
@@ -287,6 +345,9 @@ export function Traffic({ player, light, count, modern }: Props) {
     () => ({
       list: PAINTS.map((c) => new THREE.Color(c)),
       bus: new THREE.Color('#f2f1ec'),
+      cab: new THREE.Color('#f0b310'),
+      robot: new THREE.Color('#f3f4f4'),
+      muni: new THREE.Color('#b8232c'),
       amber: new THREE.Color(3, 1.35, 0.15),
       amberOff: new THREE.Color(0.32, 0.16, 0.04),
     }),
@@ -336,6 +397,7 @@ export function Traffic({ player, light, count, modern }: Props) {
       blockers: [] as Hazard[],
       dents: [0, 0, 0, 0],
       burnt: new THREE.Color('#17130f'),
+      origin: { x: 0, z: 0 },
     }),
     [],
   );
@@ -362,7 +424,10 @@ export function Traffic({ player, light, count, modern }: Props) {
       // (or parked while you drive a car you took)
       else if (jack.bike && !jack.bike.gone) blockers.push({ x: jack.bike.x, z: jack.bike.z });
       hazardsFromPeople(blockers);
-      for (const c of cars) c.far = Math.hypot(c.x - px, c.z - pz);
+      // (a photo's taken from wherever the camera is: that's who has to see them)
+      const [ex, ez, high] = photo.on ? [photo.x, photo.z, photo.y - groundAt(photo.x, photo.z)] : [px, pz, s.y - groundAt(px, pz)];
+      for (const c of cars) c.far = Math.hypot(c.x - ex, c.z - ez);
+      stepCityCars(dt, ex, ez, photo.on ? 0 : s.mode === 'ride' ? s.ride.speed : Math.hypot(s.vx, s.vz), Math.max(0, high), (light.current?.night ?? 0) > 0.5, max);
       // the car you're driving (and the one you left) go where their rides are
       syncJack(s, dt);
       driveCars(dt, blockers);
@@ -376,7 +441,11 @@ export function Traffic({ player, light, count, modern }: Props) {
         const dz = z - camera.position.z;
         return (dx * tmp.fwd.x + dz * tmp.fwd.z < 0 || Math.hypot(dx, dz) > 420) && !(racing && onCourse(x, z));
       };
-      if (s.mode !== 'fly') {
+      if (cityCars.here) fillTown(ex, ez, max, unseen);
+      else if (s.mode !== 'fly') {
+        // (home again: as many as belong here)
+        if (cars.length > count) for (let k = cars.length - 1; k >= 0 && cars.length > count; k--) if (cars[k].town && !cars[k].driven && !cars[k].parked && cars[k].far > RECYCLE) cars.splice(k, 1);
+        if (cars.length < count) cars.push(Object.assign(cityExtra(), { far: Infinity }));
         // a few far-off cars a frame; any on a closed road all at once, so
         // none is left parked in the buggy's way
         let budget = 2;
@@ -389,7 +458,7 @@ export function Traffic({ player, light, count, modern }: Props) {
           // one you left, nobody at the wheel: back to the traffic once you're
           // well away and it's out of sight
           const left = c.parked && c.far > ABANDONED && unseen(c.x, c.z);
-          if (!(closed || left || (budget > 0 && misses > 0 && c.far > RECYCLE))) continue;
+          if (!(closed || left || (budget > 0 && misses > 0 && !(c.far <= RECYCLE)))) continue;
           // (what's left of your own: that's the last of it)
           if (c.extra) {
             cars.splice(cars.indexOf(c), 1);
@@ -420,6 +489,17 @@ export function Traffic({ player, light, count, modern }: Props) {
     let nRaked = 0;
     let nBoxy = 0;
     let nBeam = 0;
+    let nStripe = 0;
+    let nSign = 0;
+    let nDome = 0;
+    // (placed from somewhere near you: far from the campus a graphics card can't tell places apart finely enough)
+    const from = tmp.origin;
+    const home = Math.abs(camX) < 4000 && Math.abs(camZ) < 4000;
+    from.x = home ? 0 : Math.round(camX / 64) * 64;
+    from.z = home ? 0 : Math.round(camZ / 64) * 64;
+    about.current?.position.set(from.x, 0, from.z);
+    signals.group.visible = cityCars.here;
+    if (cityCars.here) signals.draw(camX, camZ, sim.time, from);
     const put = (mesh: THREE.InstancedMesh, i: number, frame: THREE.Matrix4, x: number, y: number, z: number, sx: number, sy: number, sz: number) => {
       tmp.part.makeScale(sx, sy, sz).setPosition(x, y, z);
       mesh.setMatrixAt(i, tmp.m.multiplyMatrices(frame, tmp.part));
@@ -428,14 +508,14 @@ export function Traffic({ player, light, count, modern }: Props) {
     for (const c of cars) {
       const t = CAR_TYPES[c.type];
       const dist = Math.hypot(c.x - camX, c.z - camZ);
-      if (dist > DRAW) continue;
+      if (!(dist <= DRAW)) continue;
       tmp.sphere.center.set(c.x, c.y + 1, c.z);
       tmp.sphere.radius = t.len / 2 + 1;
       if (!tmp.frustum.intersectsSphere(tmp.sphere)) continue;
       // the car on the road, and its body on its springs (turning about axle height)
       tmp.e.set(-c.pitch, c.yaw, 0, 'YXZ');
       tmp.q.setFromEuler(tmp.e);
-      tmp.base.compose(tmp.v.set(c.x, c.y, c.z), tmp.q, tmp.one);
+      tmp.base.compose(tmp.v.set(c.x - from.x, c.y, c.z - from.z), tmp.q, tmp.one);
       tmp.e.set(c.dive, 0, c.lean, 'XYZ');
       tmp.part.makeRotationFromEuler(tmp.e);
       tmp.body.makeTranslation(0, t.wheelR, 0).multiply(tmp.part).multiply(tmp.m.makeTranslation(0, -t.wheelR, 0));
@@ -453,7 +533,8 @@ export function Traffic({ player, light, count, modern }: Props) {
       const L = t.len / 2;
       const W = t.wid / 2;
       const B = parts.bends;
-      const paint = dead ? tmp.burnt : c.type === BUS ? paints.bus : paints.list[c.paint];
+      const trade = c.town?.trade ?? null;
+      const paint = dead ? tmp.burnt : c.type === BUS ? paints.bus : trade === 'taxi' ? paints.cab : trade === 'robot' ? paints.robot : paints.list[c.paint];
       const bodyY = t.clear + t.bodyH / 2;
       const kind = (dead ? 2 : 0) + (t.boxy ? 1 : 0);
       if (crush && nDent[kind] < DENTED) {
@@ -485,6 +566,19 @@ export function Traffic({ player, light, count, modern }: Props) {
       bendAt(B.roof!, n, crush, t.clear + t.bodyH + t.cabinH - 0.02, cabinZ - (t.boxy ? 0 : 0.04 * t.cabinLen), L, W);
       bendAt(B.trim!, n, crush, t.clear, 0, L, W);
       bendAt(B.mirrors!, n, crush, t.clear + t.bodyH + 0.05, cabinZ + t.cabinLen / 2 - (t.boxy ? 0.1 : 0.35), L, W);
+      if (trade && !dead) {
+        const top = t.clear + t.bodyH + t.cabinH;
+        if (trade === 'muni') {
+          put(M.stripes, nStripe, tmp.body, 0, t.clear + t.bodyH * 0.78, 0, t.wid + 0.012, 0.26, t.len - 0.5);
+          M.stripes.setColorAt(nStripe++, paints.muni);
+        } else if (trade === 'taxi') {
+          put(M.signs, nSign, tmp.body, 0, top + 0.1, cabinZ, 0.62, 0.15, 0.2);
+          M.signs.setColorAt(nSign++, tmp.c.setRGB(0.85 + night * 1.3, 0.78 + night * 1.05, 0.5 + night * 0.4));
+        } else {
+          put(M.domes, nDome, tmp.body, 0, top, cabinZ + 0.1, 1, 1, 1);
+          M.domes.setColorAt(nDome++, paints.robot);
+        }
+      }
       put(M.trim, n, tmp.body, 0, t.clear, 0, t.wid / 1.82, 1, t.len / 4.6);
       put(M.mirrors, n, tmp.body, 0, t.clear + t.bodyH + 0.05, cabinZ + t.cabinLen / 2 - (t.boxy ? 0.1 : 0.35), t.wid, 1, 1);
       M.mirrors.setColorAt(n, paint);
@@ -535,17 +629,22 @@ export function Traffic({ player, light, count, modern }: Props) {
     done(M.tyres, n * 4);
     done(M.rims, n * 4);
     done(M.beams, nBeam);
+    done(M.stripes, nStripe);
+    done(M.signs, nSign);
+    done(M.domes, nDome);
+    for (const mesh of [M.stripes, M.signs, M.domes]) mesh.visible = mesh.count > 0;
     DENTS.forEach((k, i) => done(M[k], nDent[i]));
     for (const b of Object.values(parts.bends)) bent(b);
     M.beams.visible = nBeam > 0;
   });
 
   return (
-    <>
+    <group ref={about}>
       {Object.entries(parts.meshes).map(([k, m]) => (
         <primitive key={k} object={m} />
       ))}
       <primitive object={fleet.group} />
-    </>
+      <primitive object={signals.group} />
+    </group>
   );
 }

@@ -15,6 +15,7 @@ import { network, pointOn, spotAround, waysOn, type Network, type Point, type Ro
 import { CAR_BODIES, CAR_SIZE, type CarBody } from './sportsCars';
 import { rebound, wayOut, type Rolling } from './rebound';
 import { knock, newHarm, showCrash, type Harm } from './harm';
+import { backToLane, driveInTown, laneTarget, lookRound, nudge, type InTown } from './cityTraffic';
 
 export type CarType = {
   len: number;
@@ -127,6 +128,8 @@ export type Car = {
   parked: boolean;
   /** pulled over to the kerb for someone coming far too fast, 0 … 1 */
   shy: number;
+  /** driving in a city, on its streets (cityTraffic.ts), and not on the campus's */
+  town?: InTown | null;
 };
 
 /** The cars on the roads now (Traffic.tsx fills and drives this) */
@@ -137,6 +140,7 @@ const tp = { x: 0, z: 0, ux: 1, uz: 0, seg: 0 } as Point;
 
 /** Where on the road a car wants to be: on its line, in its lane */
 function target(net: Network, c: Car, out: Point) {
+  if (c.town) return laneTarget(c, out);
   const r = net.routes[c.route];
   pointOn(r, c.d, out);
   const fx = out.ux * c.dir;
@@ -159,15 +163,8 @@ function laneFor(half: number) {
   return Math.min(1.2, half * 0.5);
 }
 
-/** Put a car down at a spot on the road network */
-export function placeCar(c: Car, net: Network, route: number, d: number) {
-  const r = net.routes[route];
-  c.route = route;
-  c.d = d;
-  c.dir = Math.random() < 0.5 ? 1 : -1;
-  pointOn(r, d, p);
-  c.next = c.dir > 0 ? p.seg + 1 : p.seg;
-  const wide = r.half >= 4;
+/** What sort of car, and its paint: a bus only where it's `wide` enough */
+export function pickType(c: Car, wide: boolean) {
   const roll = Math.random();
   c.type = wide && roll < 0.08 ? BUS : roll < 0.2 ? 3 : roll < 0.48 ? 2 : roll < 0.68 ? 1 : 0;
   if (roll > 1 - RARE) {
@@ -180,18 +177,15 @@ export function placeCar(c: Car, net: Network, route: number, d: number) {
     }
   }
   c.paint = c.type === BUS ? 0 : Math.floor(Math.random() * (c.type >= SPORTS ? LOUD_PAINTS : PAINTS).length);
-  c.lane = laneFor(r.half);
-  c.cruise = cruiseFor(r.half, c.type);
-  c.speed = c.cruise * 0.6;
+}
+
+/** Good as new, with nothing on its mind */
+export function freshCar(c: Car) {
+  c.town = null;
   c.junction = -1;
   c.plan = null;
   c.signal = 0;
   c.signalHold = 0;
-  target(net, c, p);
-  c.x = p.x;
-  c.z = p.z;
-  c.y = r.bridge ? floorAt(p.x, p.z).y : floorAt(p.x, p.z, groundAt(p.x, p.z) + 0.5).y;
-  c.yaw = Math.atan2(p.ux * c.dir, p.uz * c.dir);
   c.pitch = 0;
   c.yawRate = c.steer = c.dive = c.lean = 0;
   c.hazard = 0;
@@ -203,6 +197,26 @@ export function placeCar(c: Car, net: Network, route: number, d: number) {
   c.braking = false;
   c.driven = c.parked = false;
   c.shy = 0;
+}
+
+/** Put a car down at a spot on the road network */
+export function placeCar(c: Car, net: Network, route: number, d: number) {
+  const r = net.routes[route];
+  c.route = route;
+  c.d = d;
+  c.dir = Math.random() < 0.5 ? 1 : -1;
+  pointOn(r, d, p);
+  c.next = c.dir > 0 ? p.seg + 1 : p.seg;
+  pickType(c, r.half >= 4);
+  c.lane = laneFor(r.half);
+  c.cruise = cruiseFor(r.half, c.type);
+  c.speed = c.cruise * 0.6;
+  freshCar(c);
+  target(net, c, p);
+  c.x = p.x;
+  c.z = p.z;
+  c.y = r.bridge ? floorAt(p.x, p.z).y : floorAt(p.x, p.z, groundAt(p.x, p.z) + 0.5).y;
+  c.yaw = Math.atan2(p.ux * c.dir, p.uz * c.dir);
 }
 
 export function newCar(): Car {
@@ -302,6 +316,7 @@ function junctionAhead(r: Route, c: Car, range: number): [number, number] | null
 /** Carry a car along its route by `dist` metres, taking the way it planned
     at a junction */
 function advance(net: Network, c: Car, dist: number) {
+  if (c.town) return nudge(c, dist);
   for (let guard = 0; dist > 0 && guard < 8; guard++) {
     const r = net.routes[c.route];
     const at = r.cum[c.next];
@@ -368,11 +383,45 @@ const HORN_AFTER = 2.6;
 const HORN_GAP = 9;
 let hornClock = HORN_GAP;
 
+/** People (and the player) in the road in front of a car: how fast it can go
+    for them, of what it would (`want`). Stood there long, they get honked at;
+    and it pulls over for somebody coming far too fast. */
+export function forPeople(c: Car, i: number, type: CarType, fx: number, fz: number, dt: number, blockers: Hazard[], want: number): number {
+  let held = false;
+  let you = false;
+  let shy = false;
+  for (const b of blockers) {
+    if (b.vx !== undefined && !shy && bearingDown(c, b)) shy = true;
+    const dx = b.x - c.x;
+    const dz = b.z - c.z;
+    if (Math.abs(dx) > 24 || Math.abs(dz) > 24) continue;
+    const ahead = dx * fx + dz * fz;
+    if (ahead <= 0 || ahead > 18) continue;
+    const side = Math.abs(dx * fz - dz * fx);
+    if (side < type.wid / 2 + 0.9) {
+      want = Math.min(want, Math.max(0, (ahead - type.len / 2 - 2.2) * 0.9));
+      held ||= ahead < 12;
+      you ||= !!b.you && ahead < 12;
+    }
+  }
+  if (shy) want = Math.min(want, c.cruise * 0.45);
+  c.shy += ((shy ? 1 : 0) - c.shy) * (1 - Math.exp(-dt * (shy ? 6 : 1.1)));
+  c.wait += dt;
+  if (!(held && you && c.speed < 1.2) && c.wait > 0) c.wait = 0;
+  if (c.wait > HORN_AFTER && c.far < 60 && hornClock > HORN_GAP) {
+    sfx('horn', c.x, c.y + 1, c.z, c.type === BUS ? 2 : 1);
+    hornClock = 0;
+    c.wait = -14 - (i % 5);
+  }
+  return want;
+}
+
 /** One frame of driving for every car. `blockers` are people and the player. */
 export function driveCars(dt: number, blockers: Hazard[]) {
   if (dt <= 0) return;
   hornClock += dt;
   const net = network(true);
+  lookRound();
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i];
     // one you're driving, or left parked, isn't the traffic's to move
@@ -386,6 +435,20 @@ export function driveCars(dt: number, blockers: Hazard[]) {
     const type = CAR_TYPES[c.type];
     const fx = Math.sin(c.yaw);
     const fz = Math.cos(c.yaw);
+    if (c.town) {
+      if (c.back >= 1) driveInTown(c, i, dt, blockers);
+      else {
+        // (knocked off its way: gently back to it)
+        const want = forPeople(c, i, type, fx, fz, dt, blockers, c.hazard > 2 ? 0 : c.reversing > 0 ? BACKS_OUT : Math.min(c.cruise, 4.5));
+        c.braking = want < c.speed - 0.3;
+        c.speed = Math.max(0, c.speed + Math.max(-7 * dt, Math.min(2.6 * dt, want - c.speed)));
+        c.rolled += c.speed * dt;
+        rejoin(net, c, type, dt);
+        if (c.far < 450) sit(c, type, fx, fz, dt);
+        c.hazard = Math.max(0, c.hazard - dt);
+      }
+      continue;
+    }
 
     /* how fast it would like to go: its cruise, less for a bend coming up */
     const r = net.routes[c.route];
@@ -432,33 +495,7 @@ export function driveCars(dt: number, blockers: Hazard[]) {
         // crossing (not oncoming in the other lane): the first of the two goes
         else if (side < 3 && Math.abs(same) < 0.7 && k < i && gap < 9) want = Math.min(want, Math.max(0, (gap - 2) * 0.7));
       }
-      /* people (and the player) in the road; stood there long, they get honked at */
-      let held = false;
-      let you = false;
-      let shy = false;
-      for (const b of blockers) {
-        if (b.vx !== undefined && !shy && bearingDown(c, b)) shy = true;
-        const dx = b.x - c.x;
-        const dz = b.z - c.z;
-        if (Math.abs(dx) > 24 || Math.abs(dz) > 24) continue;
-        const ahead = dx * fx + dz * fz;
-        if (ahead <= 0 || ahead > 18) continue;
-        const side = Math.abs(dx * fz - dz * fx);
-        if (side < type.wid / 2 + 0.9) {
-          want = Math.min(want, Math.max(0, (ahead - type.len / 2 - 2.2) * 0.9));
-          held ||= ahead < 12;
-          you ||= !!b.you && ahead < 12;
-        }
-      }
-      if (shy) want = Math.min(want, c.cruise * 0.45);
-      c.shy += ((shy ? 1 : 0) - c.shy) * (1 - Math.exp(-dt * (shy ? 6 : 1.1)));
-      c.wait += dt;
-      if (!(held && you && c.speed < 1.2) && c.wait > 0) c.wait = 0;
-      if (c.wait > HORN_AFTER && c.far < 60 && hornClock > HORN_GAP) {
-        sfx('horn', c.x, c.y + 1, c.z, c.type === BUS ? 2 : 1);
-        hornClock = 0;
-        c.wait = -14 - (i % 5);
-      }
+      want = forPeople(c, i, type, fx, fz, dt, blockers, want);
     }
 
     /* speed up gently, brake harder; the body pitches on its springs */
@@ -558,7 +595,7 @@ function rejoin(net: Network, c: Car, t: CarType, dt: number) {
 }
 
 /** On whatever's under it, nose up or down with it */
-function sit(c: Car, type: CarType, fx: number, fz: number, dt: number) {
+export function sit(c: Car, type: CarType, fx: number, fz: number, dt: number) {
   const at = c.y - c.hop;
   const f = floorAt(c.x, c.z, at + 0.9).y;
   let y = at + (f - at) * Math.min(1, dt * 10);
@@ -774,6 +811,18 @@ function slide(net: Network, c: Car, dt: number) {
   c.kx = c.kz = c.kw = c.vy = 0;
   if (c.parked) return;
   /* back to its lane: from the nearest part of the road it was on */
+  if (c.town) backToLane(c);
+  else nearestOnRoad(net, c);
+  c.back = 0;
+  c.reversing = c.tight = 0;
+  target(net, c, tp);
+  // (too far off it, or something in the way: there it stays)
+  const off = Math.hypot(tp.x - c.x, tp.z - c.z);
+  if (off > 9 || (off > 3 && !clearOfBuildings((tp.x + c.x) / 2, (tp.z + c.z) / 2, half, c.y))) c.parked = true;
+}
+
+/** The nearest part of the stretch of road it was on, to go back to */
+function nearestOnRoad(net: Network, c: Car) {
   const r = net.routes[c.route];
   const a = r.cum[Math.max(0, Math.min(r.cum.length - 1, c.next - c.dir))];
   const b = r.cum[c.next];
@@ -789,12 +838,6 @@ function slide(net: Network, c: Car, dt: number) {
     }
   }
   c.d = d;
-  c.back = 0;
-  c.reversing = c.tight = 0;
-  target(net, c, tp);
-  // (too far off it, or something in the way: there it stays)
-  const off = Math.hypot(tp.x - c.x, tp.z - c.z);
-  if (off > 9 || (off > 3 && !clearOfBuildings((tp.x + c.x) / 2, (tp.z + c.z) / 2, half, c.y))) c.parked = true;
 }
 
 /** Into another car, sliding: they knock each other off. True if it met one it was going into */
