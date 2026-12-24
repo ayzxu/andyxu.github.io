@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { makeBayLook, type BayLook } from './bayLook';
 import { newSheets, raise, type BayCtx } from './bayCity';
 import { crosswalks, pavements, streetsOf, tracks, turntables } from './bayStreets';
-import { BAY_PROPS, bayShapes, palmHere, standing, type BayProp, type Stand } from './bayProps';
+import { BAY_PROPS, bayShapes, laid, palmHere, standing, type BayProp, type Stand } from './bayProps';
 import { bayIcons } from './bayIcons';
 import { signMesh } from './bayShops';
 import { lampMaterial, poolMaterial, streetLights } from './bayLamps';
@@ -113,7 +113,9 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
     tracks(S, chunk);
     turntables(S, chunk);
     own.about(ctx, chunk);
-    const { stands, wires } = standing(chunk, plan, streets, cuts, chunk.world.def.dx, chunk.world.def.dz, near ? chunkTrees(chunk).map((t) => ({ x: t.x + chunk.x0, z: t.z + chunk.z0 })) : []);
+    const trunks = near ? chunkTrees(chunk).map((t) => ({ x: t.x + chunk.x0, z: t.z + chunk.z0 })) : [];
+    const { stands, wires } = standing(chunk, plan, streets, cuts, chunk.world.def.dx, chunk.world.def.dz, trunks);
+    if (near) laid.set(chunk.key, { table: stands.table, shelter: stands.shelter, all: [...Object.values(stands).flat(), ...trunks] });
     const { look, shapes, props } = kit;
     if (!near) {
       // (all the cars there are, as one lot of blocks)
@@ -183,6 +185,7 @@ export function buildBay(kit: BayKit, chunk: Chunk, plan: Planned[], near: boole
       near,
       group,
       dispose() {
+        if (near) laid.delete(chunk.key);
         group.traverse((o) => (o as THREE.InstancedMesh).isInstancedMesh && (o as THREE.InstancedMesh).dispose());
         for (const g of [...geometries, ...lit]) g.dispose();
       },

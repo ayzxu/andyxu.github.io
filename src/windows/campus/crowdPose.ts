@@ -110,7 +110,34 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
   set(armL, 0.04, 0.08, -0.15, 0);
   set(armR, 0.04, -0.08, -0.15, 0);
 
-  if (w.kind === 'sit') {
+  if (w.kind === 'sit' && w.seat !== undefined) {
+    // on a chair: thighs along it, shins down, a little back; talking with a hand now and then,
+    // or a cup to the mouth, or something to read
+    out.lean = -0.06;
+    set(legL, -1.5 - out.lean, 0.07, 1.42, 0);
+    set(legR, -1.46 - out.lean, -0.09, 1.3 + 0.16 * Math.sin(seed), 0);
+    out.lift = w.seat + 0.1 - hipY * Math.cos(out.lean);
+    flatFoot(legL, out.lean);
+    flatFoot(legR, out.lean);
+    set(armL, -0.62, 0.1, -1.0, -0.35);
+    set(armR, -0.6, -0.1, -1.05, 0.3);
+    const beat = Math.sin(t * 0.42 + seed);
+    if (habit === 0) {
+      const sip = ease(beat, 0.72, 0.9);
+      armR.rx += (-1.15 - armR.rx) * sip;
+      armR.bend += (-2.05 - armR.bend) * sip;
+      armR.end += (0.55 - armR.end) * sip;
+      out.nod = -0.04 - 0.12 * sip;
+    } else if (habit === 1) {
+      if (beat > 0.2) set(armR, -0.75 + 0.14 * Math.sin(t * 3.1 + seed), -0.14, -1.3 + 0.24 * Math.sin(t * 4.3 + seed), 0.25 * Math.sin(t * 2.3));
+      out.nod = 0.05 * Math.sin(t * 1.9 + seed);
+    } else {
+      set(armL, -0.75, 0.04, -1.42, -0.4);
+      set(armR, -0.75, -0.04, -1.42, 0.4);
+      out.nod = 0.42 + 0.03 * Math.sin(t * 0.5 + seed);
+      out.turn *= 0.4;
+    }
+  } else if (w.kind === 'sit') {
     if (Math.floor(w.seed * 13) % 2 === 0) {
       // knees up, forearms resting on them
       out.lean = 0.1;
@@ -198,6 +225,8 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
 
   if (w.play) sportPose(w, out);
   if (w.busk) buskPose(w, t, out);
+  // the lead in their hand, and the dog giving it a tug now and then
+  if (w.dog && w.kind === 'walk' && !w.fall) set(armR, -0.32 + 0.06 * Math.sin(t * 2.3 + seed), -0.05, -0.72 + 0.07 * Math.sin(t * 3.1 + seed), 0.05);
   if (w.aloft) aloftPose(w, t, out, hipY);
   else if (w.kind === 'sit' && !w.fall) restFeet(out, hipY, legs?.thigh ?? THIGH, legs?.shin ?? SHIN);
   const jig = (k: number) => Math.sin(t * k + seed);

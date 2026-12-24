@@ -25,6 +25,12 @@ import { joinGames, PLAY_ROOM } from './fieldPlay';
 import { BUSK_ROOM, joinBuskers } from './busking';
 import { joinLife, LIFE_ROOM } from './campusLife';
 import { roomToChat } from './elbowRoom';
+import { photo } from './photo';
+import { DogPack, holdLead, stepDogs } from './dogs';
+import { setDark } from './cityCrowd';
+import { clearStays, keepStays, STAY_ROOM } from './cityStay';
+import { resetWalks } from './cityWalks';
+import { getCampusGraphics } from './graphics';
 import { clearFalls, stepFalls, type Limp } from './falls';
 import { Part } from './ragdoll';
 import { boardRiders, carry, offRiders, RIDER_ROOM, riders } from './wheelRiders';
@@ -132,7 +138,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
   const kit = useMemo(() => {
     const geos = parts();
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, envMapIntensity: 0.5 });
-    const max = walkers + GROUP_ROOM + PLAY_ROOM + BUSK_ROOM + LIFE_ROOM + LAWN_ROOM + RIDER_ROOM;
+    const max = walkers + GROUP_ROOM + PLAY_ROOM + BUSK_ROOM + LIFE_ROOM + LAWN_ROOM + RIDER_ROOM + STAY_ROOM;
     const white = new THREE.Color(1, 1, 1);
     const make = (geo: THREE.BufferGeometry, n: number, shadow = true) => {
       const m = new THREE.InstancedMesh(geo, mat, n);
@@ -180,6 +186,9 @@ export function Crowd({ player, walkers, near, still }: Props) {
       live = false;
     };
   }, []);
+  const pack = useMemo(() => new DogPack(kit.mat), [kit]);
+  useEffect(() => () => pack.dispose(), [pack]);
+  const about = useRef<THREE.Group>(null);
   const human = useMemo(() => (figures ? new HumanCrowd(figures, kit.max) : null), [figures, kit.max]);
   useEffect(() => () => human?.dispose(), [human]);
 
@@ -197,6 +206,8 @@ export function Crowd({ player, walkers, near, still }: Props) {
     ready.current = true;
     return () => {
       clearFalls();
+      clearStays();
+      resetWalks();
       people.length = 0;
       offRiders();
     };
@@ -226,6 +237,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
       legs: { hx: 0, hy: 0, hz: 0, thigh: 0, shin: 0 } as Legs,
       white: new THREE.Color(1, 1, 1),
       drawAt: { gx: 0, gz: 0 },
+      origin: { x: 0, z: 0 },
       hairN: [0, 0, 0, 0],
       ours: new Set<Person>(),
     }),
@@ -237,8 +249,10 @@ export function Crowd({ player, walkers, near, still }: Props) {
   const modelOf = useMemo(() => {
     const models = human?.models ?? [];
     const bare = models.flatMap((m, i) => (m.name === 'tee-jeans' ? [i] : []));
+    // (to run in: shorts, or leggings)
+    const sporty = models.flatMap((m, i) => (/sport|shorts|white-tee/.test(m.name) ? [i] : []));
     return (w: Person) => {
-      const from = w.look.kit && bare.length ? bare : null;
+      const from = w.look.kit && bare.length ? bare : w.look.sporty && sporty.length ? sporty : null;
       return from ? from[Math.floor(w.look.body * from.length)] : Math.floor(w.look.body * models.length);
     };
   }, [human]);
@@ -266,7 +280,14 @@ export function Crowd({ player, walkers, near, still }: Props) {
       const dz = z - camera.position.z;
       return dx * tmp.fwd.x + dz * tmp.fwd.z < -8 || Math.hypot(dx, dz) > 240;
     };
-    if (dt > 0) stepCrowd(dt, s, unseen);
+    if (dt > 0) {
+      const dark = getCampusGraphics().time === 'night';
+      setDark(dark);
+      stepCrowd(dt, s, unseen, photo.on ? photo : undefined);
+      const on = photo.on ? photo : s.mode === 'ride' ? s.ride : s;
+      keepStays(dt, on.x, on.z, dark);
+      stepDogs(people, dt, t);
+    }
     // whoever's been run over: ragdolls, till they're up again
     if (dt > 0) stepFalls(dt, t, s, lookOf);
     // the basketball players: turns, nudges, landings, the ball in hand
@@ -279,6 +300,13 @@ export function Crowd({ player, walkers, near, still }: Props) {
     tmp.frustum.setFromProjectionMatrix(tmp.pv);
     const camX = camera.position.x;
     const camZ = camera.position.z;
+    // all of them are placed from somewhere near you, and not from the middle
+    // of the campus: a city's tens of kilometres off, where a graphics card
+    // can only tell places a few millimetres apart, and they'd shiver
+    const from = tmp.origin;
+    from.x = Math.abs(camX) < 4000 && Math.abs(camZ) < 4000 ? 0 : Math.round(camX / 64) * 64;
+    from.z = from.x === 0 && Math.abs(camZ) < 4000 ? 0 : Math.round(camZ / 64) * 64;
+    about.current?.position.set(from.x, 0, from.z);
     let n = 0;
     let packs = 0;
     let held = 0;
@@ -431,6 +459,8 @@ export function Crowd({ player, walkers, near, still }: Props) {
         w.busk.frame.copy(tmp.base);
         w.busk.seen = sim.time;
       }
+      tmp.base.elements[12] -= from.x;
+      tmp.base.elements[14] -= from.z;
 
       const pants = palette.pants[L.pants];
       const shirt = palette.shirts[L.shirt];
@@ -462,6 +492,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
           joint(tmp.c, tmp.b, 0, -sk.fore, 0, 0, 0, 0);
           human.joint(row, Joint.HandL + side, tmp.c, x, ay - sk.upper - sk.fore, az);
           if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
+          if (side === 1 && w.dog) holdLead(w.dog, tmp.c);
         }
         const [nx, ny, nz] = sk.neck;
         hung(Part.Head, tmp.a, trunk, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
@@ -503,6 +534,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         joint(tmp.c, tmp.b, 0, -FORE, 0, 0, 0, 0);
         put(kit.hands, i, tmp.c, skin);
         if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
+        if (side === 1 && w.dog) holdLead(w.dog, tmp.c);
       }
       hung(Part.Head, tmp.a, trunk, 0, NECK, 0, pose.nod, pose.turn, 0, 'YXZ');
       put(kit.head, n, tmp.a, skin);
@@ -519,6 +551,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     };
+    pack.draw(people, camX, camZ, t, from);
     done(kit.pack, packs);
     done(kit.racket, held);
     if (human) {
@@ -533,10 +566,11 @@ export function Crowd({ player, walkers, near, still }: Props) {
 
   const shown = human ? [...human.meshes.flat(), kit.pack, kit.racket] : [kit.thighs, kit.shins, kit.shoes, kit.body, kit.uppers, kit.fores, kit.hands, kit.head, kit.pack, kit.racket, ...kit.hair];
   return (
-    <>
+    <group ref={about}>
+      <primitive object={pack.group} />
       {shown.map((m) => (
         <primitive key={m.uuid} object={m} />
       ))}
-    </>
+    </group>
   );
 }
