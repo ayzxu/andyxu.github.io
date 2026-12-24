@@ -745,7 +745,9 @@ function slide(net: Network, c: Car, dt: number) {
   // (looked for round the outside of each, and again further in: the corner of a building can come between the first lot)
   const clear = (x: number, z: number) => clearOfBuildings(x, z, half - slack, c.y) && clearOfBuildings(x, z, (half - slack) * 0.6, c.y);
   const walls = (x: number, z: number, yaw: number) => ends.find((a) => !clear(x + Math.sin(yaw) * a, z + Math.cos(yaw) * a));
-  // (already touching: it may stay as close as it is, no closer. In it: out it comes)
+  /** which of them has its middle in one */
+  const deep = (x: number, z: number) => ends.find((a) => !clearOfBuildings(x + Math.sin(c.yaw) * a, z + Math.cos(c.yaw) * a, 0, c.y));
+  // (already touching: it may stay as close as it is, no closer. In it: out it comes, and not on in)
   while (slack < 0.3 && walls(c.x, c.z, c.yaw) !== undefined) slack += 0.05;
   if (c.kw && walls(c.x, c.z, c.yaw) === undefined && walls(c.x, c.z, c.yaw + c.kw * dt) !== undefined) c.kw *= -0.3;
   c.yaw += c.kw * dt;
@@ -758,7 +760,7 @@ function slide(net: Network, c: Car, dt: number) {
     const dx = (c.kx * dt) / n;
     const dz = (c.kz * dt) / n;
     const stuck = walls(c.x, c.z, c.yaw) !== undefined;
-    const a = stuck ? undefined : walls(c.x + dx, c.z + dz, c.yaw);
+    const a = !stuck ? walls(c.x + dx, c.z + dz, c.yaw) : deep(c.x, c.z) === undefined ? deep(c.x + dx, c.z + dz) : undefined;
     if (a !== undefined) {
       // into a wall: back off it, the way it's facing as near as we know
       const alongX = walls(c.x + dx, c.z, c.yaw) === undefined;

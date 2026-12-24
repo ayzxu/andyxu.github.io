@@ -5,7 +5,8 @@ import { Act, people, populate } from '../crowdSim';
 import { along, stepRide } from '../drive';
 import { initialPlayer, type PlayerState } from '../runner';
 import { network, pointOn } from '../routes';
-import { groundAt, isFree } from '../world';
+import { clearOfBuildings, groundAt, isFree } from '../world';
+import { restoreRandom, seedRandom } from './seeded';
 
 const DT = 1 / 60;
 const go = { throttle: 1, brake: 0, steer: 0, drift: false };
@@ -64,6 +65,7 @@ afterEach(() => {
   cars.length = 0;
   people.length = 0;
   resetJack();
+  restoreRandom();
 });
 
 describe('how a taken car drives', () => {
@@ -152,6 +154,55 @@ describe('taking a car', () => {
     // others still run into it
     expect(carAt(c.x, c.z, 0.3, c.y)).toBe(c);
     expect(carAt(c.x, c.z, 0.3, c.y, c)).toBeNull();
+  });
+
+  it('drives off even if it was knocked up against a wall, or into one', () => {
+    const net = network(true);
+    seedRandom(3);
+    let [against, inside] = [0, 0];
+    for (let k = 0; k < 4000 && (against < 5 || inside < 5); k++) {
+      cars.length = 0;
+      resetJack();
+      const c = newCar();
+      const route = Math.floor(Math.random() * net.routes.length);
+      placeCar(c, net, route, Math.random() * net.routes[route].cum[net.routes[route].cum.length - 1]);
+      const half = CAR_TYPES[c.type].wid / 2;
+      const [lx, lz] = [Math.cos(c.yaw), -Math.sin(c.yaw)];
+      const clear = (r: number) => clearOfBuildings(c.x, c.z, r, c.y);
+      if (!clear(half + 0.4)) continue;
+      // over to a wall beside the road, if there's one near: just into it (as a shunt can leave one), or well in
+      const deep = k % 2 === 1;
+      let d = 0;
+      for (; d < 7 && clear(half); d += 0.1) Object.assign(c, { x: c.x + lx * 0.1, z: c.z + lz * 0.1 });
+      if (d >= 7) continue;
+      const you = [c.x - lx * (half + 0.6), c.z - lz * (half + 0.6)];
+      if (!isFree(you[0], you[1], 0.38, c.y, 0.26)) continue;
+      if (deep) Object.assign(c, { x: c.x + lx * (half + 0.3), z: c.z + lz * (half + 0.3) });
+      if (deep && clear(0)) continue;
+      if (deep) inside++;
+      else against++;
+      Object.assign(c, { speed: 0, parked: true });
+      cars.push(c);
+      const s = initialPlayer();
+      Object.assign(s, { x: you[0], z: you[1], y: c.y });
+      const [x, z] = [c.x, c.z];
+      takeCar(s, c);
+      // out of it, and no further than it has to be
+      expect(clearOfBuildings(s.ride.x, s.ride.z, half, s.ride.y), `car ${k}`).toBe(true);
+      expect(Math.hypot(s.ride.x - x, s.ride.z - z)).toBeLessThan(deep ? 8 : 2.5);
+      // and one way or the other, it goes
+      let far = 0;
+      for (const way of [1, 0]) {
+        const from = [s.ride.x, s.ride.z];
+        for (let t = 0; t < 2.5; t += DT) {
+          stepRide(s.ride, jack.spec!, { ...go, throttle: way, brake: 1 - way }, DT, jack.car);
+          far = Math.max(far, Math.hypot(s.ride.x - from[0], s.ride.z - from[1]));
+        }
+      }
+      expect(far, `car ${k}`).toBeGreaterThan(2);
+    }
+    expect(against).toBeGreaterThanOrEqual(5);
+    expect(inside).toBeGreaterThanOrEqual(5);
   });
 
   it('lets you get out beside it, with your ride back, and the car rolls to a stop and stays put', () => {
