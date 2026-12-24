@@ -101,7 +101,7 @@ export function bending<M extends THREE.Material>(m: M): M {
 /** A shape cut up fine enough to show a dent, by the same grid all over it (every `step` m along, up and
     across), so that what's set into its skin (its glass, its lamps, a wheel arch) is cut where the skin
     under it is, and the two bend as one. What isn't its paint (white) is stood a little further out of it. */
-export function cutFine(g: THREE.BufferGeometry, step = 0.32, proud = 0.02): THREE.BufferGeometry {
+export function cutFine(g: THREE.BufferGeometry, step = 0.32, proud = 0.014): THREE.BufferGeometry {
   const flat = g.index ? g.toNonIndexed() : g;
   const [P, N, C] = (['position', 'normal', 'color'] as const).map((k) => flat.getAttribute(k));
   type Corner = number[]; // x y z, nx ny nz, r g b

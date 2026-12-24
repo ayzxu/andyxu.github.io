@@ -50,7 +50,7 @@ export const WORLDS: WorldDef[] = [
 /** Where the built worlds are served from: a repo of their own, which
     GitHub Pages serves under this site's address (for work on this machine,
     public/world-data can be a link to a checkout of it) */
-const DATA = `${import.meta.env.BASE_URL}world-data/`;
+export const DATA = `${import.meta.env.BASE_URL}world-data/`;
 
 /** Land cover kinds, as the builder numbers them */
 export const COVER = { built: 0, grass: 1, wood: 2, water: 3, parking: 4, canopy: 5 } as const;
@@ -496,6 +496,9 @@ async function json<T>(world: string, path: string): Promise<T> {
   if (!res.ok) throw new Error(`${world}/${path}: ${res.status}`);
   return (await res.json()) as T;
 }
+
+/** A chunk as it's filed, not made part of the world: for the maps */
+export const rawChunk = (world: string, i: number, j: number) => json<RawChunk>(world, `chunks/${i}_${j}.json`);
 
 const listeners = new Set<() => void>();
 export function subscribeOutskirts(fn: () => void) {
