@@ -10,7 +10,7 @@
    Only numbers go out (see onlineProtocol.ts): nobody's name, nothing typed.
 */
 
-import { FLAG, IDLE_CLOSE, ROOM_SIZE, ROOMS, S, STATE_LENGTH, readFromRoom, type State } from './onlineProtocol';
+import { FLAG, IDLE_CLOSE, ROOM_SIZE, ROOMS, S, STATE_LENGTH, readFromRoom, type FromVisitor, type Line, type State } from './onlineProtocol';
 
 /** The room's address, if the site has one */
 export const ONLINE_URL: string = (import.meta.env.VITE_CAMPUS_ONLINE_URL ?? '').trim();
@@ -57,6 +57,9 @@ export type OnlineOptions = {
   firstRoom?: number;
   /** 0…1, for spreading out waits (so a dropped room isn't rushed all at once) */
   random?: () => number;
+  /** the lines for the courts have changed; and you've been given a match to go to (gotNext.ts) */
+  onLines?: () => void;
+  onGo?: (court: number, code: string, ids: number[]) => void;
 };
 
 const OPEN = 1;
@@ -74,6 +77,9 @@ export class CampusOnline {
   status: 'off' | 'trying' | 'on' | 'full' = 'off';
   /** our id and look in the room, once in */
   me: { id: number; look: number } | null = null;
+  /** who's waiting and playing at each court, and the one you want to be in line for (−1: none) */
+  lines: Line[] = [];
+  court = -1;
 
   private readonly opts: Required<OnlineOptions>;
   private ws: Socketish | null = null;
@@ -97,6 +103,8 @@ export class CampusOnline {
       },
       firstRoom: 0,
       random: Math.random,
+      onLines: () => {},
+      onGo: () => {},
       ...options,
     };
     this.room = ((this.opts.firstRoom % ROOMS) + ROOMS) % ROOMS;
@@ -118,6 +126,22 @@ export class CampusOnline {
     this.cancelWait = null;
     this.drop();
     this.status = 'off';
+  }
+
+  /** In line for a game at a court (by number; −1: never mind) */
+  callNext(court: number) {
+    this.court = court;
+    this.tell({ n: court });
+  }
+  /** Start with whoever's in line; and your match is over */
+  startNow() {
+    this.tell({ g: 1 });
+  }
+  matchOver(won: boolean) {
+    this.tell({ e: won ? 1 : 0 });
+  }
+  private tell(m: FromVisitor) {
+    if (this.ws?.readyState === OPEN && this.me) this.ws.send(JSON.stringify(m));
   }
 
   /** How many others are here */
@@ -203,6 +227,7 @@ export class CampusOnline {
       this.ws = null;
       this.me = null;
       this.peers.clear();
+      this.noLines();
       // let go for sending nothing (the page stopped drawing): wait for the next offer
       if ((e as { code?: number } | null)?.code === IDLE_CLOSE) {
         this.idle = true;
@@ -226,6 +251,8 @@ export class CampusOnline {
         this.me = { id: m.id, look: m.look };
         this.peers.clear();
         this.lastSent = -Infinity;
+        // (back in after a drop: in line again, if you were)
+        if (this.court >= 0) this.tell({ n: this.court });
         for (const [id, look, s] of m.peers) {
           if (id === m.id) continue;
           this.peers.set(id, { id, look, times: s ? [now] : [], states: s ? [s] : [] });
@@ -255,6 +282,13 @@ export class CampusOnline {
       case 'bye':
         this.peers.delete(m.id);
         break;
+      case 'next':
+        this.lines = m.c;
+        this.opts.onLines();
+        break;
+      case 'go':
+        this.opts.onGo(m.c, m.code, m.ids);
+        break;
       case 'full':
         // no room here: leave (without waiting for the room to close it) and try the next
         this.status = 'full';
@@ -262,6 +296,12 @@ export class CampusOnline {
         this.nextRoom();
         break;
     }
+  }
+
+  private noLines() {
+    if (!this.lines.length) return;
+    this.lines = [];
+    this.opts.onLines();
   }
 
   /** Whether there's a place for visitor `id` (no more are kept than a room holds) */
@@ -303,6 +343,7 @@ export class CampusOnline {
     this.ws = null;
     this.me = null;
     this.peers.clear();
+    this.noLines();
     if (ws) {
       ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
       try {

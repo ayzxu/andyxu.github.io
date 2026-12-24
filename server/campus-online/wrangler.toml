@@ -16,7 +16,15 @@ ALLOWED_ORIGINS = "https://andyxu.dev,https://www.andyxu.dev,https://ayzxu.githu
 name = "ROOMS"
 class_name = "Room"
 
+[[durable_objects.bindings]]
+name = "MATCHES"
+class_name = "Match"
+
 # SQLite-backed, which Cloudflare's free plan allows
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Match"]

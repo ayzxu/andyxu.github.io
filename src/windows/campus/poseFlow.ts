@@ -21,10 +21,10 @@ import type { Rig } from './runner';
 
 /* --- The joints carried over -------------------------------------------------------------- */
 
-/** per leg and arm: hip x, z, knee, ankle, shoulder x, z, elbow, shoulder y
-    (8 each side); then the spine x, y, z, the neck x, y, the pelvis's turn, and
+/** per leg and arm: hip x, z, knee, ankle, shoulder x, z, elbow, shoulder y,
+    the forearm's roll and the wrist (10 each side); then the spine x, y, z, the neck x, y, the pelvis's turn, and
     the body's lean forward and sway (positions, metres) */
-const SIDE = 8;
+const SIDE = 10;
 export const CHANNELS = 2 * SIDE + 8;
 const SPINE = 2 * SIDE;
 /** which channels are the arms' and the upper body's (watched for jumps
@@ -46,6 +46,8 @@ function read(rig: Rig, out: Float32Array) {
     out[b + 5] = rig.shoulder[i].rotation.z;
     out[b + 6] = rig.elbow[i].rotation.x;
     out[b + 7] = rig.shoulder[i].rotation.y;
+    out[b + 8] = rig.elbow[i].rotation.y;
+    out[b + 9] = rig.wrist[i];
   }
   out[SPINE] = rig.spine.rotation.x;
   out[SPINE + 1] = rig.spine.rotation.y;
@@ -68,6 +70,8 @@ function write(rig: Rig, v: Float32Array) {
     rig.shoulder[i].rotation.z = v[b + 5];
     rig.elbow[i].rotation.x = v[b + 6];
     rig.shoulder[i].rotation.y = v[b + 7];
+    rig.elbow[i].rotation.y = v[b + 8];
+    rig.wrist[i] = v[b + 9];
   }
   rig.spine.rotation.x = v[SPINE];
   rig.spine.rotation.y = v[SPINE + 1];
@@ -334,7 +338,8 @@ export function flowPose(rig: Rig, f: PoseFlow, inp: FlowIn) {
     f.pose = inp.pose;
     f.variant = variant;
   } else {
-    const limit = POP + POP_RATE * dt;
+    // (a spike's whip is meant to be that quick)
+    const limit = POP + POP_RATE * dt + (inp.pose === 'spike' ? 0.4 : 0);
     for (let i = 0; i < CHANNELS; i++) {
       if (!WATCHED[i]) continue;
       if (Math.abs(wrap(now[i] - f.raw[i])) > limit) {

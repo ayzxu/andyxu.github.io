@@ -101,7 +101,7 @@ describe('your legs', () => {
         animateRunner(rig, anim, sp, false, 0, DT, () => 0);
         poseArena(rig, 'ready', t, { speed: sp, air: 0, run: y.feet.run ?? 0 });
         flowPose(rig, flow, { pose: 'ready', poseT: t, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: DT });
-        yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, DT, () => 0);
+        yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, null, DT, () => 0);
         anim.phase = (Math.PI * 2 * (y.feet.phase + 0.25)) % (Math.PI * 2);
         // (every footfall, over the last second)
         falls.push(y.feet.landed.filter(Boolean).length);
@@ -228,7 +228,7 @@ describe('your legs, every way you can go', () => {
         animateRunner(rig, anim, sp, false, 0, dt, () => 0);
         poseArena(rig, 'ready', t, { speed: sp, air: 0, run: y.feet.run });
         flowPose(rig, flow, { pose: 'ready', poseT: t, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt });
-        yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, dt, () => 0);
+        yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, null, dt, () => 0);
         anim.phase = (Math.PI * 2 * (y.feet.phase + 0.25)) % (Math.PI * 2);
         rig.root.updateMatrixWorld(true);
         const f = y.feet;
@@ -319,7 +319,7 @@ describe('one leg, then the other', () => {
       animateRunner(rig, anim, sp, false, 0, DT, () => 0);
       poseArena(rig, 'ready', t, { speed: sp, air: 0, run: y.feet.run });
       flowPose(rig, flow, { pose: 'ready', poseT: t, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: DT });
-      yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, DT, () => 0);
+      yourLegsTo(rig, y, x, z, yaw - Math.PI, false, flow.crouch, null, null, null, DT, () => 0);
       if (k >= 24) thighs.push([rig.hip[0].rotation.x, rig.hip[1].rotation.x]);
     }
     rig.dispose();
@@ -457,6 +457,8 @@ describe('which way you face', () => {
 describe('a spike timed just right', () => {
   /** near the top of your jump (m off the grass) */
   const TOP = 1.25;
+  /** how far the ball drops while your arm gets to it (m) */
+  const DROP = 0.03;
   /** A spike of yours, met `off` (m) from where it's best met, from `back` m off the net, holding (aimX, aimY) */
   function spike(seed: number, off: number, back = 1, aimX = 0, aimY = 0) {
     fresh(seed);
@@ -470,8 +472,9 @@ describe('a spike timed just right', () => {
     const [x, z] = volleyInside.world(-back - 0.2, 0);
     const y = groundAt(x, z);
     const me: LawnYou = { ...NOBODY, x, z, y: y + TOP, up: TOP, airborne: true, aimX, aimY };
-    volleyInside.place(-back, 0.1, me.y - volleyInside.groundY() + 2.3 + off, 0, 0, -0.5, 1 - volleyInside.you());
+    volleyInside.place(-back, 0.1, me.y - volleyInside.groundY() + 2.3 + off + DROP, 0, 0, -0.5, 1 - volleyInside.you());
     stepVolley(DT, { ...me, hit: true });
+    for (let k = 0; k < 3; k++) stepVolley(DT, me);
     const f = volleyInside.flight()!;
     const slam = f.slam;
     const down: LawnYou = { ...NOBODY, x, z, y };

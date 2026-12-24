@@ -6320,6 +6320,75 @@ button.chess-move-san.current {
   font-size: 13px;
 }
 
+.campus-pen-again {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.campus-pen-again:empty {
+  display: none;
+}
+
+.campus-pen-away {
+  position: absolute;
+  z-index: 3;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  box-sizing: border-box;
+  background: #ffc72c;
+  color: #14181e;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+}
+
+/* In line for a game (NextPanel.tsx) */
+.campus-next {
+  width: 268px;
+  flex-shrink: 1;
+}
+
+.campus-next-places {
+  display: flex;
+  gap: 8px;
+}
+
+.campus-next-places i {
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border: 2px dashed #8a8f98;
+  border-radius: 50%;
+}
+
+.campus-next-places i[data-here] {
+  border: 0;
+  background: #5b8def;
+}
+
+.campus-next-places i[data-here="you"] {
+  background: #ffc72c;
+  box-shadow: 0 0 0 2px #14181e;
+}
+
+/* (on its side, a phone's short of room: only what you need) */
+@media (max-height: 480px) {
+  .campus-next {
+    gap: 7px;
+    padding: 9px 12px;
+  }
+
+  .campus-next .campus-panel-note {
+    display: none;
+  }
+}
+
 /* (off to one side, so you can see who's celebrating) */
 .campus-pen-final {
   top: auto;

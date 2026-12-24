@@ -17,6 +17,13 @@
    the ball if you've gone the right way in time; up and down are for the
    top corner and the foot of the post. One straight at you, you block.
 
+   Or against a friend (duel.ts): theirs are taken by them, and yours are
+   kept out by them, wherever they are. What each does is shown as it's
+   heard, a moment later; whether it's saved is the keeper's to say, and the
+   kicker's ball is slowed in the air by as long as that takes to come back.
+   In goal nothing's pointed out to you: they can't see where you'll go,
+   nor you where it's going, till it's hit.
+
    Everything's in the goal's frame (goal.ts: s across to a kicker's right,
    y up, d out from the line), and put into the world at the end of a step.
    While it's on, you're where this says each frame (arena.puppet), and so
@@ -35,7 +42,9 @@ import { player, setMove, yawTo } from './fieldPlay';
 import { goalLocal, goalWorld, goals, hitGoal, type Goal, type InGoal } from './goal';
 import { claimArea, releaseArea } from './keepOff';
 import { PACE, bodyLine, diveAt, stanceAt, type Dive, type Stance } from './keeping';
-import { MATES, THEIRS, THEIR_KEEPER, nameOn, type Kit } from './kits';
+import type { Rival } from './duel';
+import { MOST_KICKS, kicking, type How } from './duelProtocol';
+import { FRIEND_KEEPING, FRIEND_KIT, MATES, THEIRS, THEIR_KEEPER, nameOn, type Kit } from './kits';
 import { shotOn, type Scene, type View } from './penaltyShow';
 import { GOAL } from './pitches';
 import { makeReplay, noReplays } from './replay';
@@ -89,6 +98,19 @@ const DIVE: [number, number] = [0.3, 0.62];
 const AT_YOU = 0.62;
 /** How slow time runs with one on its way to you: at first, and in the end; and by which round that is */
 const SLOW: [number, number, number] = [0.64, 0.88, 7];
+/** Against a friend: in goal it's this slow all the way through; and the
+    hands find less of the height for you, so it's a corner you've to pick;
+    nor do they get as far as one put right in it (m) */
+const DUEL_RATE = 0.8;
+const DUEL_HELP = { level: 0.42, said: 0.5, reach: 2.95 };
+/** Set for this long with nothing done, they run up anyway (s) */
+export const SHOT_CLOCK = 20;
+/** How often where you are goes to them, on the line and running up (s) */
+const TELL = 1 / 14;
+/** The most the ball's held up waiting to hear what they did about it (s) */
+const HELD = 2.5;
+/** Its flight's worked out this finely, the same on both screens (s) */
+const FINE = 1 / 480;
 /** The two teams wait this far out, arm in arm, this far apart (m) */
 const LINE_D = 33;
 const LINE_GAP = 0.6;
@@ -148,6 +170,15 @@ export const penalty = {
   way: '' as '' | '←' | '→',
   /** you've gone the right way for it */
   onto: false,
+  /** the friend it's against (none: the computer) */
+  rival: null as Rival | null,
+  /** waiting for them to be set; their connection's gone, for now; or they've gone for good; and you've asked for another */
+  waiting: false,
+  away: false,
+  left: false,
+  asked: false,
+  /** seconds left to run up in, once there aren't many (−1: plenty) */
+  hurry: -1,
   version: 0,
 };
 
@@ -354,21 +385,21 @@ export function yourDive(from: number, way: -1 | 1, lift: number, left = 0.4): D
 /** Level, and how much of the height's found for you from it: nearly all of
     it, but not the top corner; and from high or low, if you said (m) */
 const LEVEL = 1.0;
-const HELP = { level: 0.88, said: 0.6 };
+const HELP = { level: 0.88, said: 0.6, reach: YOUR_REACH };
 
 /** The hands to the ball, if they've gone the right way for it (you say
     which way; they're a keeper's hands) */
-export function handsTo(d: Dive, shot: { s: number; y: number }) {
+export function handsTo(d: Dive, shot: { s: number; y: number }, help = HELP) {
   // (from where they were stood on the line)
   const from = d.from;
   if (!d.way || Math.sign(shot.s - from) !== d.way) return;
   const a = Math.abs(shot.s - from);
   if (a > YOUR_REACH + 0.3) return;
-  d.hs = from + d.way * clamp(a, 0.5, YOUR_REACH);
+  d.hs = from + d.way * clamp(a, 0.5, help.reach);
   // (from what you said, however often it's asked)
   d.said ??= d.hy;
-  const help = d.said === LEVEL ? HELP.level : HELP.said;
-  d.hy = clamp(d.said + clamp(shot.y - d.said, -help, help), 0.14, 2.5);
+  const most = d.said === LEVEL ? help.level : help.said;
+  d.hy = clamp(d.said + clamp(shot.y - d.said, -most, most), 0.14, 2.5);
 }
 
 /** The ball at (s, y), as it comes by the keeper: how near it is to the
@@ -438,6 +469,16 @@ const now = {
   partyAt: -1,
   /** which way they ran (radians out from the goal line's left) */
   way: 0,
+  /** (told them whether you got a touch) */
+  reported: false,
+  /** against a friend: which kick this is, how long you've both been set
+      for it, when they were last told where you are, how far on the ball's
+      been worked out, and how long it's been held up (s) */
+  k: 0,
+  both: 0,
+  told: 0,
+  flown: 0,
+  held: 0,
   /** how it ended, on the clock the replay's kept by, and where the camera was put */
   hitT: 0,
   viewT: 0,
@@ -491,6 +532,7 @@ function put(w: Person, s: number, d: number, atS: number, atD: number, there = 
 const everyone = () => [cast.keeper, ...cast.takers, ...cast.mates].filter((w): w is Person => !!w);
 /** Whose turn it is of theirs, and who that is once they've had it */
 const takerNow = () => {
+  if (penalty.rival) return cast.takers[0];
   const n = penalty.kicks.them.length;
   const last = penalty.phase === 'result' || penalty.phase === 'over';
   return cast.takers[Math.max(0, last ? n - 1 : n) % cast.takers.length];
@@ -498,10 +540,69 @@ const takerNow = () => {
 
 export function startPenalties(x: number, z: number) {
   const g = penaltyNear(x, z);
-  if (!g) return;
+  if (g) start(g, null);
+}
+
+/**
+ * Against a friend, both of you there: from the start, or from wherever it
+ * had got to (one of you dropped out, or it's another match). Says so again
+ * each time the room does.
+ */
+export function startDuel(r: Rival) {
+  const resumed = r.game > 0 || !!r.kicks[0] || !!r.kicks[1];
+  const fresh = !penalty.on || penalty.rival !== r;
+  if (fresh) start(penalty.goal ?? goals()[0], r);
+  else {
+    // (the room's word for how it stands)
+    if (penalty.phase === 'over' && penalty.winner && !penalty.left && r.kicks[0].length + r.kicks[1].length > 0) {
+      penalty.away = false;
+      changed();
+      return;
+    }
+    if (penalty.replay) tape.stop();
+    sim.rate = 1;
+  }
+  const mine = r.me === 0 ? 0 : 1;
+  Object.assign(penalty, { kicks: { you: kicksOf(r.kicks[mine]), them: kicksOf(r.kicks[mine ? 0 : 1]) }, winner: null, cup: false, replay: false, waiting: false, away: false, left: false, asked: false });
+  penalty.winner = winnerOf(penalty.kicks.you, penalty.kicks.them);
+  if (penalty.winner) finish(penalty.winner);
+  else if (resumed) begin(turnOf());
+  // (someone new, after the last one left)
+  else if (!fresh) open();
+}
+const LETTERS: Record<string, Kick> = { g: 'goal', s: 'saved', m: 'missed' };
+const kicksOf = (s: string) => [...s].map((c) => LETTERS[c] ?? 'missed');
+/** Whose turn it is: yours first, then theirs; against a friend, whoever's go it is */
+function turnOf(): Side {
+  const r = penalty.rival;
+  const taken = penalty.kicks.you.length + penalty.kicks.them.length;
+  if (r) return kicking(r.game, taken) === r.me ? 'you' : 'them';
+  return taken % 2 ? 'them' : 'you';
+}
+/** Their connection's gone, or it's back */
+export function duelAway(gone: boolean) {
+  if (!penalty.on || !penalty.rival || penalty.away === gone) return;
+  penalty.away = gone;
+  changed();
+}
+/** They've left: that's that */
+export function duelLeft() {
+  if (!penalty.on || !penalty.rival || penalty.left) return;
+  if (penalty.replay) {
+    tape.stop();
+    penalty.replay = false;
+  }
+  sim.rate = 1;
+  Object.assign(penalty, { left: true, away: false, waiting: false, asked: false, hurry: -1, mark: null, way: '' });
+  if (penalty.phase !== 'over') finish(null);
+  changed();
+}
+
+function start(g: Goal, rival: Rival | null) {
   if (penalty.on) endPenalties();
   penalty.on = true;
   penalty.goal = g;
+  penalty.rival = rival;
   // their keeper and takers, and your side, in their kits
   const side = (kits: Kit[], shirt: string) =>
     kits.map((kit) => {
@@ -512,8 +613,9 @@ export function startPenalties(x: number, z: number) {
       w.look.kit = kit;
       return w;
     });
-  cast.keeper = side([THEIR_KEEPER], '#e1b33d')[0];
-  cast.takers = side(THEIRS, '#36598a');
+  // (a friend's the one in goal, and the one who takes theirs)
+  cast.keeper = side([rival ? FRIEND_KEEPING : THEIR_KEEPER], '#e1b33d')[0];
+  cast.takers = side(rival ? [FRIEND_KIT, ...THEIRS.slice(1)] : THEIRS, '#36598a');
   cast.mates = side(MATES, '#c41230');
   // the ball left out on the pitch, if it's there; else another
   const [bx, bz] = goalWorld(g, 0, SPOT);
@@ -533,14 +635,14 @@ export function startPenalties(x: number, z: number) {
   tape.drop();
   chips = 0;
   clock = 0;
-  Object.assign(penalty, { kicks: { you: [], them: [] }, winner: null, turn: 'you', cup: false, replay: false });
+  Object.assign(penalty, { kicks: { you: [], them: [] }, winner: null, cup: false, replay: false, waiting: false, away: false, left: false, asked: false, hurry: -1 });
   open();
   sfx('whistle', g.x, g.y + 2, g.z, 0.8);
 }
 
 /** The opening: over the ground, and along the two teams on halfway */
 function open() {
-  begin('you');
+  begin(turnOf());
   penalty.phase = 'intro';
   penalty.t = 0;
   penalty.banner = null;
@@ -572,6 +674,7 @@ export function endPenalties() {
   releaseArea('penalty');
   leaveArena();
   clearStands(false);
+  Object.assign(penalty, { rival: null, waiting: false, away: false, left: false, asked: false, hurry: -1 });
   Object.assign(penalty, { on: false, goal: null, banner: null, timing: null, phase: 'set', meter: 0, power: null, verdict: null, ring: -1, hot: 0, replay: false, cup: false, choosing: false, mark: null, way: '', onto: false });
   sim.rate = 1;
   changed();
@@ -579,6 +682,15 @@ export function endPenalties() {
 
 export function rematchPenalties() {
   if (!penalty.on) return;
+  const r = penalty.rival;
+  if (r) {
+    // (when they've asked too, the room starts it: startDuel)
+    if (penalty.left || penalty.asked) return;
+    penalty.asked = true;
+    r.say({ t: 'again' });
+    changed();
+    return;
+  }
   Object.assign(penalty, { kicks: { you: [], them: [] }, winner: null, cup: false });
   chips = 0;
   clearStands(true);
@@ -592,7 +704,7 @@ export function penaltyButton(): string {
   if (penalty.replay || penalty.phase === 'intro' || penalty.phase === 'walk') return 'Skip';
   if (penalty.phase === 'result') return 'Next';
   if (penalty.turn !== 'you') return penalty.phase === 'flight' ? '' : 'Wave';
-  if (penalty.phase === 'set') return 'Run up';
+  if (penalty.phase === 'set') return penalty.waiting ? '' : 'Run up';
   if (penalty.phase !== 'run') return '';
   return penalty.power === null ? 'Shoot' : penalty.tapped ? '' : 'Time it';
 }
@@ -619,8 +731,10 @@ function begin(turn: Side) {
   arena.save = null;
   const b = cast.ball!;
   b.wx = b.wy = b.wz = 0;
-  const n = turn === 'them' ? penalty.kicks.them.length % cast.takers.length : -1;
-  const kit = n < 0 ? null : nameOn(THEIRS[n]);
+  const n = turn === 'them' ? (penalty.rival ? 0 : penalty.kicks.them.length % cast.takers.length) : -1;
+  const kit = n < 0 ? null : nameOn(penalty.rival ? FRIEND_KIT : THEIRS[n]);
+  Object.assign(now, { k: penalty.kicks.you.length + penalty.kicks.them.length, both: 0, told: 0, flown: 0, held: 0, reported: false });
+  penalty.hurry = -1;
   if (kit) {
     them[0] = TAKE_S(0);
     them[1] = 0;
@@ -656,6 +770,11 @@ function ready() {
   penalty.phase = 'set';
   penalty.t = 0;
   arena.cut = true;
+  const r = penalty.rival;
+  if (r) {
+    r.say({ t: 'ready', k: now.k, r: r.ping() });
+    penalty.waiting = r.ready < now.k;
+  }
   sfx('whistle', g.x, g.y + 1.5, g.z, 0.7);
   changed();
 }
@@ -713,6 +832,7 @@ export function stepPenalties(dt: number, inp: PenaltyYou) {
   penalty.t += dt;
   clock += dt;
   now.sway += dt;
+  if (penalty.rival) withRival(penalty.rival, dt);
   arena.poseT += dt;
   for (const w of everyone()) {
     w.play!.t += dt;
@@ -725,14 +845,17 @@ export function stepPenalties(dt: number, inp: PenaltyYou) {
     w.ox = w.oz = 0;
   }
   if (penalty.phase === 'intro') {
-    if (penalty.t > OPENING || (inp.press && penalty.t > 0.3)) begin('you');
+    if (penalty.t > OPENING || (inp.press && penalty.t > 0.3)) begin(turnOf());
   } else if (penalty.phase === 'walk') {
     if (penalty.t > facesFor() || (inp.press && penalty.t > 0.3)) ready();
   } else if (penalty.turn === 'you') stepYourKick(dt, inp);
   else stepTheirKick(dt, inp);
   // (that may have been the last of it, or the start of showing it again)
   if (!penalty.on || penalty.replay) return;
-  if (fly.on) flyBall(dt);
+  if (fly.on) {
+    if (penalty.rival) flySteady(penalty.rival, dt);
+    else flyBall(dt);
+  }
   place(dt, inp);
   stepStands(dt, mood());
   // kept, to be shown again: from the run to a moment after it's settled
@@ -781,7 +904,8 @@ function stepYourKick(dt: number, inp: PenaltyYou) {
         changed();
       }
       now.chipping = !!inp.chip;
-      if (inp.press && penalty.t > 0.25) {
+      if ((inp.press && penalty.t > 0.25 && !penalty.waiting) || (penalty.rival && now.both > SHOT_CLOCK)) {
+        penalty.hurry = -1;
         penalty.phase = 'run';
         penalty.t = 0;
         now.clock = -RUN;
@@ -797,7 +921,7 @@ function stepYourKick(dt: number, inp: PenaltyYou) {
         const was = now.stutter;
         now.stutter += dt;
         // (and now and then it has them on their way)
-        if (was < STUTTER.bites && now.stutter >= STUTTER.bites && !now.bait && Math.random() < 0.5) now.bait = Math.random() < 0.5 ? -1 : 1;
+        if (was < STUTTER.bites && now.stutter >= STUTTER.bites && !now.bait && !penalty.rival && Math.random() < 0.5) now.bait = Math.random() < 0.5 ? -1 : 1;
       }
       now.clock += dt * (slow ? STUTTER.rate : 1);
       const left = -now.clock;
@@ -836,7 +960,7 @@ function stepYourKick(dt: number, inp: PenaltyYou) {
       if (left <= LOCK && !now.shot) {
         now.shot = shotOf(a, penalty.power ?? 0.22, { chip: penalty.chip, stutter: now.stutter > 0.05, luck: now.luck });
         if (penalty.chip) chips++;
-        if (!now.dive) {
+        if (!now.dive && !penalty.rival) {
           const plan = keeperPlan(now.shot, penalty.kicks.you.length + 1, penalty.chip ? chips : 0);
           now.dive = plan.dive;
           now.at = plan.at;
@@ -882,7 +1006,7 @@ function stepTheirKick(dt: number, inp: PenaltyYou) {
   const before = penalty.phase === 'set' || penalty.phase === 'run';
   if (!now.dive) {
     // along the line, till they're all but there: then the feet are set
-    alongLine(before && now.clock < -0.32 && now.waving < 0 ? way * STEP : 0, dt);
+    alongLine(before && now.clock < (penalty.rival ? -0.12 : -0.32) && now.waving < 0 ? way * STEP : 0, dt);
     if (inp.press && before && now.waving < 0 && now.clock < -0.5) now.waving = 0;
     if (now.waving >= 0) {
       now.waving += dt;
@@ -890,7 +1014,9 @@ function stepTheirKick(dt: number, inp: PenaltyYou) {
       if (now.waving > 1.1 || now.clock > -0.4) now.waving = -1;
     }
   }
-  if (penalty.phase === 'set') {
+  const r = penalty.rival;
+  if (r) theirRun(r, dt);
+  else if (penalty.phase === 'set') {
     if (penalty.t > now.wait) {
       penalty.phase = 'run';
       penalty.t = 0;
@@ -900,7 +1026,7 @@ function stepTheirKick(dt: number, inp: PenaltyYou) {
   } else if (penalty.phase === 'run' || penalty.phase === 'flight') now.clock += dt;
   if (penalty.phase === 'run') {
     // they've made up their mind by now, unless you've shown them yours
-    if (!now.shot && now.clock > -0.42) now.shot = theirShot(penalty.kicks.them.length + 1, 0, now.line, clamp(now.fuss / 2, 0, 1));
+    if (!now.shot && !r && now.clock > -0.42) now.shot = theirShot(penalty.kicks.them.length + 1, 0, now.line, clamp(now.fuss / 2, 0, 1));
     const u = clamp(1 + now.clock / THEIR_RUN, 0, 1);
     const k = stride(u);
     // (and their run bends to it: the tell)
@@ -911,8 +1037,8 @@ function stepTheirKick(dt: number, inp: PenaltyYou) {
     them[2] = TAKE_D(k, to);
     p.pace = Math.hypot(w.home[0] - was[0], w.home[1] - was[1]) / dt;
     if (p.move === 'breath') setMove(w, 'none');
-    if (now.clock > -KICK_AT && p.move !== 'kick') setMove(w, 'kick');
-    if (now.clock >= 0) strike();
+    if (now.clock > -KICK_AT && p.move !== 'kick') setMove(w, 'kick', Math.max(0, -KICK_AT - now.clock));
+    if (now.clock >= 0 && now.shot) strike();
   } else if (p.move === 'kick') {
     p.pace *= Math.exp(-dt * 9);
     if (p.t > 0.62) setMove(w, 'none');
@@ -931,8 +1057,9 @@ function goalie(way: -1 | 0 | 1, up: number) {
       now.dive = yourDive(now.line, way, up, left);
       now.at = now.clock;
       now.waving = -1;
-      handsTo(now.dive, shot);
+      handsTo(now.dive, shot, penalty.rival ? DUEL_HELP : HELP);
       penalty.onto = Math.sign(shot.s - now.line) === way;
+      tellDive(shot);
       const g = penalty.goal!;
       sfx('jump', g.x, g.y, g.z, 0.8);
     } else if (left < 0.3 && Math.abs(shot.s - now.line) < AT_YOU) {
@@ -940,14 +1067,136 @@ function goalie(way: -1 | 0 | 1, up: number) {
       now.dive = { from: now.line, way: 0, hs: shot.s, hy: clamp(shot.y, 0.2, 2.4), T: Math.max(0.16, left), rise: 9 };
       now.at = now.clock;
       penalty.onto = true;
+      tellDive(shot);
     }
   }
   // up or down, a moment after the way
   const d = now.dive;
   if (d?.way && now.clock - now.at < 0.12 && Math.abs(up) > 0.4) {
-    d.said = d.hy = up > 0 ? 1.95 : 0.3;
-    handsTo(d, shot);
+    const to = up > 0 ? 1.95 : 0.3;
+    if (d.said === to) return;
+    d.said = d.hy = to;
+    handsTo(d, shot, penalty.rival ? DUEL_HELP : HELP);
+    tellDive(shot);
   }
+}
+
+/* --- Against a friend ------------------------------------------------------------------------------ */
+
+/** What's said and heard while nobody's striking it: are they set, and where you are on the line */
+function withRival(r: Rival, dt: number) {
+  r.got.ran += dt;
+  const set = penalty.phase === 'set';
+  const waiting = set && (r.ready < now.k || !r.here);
+  if (waiting !== penalty.waiting) {
+    penalty.waiting = waiting;
+    changed();
+  }
+  if (set && !waiting) now.both += dt;
+  const left = Math.ceil(SHOT_CLOCK - now.both);
+  const hurry = set && penalty.turn === 'you' && left <= 9 ? Math.max(0, left) : -1;
+  if (hurry !== penalty.hurry) {
+    penalty.hurry = hurry;
+    changed();
+  }
+  if (penalty.phase !== 'set' && penalty.phase !== 'run') return;
+  now.told -= dt;
+  if (now.told > 0) return;
+  now.told = TELL;
+  if (penalty.turn === 'them') r.say({ t: 'line', k: now.k, s: now.line, v: now.lineV, w: now.waving >= 0 ? 1 : 0 });
+  else if (penalty.phase === 'run') r.say({ t: 'run', k: now.k, c: Math.min(0, now.clock) });
+}
+
+/** Their run at it, as it's heard: kept up with, and struck when they've struck it */
+function theirRun(r: Rival, dt: number) {
+  const heard = r.got.run?.k === now.k ? r.got.run : null;
+  const kick = r.got.kick?.k === now.k ? r.got.kick : null;
+  if (penalty.phase === 'set' && (heard || kick)) {
+    penalty.phase = 'run';
+    penalty.t = 0;
+    now.clock = Math.min(heard?.c ?? -0.2, -0.1);
+    changed();
+  } else if (penalty.phase === 'run') {
+    now.clock += dt;
+    if (kick) {
+      // (gone: the last of the run in as long as it takes to see)
+      now.clock += dt * 1.5;
+      if (!now.shot && now.clock > -0.05) {
+        const [vs, vy, vd, curl, s, y, T] = kick.shot;
+        now.shot = { vs, vy, vd, curl, s, y, T };
+        penalty.chip = !!kick.chip;
+        penalty.tapped = kick.hot ? 'green' : null;
+      }
+    } else {
+      // (where they'd have got to by now, never quite there till it's heard they are)
+      const to = Math.min(-0.04, (heard?.c ?? now.clock) + r.got.ran);
+      now.clock = Math.min(-0.03, now.clock + (to - now.clock) * Math.min(1, dt * 9));
+    }
+  } else if (penalty.phase === 'flight') now.clock += dt;
+}
+
+/** Tell them which way you've gone (and again, if you've said higher or lower since) */
+function tellDive(shot: Shot) {
+  const r = penalty.rival;
+  const d = now.dive!;
+  if (!r) return;
+  r.say({ t: 'dive', k: now.k, d: [d.from, d.way, d.hs, d.hy, d.T, d.rise], at: now.at });
+  // (gone for it: now you can see where it was going)
+  penalty.mark = { s: shot.s, y: clamp(shot.y, R, GOAL.height + 1.2) };
+}
+
+/** Their dive, as it's heard: a moment late, so quicker, to be there when they were */
+function theirDive(r: Rival) {
+  const m = r.got.dive;
+  if (m?.k !== now.k) return;
+  const [from, way, hs, hy, T, rise] = m.d;
+  const d = now.dive;
+  if (d) {
+    d.hs = hs;
+    d.hy = hy;
+    return;
+  }
+  now.at = Math.max(m.at, now.clock - 0.03);
+  now.dive = { from: now.line, way: way as -1 | 0 | 1, hs, hy, T: Math.max(0.16, T - (now.at - m.at)), rise };
+  // (from where they were stood: near enough where they're drawn)
+  if (Math.abs(from - now.line) < 0.08) now.dive.from = from;
+}
+
+/** Where the ball is as it gets to the keeper, and once it's by them (m out) */
+const AT_KEEPER = KEEP_D + 0.42;
+const BY_KEEPER = KEEP_D - 0.16;
+
+/**
+ * The ball on by dt, in steps as fine as they're the same on both screens.
+ * In goal, what you do about it goes back to them; taking it, it's held up
+ * short of the keeper till you've heard.
+ */
+function flySteady(r: Rival, dt: number) {
+  const mine = penalty.turn === 'you';
+  if (mine) theirDive(r);
+  const by = mine && r.got.by?.k === now.k ? r.got.by : null;
+  // (heard nothing, for too long: nobody's touched it)
+  const known = !mine || !!by || now.held > HELD;
+  while (now.flown + FINE <= now.clock) {
+    if (!known && fly.d < AT_KEEPER) {
+      now.held += dt / Math.max(sim.rate, 0.05);
+      now.clock = now.flown;
+      sim.rate = Math.min(sim.rate, 0.1);
+      return;
+    }
+    now.flown += FINE;
+    const t = now.flown;
+    ballStep(t, FINE, !mine);
+    if (mine && by?.hit && !now.saved && t >= by.hit[0]) {
+      [, fly.s, fly.y, fly.d] = by.hit;
+      offHands(t);
+    }
+    if (!mine && !now.reported && (now.saved || fly.d < BY_KEEPER || t > 3)) {
+      now.reported = true;
+      r.say({ t: 'by', k: now.k, hit: now.saved ? [now.touchT, ...now.touchAt] : null });
+    }
+  }
+  if (mine && known && penalty.phase === 'flight' && sim.rate < 0.8) sim.rate = 0.8;
 }
 
 /** Along the line at `want` (m/s), a step at a time */
@@ -1000,7 +1249,20 @@ function strike() {
   spinAlong(b, vx, vz, penalty.chip ? -16 : shot.y < 0.5 ? 14 : -7, -clamp(shot.curl, -1.6, 1.6) * 7);
   sfx('kick', b.x, b.y, b.z, penalty.chip ? 0.8 : penalty.tapped === 'green' ? 2 : 1.5);
   if (penalty.tapped === 'green') arena.shake = Math.max(arena.shake, 0.3);
-  if (!mine) {
+  const r = penalty.rival;
+  if (r) {
+    // (in both your times: theirs to see it and go, and yours for it to come back)
+    const T = shot.T * (1 - KEEP_D / SPOT);
+    if (mine) {
+      r.say({ t: 'kick', k: now.k, shot: [shot.vs, shot.vy, shot.vd, shot.curl, shot.s, shot.y, shot.T], chip: penalty.chip ? 1 : 0, hot: penalty.tapped === 'green' ? 1 : 0 });
+      sim.rate = clamp(T / (T / DUEL_RATE + r.lag + 0.05), 0.35, DUEL_RATE);
+    } else {
+      sim.rate = DUEL_RATE;
+      if (penalty.tapped === 'green') penalty.hot = 1;
+    }
+    now.clock = 0;
+    now.flown = 0;
+  } else if (!mine) {
     // (on its way to you: where it's going, and a moment to go and get it)
     const round = penalty.kicks.them.length + 1;
     sim.rate = lerp(SLOW[0], SLOW[1], clamp((round - 1) / (SLOW[2] - 1), 0, 1));
@@ -1015,12 +1277,16 @@ function strike() {
 
 /** The ball on by dt: the air, the grass, the frame, the net, the keeper */
 function flyBall(dt: number) {
-  const g = penalty.goal!;
   const n = Math.min(24, Math.max(2, Math.ceil((Math.hypot(fly.vs, fly.vy, fly.vd) * dt) / 0.05)));
   const h = dt / n;
   const from = now.clock - dt;
-  for (let i = 0; i < n; i++) {
-    const t = from + h * (i + 1);
+  for (let i = 0; i < n; i++) ballStep(from + h * (i + 1), h, true);
+}
+
+/** On by h, to `t` seconds from the strike (`touch`: and off the keeper, if they've got to it) */
+function ballStep(t: number, h: number, touch: boolean) {
+  const g = penalty.goal!;
+  {
     const prev = fly.d;
     if (fly.d > 0 && !now.saved && !now.wood) fly.vs += fly.curl * h;
     fly.vy -= G * h;
@@ -1052,7 +1318,7 @@ function flyBall(dt: number) {
       sfx('doink', cast.ball!.x, cast.ball!.y, cast.ball!.z, Math.min(1.4, 0.4 + hard / 16));
       rolling(-0.5);
     }
-    if (!now.saved && now.dive && penalty.phase === 'flight') parried(t, prev);
+    if (touch && !now.saved && now.dive && penalty.phase === 'flight') parried(t, prev);
   }
 }
 
@@ -1071,14 +1337,19 @@ function parried(t: number, prev: number) {
   const into = t - now.at;
   if (into < 0 || prev < KEEP_D - 0.16 || fly.d > KEEP_D + 0.3) return;
   if (nearKeeper(d, into, fly.s, fly.y) > 0) return;
+  offHands(t);
+}
+
+/** Off the hands: out, and on wide of the post it was going for */
+function offHands(t: number) {
+  const d = now.dive;
   now.saved = true;
   now.touchT = t;
   now.touchAt = [fly.s, fly.y, fly.d];
   const hard = Math.abs(fly.vd);
-  // off the hands: out, and on wide of the post it was going for
-  const way = d.way || Math.sign(fly.s) || 1;
+  const way = d?.way || Math.sign(fly.s) || 1;
   fly.vd = 2.4 + 0.14 * hard;
-  fly.vs = way * (d.way ? 2.6 + 0.12 * hard : 1.2) + fly.vs * 0.15;
+  fly.vs = way * (d?.way ? 2.6 + 0.12 * hard : 1.2) + fly.vs * 0.15;
   fly.vy = fly.y > 1.6 ? 3.4 : 1.9;
   fly.curl = 0;
   const b = cast.ball!;
@@ -1097,10 +1368,15 @@ function settle(inp: PenaltyYou) {
     else if (!fly.in && fly.d < -0.35) v = now.wood ? 'post' : fly.y > GOAL.height ? 'over' : 'wide';
     else if (now.wood && fly.vd > 0 && fly.d > 0.5) v = 'post';
     else if (now.clock > 4) v = fly.d > 0 ? 'wide' : 'goal';
-    if (v) decide(v);
+    if (!v) return;
+    // (against a friend, the keeper has the last word on it)
+    const r = penalty.rival;
+    if (r && penalty.turn === 'them') r.say({ t: 'res', k: now.k, v: v as How });
+    decide(r && penalty.turn === 'you' && r.got.res?.k === now.k ? r.got.res.v : v);
     return;
   }
   if (penalty.phase !== 'result') return;
+  amend();
   // on with it: a press, once it's sunk in
   if (penalty.t > WAITS[penalty.turn][penalty.verdict === 'goal' ? 0 : 1] || (inp.press && penalty.t > 0.9)) {
     if (!showAgain()) next();
@@ -1108,6 +1384,18 @@ function settle(inp: PenaltyYou) {
 }
 /** How long what comes after a kick goes on: after a goal, and after one that isn't (s) */
 const WAITS = { you: [4.3, 3.1], them: [3.0, 3.7] };
+
+/** The keeper's word has come since, and it isn't what it looked like from here */
+function amend() {
+  const r = penalty.rival;
+  const res = r && penalty.turn === 'you' && r.got.res?.k === now.k ? r.got.res.v : null;
+  if (!res || res === penalty.verdict) return;
+  const mine = penalty.kicks.you;
+  penalty.verdict = res;
+  mine[mine.length - 1] = res === 'goal' ? 'goal' : res === 'saved' ? 'saved' : 'missed';
+  penalty.winner = winnerOf(penalty.kicks.you, penalty.kicks.them);
+  changed();
+}
 
 function decide(v: Verdict) {
   const mine = penalty.turn === 'you';
@@ -1131,7 +1419,7 @@ function decide(v: Verdict) {
     if (goal) say(penalty.chip ? 'Panenka!' : now.wood ? 'In off the woodwork!' : 'GOAL!', 'big');
     else say(v === 'saved' ? 'Saved!' : v === 'post' ? 'Off the woodwork!' : v === 'over' ? 'Over the bar!' : 'Wide!', 'bad');
   } else {
-    if (goal) say(`${penalty.taker} scores`, 'bad');
+    if (goal) say(penalty.rival ? 'They score' : `${penalty.taker} scores`, 'bad');
     else say(v === 'saved' ? 'WHAT A SAVE!' : v === 'post' ? 'Off the woodwork!' : v === 'over' ? 'Over the bar!' : 'Wide!', 'big');
   }
   penalty.winner = winnerOf(penalty.kicks.you, penalty.kicks.them);
@@ -1159,24 +1447,31 @@ function bounce(w: Person, how: number) {
 }
 
 function next() {
-  if (!penalty.winner) {
+  const { you: a, them: b } = penalty.kicks;
+  // (the room keeps no more than so many: nobody's ever got there)
+  if (!penalty.winner && !(penalty.rival && Math.max(a.length, b.length) >= MOST_KICKS)) {
     begin(penalty.turn === 'you' ? 'them' : 'you');
-    const { you: a, them: b } = penalty.kicks;
-    if (penalty.turn === 'you' && a.length === KICKS && b.length === KICKS) say('Sudden death', 'big');
+    if (a.length === KICKS && b.length === KICKS) say('Sudden death', 'big');
     return;
   }
-  // over: you in the middle of your side with the cup, or on your own
+  finish(penalty.winner);
+}
+
+/** Over: you in the middle of your side with the cup, or on your own (nobody's won it, if they left) */
+function finish(winner: Side | null) {
   const g = penalty.goal!;
-  const won = penalty.winner === 'you';
+  const won = winner === 'you' || !winner;
   tape.drop();
   penalty.phase = 'over';
   penalty.t = 0;
-  penalty.cup = won;
+  penalty.cup = winner === 'you';
   penalty.hot = 0;
   penalty.ring = -1;
-  penaltyStats.played++;
-  if (won) penaltyStats.won++;
-  saveStats();
+  if (winner) {
+    penaltyStats.played++;
+    if (won) penaltyStats.won++;
+    saveStats();
+  }
   fly.on = false;
   Object.assign(fly, { s: 0, y: R, d: SPOT, vs: 0, vy: 0, vd: 0 });
   now.dive = null;
@@ -1199,10 +1494,14 @@ function next() {
   put(cast.keeper!, won ? 5.5 : 3.8, won ? 6 : 6.6, 0, 20, true);
   setMove(cast.keeper!, won ? 'slump' : 'roar');
   cast.keeper!.play!.save = null;
+  sfx('whistle', g.x, g.y + 1.5, g.z, 1);
+  if (!winner) {
+    setMove(cast.keeper!, 'none');
+    return;
+  }
   erupt(won ? 'us' : 'them', 1);
   if (won) stands.tape = 0;
-  sfx('whistle', g.x, g.y + 1.5, g.z, 1);
-  say(won ? 'You win the shootout!' : 'They win the shootout', won ? 'big' : 'bad');
+  say(won ? 'You win the shootout!' : penalty.rival ? 'They win the shootout' : 'They win the shootout', won ? 'big' : 'bad');
 }
 
 /* --- Putting everything where it is ---------------------------------------------------------------- */
@@ -1300,8 +1599,16 @@ function placeKeeper(dt: number) {
   }
   // up on the toes, a step this way and a step back; and now and then
   // jumping with the arms up, to give you something to think about
-  const waiting = penalty.phase === 'walk' || penalty.phase === 'set';
-  if (!now.dive) {
+  const r = penalty.rival;
+  const waiting = penalty.phase === 'walk' || penalty.phase === 'set' || (!!r && penalty.phase === 'run');
+  if (r && !now.dive) {
+    // (a friend's: where they say they are, and waving when they are)
+    const at = r.got.line?.k === now.k ? r.got.line : null;
+    const far = (at?.s ?? 0) - now.line;
+    alongLine(Math.abs(far) > 0.02 ? clamp(far * 9 + (at?.v ?? 0) * 0.5, -STEP * 1.3, STEP * 1.3) : 0, dt);
+    if (at?.w && now.antic < 0) now.antic = now.sway;
+    now.anticAt = Infinity;
+  } else if (!now.dive) {
     if (now.sway > now.lineAt) {
       now.lineTo = waiting && Math.abs(now.lineTo) < 0.1 ? rand(0.25, 0.42) * (Math.random() < 0.5 ? -1 : 1) : 0;
       now.lineAt = now.sway + rand(0.8, 1.7);
@@ -1389,7 +1696,7 @@ function placeYou(dt: number, inp: PenaltyYou) {
     setPose('arms');
     own = true;
   } else if (penalty.phase === 'over') {
-    setPose(penalty.winner === 'you' ? 'trophy' : 'slump');
+    setPose(penalty.winner === 'you' ? 'trophy' : penalty.winner ? 'slump' : 'breath');
     you.up = penalty.winner === 'you' ? Math.max(0, partyAt('trophy', arena.poseT, frame).lift) : 0;
     you.speed = 0;
     own = true;
@@ -1411,6 +1718,7 @@ function placeYou(dt: number, inp: PenaltyYou) {
         const pick = PICKS.find((p) => (p.x ? inp.aimX * p.x > 0.5 : inp.aimY * p.y > 0.5));
         if (pick && r > 0.1) now.party = pick.party;
         else if (r > CHOOSE) now.party = PICKS[Math.floor(Math.random() * PICKS.length)].party;
+        if (now.party) penalty.rival?.say({ t: 'yay', k: now.k, n: PICKS.findIndex((p) => p.party === now.party) });
       }
       if (now.party && now.partyAt < 0) now.partyAt = Math.max(r, 0.4);
       penalty.choosing = !now.party;
@@ -1498,9 +1806,13 @@ function placeSides(dt: number) {
     const w = takerNow();
     const p = w.play!;
     const r = penalty.t - OFF_AT;
-    if (!now.party) {
+    const yay = penalty.rival?.got.yay;
+    if (!now.party && yay?.k === now.k && PICKS[yay.n]) {
+      now.party = PICKS[yay.n].party;
+      now.partyAt = Math.max(r, 0.4);
+    } else if (!now.party && (!penalty.rival || r > CHOOSE + 0.6)) {
       now.party = PICKS[Math.floor(Math.random() * PICKS.length)].party;
-      now.partyAt = rand(0.7, 1.0);
+      now.partyAt = Math.max(r, rand(0.7, 1.0));
     }
     const o = offAt(r);
     const a = now.way + 0.3 * ease(r / 1.6);
@@ -1677,7 +1989,7 @@ function viewNow(): View {
     const first = t < facesFor() * 0.5;
     return mine ? (first ? 'keeper' : 'you') : first ? 'you in goal' : 'taker';
   }
-  if (phase === 'over') return penalty.winner === 'you' ? 'cup' : 'beaten';
+  if (phase === 'over') return penalty.winner === 'them' ? 'beaten' : 'cup';
   if (phase === 'result') {
     if (mine) {
       if (verdict === 'goal') return t > OFF_AT + 0.4 ? 'off you go' : 'kick';

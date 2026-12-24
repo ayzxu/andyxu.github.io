@@ -997,6 +997,8 @@ describe('grass doubles: dives and hammered spikes', () => {
     volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, mate);
     const s0 = volleyStats.slams;
     stepVolley(DT, { ...me, hit: true });
+    // (your arm gets to it a moment after the press)
+    for (let k = 0; k < 3; k++) stepVolley(DT, me);
     const f = volleyInside.flight()!;
     const out = { slam: volleyStats.slams > s0, flagged: f.slam, speed: f.speed, rate: sim.rate, hot: volley.fx.hot, land: 0, top: 0, boom: false, ringOn: false, me };
     let t = 0;
@@ -1047,6 +1049,8 @@ describe('grass doubles: dives and hammered spikes', () => {
       volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
       stepVolley(DT, k < 89 ? me : { ...me, hit: true });
     }
+    // (your arm gets to it a moment after the press)
+    for (let k = 0; k < 3; k++) stepVolley(DT, me);
     expect(volleyInside.flight()!.slam).toBe(true);
     const far = makeYouFar(me.x, me.z);
     for (let k = 0; k < 400 && volleyInside.flight()!.live; k++) stepVolley(DT, far);
@@ -1161,7 +1165,7 @@ describe('grass doubles: dives and hammered spikes', () => {
     for (let k = 0; k < 200 && volleyStats.yourSpikes === t0; k++) {
       const rel = volleyInside.flight()!.h - (up.y - volleyInside.groundY());
       frame({ ...up, hit: rel < 2.35 });
-      if (volleyStats.yourSpikes === t0 && arena.pose === 'spike') {
+      if (volleyStats.yourSpikes === t0 && arena.pose === 'spike' && rel >= 2.35) {
         early++;
         // (held a tenth of a second short of it; this frame's step is already on the clock)
         expect(arena.poseT).toBeLessThanOrEqual(-0.1 + DT + 1e-9);
@@ -1361,6 +1365,8 @@ describe('grass doubles: dives and hammered spikes', () => {
         volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
         stepVolley(DT2, k + 1 < 1.5 / DT2 ? me : { ...me, hit: true });
       }
+      // (your arm gets to it a moment after the press)
+      for (let k = 0; k < Math.ceil(0.05 / DT2 - 1e-6); k++) stepVolley(DT2, me);
       expect(volleyInside.flight()!.slam).toBe(true);
       const hit = volleyInside.replay().clock;
       const far = makeYouFar(me.x, me.z);
@@ -1514,6 +1520,10 @@ describe('grass doubles: dives and hammered spikes', () => {
     const me = { ...base, y: base.y + TOP, up: TOP, airborne: true };
     volleyInside.place(-1.0, 0.1, me.y - volleyInside.groundY() + 2.3, 0, 0, -0.5, 1 - volleyInside.you());
     stepVolley(DT, { ...me, hit: true });
+    // (slowed already, to see the swing; and leaving then puts it back too)
+    expect(sim.rate).toBeLessThan(1);
+    for (let k = 0; k < 3; k++) stepVolley(DT, me);
+    expect(volleyInside.flight()!.slam).toBe(true);
     expect(sim.rate).toBeLessThan(1);
     endVolley();
     expect(sim.rate).toBe(1);

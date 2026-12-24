@@ -21,7 +21,7 @@ describe('what the room accepts', () => {
     expect(text.length).toBeLessThan(MAX_MESSAGE);
     s[S.flags] = FLAG.shown;
     const back = readFromVisitor(JSON.stringify({ s }));
-    expect(back?.[S.x]).toBeCloseTo(-BOUND + 0.01, 2);
+    expect(back && 's' in back && back.s[S.x]).toBeCloseTo(-BOUND + 0.01, 2);
   });
 
   it('takes a good state, rounded', () => {
@@ -54,6 +54,12 @@ describe('what the room accepts', () => {
     expect(readFromVisitor('{')).toBeNull();
     expect(readFromVisitor(JSON.stringify({ s: still(), pad: 'x'.repeat(1000) }))).toBeNull();
     expect(readFromVisitor('null')).toBeNull();
+    // (in line for a game: a court there is, or none)
+    expect(readFromVisitor('{"n":1}')).toEqual({ n: 1 });
+    expect(readFromVisitor('{"n":-1}')).toEqual({ n: -1 });
+    expect(readFromVisitor('{"g":1}')).toEqual({ g: 1 });
+    expect(readFromVisitor('{"e":0}')).toEqual({ e: 0 });
+    for (const bad of ['{"n":99}', '{"n":1.5}', '{"n":"1"}', '{"g":2}', '{"e":2}', '{}']) expect(readFromVisitor(bad), bad).toBeNull();
   });
 
   it('checks what the room says', () => {
@@ -248,6 +254,52 @@ describe('online play', () => {
       online.stop();
       expect(urls).toEqual(['wss://campus.example.workers.dev/room/0']);
     }
+  });
+
+  it('gets you in line for a game, keeps you there through a drop, and says when you’re on', () => {
+    const sockets: FakeSocket[] = [];
+    const went: unknown[] = [];
+    let told = 0;
+    const waits: (() => void)[] = [];
+    const online = new CampusOnline({
+      url: 'https://campus.example.workers.dev/',
+      open: (u) => {
+        sockets.push(new FakeSocket(u));
+        return sockets[sockets.length - 1];
+      },
+      later: (f) => {
+        waits.push(f);
+        return () => {};
+      },
+      onLines: () => told++,
+      onGo: (...a) => went.push(a),
+    });
+    online.start();
+    const enter = (ws: FakeSocket) => {
+      ws.readyState = 1;
+      ws.say({ t: 'hi', id: 7, look: 1, peers: [] });
+    };
+    enter(sockets[0]);
+    online.callNext(1);
+    expect(sockets[0].sent).toEqual(['{"n":1}']);
+    sockets[0].say({ t: 'next', c: [[1, [7, 9], []]] });
+    expect(online.lines).toEqual([[1, [7, 9], []]]);
+    expect(told).toBe(1);
+    // dropped: nobody's in line as far as you know, and you're back in it as soon as you're back
+    sockets[0].drop(1006);
+    expect(online.lines).toEqual([]);
+    waits.pop()!();
+    enter(sockets[1]);
+    expect(sockets[1].sent).toEqual(['{"n":1}']);
+    sockets[1].say({ t: 'go', c: 1, code: 'ABC234', ids: [7, 9] });
+    expect(went).toEqual([[1, 'ABC234', [7, 9]]]);
+    // (nonsense is no match to go to)
+    sockets[1].say({ t: 'go', c: 1, code: 'nope', ids: [7] });
+    sockets[1].say({ t: 'go', c: 40, code: 'ABC234', ids: [7] });
+    expect(went).toHaveLength(1);
+    online.matchOver(true);
+    online.callNext(-1);
+    expect(sockets[1].sent.slice(1)).toEqual(['{"e":1}', '{"n":-1}']);
   });
 
   it('tries the next room when one is full, and rests when all are', () => {

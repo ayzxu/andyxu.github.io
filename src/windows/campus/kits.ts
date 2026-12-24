@@ -46,6 +46,8 @@ const PRINTS: Print[] = [
   // the fronts
   { word: 'TARTANS', ink: '#ffffff' },
   { word: 'PITT', ink: '#ffc72c' },
+  // whoever you're playing, off campus
+  { name: 'RIVAL', number: 10, ink: '#ffc72c' },
 ];
 const FRONT_US = 13;
 const FRONT_THEM = 14;
@@ -55,6 +57,10 @@ export const YOU_KEEPING: Kit = { top: '#0fb5a4', shorts: '#0b7f74', socks: '#0f
 export const MATES: Kit[] = [2, 3, 4, 5].map((back) => ({ ...YOU_KIT, boots: '#1b1b1f', back }));
 export const THEIRS: Kit[] = [6, 7, 8, 9, 10].map((back) => ({ top: '#1d4fa8', shorts: '#1d4fa8', socks: '#ffc72c', boots: '#1b1b1f', back, front: FRONT_THEM }));
 export const THEIR_KEEPER: Kit = { top: '#c6f432', shorts: '#1c2320', socks: '#c6f432', boots: '#1b1b1f', back: 11, front: FRONT_THEM, keeper: true };
+
+/** A friend, taking theirs and in goal for yours */
+export const FRIEND_KIT: Kit = { ...THEIRS[0], back: 15 };
+export const FRIEND_KEEPING: Kit = { ...THEIR_KEEPER, shorts: '#1c2320', back: 15 };
 
 /** The name on the back of one, and the number, as the scoreboard has them */
 export const nameOn = (k: Kit) => {

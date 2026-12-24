@@ -29,7 +29,17 @@ import type { Move } from './fieldPlay';
 import { armsAt, byRim, GRAB, NPC_DUNK, slamAt } from './dunks';
 import { HOOPS } from './venues';
 
-export type Limb = { rx: number; rz: number; bend: number; end: number };
+export type Limb = {
+  rx: number;
+  rz: number;
+  bend: number;
+  end: number;
+  /** an arm's: the forearm rolled over about its own length, and the wrist
+      (+ snapped over, − laid back). Only a volleyball player's hitting arm
+      (lawnBody.ts) uses them */
+  roll?: number;
+  wrist?: number;
+};
 export type PoseLike = {
   legL: Limb;
   legR: Limb;
