@@ -48,6 +48,9 @@ export const palmHere = (x: number, z: number) => PALMS.some(([line, room]) => o
 const PAINTS = ['#e9eaea', '#f1f1ef', '#d5d8da', '#b4b8bc', '#8a8f94', '#54585d', '#2b2d30', '#17181a', '#1e2f4d', '#31507a', '#7c1d1d', '#a32a22', '#5b6b58', '#b5a789', '#c9c6bd', '#3f6d86'];
 const BINS = ['#1f5fa0', '#3a7a3c', '#2b2b2b'];
 
+/** What's stood along the streets of each chunk that's drawn in full: the tables and shelters people are at (cityStay.ts), and where all of it is */
+export const laid = new Map<string, { table: Stand[]; shelter: Stand[]; all: { x: number; z: number }[] }>();
+
 export type Standing = { stands: Record<BayProp, Stand[]>; /** overhead wires, end to end: x, y, z of each end */ wires: number[] };
 
 /** How much room each takes up, from its middle (m): nothing's put where something else is, or through a wall */

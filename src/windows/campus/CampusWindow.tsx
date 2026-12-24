@@ -142,9 +142,15 @@ const lens = (fov: number) => `${Math.round(12 / Math.tan((fov * Math.PI) / 360)
 /** Stand where a shared link looks from: on the ground under its camera,
     if there's room there (else the usual start, out on the Cut) */
 function startAt(s: PlayerState, v: SharedView) {
-  const floor = floorAt(v.x, v.z);
-  if (!isFree(v.x, v.z, 0.45, floor.y)) return;
-  Object.assign(s, { x: v.x, z: v.z, y: floor.y, onDeck: floor.deck, yaw: v.yaw, facing: v.yaw, pitch: -0.15, camY: floor.y + 1.75 });
+  let floor = floorAt(v.x, v.z);
+  let [x, z] = [v.x, v.z];
+  // (a photo's taken from anywhere: up a wall, or against a lamp post. You're by the nearest clear spot)
+  for (let r = 0; !isFree(x, z, 0.45, floor.y); r += 0.125) {
+    if (r > 24) return;
+    [x, z] = [v.x + Math.cos(r * 8 * 2.4) * r, v.z + Math.sin(r * 8 * 2.4) * r];
+    floor = floorAt(x, z);
+  }
+  Object.assign(s, { x, z, y: floor.y, onDeck: floor.deck, yaw: v.yaw, facing: v.yaw, pitch: -0.15, camY: floor.y + 1.75 });
   Object.assign(s.ride, parkBeside(s.x, s.z, s.facing, specFor(loadGarage())));
 }
 

@@ -223,6 +223,8 @@ export function makeBayFar(world: World, look: BayLook, detail: boolean, mono: b
   const { uNight, uHeight } = LAMP_LIGHT;
   const lines = thinMaterial(uPixel);
   const lamps = lampMaterial();
+  /** the landmarks' lamps: only there once they're on */
+  const lit: THREE.Points[] = [];
   gone.push(lines, lamps);
 
   const add = (g: THREE.BufferGeometry | null, material: THREE.Material, at: V2, cast = false) => {
@@ -272,6 +274,8 @@ export function makeBayFar(world: World, look: BayLook, detail: boolean, mono: b
         points.updateMatrix();
         points.matrixAutoUpdate = false;
         points.renderOrder = 4;
+        points.visible = uNight.value > 0.01;
+        lit.push(points);
         group.add(points);
         gone.push(p);
       }
@@ -556,6 +560,7 @@ ${HILL_PAINT}`)
     update(camera, night, height, reach) {
       const cam = camera as THREE.PerspectiveCamera;
       uNight.value = night;
+      for (const p of lit) p.visible = night > 0.01;
       uHeight.value = height / (2 * Math.tan(((cam.fov ?? 50) * Math.PI) / 360));
       uPixel.value = 0.5 / uHeight.value;
       if (seen !== standing.version) {
