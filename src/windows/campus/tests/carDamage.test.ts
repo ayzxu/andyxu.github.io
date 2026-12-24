@@ -217,6 +217,36 @@ describe('driving into one', () => {
     expect(tried).toBeGreaterThan(10);
   });
 
+  it('knocked when it is already a bit into a wall, goes no further in', () => {
+    const net = network(true);
+    let tried = 0;
+    for (let k = 0; k < 3000 && tried < 12; k++) {
+      cars.length = 0;
+      const c = newCar();
+      const route = Math.floor(Math.random() * net.routes.length);
+      placeCar(c, net, route, Math.random() * net.routes[route].cum[net.routes[route].cum.length - 1]);
+      c.far = 0;
+      const t = CAR_TYPES[c.type];
+      const half = t.wid / 2;
+      const ends = [t.len / 2 - half, 0, half - t.len / 2];
+      const at = (r: number) => ends.every((a) => clearOfBuildings(c.x + Math.sin(c.yaw) * a, c.z + Math.cos(c.yaw) * a, r, c.y));
+      if (!at(half + 0.4)) continue;
+      const [lx, lz] = [Math.cos(c.yaw), -Math.sin(c.yaw)];
+      let d = 0;
+      for (; d < 7 && at(half - 0.45); d += 0.1) Object.assign(c, { x: c.x + lx * 0.1, z: c.z + lz * 0.1 });
+      if (d >= 7 || !at(0)) continue;
+      tried++;
+      cars.push(c);
+      Object.assign(c, { loose: true, speed: 0, kx: lx * 9, kz: lz * 9, kw: 0 });
+      for (let i = 0; i < 300 && c.loose; i++) {
+        driveCars(1 / 60, []);
+        expect(at(0), `car ${k} in the building at ${i}`).toBe(true);
+      }
+      expect(c.loose).toBe(false);
+    }
+    expect(tried).toBeGreaterThanOrEqual(12);
+  });
+
   it('gets back in its lane afterwards, driving there rather than sliding across', () => {
     const net = network(true);
     // (this lot has three knocked round to face the wall beside the road: they back up and pull out)

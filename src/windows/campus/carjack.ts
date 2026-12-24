@@ -21,7 +21,7 @@ import { ENTER_TIME } from './carPark';
 import { initialRide, startBoarding, stepRide, syncRider, type RideState } from './drive';
 import type { Spec } from './vehicle';
 import type { PlayerState } from './runner';
-import { isFree, standAt } from './world';
+import { clearOfBuildings, floorAt, isFree, postAt, standAt } from './world';
 import { ejectDriver } from './crowdSim';
 import { sfx } from './sfx';
 
@@ -135,9 +135,43 @@ function settle(l: Left) {
   l.car.braking = false;
 }
 
+/** How far off a car that's in a wall is put, at most (m) */
+const OUT_BY = 15;
+/** A car that's in a wall (knocked up against one, or on a road that goes
+    under a building) put in the nearest place there's room for all of it,
+    your side of it if there's a choice. Left in one, every way on is into
+    the wall: you'd be sat in a car that won't move. */
+function outOfWalls(c: Car, spec: Spec, s: PlayerState) {
+  const f = ahead(c);
+  const all = (x: number, z: number, ok: (x: number, z: number, r: number) => boolean) => spec.footprint.every(([a, r]) => ok(x + f.x * a, z + f.z * a, r));
+  const clear = (x: number, z: number, y: number) => all(x, z, (px, pz, r) => clearOfBuildings(px, pz, r + 0.1, y));
+  if (clear(c.x, c.z, c.y)) return;
+  for (let far = 0.1; far <= OUT_BY; far += far < 1 ? 0.1 : 0.5) {
+    let best = Infinity;
+    let to: { x: number; z: number; y: number } | null = null;
+    for (let k = 0; k < 24; k++) {
+      const x = c.x + Math.sin((k / 12) * Math.PI) * far;
+      const z = c.z + Math.cos((k / 12) * Math.PI) * far;
+      const d = Math.hypot(x - s.x, z - s.z);
+      if (d >= best) continue;
+      const { y } = floorAt(x, z, c.y + 0.9);
+      if (Math.abs(y - c.y) > 2 || !clear(x, z, y) || !all(x, z, (px, pz, r) => !postAt(px, pz, r, y) && !carAt(px, pz, r, y, c))) continue;
+      best = d;
+      to = { x, z, y };
+    }
+    if (to) {
+      Object.assign(c, to);
+      return;
+    }
+  }
+}
+
 /** Take a car: out with its driver (if it has one), in with you */
 export function takeCar(s: PlayerState, c: Car) {
   const t = CAR_TYPES[c.type];
+  const spec = carSpec(c.type);
+  // (the one you just got out of went where it is by itself)
+  if (jack.left?.car !== c) outOfWalls(c, spec, s);
   if (!c.parked) {
     // the driver, hauled out of their door and sent flying
     // (out of the other side if the driver's is hard against a wall)
@@ -164,12 +198,12 @@ export function takeCar(s: PlayerState, c: Car) {
   Object.assign(ride, { drift: 0, tier: 0, driftTime: 0, slide: 0, steer: 0, boost: 0, held: true, bump: 0 });
   Object.assign(c, { driven: true, parked: false, hazard: 0, signal: 0, signalHold: 0, kx: 0, kz: 0, kw: 0, loose: false, wait: 0 });
   jack.car = c;
-  jack.spec = carSpec(c.type);
+  jack.spec = spec;
   jack.bike = s.ride;
   s.ride = ride;
   // (in from where you stood: a hop at the door)
   s.boarding = startBoarding(s, false);
-  if (jack.spec.car) s.boarding.T = ENTER_TIME;
+  if (spec.car) s.boarding.T = ENTER_TIME;
   Object.assign(s, { mode: 'ride', vx: 0, vz: 0, vy: 0, airborne: false, jump: false, seat: null });
   s.jet.thrust = 0;
   syncRider(s);
