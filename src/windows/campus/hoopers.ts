@@ -5,7 +5,7 @@
 
 import type { Ball } from './ballPhysics';
 import { benched, games } from './fieldPlay';
-import { match, players } from './hoopsGame';
+import { checkPair, match, players } from './hoopsGame';
 import { tickMotion, trackMotion } from './npcMotion';
 
 export function stepHoopers(dt: number) {
@@ -14,7 +14,7 @@ export function stepHoopers(dt: number) {
     const b = match.ball;
     const f = match.flight;
     // (at the check, one of them holds it up for you to take)
-    const giver = (match.phase === 'check' || match.phase === 'intro') && match.poss === 'us' ? match.opp[0] : null;
+    const giver = match.phase === 'check' || match.phase === 'intro' ? checkPair()[1] : null;
     for (const w of players()) {
       if (!w.play) continue;
       // (once it's come back to them, till they pass it)

@@ -676,6 +676,8 @@ export type VolleyNet = {
   runs: boolean;
   /** as long as it takes to hear from the furthest of them (s) */
   lag: number;
+  /** what the people are called, by slot */
+  names: string[];
   say: (d: number[]) => void;
 };
 let net: VolleyNet | null = null;
@@ -727,13 +729,22 @@ export function startVolleyNet(n: VolleyNet, g: number, game: number) {
   net = n;
   // (who covers which half: the same for everyone)
   S.slots.forEach((sl, i) => (sl.lane = (i % 2 ? 1 : -1) * (i < 2 ? 1 : -1)));
-  volley.mate = n.who[1 - k] === 'them' ? 'your partner' : volley.mate;
+  computers = [volley.mate, ...volley.them.split(' & ')];
+  called();
   dressed();
-  if (n.who[2] === 'them' || n.who[3] === 'them') volley.them = 'the other side';
   volley.together = true;
   const [sx, sz] = toWorld(-5.4, S.slots[k].lane * 2);
   volley.placeYou = { x: sx, z: sz };
   volleyMatch(game);
+}
+/** what the computer's players are called, in any place that's theirs: your side's, then the other side's two */
+let computers = ['', '', ''];
+/** Everyone's names, now */
+function called() {
+  if (!net) return;
+  const name = (i: number, or: number) => (net!.who[i] === 'them' && net!.names[i]) || computers[or];
+  volley.mate = name(1 - S.you, 0);
+  volley.them = `${name(2, 1)} & ${name(3, 2)}`;
 }
 /** Your side in red and theirs in blue, whichever end it is; and anyone who's a real person with a bag on their back, as you've got */
 function dressed() {
@@ -761,11 +772,13 @@ export function volleyMatch(game: number) {
   say(game ? 'New match' : `First to ${VOLLEY_TO}`, 'info');
 }
 /** Somebody's come or gone: who's who now */
-export function volleyWho(who: VolleyNet['who'], runs: boolean) {
+export function volleyWho(who: VolleyNet['who'], runs: boolean, names: string[] = net?.names ?? []) {
   if (!net) return;
   for (let i = 0; i < 4; i++) if (net.who[i] !== who[i] || net.runs !== runs) S.slots[i].plan = null;
   net.who = who;
   net.runs = runs;
+  net.names = names;
+  called();
   dressed();
   if (S.f) S.f.gen++;
   // (it was the one who'd gone's to call)

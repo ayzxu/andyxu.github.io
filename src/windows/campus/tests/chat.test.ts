@@ -167,7 +167,7 @@ describe('saying it', () => {
     N.callNext('volley');
     expect(N.playingWith(9)).toBe(false);
     p.hear({ t: 'go', c: 1, code: 'ABC234', ids: [9, 7] });
-    expect(go).toHaveBeenCalledWith('ABC234', 1, 2);
+    expect(go).toHaveBeenCalledWith('ABC234', 1, 2, [expect.any(String), expect.any(String)]);
     expect([7, 8, 9].map(N.playingWith)).toEqual([false, false, true]);
     N.neverMind();
     expect(N.playingWith(9)).toBe(false);
