@@ -21,13 +21,15 @@ export function subscribeNext(f: () => void) {
   listeners.add(f);
   return () => void listeners.delete(f);
 }
+/** (something about a match worth drawing again for) */
+export const nextChanged = () => changed();
 function changed() {
   version++;
   listeners.forEach((f) => f());
 }
 
-/** Off to a match: its code, and whether you're the first of those in it */
-type Play = { go: (code: string, first: boolean) => void; off: () => void };
+/** Off to a match: its code, which of those in it you are (0: first in line), and how many of you there are */
+type Play = { go: (code: string, seat: number, people: number) => void; off: () => void };
 const games: Partial<Record<Court, Play>> = {};
 /** How a court's game is played between people: gone to (`go`), and come off when the winner stays on without you (`off`) */
 export function playedBy(court: Court, play: Play) {
@@ -49,7 +51,7 @@ export const campusRoom: CampusOnline | null = ONLINE_URL
         const me = campusRoom?.me?.id ?? -1;
         if (!games[court] || !ids.includes(me)) return;
         sent = true;
-        games[court].go(code, ids[0] === me);
+        games[court].go(code, ids.indexOf(me), ids.length);
         changed();
       },
     })
@@ -102,6 +104,22 @@ export function onCalled(f: ((court: Court) => void) | null) {
   called = f;
 }
 let quiet = new Set<Court>(COURTS);
+
+/** Gone to another tab: a page nobody's looking at stops, and everyone you're
+    playing with it. So after this long (s) your place is given up */
+const LOOKED_AWAY = 8;
+let away = 0;
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', () => {
+    window.clearTimeout(away);
+    if (!document.hidden || !sent) return;
+    away = window.setTimeout(() => {
+      const court = yourCourt();
+      if (!sent || !court) return;
+      games[court]?.off();
+      neverMind();
+    }, LOOKED_AWAY * 1000);
+  });
 
 /** The lines have changed: if you're waiting again, somebody's on in your place */
 function lined() {

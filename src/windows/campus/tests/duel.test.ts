@@ -264,7 +264,11 @@ describe('what the two of them say', () => {
     // (and nobody can say what's the room's to say)
     expect(readFromPlayer(JSON.stringify({ t: 'left' }))).toBeNull();
     expect(readFromMatch('x'.repeat(2000))).toBeNull();
-    expect(readFromMatch('{"t":"duel","me":2,"here":[true,true],"game":0,"kicks":["",""]}')).toBeNull();
+    expect(readFromMatch('{"t":"duel","me":4,"here":[true,true],"game":0,"kicks":["",""]}')).toBeNull();
+    // (four places at most; and a game's own numbers are only ever numbers, and not too many)
+    expect(readFromMatch('{"t":"duel","me":3,"here":[true,false,true,true],"game":2,"kicks":["",""]}')).toEqual({ t: 'duel', me: 3, here: [true, false, true, true], game: 2, kicks: ['', ''] });
+    expect(readFromPlayer('{"t":"g","d":[1,-2.5]}')).toEqual({ t: 'g', d: [1, -2.5] });
+    for (const d of [[], ['1'], [null], new Array(65).fill(0), 'x']) expect(cleanMove({ t: 'g', d })).toBeNull();
   });
 
   it('has codes that nothing in them looks like something else', () => {

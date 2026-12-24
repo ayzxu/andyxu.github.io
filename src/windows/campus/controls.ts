@@ -82,7 +82,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['`'], what: 'The look: 1984 or today (anywhere on the desktop, too)' },
       { keys: ['I'], what: 'Sound off or on' },
       { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball. By a soccer goal: a penalty shootout' },
-      { keys: ['N'], what: 'By a court: you’ve got next, for a game with whoever else is on campus' },
+      { keys: ['N'], what: 'By the volleyball or a soccer goal: you’ve got next, for a game with whoever else is on campus' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
       { keys: ['C'], what: 'By the chess table: sit down and play. Click a piece on the board, then where it goes; Esc stands you up' },
       { keys: ['T'], what: 'On the stadium’s track: run Tartan Topple' },

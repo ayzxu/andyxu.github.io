@@ -160,11 +160,11 @@ export const TECH: TechGroup[] = [
       },
       {
         id: 'friend',
-        title: 'Penalties against a friend, wherever they are',
-        what: 'Send a link, and it’s the two of you: one shoots, the other’s in goal.',
-        how: 'Only the kick and the dive are sent; each page works out the flight in the same tiny steps, so both see the same one. The keeper’s page says if it’s saved, and the kicker’s ball is slowed in the air by just as long as that takes to come back.',
-        try: 'Menu, then Play a friend.',
-        from: 'duel.ts, duelProtocol.ts, penalty.ts',
+        title: 'Got next: playing whoever’s on campus',
+        what: 'Volleyball and penalties with the other people walking about, the computer in any empty place.',
+        how: 'Your page says what your own player does; everyone else’s has it happen a moment later. The ball’s flight can be worked out exactly, so it’s the same on every page. A penalty is slowed in the air by just as long as the keeper’s answer takes to come back.',
+        try: 'N by the volleyball court, and wait for someone.',
+        from: 'gotNext.ts, volleyNet.ts, duel.ts',
       },
       {
         id: 'kick',

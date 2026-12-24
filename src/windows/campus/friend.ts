@@ -105,10 +105,10 @@ function comeOff() {
   if (penalty.rival) endPenalties();
 }
 playedBy('penalty', {
-  go: (code, first) => {
+  go: (code, seat) => {
     // (winner stays on: from the last one straight to this)
     comeOff();
-    join(code, first);
+    join(code, seat === 0);
   },
   off: comeOff,
 });

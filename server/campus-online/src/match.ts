@@ -1,7 +1,7 @@
-/* A penalty shootout between two people (duelProtocol.ts): one of these for
-   each invitation's code.
+/* A game between two to four people (duelProtocol.ts): one of these for each
+   match's code, that the campus's room makes up (index.ts).
 
-   It gives the two their places, passes what each says on to the other, and
+   It gives them their places, passes what each says on to the others, and
    keeps the only thing that has to outlast a dropped connection: which match
    it is and how each kick ended (the keeper says). Someone who drops out has
    GRACE seconds to come back to their place, by the token their page made up
@@ -9,7 +9,7 @@
    hibernate, and the pings are answered without waking it, so two people
    thinking about it cost next to nothing.
 
-   Kept: the two tokens and the tally, till they've both gone. No names, no
+   Kept: their tokens and the tally, till they've both gone. No names, no
    addresses. */
 
 import { DurableObject } from 'cloudflare:workers';
@@ -21,6 +21,7 @@ import {
   PING,
   PING_LOST,
   PONG,
+  isSeat,
   isToken,
   kicking,
   letterOf,
@@ -30,14 +31,15 @@ import {
 } from '../../../src/windows/campus/duelProtocol';
 
 type Duel = {
-  tokens: [string, string];
+  /** as many as there are places */
+  tokens: string[];
   /** when each dropped out (ms; 0: they haven't) */
-  gone: [number, number];
+  gone: number[];
   game: number;
   kicks: [string, string];
-  again: [boolean, boolean];
+  again: boolean[];
 };
-const fresh = (): Duel => ({ tokens: ['', ''], gone: [0, 0], game: 0, kicks: ['', ''], again: [false, false] });
+const fresh = (places = 2): Duel => ({ tokens: Array<string>(places).fill(''), gone: Array<number>(places).fill(0), game: 0, kicks: ['', ''], again: Array<boolean>(places).fill(false) });
 
 /** What each socket carries through hibernation */
 type Player = { seat: Seat; since: number; win: number; n: number; strikes: number };
@@ -67,13 +69,18 @@ export class Match extends DurableObject {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const token = new URL(request.url).searchParams.get('me');
+    const q = new URL(request.url).searchParams;
+    const token = q.get('me');
+    // (which place they've been given, and how many there are; else the first that's free, of two)
+    const places = Math.min(4, Math.max(2, Number(q.get('n')) || 2));
+    const given = q.has('as') ? Number(q.get('as')) : -1;
     if (!isToken(token)) return new Response('Bad request\n', { status: 400 });
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
+    if (!this.duel.tokens.some(Boolean) && this.duel.tokens.length !== places) this.duel = fresh(places);
     const d = this.duel;
     let seat = d.tokens.indexOf(token);
-    if (seat < 0) seat = d.tokens.indexOf('');
+    if (seat < 0) seat = isSeat(given) ? (d.tokens[given] === '' ? given : -1) : d.tokens.indexOf('');
     if (seat < 0) {
       server.send(JSON.stringify({ t: 'full' } satisfies FromMatch));
       server.close(FULL, 'full');
@@ -117,8 +124,8 @@ export class Match extends DurableObject {
     const d = this.duel;
     const taken = d.kicks[0].length + d.kicks[1].length;
     if (m.t === 'bye') {
-      await this.free(p.seat);
       ws.serializeAttachment(null);
+      await this.free(p.seat);
       ws.close(1000, 'bye');
       return;
     }
@@ -130,17 +137,17 @@ export class Match extends DurableObject {
       await this.keep();
     } else if (m.t === 'again') {
       d.again[p.seat] = true;
-      if (d.again[0] && d.again[1]) {
+      if (d.tokens.every((x, i) => !x || d.again[i])) {
         d.game++;
         d.kicks = ['', ''];
-        d.again = [false, false];
+        d.again.fill(false);
         await this.keep();
         this.state();
         return;
       }
       await this.keep();
     }
-    this.tell(JSON.stringify(m), p.seat);
+    this.tell(JSON.stringify(m.t === 'g' ? { ...m, by: p.seat } : m), p.seat);
   }
 
   async webSocketClose(ws: WebSocket, code: number) {
@@ -165,13 +172,14 @@ export class Match extends DurableObject {
     }
     const d = this.duel;
     let next = LOOK_IN;
-    for (const seat of [0, 1] as const) {
+    for (let i = 0; i < d.tokens.length; i++) {
+      const seat = i as Seat;
       if (!d.gone[seat]) continue;
       const left = d.gone[seat] + GRACE * 1000 - now;
       if (left <= 50) await this.free(seat);
       else next = Math.min(next, left);
     }
-    if (d.tokens[0] || d.tokens[1]) await this.ctx.storage.setAlarm(now + next);
+    if (d.tokens.some(Boolean)) await this.ctx.storage.setAlarm(now + next);
     else await this.ctx.storage.deleteAll();
   }
 
@@ -192,19 +200,21 @@ export class Match extends DurableObject {
     ws.serializeAttachment(null);
     this.duel.gone[p.seat] = Date.now();
     await this.keep();
-    this.tell(JSON.stringify({ t: 'away' } satisfies FromMatch), p.seat);
+    if (this.duel.tokens.length === 2) this.tell(JSON.stringify({ t: 'away' } satisfies FromMatch), p.seat);
+    else this.state();
     await this.ctx.storage.setAlarm(Date.now() + GRACE * 1000);
   }
 
-  /** Their place given up: whoever has it next, it's a new match */
+  /** Their place given up. Of two, whoever has it next it's a new match; of more, the rest play on */
   private async free(seat: Seat) {
     const d = this.duel;
-    const other = d.tokens[1 - seat];
-    this.duel = fresh();
-    this.duel.tokens[1 - seat] = other;
-    this.duel.gone[1 - seat] = d.gone[1 - seat];
+    d.tokens[seat] = '';
+    d.gone[seat] = 0;
+    d.again[seat] = false;
+    if (d.tokens.length === 2) Object.assign(d, { game: 0, kicks: ['', ''], again: [false, false] });
     await this.keep();
-    this.tell(JSON.stringify({ t: 'left' } satisfies FromMatch), seat);
+    if (d.tokens.length === 2) this.tell(JSON.stringify({ t: 'left' } satisfies FromMatch), seat);
+    else this.state();
   }
 
   private players(): [WebSocket, Player][] {
@@ -219,7 +229,7 @@ export class Match extends DurableObject {
   /** Tell each how things stand */
   private state() {
     const all = this.players();
-    const here: [boolean, boolean] = [all.some(([, p]) => p.seat === 0), all.some(([, p]) => p.seat === 1)];
+    const here = this.duel.tokens.map((_, i) => all.some(([, p]) => p.seat === i));
     const { game, kicks } = this.duel;
     for (const [ws, p] of all) this.send(ws, JSON.stringify({ t: 'duel', me: p.seat, here, game, kicks } satisfies FromMatch));
   }

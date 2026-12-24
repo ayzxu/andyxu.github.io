@@ -6377,6 +6377,18 @@ button.chess-move-san.current {
   box-shadow: 0 0 0 2px #14181e;
 }
 
+/* (on its side, a phone's short of room: only what you need) */
+@media (max-height: 480px) {
+  .campus-next {
+    gap: 7px;
+    padding: 9px 12px;
+  }
+
+  .campus-next .campus-panel-note {
+    display: none;
+  }
+}
+
 /* (off to one side, so you can see who's celebrating) */
 .campus-pen-final {
   top: auto;

@@ -128,15 +128,17 @@ export class DuelLink {
   readonly rival: Rival;
 
   private ws: Socketish | null = null;
-  private tries = 0;
+  protected tries = 0;
   private stops: (() => void)[] = [];
   private pinged = -1;
   /** there and back to the room (s) */
-  private rtt = 0.06;
+  protected rtt = 0.06;
   /** who you are to the room, this visit */
   readonly me: string;
   private readonly o: Required<Omit<DuelOptions, 'me'>>;
-  private readonly game: DuelGame;
+  protected readonly game: DuelGame;
+  /** which place in the match is yours, and how many there are, if it's been said */
+  protected place = '';
 
   constructor(game: DuelGame, options: DuelOptions = {}) {
     this.game = game;
@@ -182,13 +184,13 @@ export class DuelLink {
     this.rival.here = false;
   }
 
-  private set(s: DuelStatus) {
+  protected set(s: DuelStatus) {
     if (this.status === s) return;
     this.status = s;
     this.game.changed();
   }
 
-  private send(m: Move) {
+  protected send(m: Move) {
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m));
   }
 
@@ -210,7 +212,7 @@ export class DuelLink {
     if (this.status !== 'away') this.set('calling');
     let ws: Socketish;
     try {
-      ws = this.o.open(`${this.o.url.replace(/\/+$/, '').replace(/^http(s?):\/\//, 'ws$1://')}/match/${this.code}?me=${this.me}`);
+      ws = this.o.open(`${this.o.url.replace(/\/+$/, '').replace(/^http(s?):\/\//, 'ws$1://')}/match/${this.code}?me=${this.me}${this.place}`);
     } catch {
       this.dropped();
       return;
@@ -268,12 +270,12 @@ export class DuelLink {
     this.stops.push(this.o.later(() => this.connect(), TRIES[this.tries++]));
   }
 
-  private hear(m: FromMatch) {
+  protected hear(m: FromMatch) {
     const r = this.rival;
     switch (m.t) {
       case 'duel': {
         this.tries = 0;
-        const them = m.here[1 - m.me];
+        const them = m.here[m.me ? 0 : 1];
         const back = r.here !== them || r.game !== m.game || r.me !== m.me;
         r.me = m.me;
         r.game = m.game;

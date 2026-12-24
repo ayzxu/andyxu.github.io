@@ -221,7 +221,8 @@ export class Room extends DurableObject<Env> {
     if (all.some(([, v]) => !v.match))
       for (const [ws, v] of all)
         if (v.match && v.over) {
-          Object.assign(v, { match: '', at: v.over === 2 ? 0 : Date.now(), over: 0 });
+          // (after whoever's just come, who's come this very moment)
+          Object.assign(v, { match: '', at: v.over === 2 ? 0 : Date.now() + 1, over: 0 });
           ws.serializeAttachment(v);
         }
     const places = PLACES[COURTS[court]];

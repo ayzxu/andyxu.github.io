@@ -12,8 +12,8 @@ const newCode = () => Array.from({ length: 6 }, () => LETTERS[Math.floor(Math.ra
 let people = 0;
 const token = () => `tester-${process.pid}-${++people}`;
 
-function join(code, me = token(), origin = ORIGIN) {
-  const ws = new WebSocket(`${BASE}/match/${code}?me=${me}`, { headers: { Origin: origin } });
+function join(code, me = token(), origin = ORIGIN, more = '') {
+  const ws = new WebSocket(`${BASE}/match/${code}?me=${me}${more}`, { headers: { Origin: origin } });
   const heard = [];
   const c = { ws, me, heard, closed: null, say: (m) => ws.send(typeof m === 'string' ? m : JSON.stringify(m)) };
   ws.onmessage = (e) => heard.push(e.data === 'pong' ? { t: 'pong' } : JSON.parse(e.data));
@@ -105,6 +105,42 @@ async function main() {
   const e = join(code);
   await e.ready;
   assert.deepEqual(await e.next('duel'), { t: 'duel', me: 1, here: [true, true], game: 0, kicks: ['', ''] });
+
+  // four of them, each in the place they've been given
+  const four = newCode();
+  const seats = [];
+  for (const as of [2, 0, 3]) {
+    const p = join(four, token(), ORIGIN, `&n=4&as=${as}`);
+    await p.ready;
+    const m = await p.next('duel');
+    assert.equal(m.me, as);
+    assert.equal(m.here.length, 4);
+    seats[as] = p;
+  }
+  await sleep(100);
+  assert.deepEqual(seats[0].heard.filter((m) => m.t === 'duel').at(-1).here, [true, false, true, true]);
+  const taken = join(four, token(), ORIGIN, '&n=4&as=2');
+  await taken.ready;
+  await taken.next('full');
+  // a game's own numbers go to all the others, with whose they are; and only numbers do
+  seats[0].say({ t: 'g', d: [1, 2.5, -3.14159265], by: 3 });
+  for (const i of [2, 3]) assert.deepEqual(await seats[i].next('g'), { t: 'g', d: [1, 2.5, -3.1416], by: 0 });
+  assert.equal(seats[0].heard.some((m) => m.t === 'g'), false);
+  // one of them leaves: the rest are told who's still here, and play on
+  for (const p of seats) if (p) p.heard.length = 0;
+  seats[3].say({ t: 'bye' });
+  assert.deepEqual((await seats[2].next('duel')).here, [true, false, true, false]);
+  // a rematch is for whoever's left
+  seats[0].say({ t: 'again' });
+  seats[2].say({ t: 'again' });
+  await seats[0].next('duel');
+  assert.equal((await seats[0].next('duel')).game, 1);
+  const odd = seats[0];
+  odd.say({ t: 'g', d: ['x'] });
+  for (let i = 0; i < 200 && odd.closed === null; i++) await sleep(10);
+  assert.equal(odd.closed, 1003);
+  seats[2].ws.close();
+  taken.ws.close();
 
   if (process.env.GRACE) {
     a.heard.length = 0;

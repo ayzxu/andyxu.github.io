@@ -562,7 +562,8 @@ export function startDuel(r: Rival) {
     if (penalty.replay) tape.stop();
     sim.rate = 1;
   }
-  Object.assign(penalty, { kicks: { you: kicksOf(r.kicks[r.me]), them: kicksOf(r.kicks[1 - r.me]) }, winner: null, cup: false, replay: false, waiting: false, away: false, left: false, asked: false });
+  const mine = r.me === 0 ? 0 : 1;
+  Object.assign(penalty, { kicks: { you: kicksOf(r.kicks[mine]), them: kicksOf(r.kicks[mine ? 0 : 1]) }, winner: null, cup: false, replay: false, waiting: false, away: false, left: false, asked: false });
   penalty.winner = winnerOf(penalty.kicks.you, penalty.kicks.them);
   if (penalty.winner) finish(penalty.winner);
   else if (resumed) begin(turnOf());

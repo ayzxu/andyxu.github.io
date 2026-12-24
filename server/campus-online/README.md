@@ -11,13 +11,17 @@ campus open sees everyone else walk, jump, jetpack and glide, trails and all.
   page. Only numbers (where you are, how you're moving); nobody types
   anything, so there's nothing to moderate. Both sides check and clamp them.
 - `../../src/windows/campus/online.ts` and `Visitors.tsx`: the page's side.
-- `src/match.ts`: a penalty shootout between two people (`/match/ABC234`), one
-  Durable Object for each invitation's code. It gives the two their places,
-  passes on what each does, keeps the score, holds the place of someone who
-  drops out for 25 seconds, and starts a rematch when both have asked.
-  What's said is in `../../src/windows/campus/duelProtocol.ts`; the page's
-  side is `duel.ts` and `friend.ts` there, and the game `penalty.ts`. It
-  keeps the score and two throwaway tokens, till both have gone.
+- The rooms keep the lines, too: anyone can say they've got next at a court,
+  everyone's told who's waiting and who's playing, and when there are enough
+  (or two or more would sooner start) the room gives them a match's code.
+  Winner stays on, if anyone's waiting.
+- `src/match.ts`: a match between two to four people (`/match/ABC234`), one
+  Durable Object each. It gives them their places, passes on what each says,
+  keeps a shootout's score, holds the place of someone who drops out for 25
+  seconds, and starts a rematch when everyone's asked. What's said is in
+  `../../src/windows/campus/duelProtocol.ts`; the page's side is `gotNext.ts`
+  there, with `duel.ts` for penalties, and `squad.ts` and `volleyNet.ts` for
+  volleyball. It keeps the score and a throwaway token each, till they've gone.
 
 What the room keeps: each open connection's random id, look and latest
 position, and a salted hash of its address, gone when it closes. No names,
@@ -48,8 +52,9 @@ people are in each. Past a limit, Cloudflare refuses new work until midnight
 UTC (nothing is charged on the free plan) and the campus simply carries on
 single-player.
 
-A match costs far less than a room: it says a few things a second while a kick
-is being taken and nothing in between, and hibernates when it's quiet.
+A match of penalties costs next to nothing (a few messages while a kick's being
+taken, asleep in between). Volleyball says about 15 a second for each player, and
+is awake for as long as it's on: about as much as a room with someone in it.
 
 ## Setting it up (once)
 
@@ -78,6 +83,7 @@ redeploy the site.
 npm ci
 npx wrangler dev --port 8787 --var ALLOWED_ORIGINS:http://localhost:5173
 node test/e2e.mjs                     # checks the room end to end (IDLE=1 also checks the idle timeout, ~1 min)
+node test/next.mjs                    # who's got next
 node test/match.mjs                   # and a match (GRACE=1 also waits for a dropped player's place to go, ~30 s)
 # and in the site: VITE_CAMPUS_ONLINE_URL=http://localhost:8787 npm run dev
 ```
