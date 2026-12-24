@@ -8,7 +8,7 @@
 
 import * as THREE from 'three';
 import { boxAt, join, paint, rod } from './cityProps';
-import { chance, inRoadway, type Streets } from './bayStreets';
+import { chance, acrossAnother, inRoadway, type Streets } from './bayStreets';
 import { groundAt, pavementTop, type Building } from './world';
 import type { Chunk } from './outskirts';
 import { EATS, SHOP_KINDS } from './bayShops';
@@ -49,7 +49,7 @@ const PAINTS = ['#e9eaea', '#f1f1ef', '#d5d8da', '#b4b8bc', '#8a8f94', '#54585d'
 const BINS = ['#1f5fa0', '#3a7a3c', '#2b2b2b'];
 
 /** What's stood along the streets of each chunk that's drawn in full: the tables and shelters people are at (cityStay.ts), and where all of it is */
-export const laid = new Map<string, { table: Stand[]; shelter: Stand[]; all: { x: number; z: number }[] }>();
+export const laid = new Map<string, { table: Stand[]; shelter: Stand[]; signal: Stand[]; all: { x: number; z: number }[] }>();
 
 export type Standing = { stands: Record<BayProp, Stand[]>; /** overhead wires, end to end: x, y, z of each end */ wires: number[] };
 
@@ -165,7 +165,7 @@ export function standing(chunk: Chunk, plan: Planned[], streets: Streets, cuts: 
           if (j(d) < 8.5) return;
           const [x, z] = at(d, side * (s.half - 1.12));
           const c = chance(x, z, 41);
-          if (c > full || blocked(x + nx * side * 1.2, z + nz * side * 1.2) || inRoadway(streets, x, z, 2.5, s)) return;
+          if (c > full || blocked(x + nx * side * 1.2, z + nz * side * 1.2) || acrossAnother(streets, x, z, 2.5, s)) return;
           const kind: BayProp = c < full * 0.36 ? 'hatch' : c < full * 0.64 ? 'sedan' : c < full * 0.95 ? 'suv' : 'van';
           const way = s.one || side > 0 ? 0 : Math.PI;
           const colour = kind === 'van' ? '#f0f0ee' : PAINTS[Math.floor(chance(x, z, 42) * PAINTS.length)];
@@ -294,6 +294,15 @@ function faces(list: [P3, P3, P3, P3, string][]): THREE.BufferGeometry {
   return g;
 }
 
+/** For a material: one's own colour goes on what's white in its shape, its paint, and leaves its glass, lamps and tyres be */
+export const PAINTED = /* glsl */ `
+  vColor = vec4(1.0);
+  vColor.rgb *= color.rgb;
+  #ifdef USE_INSTANCING_COLOR
+    vColor.rgb *= mix(vec3(1.0), instanceColor.rgb, step(0.99, min(color.r, min(color.g, color.b))));
+  #endif
+`;
+
 type CarPlan = {
   /** down the body, nose (+x) to tail: x, height of its underside, of its shoulder, half its width at the shoulder */
   body: [number, number, number, number][];
@@ -303,8 +312,8 @@ type CarPlan = {
   tyre: number;
 };
 
-/** A car, nose along +x: white where it takes its paint */
-function carShape({ body, cabin, wheels, tyre }: CarPlan): THREE.BufferGeometry {
+/** A car, nose along +x: white where it takes its paint. (`parked`: with its wheels on) */
+function carShape({ body, cabin, wheels, tyre }: CarPlan, parked = true): THREE.BufferGeometry {
   const W = '#ffffff';
   const GLASS = '#1c242b';
   const DARK = '#1a1b1c';
@@ -361,9 +370,11 @@ function carShape({ body, cabin, wheels, tyre }: CarPlan): THREE.BufferGeometry 
   const wheel = wheels.flatMap((x) =>
     [-1, 1].flatMap((k) => {
       const z = k * (body[2][3] - 0.1);
+      // (the arch, then the tyre, then its hub)
+      const arch = paint(new THREE.CircleGeometry(tyre + 0.075, 14, 0, Math.PI).rotateY(k < 0 ? Math.PI : 0).translate(x, tyre, k * (body[2][3] + 0.006)), DARK);
+      if (!parked) return [arch];
       return [
-        // (the arch, then the tyre, then its hub)
-        paint(new THREE.CircleGeometry(tyre + 0.075, 14, 0, Math.PI).rotateY(k < 0 ? Math.PI : 0).translate(x, tyre, k * (body[2][3] + 0.006)), DARK),
+        arch,
         paint(new THREE.CylinderGeometry(tyre, tyre, 0.2, 14).rotateX(Math.PI / 2).translate(x, tyre, z), '#161617'),
         paint(new THREE.CylinderGeometry(tyre * 0.62, tyre * 0.62, 0.215, 10).rotateX(Math.PI / 2).translate(x, tyre, z), '#9a9da0'),
       ];
@@ -392,8 +403,70 @@ const SUV: CarPlan = {
   tyre: 0.37,
 };
 
+/** A city bus, nose along +x: glass all round over a skirt, two pairs of doors on its kerb side, where it's going over the windscreen */
+function busShape(): THREE.BufferGeometry {
+  const [W, GLASS, DARK, TRIM] = ['#ffffff', '#1c242b', '#1a1b1c', '#c9cbc9'];
+  const g = [
+    // (narrower at the shoulders than the hips, and drawn in at the nose)
+    boxAt(11.7, 1.14, 2.5, -0.1, 0.93, 0, W),
+    boxAt(11.94, 0.86, 2.3, 0, 0.93, 0, W),
+    boxAt(11.6, 1.06, 2.42, -0.1, 2.03, 0, GLASS),
+    boxAt(11.7, 0.5, 2.48, -0.1, 2.8, 0, W),
+    boxAt(11.9, 0.42, 2.26, 0, 2.78, 0, W),
+    boxAt(11.5, 0.08, 2.2, -0.1, 3.08, 0, TRIM),
+    // what cools it, on the roof
+    boxAt(2.6, 0.2, 1.7, -3.4, 3.2, 0, TRIM),
+    boxAt(1.9, 0.16, 1.6, 1.6, 3.18, 0, TRIM),
+    // the skirt and the bumpers
+    boxAt(11.5, 0.12, 2.36, -0.1, 0.33, 0, DARK),
+    boxAt(0.14, 0.26, 2.44, 5.98, 0.5, 0, DARK),
+    boxAt(0.14, 0.26, 2.44, -5.98, 0.5, 0, DARK),
+    // the windscreen, its wipers' panel, and the board over it
+    boxAt(0.05, 1.26, 2.16, 5.9, 1.98, 0, GLASS),
+    boxAt(0.06, 1.26, 0.05, 5.905, 1.98, 0, DARK),
+    boxAt(0.05, 0.32, 1.9, 5.955, 2.8, 0, DARK),
+    boxAt(0.05, 0.13, 1.3, 5.97, 2.8, 0, '#f5a623'),
+    boxAt(0.05, 0.72, 1.7, -5.92, 2.1, 0, GLASS),
+    boxAt(0.05, 0.42, 1.5, -5.98, 1.12, 0, '#3a3d40'),
+  ];
+  // pillars between the windows
+  for (let x = -5.2; x < 5.4; x += 1.45) g.push(boxAt(0.09, 1.06, 2.45, x, 2.03, 0, W));
+  // the doors, on the right: two leaves, glass nearly to the step
+  for (const x of [4.75, -0.72]) {
+    g.push(boxAt(1.3, 2.2, 0.03, x, 1.5, 1.245, DARK));
+    for (const k of [-0.32, 0.32]) g.push(boxAt(0.54, 1.96, 0.03, x + k, 1.52, 1.256, GLASS), boxAt(0.03, 0.5, 0.03, x + k * 0.35, 1.35, 1.275, TRIM));
+  }
+  for (const s of [1, -1]) {
+    for (const x of [BUS_WHEELS, -BUS_WHEELS]) g.push(paint(new THREE.CircleGeometry(0.66, 16, 0, Math.PI).rotateY(s < 0 ? Math.PI : 0).translate(x, 0.46, s * 1.262), DARK));
+    // its mirrors, out in front on their arms
+    g.push(boxAt(0.3, 0.05, 0.05, 6.02, 2.62, s * 1.16, DARK), boxAt(0.09, 0.42, 0.22, 6.16, 2.4, s * 1.2, DARK));
+  }
+  return join(g);
+}
+/** From a bus's middle to either axle (m) */
+const BUS_WHEELS = 3.6;
+
+/** A car to drive: the same shapes, nose along +z and without the wheels, sized to a car of the traffic's; and where its lamps and wheels go */
+export type Driven = { shape: THREE.BufferGeometry; head: number; tail: number; /** how far apart its lamps are, beside a car's whole width */ lamps: number; wheels: [number, number] };
+export function drivenCars(sizes: { len: number; wid: number; high: number }[]): Driven[] {
+  const mid = (b: [number, number, number, number]) => b[1] + (b[2] - b[1]) * 0.52;
+  return sizes.map(({ len, high }, i): Driven => {
+    // (a bus is made the size it is)
+    if (i === 4) return { shape: busShape().rotateY(-Math.PI / 2), head: 0.86, tail: 1.02, lamps: 0.98, wheels: [BUS_WHEELS, -BUS_WHEELS] };
+    const plan = [SEDAN, HATCH, SUV][i] as CarPlan | undefined;
+    const g = (plan ? carShape(plan, false) : vanShape(false)).rotateY(-Math.PI / 2);
+    g.computeBoundingBox();
+    const { min, max } = g.boundingBox!;
+    const [along, up] = [len / (max.z - min.z), high / max.y];
+    g.translate(0, 0, -(max.z + min.z) / 2).scale(1, up, along);
+    if (!plan) return { shape: g, head: 0.94 * up, tail: 0.9 * up, lamps: 0.86, wheels: [(1.72 - (max.z + min.z) / 2) * along, (-1.62 - (max.z + min.z) / 2) * along] };
+    const [n, t] = [plan.body[0], plan.body[plan.body.length - 1]];
+    return { shape: g, head: (mid(n) + 0.075) * up, tail: (mid(t) + 0.105) * up, lamps: (n[3] - 0.05) / (plan.body[2][3] + 0.01), wheels: [(plan.wheels[0] - (max.z + min.z) / 2) * along, (plan.wheels[1] - (max.z + min.z) / 2) * along] };
+  });
+}
+
 /** A delivery van: a tall box, and a cab in front with a raked windscreen and a snub nose */
-function vanShape(): THREE.BufferGeometry {
+function vanShape(parked = true): THREE.BufferGeometry {
   const [W, GLASS, DARK] = ['#ffffff', '#1c242b', '#1a1b1c'];
   const list: [P3, P3, P3, P3, string][] = [];
   const both = (a: P3, b: P3, c: P3, d: P3, hex: string) => {
@@ -422,8 +495,7 @@ function vanShape(): THREE.BufferGeometry {
   const wheel = [-1.62, 1.72].flatMap((x) =>
     [-1, 1].flatMap((k) => [
       paint(new THREE.CircleGeometry(0.46, 14, 0, Math.PI).rotateY(k < 0 ? Math.PI : 0).translate(x, 0.38, k * 0.988), DARK),
-      paint(new THREE.CylinderGeometry(0.37, 0.37, 0.24, 14).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#161617'),
-      paint(new THREE.CylinderGeometry(0.22, 0.22, 0.255, 10).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#9a9da0'),
+      ...(parked ? [paint(new THREE.CylinderGeometry(0.37, 0.37, 0.24, 14).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#161617'), paint(new THREE.CylinderGeometry(0.22, 0.22, 0.255, 10).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#9a9da0')] : []),
     ]),
   );
   return join([
@@ -487,13 +559,13 @@ export function bayShapes(): Record<BayProp, THREE.BufferGeometry> {
   const across = STOP[0].length;
   STOP.forEach((line, r) => [...line].forEach((ch, c) => ch === '#' && letters.push(boxAt(0.008, 0.043, 0.026, 0.033, 2.43 - r * 0.043, (across / 2 - c - 0.5) * 0.0265, '#ffffff'))));
   const stop = join([cyl(0.03, 0.03, 2.7, 0, 0, 0, steel, 6), plate(0.4, 0.016, '#f4f4f2'), plate(0.375, 0.022, '#b3161c'), ...letters]);
-  // a signal: its head on a post, a walk signal beside it, facing +x
+  // a signal: its head on a post, a walk signal beside it, facing +x (what's lit on it is citySignals.ts's)
   const signal = join([
     cyl(0.07, 0.1, 3.9, 0, 0, 0, '#3b4a44'),
     boxAt(0.26, 1.05, 0.36, 0.05, 3.5, 0, '#20302a'),
-    ...([['#c5261f', 3.84], ['#4a3a12', 3.5], ['#123a26', 3.16]] as const).map(([c, y]) => paint(new THREE.CylinderGeometry(0.115, 0.115, 0.03, 10).rotateZ(Math.PI / 2).translate(0.19, y, 0), c)),
+    ...([['#48130f', 3.84], ['#4a3a12', 3.5], ['#123a26', 3.16]] as const).map(([c, y]) => paint(new THREE.CylinderGeometry(0.115, 0.115, 0.03, 10).rotateZ(Math.PI / 2).translate(0.19, y, 0), c)),
     boxAt(0.2, 0.42, 0.4, 0, 2.6, 0.26, '#20302a'),
-    boxAt(0.02, 0.26, 0.26, 0.11, 2.6, 0.26, '#e8842a'),
+    boxAt(0.02, 0.26, 0.26, 0.11, 2.6, 0.26, '#15100c'),
   ]);
   // Muni's shelter: glass, a red roof like a wave
   const shelter = join([

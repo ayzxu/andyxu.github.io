@@ -47,7 +47,7 @@ const ONTO = 4.5;
 const cellKey = (i: number, j: number) => (i & 0xffff) * 65536 + (j & 0xffff);
 
 /** Strips in the order they're listed, as the paths they were cut from */
-function pathsOf(strips: Strip[]): Strip[][] {
+export function pathsOf(strips: Strip[]): Strip[][] {
   const out: Strip[][] = [];
   let last: Strip | null = null;
   for (const s of strips) {

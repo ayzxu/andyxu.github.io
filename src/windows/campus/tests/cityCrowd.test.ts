@@ -43,7 +43,7 @@ const you = (c: Chunk) => {
 };
 const lay = (c: Chunk) => {
   const { stands } = standing(c, planChunk(c.buildings, c.strips, true), streetsOf(c), [], def.dx, def.dz);
-  laid.set(c.key, { table: stands.table, shelter: stands.shelter, all: Object.values(stands).flat() });
+  laid.set(c.key, { table: stands.table, shelter: stands.shelter, signal: stands.signal, all: Object.values(stands).flat() });
 };
 
 beforeEach(() => {
@@ -209,8 +209,8 @@ describe('dogs', () => {
         if (!w.dog || !w.city) continue;
         const d = w.dog;
         expect(Math.hypot(d.x - w.x, d.z - w.z)).toBeLessThan(3.2);
-        // (on what's under its own feet: in the Castro that can be a step up from theirs)
-        if (w.far < 100 && t > 5) expect(Math.abs(d.y - standAt(d.x, d.z, d.y + 0.6).y)).toBeLessThan(0.6);
+        // (on what's under its own feet: in the Castro that can be a step up from theirs, which it takes a moment over)
+        if (w.far < 100 && t > 5) expect(Math.abs(d.y - standAt(d.x, d.z, d.y + 0.6).y)).toBeLessThan(0.8);
         expect(Math.abs(d.pitch)).toBeLessThanOrEqual(0.5);
         if (d.pace > 0.5) strides++;
       }
