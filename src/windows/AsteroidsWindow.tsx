@@ -1028,14 +1028,16 @@ export default function AsteroidsWindow() {
                           : 'resolving…'}
                       </dd>
                     </dl>
-                    <a
-                      href={detail.nasaJplUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="asteroids-link"
-                    >
-                      View on NASA/JPL ▸
-                    </a>
+                    {detail.nasaJplUrl && (
+                      <a
+                        href={detail.nasaJplUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="asteroids-link"
+                      >
+                        View on NASA/JPL ▸
+                      </a>
+                    )}
                   </>
                 ) : (
                   <p className="asteroids-hint">
