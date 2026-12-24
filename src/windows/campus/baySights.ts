@@ -361,6 +361,7 @@ function dragonGate(g: Works) {
   for (const s of [-1, 1]) roof(Math.min(s * 4.6, s * 8.1), Math.max(s * 4.6, s * 8.1), 4.6, 1.6, 1.2);
   roof(-2.7, 2.7, 8.6, 1.35, 1.3);
   lintel(-1.7, 1.7, 7.8, 8.5, 0.6, RED);
+  const LION = 4.75;
   for (const s of [1, -1]) {
     for (let i = 0; i < 4; i++) {
       const u = -1.95 + i * 1.3;
@@ -369,11 +370,12 @@ function dragonGate(g: Works) {
     // the stone lions, one to each side, facing out down the avenue
     for (const e of [-1, 1]) {
       if (s > 0) continue;
-      const [lx, lz] = flat(e * 5.75, -1.9);
+      // (in front of the inner pillars: next door's wall comes nearly to the outer ones)
+      const [lx, lz] = flat(e * LION, -1.9);
       block(S, oblong(lx, lz, tx, tz, 1, 1.5), y - 0.3, y + 0.95, { layer: 'stone', c: STONE });
       // (sitting up: haunches, chest and forelegs, a mane of curls, a blunt muzzle)
-      const p = (u: number, h: number, v: number): V3 => at(e * 5.75 + u, h, -1.9 + v);
-      const ball = (u: number, h: number, v: number, r: number, c = STONE) => turned(S, ...flat(e * 5.75 + u, -1.9 + v), [-1, -0.7, -0.25, 0.25, 0.7, 1].map((k): [number, number] => [Math.max(0.01, r * Math.sqrt(1 - k * k)), y + h + r * k]), 9, { layer: 'smooth', c });
+      const p = (u: number, h: number, v: number): V3 => at(e * LION + u, h, -1.9 + v);
+      const ball = (u: number, h: number, v: number, r: number, c = STONE) => turned(S, ...flat(e * LION + u, -1.9 + v), [-1, -0.7, -0.25, 0.25, 0.7, 1].map((k): [number, number] => [Math.max(0.01, r * Math.sqrt(1 - k * k)), y + h + r * k]), 9, { layer: 'smooth', c });
       tube(S, [p(0, 1.15, 0.45), p(0, 1.55, 0.18), p(0, 2.05, -0.1)], 0.4, 9, STONE, 0.32);
       ball(0, 1.7, -0.16, 0.36);
       for (const f of [-1, 1]) {

@@ -8,11 +8,13 @@
    the ground, lies there a moment and gets up, then runs off or shakes a
    fist. A snowball makes them flinch, then run, shake a fist or throw one
    back. Walkers that end up far away are brought back somewhere out of
-   sight nearer you. Crowd.tsx draws them. */
+   sight nearer you. Out in a city they're brought there, and walk its
+   pavements and cross at its corners (cityWalks.ts, cityCrowd.ts); a city's
+   people who stay put are cityStay.ts's. Crowd.tsx draws them all. */
 
 import type { Kit } from './kits';
 import * as THREE from 'three';
-import { LANDMARKS, clearOfBuildings, floorAt, groundAt, isFree } from './world';
+import { LANDMARKS, clearOfBuildings, floorAt, groundAt, isFree, standAt } from './world';
 import { network, pointOn, spotAround, waysOn, type Network, type Point } from './routes';
 import { CAR_TYPES, carAt } from './trafficSim';
 import type { PlayerState } from './runner';
@@ -22,6 +24,9 @@ import type { Busk } from './busking';
 import type { Aloft } from './wheelRiders';
 import type { Limp } from './falls';
 import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
+import { cityWalks, underfoot, type CityRoute } from './cityWalks';
+import { newDog, type Dog } from './dogs';
+import { ABOUT, canAppear, stepTown, town, townSpot, tramNear } from './cityCrowd';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
 export const HAIRS = ['#17120e', '#2b1d15', '#47301f', '#6a4a2c', '#a47a48', '#d3b27c', '#8c8c8c', '#7c321e'];
@@ -69,6 +74,8 @@ export type Look = {
   girth: number;
   /** a football kit over it (kits.ts): in a penalty shootout */
   kit?: Kit;
+  /** dressed to run in */
+  sporty?: boolean;
 };
 
 /** What someone's doing about you */
@@ -140,6 +147,14 @@ export type Person = {
   struck?: Struck | null;
   /** a ragdoll, while they're one, and till they're up from it */
   limp?: Limp | null;
+  /** out in a city: the path they're on is one of its (cityWalks.ts), not the campus's */
+  city?: boolean;
+  /** seconds stood at a kerb, looking both ways */
+  wait?: number;
+  /** sat on a chair or a bench this high (m), and not on the ground */
+  seat?: number;
+  /** out with a dog (dogs.ts) */
+  dog?: Dog;
 };
 /** What knocked someone over, going (vx, vz) m/s: what you're riding, you, a car, or being pulled out of a car's door */
 export type Struck = { vx: number; vz: number; by: 'ride' | 'you' | 'car' | 'door' };
@@ -252,8 +267,13 @@ function onPath(net: Network, w: Person, out: Point) {
   return out;
 }
 
+/** The paths someone's on */
+const netOf = (w: Person): Network => (w.city ? cityWalks : network(false));
+
 function placeWalker(w: Person, net: Network, route: number, d: number) {
   const r = net.routes[route];
+  w.city = net === cityWalks;
+  w.wait = 0;
   w.route = route;
   w.d = Math.max(0, Math.min(r.len, d));
   w.dir = Math.random() < 0.5 ? 1 : -1;
@@ -265,15 +285,25 @@ function placeWalker(w: Person, net: Network, route: number, d: number) {
   w.rz = w.z = p0.z;
   w.ox = w.oz = w.vx = w.vz = 0;
   w.hop = w.vy = w.spin = w.spinRate = w.fall = w.gaze = 0;
-  w.y = r.bridge ? floorAt(p0.x, p0.z).y : floorAt(p0.x, p0.z, groundAt(p0.x, p0.z) + 0.5).y;
+  // (a pier's deck is high over the ground under it)
+  w.y = r.bridge ? floorAt(p0.x, p0.z).y : w.city && (r as CityRoute).pier ? standAt(p0.x, p0.z).y : floorAt(p0.x, p0.z, groundAt(p0.x, p0.z) + 0.5).y;
   w.yaw = Math.atan2(p0.ux * w.dir, p0.uz * w.dir);
+  // (some of those in a park, and by the water, are out for a run)
+  const run = !!w.city && Math.random() < ((r as CityRoute).park ? 0.16 : 0.025);
+  if (run) w.stride = 2.5 + Math.random() * 0.8;
+  else if (w.look.sporty) w.stride = 1.15 + Math.random() * 0.4;
+  // (and some have a dog with them)
+  w.dog = w.city && !run && Math.random() < ((r as CityRoute).park ? 0.12 : 0.035) ? newDog() : undefined;
   w.pace = w.stride;
   w.react = Act.None;
   w.pause = 0;
   w.met = false;
   w.notice = -1;
   w.look = randomLook();
+  if (run) Object.assign(w.look, { sporty: true, pack: -1, shorts: true });
   w.seed = Math.random();
+  // (a hand for the lead, and no looking at a phone with the other)
+  if (w.dog) w.look.pack = -1;
 }
 
 /** Turn a walker round where they are */
@@ -371,11 +401,16 @@ function advance(net: Network, w: Person, dist: number) {
       return;
     }
     const q = Math.random() < 0.45 ? ways[0] : pick(ways);
-    if (q.route !== w.route) w.lane = laneFor(net.routes[q.route].half);
+    if (q.route !== w.route) {
+      w.lane = laneFor(net.routes[q.route].half);
+      // at the kerb: over, once they've looked both ways and there's nothing coming
+      if (w.city && (net.routes[q.route] as CityRoute).cross && !(net.routes[w.route] as CityRoute).cross) w.wait = tramNear(w.x, w.z, 22) ? 2.5 + Math.random() * 2 : Math.random() < 0.6 ? 0.5 + Math.random() * 2.2 : 0;
+    }
     w.route = q.route;
     w.dir = q.dir;
     w.d = net.routes[w.route].cum[q.vertex];
     w.next = q.vertex + q.dir;
+    if (w.wait) return;
   }
 }
 
@@ -564,6 +599,8 @@ function ranInto(w: Person, speed: number, hard: boolean) {
 }
 
 const WAVE_NEAR = 7;
+/** frames, for what's done turn about */
+let tick = 0;
 /** Walkers further than this from you are brought back nearer, out of sight */
 const RECYCLE = 270;
 /** Seconds someone lies on the ground before getting up, and takes to get up */
@@ -580,13 +617,12 @@ export const strideLength = (pace: number) => 0.75 + 0.55 * pace;
 /** One frame for everyone: walking, reacting to the player, the ride and
     snowballs, and bumping into each other and the traffic. `unseen` says
     whether a spot is out of the camera's sight. */
-export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: number) => boolean) {
+export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: number) => boolean, /** whoever's looking, if it isn't you: a photo's being taken, from here */ from?: { x: number; y: number; z: number }) {
   if (dt <= 0) return;
   tickCollisionSounds(dt);
-  const net = network(false);
   const r = s.ride;
-  const px = s.mode === 'ride' ? r.x : s.x;
-  const pz = s.mode === 'ride' ? r.z : s.z;
+  const px = from ? from.x : s.mode === 'ride' ? r.x : s.x;
+  const pz = from ? from.z : s.mode === 'ride' ? r.z : s.z;
   const rideV = { x: -Math.sin(r.heading) * r.speed, z: -Math.cos(r.heading) * r.speed };
   const rideFast = Math.abs(r.speed) > 4;
   // how far off they see it coming: further, the faster a sports car's going
@@ -599,16 +635,36 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
   const taken = anyClaimed();
   if (taken) playersOnAreas(playing);
 
+  // out in a city, as many of them as belong there
+  stepTown(dt, px, pz, from ? 0 : Math.hypot(s.vx, s.vz), (from ? from.y : s.y) - groundAt(px, pz));
+  let out = 0;
+  for (const w of people) if (w.city) out++;
+  if (town.here && out < town.want * 0.7) respawns = misses = town.arriving ? 12 : 5;
+  tick++;
+  let nth = 0;
+
   for (const w of people) {
+    // (the street they were on has gone, or there's nobody much about where you are now: back to campus)
+    if (w.kind === 'walk' && w.city && (!cityWalks.routes[w.route] || (out > town.want * 1.2 + 4 && w.far > 60 && unseen(w.x, w.z)))) {
+      const home = network(false);
+      const spot = spotAround(home, 0, 0, 0, 260);
+      if (spot) placeWalker(w, home, spot.route, spot.d);
+      w.city = false;
+      out--;
+    }
+    const net = netOf(w);
     w.far = Math.hypot(w.x - px, w.z - pz);
     const close = w.far < 90;
     const down = floored(w);
 
     /* walkers far off come back nearer, out of sight */
-    if (w.kind === 'walk' && w.far > RECYCLE && s.mode !== 'fly' && respawns > 0 && misses > 0) {
-      const spot = spotAround(net, px, pz, 45, 220, (q) => unseen(q.x, q.z));
+    if (w.kind === 'walk' && w.far > (w.city ? ABOUT + 15 : RECYCLE) && (s.mode !== 'fly' || town.here) && respawns > 0 && misses > 0 && (!town.here || w.city || out < town.want)) {
+      const to = town.here ? cityWalks : network(false);
+      // (only just got here, there's nobody yet to have been anywhere: they can be in plain sight)
+      const spot = town.here ? townSpot(px, pz, town.arriving ? 7 : 45, ABOUT - 5, (q) => canAppear(q, px, pz, out, unseen)) : spotAround(to, px, pz, 45, 220, (q) => unseen(q.x, q.z));
       if (spot) {
-        placeWalker(w, net, spot.route, spot.d);
+        if (town.here && !w.city) out++;
+        placeWalker(w, to, spot.route, spot.d);
         respawns--;
         continue;
       }
@@ -758,19 +814,24 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     /* walking the path */
     // (sat down, they wave as they are: only the head comes round)
     const facePlayer = w.react === Act.Shake || w.react === Act.Throw || (w.react === Act.Wave && w.kind !== 'sit');
-    const out = floored(w);
+    const flat = floored(w);
     if (w.kind === 'walk') {
+      if (w.wait) {
+        // (and not till it's gone by)
+        w.wait = Math.max(0, w.wait - dt);
+        if (!w.wait && tramNear(w.x, w.z, 14)) w.wait = 0.8;
+      }
       if (w.pause > 0) w.pause -= dt;
-      else if (close && w.react === Act.None && Math.random() < dt * 0.006) w.pause = 3 + Math.random() * 6;
-      const stopped = w.pause > 0 || facePlayer || w.react === Act.Stagger || out;
+      else if (close && !w.dog && w.react === Act.None && Math.random() < dt * 0.006) w.pause = 3 + Math.random() * 6;
+      const stopped = w.pause > 0 || !!w.wait || facePlayer || w.react === Act.Stagger || flat;
       const want = stopped ? 0 : w.react === Act.Flee ? 3.9 : w.stride;
       w.pace += (want - w.pace) * Math.min(1, dt * (want > w.pace ? 2.5 : 5));
-      if (out) w.pace = 0;
+      if (flat) w.pace = 0;
       advance(net, w, w.pace * dt);
       onPath(net, w, p0);
       // a game on the ground just up the path: back the way they came (not
       // if they're on it already: they walk on off it)
-      if (taken && w.pace > 0.1 && !out && !playing.has(w) && !onTaken(w.rx, w.rz, OFF_EDGE)) {
+      if (taken && w.pace > 0.1 && !flat && !playing.has(w) && !onTaken(w.rx, w.rz, OFF_EDGE)) {
         pointOn(net.routes[w.route], w.d + w.dir * SEE_TAKEN, ahead);
         if (onTaken(ahead.x, ahead.z, OFF_EDGE)) {
           turnRound(net, w);
@@ -780,7 +841,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       w.rx += (p0.x - w.rx) * Math.min(1, dt * 5);
       w.rz += (p0.z - w.rz) * Math.min(1, dt * 5);
       // facing the way they walk
-      if (!facePlayer && !out && w.pace > 0.1) {
+      if (!facePlayer && !flat && w.pace > 0.1) {
         const yaw = Math.atan2(p0.ux * w.dir, p0.uz * w.dir);
         w.yaw += wrap(yaw - w.yaw) * Math.min(1, dt * 6);
       }
@@ -794,10 +855,12 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
 
     /* the head turns to look at you, when you're near and in front */
     let gaze = 0;
-    if (w.far < 12 && !out && s.mode !== 'fly') {
+    if (w.far < 12 && !flat && s.mode !== 'fly') {
       const rel = wrap(Math.atan2(px - w.x, pz - w.z) - w.yaw - w.spin);
       if (Math.abs(rel) < 1.9) gaze = Math.max(-1.1, Math.min(1.1, rel));
     }
+    // (at the kerb: one way, and the other)
+    if (w.wait) gaze = Math.sin(w.wait * 2.6 + w.seed * 6) > 0 ? 0.95 : -0.95;
     w.gaze += (gaze - w.gaze) * Math.min(1, dt * 4);
 
     /* a ragdoll: where their body goes is where they are (falls.ts) */
@@ -814,7 +877,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
         w.oz += w.vz * dt;
       } else w.vx = w.vz = 0;
       // the air hardly slows them; the ground, sprawled on it, a lot
-      const damp = Math.exp(-dt * (w.hop > 0 ? 0.3 : out ? 3.5 : 5));
+      const damp = Math.exp(-dt * (w.hop > 0 ? 0.3 : flat ? 3.5 : 5));
       w.vx *= damp;
       w.vz *= damp;
       if (Math.abs(w.vx) + Math.abs(w.vz) < 0.01) w.vx = w.vz = 0;
@@ -824,7 +887,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     const off = Math.hypot(w.ox, w.oz);
     // (not while their spot's on ground a game has taken: they wait off it)
     const held = taken && !playing.has(w) && onTaken(w.rx, w.rz, OFF_EDGE);
-    if (!out && off > 1e-3 && !held) {
+    if (!flat && off > 1e-3 && !held) {
       // (at a proper walk, easing up as they get there. A game's player
       // jogs back from far enough off that their game has stopped moving
       // them, fieldPlay's `free`; nearer than that it has them again, and
@@ -848,12 +911,12 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       const dx = offPt[0] - w.x;
       const dz = offPt[1] - w.z;
       const d = Math.hypot(dx, dz);
-      const k = Math.min(1, ((out ? 0.6 : WALK_OFF) * dt) / d);
+      const k = Math.min(1, ((flat ? 0.6 : WALK_OFF) * dt) / d);
       w.x += dx * k;
       w.z += dz * k;
       w.ox = w.x - w.rx;
       w.oz = w.z - w.rz;
-      if (!out && d > 0.05 && !w.hop) {
+      if (!flat && d > 0.05 && !w.hop) {
         w.gait = Math.max(w.gait, Math.min(WALK_OFF, d / dt));
         if (!facePlayer) w.yaw += wrap(Math.atan2(dx, dz) - w.yaw) * Math.min(1, dt * 6);
       }
@@ -867,14 +930,16 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       }
     }
     if (w.spinRate) w.spin += w.spinRate * dt;
-    else if (w.spin && !out && !(w.hop > 0 && w.play?.move === 'dunk')) {
+    else if (w.spin && !flat && !(w.hop > 0 && w.play?.move === 'dunk')) {
       // finish the turn the short way, back to facing forward
       const back = wrap(w.spin);
       w.spin = Math.abs(back) < 0.02 ? 0 : back * (1 - Math.min(1, dt * 6));
     }
 
     /* feet on the floor, near the player (far ones keep the height they had) */
-    if (w.far < 260) w.y += (floorAt(w.x, w.z, w.y + 0.6).y - w.y) * Math.min(1, dt * 12);
+    // (nobody can see a far one's feet: theirs are put right now and then, turn about)
+    const turn = w.city && w.far > 55 ? 8 : 1;
+    if (w.far < 260 && (turn === 1 || (tick + nth++) % turn === 0)) w.y += ((w.city ? underfoot(w.x, w.z, w.y, cityWalks.routes[w.route]) : floorAt(w.x, w.z, w.y + 0.6).y) - w.y) * Math.min(1, dt * 12 * turn);
 
     /* the stride: steps as long as the legs and the pace allow */
     w.phase = (w.phase + ((Math.PI * 2 * w.gait) / (strideLength(w.gait) * w.look.size)) * dt) % (Math.PI * 200);

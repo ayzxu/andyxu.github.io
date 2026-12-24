@@ -11,6 +11,7 @@ import { lid, type V2 } from '../bayMesh';
 import { BAY_PROPS, bayShapes, standing, wallsOf } from '../bayProps';
 import { inRoadway, streetsOf } from '../bayStreets';
 import { planChunk } from '../city';
+import { DogPack, SORTS } from '../dogs';
 import { WORLDS, chunkFromRaw, resetOutskirts, setWorlds, worldFromManifest } from '../outskirts';
 import { chunkTrees, trussGeometry } from '../outskirtsGeometry';
 import { BELOW, ROUND, seenInto } from './solid';
@@ -37,6 +38,15 @@ describe('things are solid', () => {
     const { sloop, dinghy, ferry, ship, crab, skiff, cruiser, kayak, cutter, board, wing } = boats;
     for (const [name, p] of Object.entries({ sloop: sloop(), moored: sloop(true), dinghy: dinghy(), ferry: ferry(), ship: ship(), crab: crab(), skiff: skiff(), cruiser: cruiser(), kayak: kayak(), cutter: cutter(), board: board(), wing: wing(), ...things(), ...seaLion() }))
       expect(seenInto(p.geometry()), name).toBeLessThan(0.03);
+  });
+
+  it('dogs, all of each', () => {
+    SORTS.forEach((d, i) => expect(seenInto(d.build().geometry()), `dog ${i}`).toBeLessThan(0.03));
+    const pack = new DogPack(new THREE.MeshBasicMaterial());
+    pack.group.traverse((o) => {
+      if (o instanceof THREE.InstancedMesh) expect(seenInto(o.geometry)).toBeLessThan(0.03);
+    });
+    pack.dispose();
   });
 
   it('the steel over a bridge', () => {
