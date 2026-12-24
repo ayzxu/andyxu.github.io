@@ -33,7 +33,8 @@ export type Peer = {
   wear: Wear | null;
 };
 
-type Socketish = {
+/** As much of a WebSocket as is used, here and in duel.ts (a test can stand in for one) */
+export type Socketish = {
   readyState: number;
   send(data: string): void;
   close(code?: number): void;
