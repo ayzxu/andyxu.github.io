@@ -44,7 +44,7 @@ describe('what the room accepts', () => {
     expect(c[S.x]).toBe(BOUND);
     expect(c[S.z]).toBe(-BOUND);
     expect(c[S.speed]).toBe(120);
-    expect(c[S.flags]).toBe(15);
+    expect(c[S.flags]).toBe(63);
     expect(c[S.open]).toBe(1);
     expect(Math.abs(c[S.facing])).toBeLessThanOrEqual(Math.PI);
   });
@@ -425,5 +425,15 @@ describe('online play', () => {
     );
     expect(out[S.flags]).toBe(FLAG.airborne | FLAG.jet | FLAG.gliding | FLAG.shown);
     expect(cleanState(out)).not.toBeNull();
+  });
+
+  it('shows you on a ride, and how fast it’s going; but not in the garage, or sat at the chess table', () => {
+    const p = { x: 1, y: 2, z: 3, facing: 0.5, speed: -14, turnRate: 0.3, airborne: false, mode: 'ride', showroom: false, seat: null as unknown, jet: { equipped: true, thrust: 0 }, glide: { on: false, open: 0, boost: 0, climb: 0, turn: 0, speed: 0 } };
+    const out = stateOf(p, new Array(STATE_LENGTH).fill(0));
+    // (the jetpack's put away for it)
+    expect(out[S.flags]).toBe(FLAG.shown | FLAG.riding);
+    expect(out[S.speed]).toBe(14);
+    expect(cleanState(out)![S.flags]).toBe(FLAG.shown | FLAG.riding);
+    for (const hidden of [{ showroom: true }, { seat: {} }]) expect(stateOf({ ...p, ...hidden }, out)[S.flags] & FLAG.shown).toBe(0);
   });
 });

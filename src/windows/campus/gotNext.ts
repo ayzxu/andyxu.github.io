@@ -41,11 +41,21 @@ export const hasLine = (court: Court) => !!campusRoom && !!games[court];
 /** what they're called, in a sentence */
 export const COURT_LABEL: Record<Court, string> = { penalty: 'penalties', volley: 'volleyball', hoops: 'basketball', tennis: 'tennis', spike: 'spikeball', chess: 'chess' };
 
+/** What's said in the room is the chat's (chat.ts): who said what; and that you've said too much at once */
+let said: (id: number, text: string) => void = () => {};
+let hushed: () => void = () => {};
+export function onChat(f: typeof said, tooMuch: typeof hushed) {
+  said = f;
+  hushed = tooMuch;
+}
+
 /** The room everyone on campus is in (none: this copy of the site hasn't one) */
 export const campusRoom: CampusOnline | null = ONLINE_URL
   ? new CampusOnline({
       url: ONLINE_URL,
       onLines: () => lined(),
+      onSaid: (id, text) => said(id, text),
+      onHush: () => hushed(),
       onGo: (c, code, ids) => {
         const court = COURTS[c];
         const me = campusRoom?.me?.id ?? -1;

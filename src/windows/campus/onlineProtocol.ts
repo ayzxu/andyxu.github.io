@@ -1,9 +1,10 @@
 /* onlineProtocol — what the campus and its online room say to each other.
 
    Shared by the browser (online.ts) and the room server
-   (server/campus-online). Only numbers travel: where you are and how
-   you're moving, nothing you typed, so there's nothing to moderate. Each
-   side checks what it's sent and clamps it to sense.
+   (server/campus-online). Where you are and how you're moving travels as
+   numbers; the only words are what you say in the chat, which the room
+   passes on, tidied, and doesn't keep. Each side checks what it's sent and
+   clamps it to sense.
 
    Visitor → room:  {"s": State}                  how I am now
    Room → visitor:  {"t":"hi","id","look","peers":[[id, look, State|null]…]}
@@ -23,6 +24,14 @@
                     {"e": 0|1}                    our match is over: I lost, or won
    Room → visitor:  {"t":"next","c":[[court,[waiting ids],[playing ids]]…]}
                     {"t":"go","c":court,"code","ids":[…]}   off you go
+
+   And the chat: something said, for everyone in the room to see over your
+   head. It comes back to you too, as everyone else has it (the room puts
+   stars over the worst words), so what you see is what they do.
+
+   Visitor → room:  {"m": "text"}
+   Room → visitor:  {"t":"m","id","m":"text"}
+                    {"t":"hush"}                   too much at once: that one wasn't passed on
 */
 
 import { isCode } from './duelProtocol';
@@ -66,9 +75,14 @@ export const FLAG = {
   jet: 2,
   /** the wings are out */
   gliding: 4,
-  /** on foot (or in the air) where others can see them, not riding or in a menu */
+  /** out on the campus where others can see them, not in a menu */
   shown: 8,
+  /** on a ride, or in a car */
+  riding: 16,
+  /** writing something to say */
+  typing: 32,
 } as const;
+const EVERY_FLAG = 63;
 
 /** how many share one room; past this, a visitor tries the next room */
 export const ROOM_SIZE = 24;
@@ -106,7 +120,7 @@ export function cleanState(raw: unknown): State | null {
   out[S.facing] = round(wrap(s[S.facing]));
   out[S.speed] = round(clamp(s[S.speed], 0, 120));
   out[S.turnRate] = round(clamp(s[S.turnRate], -12, 12));
-  out[S.flags] = clamp(Math.round(s[S.flags]), 0, 15);
+  out[S.flags] = clamp(Math.round(s[S.flags]), 0, EVERY_FLAG);
   out[S.open] = round(clamp(s[S.open], 0, 1));
   out[S.boost] = round(clamp(s[S.boost], 0, 1));
   out[S.climb] = round(clamp(s[S.climb], -1.6, 1.6));
@@ -116,6 +130,30 @@ export function cleanState(raw: unknown): State | null {
   return out;
 }
 
+/** The most that can be said at once, in characters (an emoji's one) */
+export const CHAT_MOST = 90;
+/** How much can be said: this many straight off, then one every so often (s) */
+export const CHAT_BURST = 4;
+export const CHAT_EVERY = 2;
+
+/** Something said, made safe to show: one line, no longer than CHAT_MOST,
+    nothing in it that can't be seen or that turns the text about, and no
+    towers of accents. Null if there's nothing left to see. */
+export function cleanChat(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const text = raw
+    .slice(0, MAX_MESSAGE)
+    .normalize('NFC')
+    .replace(/\s+/gu, ' ')
+    // (all but the joiner that makes one emoji of several)
+    .replace(/(?!\u200d)[\p{C}\u115f\u1160\u2800\u3164\uffa0]/gu, '')
+    .replace(/(\p{M}{3})\p{M}+/gu, '$1')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+  const short = [...text].slice(0, CHAT_MOST).join('').trim();
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(short) ? short : null;
+}
+
 export type FromRoom =
   | { t: 'hi'; id: number; look: number; peers: [number, number, State | null][] }
   | { t: 'join'; id: number; look: number }
@@ -123,7 +161,9 @@ export type FromRoom =
   | { t: 'bye'; id: number }
   | { t: 'full' }
   | { t: 'next'; c: Line[] }
-  | { t: 'go'; c: number; code: string; ids: number[] };
+  | { t: 'go'; c: number; code: string; ids: number[] }
+  | { t: 'm'; id: number; m: string }
+  | { t: 'hush' };
 
 /** A court's line: which court, who's waiting (first in line first), and who's playing */
 export type Line = [court: number, waiting: number[], playing: number[]];
@@ -173,13 +213,19 @@ export function readFromRoom(text: string): FromRoom | null {
     }
     case 'go':
       return isCourt(o.c) && isCode(o.code) ? { t: 'go', c: o.c, code: o.code, ids: idsOf(o.ids) } : null;
+    case 'm': {
+      const m = cleanChat(o.m);
+      return isId(o.id) && m ? { t: 'm', id: o.id, m } : null;
+    }
+    case 'hush':
+      return { t: 'hush' };
     default:
       return null;
   }
 }
 
-/** What a visitor says: how they are now, or about the line for a game */
-export type FromVisitor = { s: State } | { n: number } | { g: 1 } | { e: 0 | 1 };
+/** What a visitor says: how they are now, about the line for a game, or in the chat */
+export type FromVisitor = { s: State } | { n: number } | { g: 1 } | { e: 0 | 1 } | { m: string };
 
 /** What a visitor said, checked; or null if it makes no sense */
 export function readFromVisitor(text: string): FromVisitor | null {
@@ -195,6 +241,10 @@ export function readFromVisitor(text: string): FromVisitor | null {
   if ('n' in o) return o.n === -1 || isCourt(o.n) ? { n: o.n as number } : null;
   if ('g' in o) return o.g === 1 ? { g: 1 } : null;
   if ('e' in o) return o.e === 0 || o.e === 1 ? { e: o.e } : null;
+  if ('m' in o) {
+    const m = cleanChat(o.m);
+    return m ? { m } : null;
+  }
   const s = cleanState(o.s);
   return s && { s };
 }

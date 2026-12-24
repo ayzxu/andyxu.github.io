@@ -2,17 +2,20 @@
 
    A Worker that sends each visitor's WebSocket to one of a few rooms, and
    the rooms themselves: Durable Objects that pass each visitor's position on
-   to everyone else in the room. The sockets hibernate between messages, so
+   to everyone else in the room, and what they say in the chat. The sockets hibernate between messages, so
    an empty or quiet room costs nothing.
 
    What's kept: nothing beyond each open socket's id, look, latest position
    and a salted hash of its address (to let only a few in from one address),
-   gone when it closes. No addresses, no logs. What's accepted: numbers only
-   (onlineProtocol.ts), checked and clamped, at a capped rate; anything else
+   gone when it closes. No addresses, no logs, and nothing that's said: it's
+   passed on (tidy.ts) and forgotten. What's accepted: what's in
+   onlineProtocol.ts, checked and clamped, at a capped rate; anything else
    closes the socket, as does going quiet for IDLE_SECONDS. */
 
 import { DurableObject } from 'cloudflare:workers';
 import {
+  CHAT_BURST,
+  CHAT_EVERY,
   COURTS,
   IDLE_CLOSE,
   IDLE_SECONDS,
@@ -28,6 +31,7 @@ import {
 } from '../../../src/windows/campus/onlineProtocol';
 import { CODE_LENGTH, CODE_LETTERS, isCode } from '../../../src/windows/campus/duelProtocol';
 import type { Match } from './match';
+import { tidy } from './tidy';
 
 export { Match } from './match';
 
@@ -59,6 +63,9 @@ type Visitor = {
   /** the match they've been given ('': still waiting), and how it went (0: it's on, 1: lost, 2: won) */
   match: string;
   over: 0 | 1 | 2;
+  /** how much more they can say straight off, and as of when (ms) */
+  talk: number;
+  talkAt: number;
 };
 
 /** Sent past the rate this many times, a visitor is let go */
@@ -136,7 +143,7 @@ export class Room extends DurableObject<Env> {
     const fewest = Math.min(...worn);
     const free = worn.flatMap((c, i) => (c === fewest ? [i] : []));
     const look = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
-    const me: Visitor = { id, look, s: null, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0 };
+    const me: Visitor = { id, look, s: null, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
     server.serializeAttachment(me);
     server.send(JSON.stringify({ t: 'hi', id, look, peers: here.map((v) => [v.id, v.look, v.s]) }));
     this.tell(JSON.stringify({ t: 'join', id, look }), server);
@@ -177,7 +184,7 @@ export class Room extends DurableObject<Env> {
       if (me.strikes >= STRIKES) this.kick(ws, CHATTY, 'too many messages');
       return;
     }
-    // the page only ever sends a state: anything else is let go
+    // only what the page would send: anything else is let go
     if (typeof message !== 'string') return this.kick(ws, UNSUPPORTED, 'text only');
     if (message.length > MAX_MESSAGE) return this.kick(ws, TOO_BIG, 'too long');
     const m = readFromVisitor(message);
@@ -186,6 +193,16 @@ export class Room extends DurableObject<Env> {
       me.s = m.s;
       ws.serializeAttachment(me);
       this.tell(JSON.stringify({ t: 's', id: me.id, s: m.s }), ws);
+      return;
+    }
+    if ('m' in m) {
+      // a few in a row, then one every so often
+      const left = Math.min(CHAT_BURST, me.talk + (ms - me.talkAt) / 1000 / CHAT_EVERY);
+      if (left >= 1) Object.assign(me, { talk: left - 1, talkAt: ms });
+      ws.serializeAttachment(me);
+      if (left < 1) ws.send(JSON.stringify({ t: 'hush' }));
+      // (to whoever said it, too: they see it as everyone else does)
+      else this.everyone(JSON.stringify({ t: 'm', id: me.id, m: tidy(m.m) }));
       return;
     }
     if ('n' in m) {
@@ -253,15 +270,7 @@ export class Room extends DurableObject<Env> {
 
   /** and everyone told */
   private announce() {
-    const text = this.lines();
-    for (const ws of this.ctx.getWebSockets()) {
-      if (!ws.deserializeAttachment()) continue;
-      try {
-        ws.send(text);
-      } catch {
-        /* closing */
-      }
-    }
+    this.everyone(this.lines());
   }
 
   /** Close a socket from our side, and tell the others they've gone */
@@ -305,8 +314,13 @@ export class Room extends DurableObject<Env> {
     return out;
   }
 
+  /** Tell everyone here */
+  private everyone(text: string) {
+    this.tell(text, null);
+  }
+
   /** Pass a message to everyone but `from` */
-  private tell(text: string, from: WebSocket) {
+  private tell(text: string, from: WebSocket | null) {
     for (const ws of this.ctx.getWebSockets()) {
       if (ws === from || !ws.deserializeAttachment()) continue;
       try {

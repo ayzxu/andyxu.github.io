@@ -2,8 +2,11 @@
 
    Each is the same rig as you (walking, jumping, the jetpack and its wings,
    the trail off the wingtips), dressed as one of a few looks the room hands
-   out, and played back from what the room passes on (online.ts). Nothing
-   shows, and nothing connects, unless the site was built with a room. */
+   out, and played back from what the room passes on (online.ts). They're
+   ghosts (ghosts.ts), so you know them from the crowd; on a ride, the ghost
+   flies along by itself, streaming out behind. A long way off there's a
+   light over each, seen through whatever's in the way. Nothing shows, and
+   nothing connects, unless the site was built with a room. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
@@ -16,8 +19,11 @@ import { clearedAt } from './keepOff';
 import { campusRoom } from './gotNext';
 import { stateOf } from './online';
 import { penalty } from './penalty';
+import { arena } from './arena';
 import { mapBlips } from './campusMap';
 import { seated } from './ferris';
+import { heads, someoneHere, writing, YOU, youWriting } from './chat';
+import { ghostly, ghostOf, makeLight, placeLight } from './ghosts';
 import type { HudEls } from './CampusScene';
 import { FLAG, LOOKS, ROOM_SIZE, S, STATE_LENGTH, type State } from './onlineProtocol';
 
@@ -27,16 +33,16 @@ const LOD_MID = 50;
 /** Not drawn at all past this */
 const DRAW = 400;
 
-/** The looks the room hands out: skin, hair, top, bottom, and which outfit */
-const LOOK: { skin: string; hair: string; top: string; bottom: string; outfit: [string, 'male' | 'female'] }[] = [
-  { skin: '#e0b597', hair: '#2b1d14', top: '#1f6f8b', bottom: '#2d2d34', outfit: ['sweater', 'female'] },
-  { skin: '#8d5a3b', hair: '#121010', top: '#e4a72b', bottom: '#33415c', outfit: ['jacket', 'male'] },
-  { skin: '#f1cdb0', hair: '#a5642e', top: '#3a8f4f', bottom: '#4a3b2f', outfit: ['tee-jeans', 'female'] },
-  { skin: '#c68e6a', hair: '#1a1411', top: '#6c3fa0', bottom: '#22252b', outfit: ['tee-jeans', 'male'] },
-  { skin: '#5e3b27', hair: '#0e0c0b', top: '#d9483b', bottom: '#2f3d4f', outfit: ['sport', 'female'] },
-  { skin: '#eac2a2', hair: '#d7b16b', top: '#ececec', bottom: '#3c4f6e', outfit: ['shirt', 'male'] },
-  { skin: '#b07a55', hair: '#3a2416', top: '#ef7aa0', bottom: '#2b2b2b', outfit: ['sweater', 'female'] },
-  { skin: '#d9a684', hair: '#2a2a2a', top: '#2a9d8f', bottom: '#5b4636', outfit: ['polo-cargo', 'male'] },
+/** The looks the room hands out: skin, hair, bottom, and which outfit (the top's the ghost's own colour) */
+const LOOK: { skin: string; hair: string; bottom: string; outfit: [string, 'male' | 'female'] }[] = [
+  { skin: '#e0b597', hair: '#2b1d14', bottom: '#2d2d34', outfit: ['sweater', 'female'] },
+  { skin: '#8d5a3b', hair: '#121010', bottom: '#33415c', outfit: ['jacket', 'male'] },
+  { skin: '#f1cdb0', hair: '#a5642e', bottom: '#4a3b2f', outfit: ['tee-jeans', 'female'] },
+  { skin: '#c68e6a', hair: '#1a1411', bottom: '#22252b', outfit: ['tee-jeans', 'male'] },
+  { skin: '#5e3b27', hair: '#0e0c0b', bottom: '#2f3d4f', outfit: ['sport', 'female'] },
+  { skin: '#eac2a2', hair: '#d7b16b', bottom: '#3c4f6e', outfit: ['shirt', 'male'] },
+  { skin: '#b07a55', hair: '#3a2416', bottom: '#2b2b2b', outfit: ['sweater', 'female'] },
+  { skin: '#d9a684', hair: '#2a2a2a', bottom: '#5b4636', outfit: ['polo-cargo', 'male'] },
 ];
 
 function outfitIndex(set: HumanSet, look: number) {
@@ -52,12 +58,19 @@ type Shown = {
   rig: ReturnType<typeof buildRunner>;
   anim: RunnerAnim;
   trails: [WingTrail, WingTrail];
+  /** over their head, a long way off */
+  light: THREE.Sprite;
+  /** how far into a ride's pose they are, 0…1 */
+  ride: number;
   /** the MakeHuman body, once loaded: its outfit, row in the crowd, and rest pose */
   body: { model: number; row: number; rest: FigureRest } | null;
 };
 
 const at = new THREE.Vector3();
 const hips = new THREE.Vector3();
+/** over their head (m), stood up and on a ride */
+const HEAD = 2.02;
+const RIDING = 2.4;
 
 export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>; hud: React.RefObject<HudEls> }) {
   const online = campusRoom;
@@ -82,7 +95,7 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     let made: HumanCrowd | null = null;
     loadHumans().then((set) => {
       if (!live || !set) return;
-      made = new HumanCrowd(set, ROOM_SIZE);
+      made = new HumanCrowd(set, ROOM_SIZE, true);
       setCrowd({ set, human: made });
     });
     return () => {
@@ -119,7 +132,11 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     const s = player.current;
     // (sat in a Ferris wheel car, you're hidden, as on the ride)
     // (nor when you're taking penalties against a friend: you're there twice over, for them)
-    if (s) online.offer(stateOf(s.mode === 'walk' && (seated() || penalty.rival) ? { ...s, seat: true } : s, mine));
+    if (s) {
+      stateOf(s.mode === 'walk' && (seated() || penalty.rival) ? { ...s, seat: true } : s, mine);
+      if (youWriting()) mine[S.flags] |= FLAG.typing;
+      online.offer(mine);
+    }
 
     const map = shown.current;
     // those who've left
@@ -129,6 +146,13 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
         map.delete(id);
       }
     }
+    for (const id of heads.keys()) {
+      if (id === YOU || online.peers.has(id)) continue;
+      heads.delete(id);
+      writing(id, false);
+    }
+    someoneHere(online.count > 0);
+    const tall = 2 * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360);
     // (on the maps too, while there's one open)
     if (mapBlips.open) mapBlips.others.length = 0;
     const human = crowd?.human;
@@ -136,17 +160,31 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     for (const p of online.peers.values()) {
       let v = map.get(p.id);
       // (nobody on ground a game's cleared for itself)
+      theirs[S.flags] = -1;
       const visible = online.sample(p.id, theirs) && !clearedAt(theirs[S.x], theirs[S.z]);
+      // (where they are, for what they say, even if they're not to be seen: across the net from you, say)
+      const riding = (theirs[S.flags] & FLAG.riding) !== 0;
+      if (theirs[S.flags] >= 0) {
+        const h = heads.get(p.id) ?? { x: 0, y: 0, z: 0 };
+        h.x = theirs[S.x];
+        h.y = theirs[S.y] + (riding ? RIDING : HEAD);
+        h.z = theirs[S.z];
+        heads.set(p.id, h);
+        writing(p.id, (theirs[S.flags] & FLAG.typing) !== 0);
+      } else writing(p.id, false);
       if (visible && mapBlips.open) mapBlips.others.push({ x: theirs[S.x], z: theirs[S.z] });
       if (!v) {
         if (!visible) continue;
         v = meet(p.id, p.look);
-        group.add(v.rig.root, v.trails[0].mesh, v.trails[1].mesh);
+        group.add(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light);
         map.set(p.id, v);
       }
       if (crowd && !v.body) v.body = dress(v, crowd, map);
       const far = visible ? camera.position.distanceTo(at.set(theirs[S.x], theirs[S.y], theirs[S.z])) : Infinity;
       v.rig.root.visible = visible && far < DRAW;
+      // (not over a game you're in)
+      if (visible && !arena.on) placeLight(v.light, theirs[S.x], theirs[S.y] + (riding ? RIDING : HEAD) + 0.3, theirs[S.z], far, tall);
+      else v.light.visible = false;
       const wings = visible ? pose(v, theirs, dt) : 0;
       if (wings > 0 || v.trails[0].mesh.visible || v.trails[1].mesh.visible) v.rig.root.updateMatrixWorld(true);
       for (let i = 0; i < 2; i++) {
@@ -178,7 +216,16 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
 function meet(id: number, look: number): Shown {
   const rig = buildRunner();
   rig.racket.visible = false;
-  return { id, look, rig, anim: { phase: 0, time: 0, air: 0, bank: 0 }, trails: [new WingTrail(), new WingTrail()], body: null };
+  // see-through, whatever they've got with them (but for the jetpack's flames, and what's a light already)
+  const veil = ghostly(look);
+  rig.root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    o.castShadow = o.receiveShadow = false;
+    o.renderOrder = 3;
+    if (!((o.material as THREE.Material) instanceof THREE.MeshBasicMaterial)) o.material = veil;
+  });
+  const colour = ghostOf(look).glow;
+  return { id, look, rig, anim: { phase: 0, time: 0, air: 0, bank: 0 }, trails: [new WingTrail({ colour }), new WingTrail({ colour })], light: makeLight(look), ride: 0, body: null };
 }
 
 /** Into a MakeHuman body: a free row in the crowd, coloured by their look */
@@ -191,7 +238,7 @@ function dress(v: Shown, crowd: { set: HumanSet; human: HumanCrowd }, map: Map<n
   const model = outfitIndex(crowd.set, v.look);
   const rest = fitRig(v.rig, crowd.set.models[model].skeleton);
   const L = LOOK[v.look % LOOKS];
-  crowd.human.colours(row, new THREE.Color(L.skin), new THREE.Color(L.hair), new THREE.Color(L.top), new THREE.Color(L.bottom), 0.1);
+  crowd.human.colours(row, new THREE.Color(L.skin), new THREE.Color(L.hair), new THREE.Color(ghostOf(v.look).glow), new THREE.Color(L.bottom), 0.1);
   return { model, row, rest };
 }
 
@@ -203,6 +250,8 @@ function pose(v: Shown, s: State, dt: number): number {
   const jet = (flags & FLAG.jet) !== 0;
   const airborne = (flags & FLAG.airborne) !== 0;
   const gliding = (flags & FLAG.gliding) !== 0;
+  const riding = (flags & FLAG.riding) !== 0;
+  v.ride += ((riding ? 1 : 0) - v.ride) * (1 - Math.exp(-6 * dt));
   rig.jet.visible = jet;
   for (const p of rig.pack) p.visible = !jet;
   const t = jet ? s[S.thrust] : 0;
@@ -220,7 +269,13 @@ function pose(v: Shown, s: State, dt: number): number {
   rig.root.rotation.set(0, facing + Math.PI, 0);
   rig.body.position.z = 0;
   anim.loose = true;
-  animateRunner(rig, anim, s[S.speed], airborne, s[S.turnRate], dt, (px, pz) => standAt(px, pz, y).y);
+  animateRunner(rig, anim, riding ? 0 : s[S.speed], airborne || riding, riding ? 0 : s[S.turnRate], dt, (px, pz) => standAt(px, pz, y).y);
+  if (v.ride > 0.001) {
+    // on a ride: off the ground and leaning into it, the faster the further
+    const quick = THREE.MathUtils.clamp(s[S.speed] / 26, 0, 1) * v.ride;
+    rig.root.rotation.set(0.12 * v.ride + quick * 0.85, facing + Math.PI, THREE.MathUtils.clamp(s[S.turnRate] * 0.22, -0.5, 0.5) * v.ride, 'YXZ');
+    rig.root.position.y = y + (0.45 + Math.sin(anim.time * 2.4) * 0.07 + quick * 0.3) * v.ride;
+  }
   const open = jet ? s[S.open] : 0;
   poseGlider(rig, open, s[S.boost], anim.time);
   if (open > 0.001) {
@@ -230,13 +285,15 @@ function pose(v: Shown, s: State, dt: number): number {
     hips.set(0, 0.95, 0).applyEuler(rig.root.rotation);
     rig.root.position.set(x - hips.x, y + 0.95 - hips.y, z - hips.z);
   }
+  if (riding) return v.ride * THREE.MathUtils.smoothstep(s[S.speed], 5, 18) * 0.7;
   if (!gliding) return 0;
   const fast = THREE.MathUtils.smoothstep(s[S.airSpeed], 8, 30);
   return open * (0.4 + 0.6 * fast);
 }
 
 function forget(group: THREE.Group, v: Shown) {
-  group.remove(v.rig.root, v.trails[0].mesh, v.trails[1].mesh);
+  group.remove(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light);
+  v.light.material.dispose();
   v.rig.dispose();
   v.trails[0].dispose();
   v.trails[1].dispose();

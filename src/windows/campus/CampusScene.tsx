@@ -80,6 +80,7 @@ import { feetOn } from './terrain';
 import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from './glide';
 import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
+import { ChatPlaces } from './ChatPlaces';
 import { mapBlips } from './campusMap';
 import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
 import { Guide } from './GuideScene';
@@ -371,6 +372,7 @@ export default function CampusScene({
       <Replays on={graphics.replays} />
       <CarDamage player={player} light={light} spec={spec} modern={modern} />
       <HudFeed player={player} hud={hud} />
+      <ChatPlaces player={player} touch={!!touch} />
       <DashFeed player={player} />
       <Sound player={player} garage={garage} light={light} volume={volume} />
       <Buskers hud={hud} volume={volume * graphics.music} />

@@ -7,8 +7,8 @@
    behind real time, so they move smoothly between the updates.
 
    Nothing happens unless the site was built with VITE_CAMPUS_ONLINE_URL.
-   Only numbers go out (see onlineProtocol.ts): nobody's name, nothing typed.
-*/
+   What goes out is where you are, as numbers, and what you say in the chat
+   (see onlineProtocol.ts): nobody's name, and nothing else you type. */
 
 import { FLAG, IDLE_CLOSE, ROOM_SIZE, ROOMS, S, STATE_LENGTH, readFromRoom, type FromVisitor, type Line, type State } from './onlineProtocol';
 
@@ -60,6 +60,9 @@ export type OnlineOptions = {
   /** the lines for the courts have changed; and you've been given a match to go to (gotNext.ts) */
   onLines?: () => void;
   onGo?: (court: number, code: string, ids: number[]) => void;
+  /** somebody's said something (you, too, as it went out); or you've said too much at once */
+  onSaid?: (id: number, text: string) => void;
+  onHush?: () => void;
 };
 
 const OPEN = 1;
@@ -105,6 +108,8 @@ export class CampusOnline {
       random: Math.random,
       onLines: () => {},
       onGo: () => {},
+      onSaid: () => {},
+      onHush: () => {},
       ...options,
     };
     this.room = ((this.opts.firstRoom % ROOMS) + ROOMS) % ROOMS;
@@ -140,8 +145,14 @@ export class CampusOnline {
   matchOver(won: boolean) {
     this.tell({ e: won ? 1 : 0 });
   }
-  private tell(m: FromVisitor) {
-    if (this.ws?.readyState === OPEN && this.me) this.ws.send(JSON.stringify(m));
+  /** Say something to everyone here; false if there's nobody to say it through */
+  say(text: string): boolean {
+    return this.tell({ m: text });
+  }
+  private tell(m: FromVisitor): boolean {
+    if (this.ws?.readyState !== OPEN || !this.me) return false;
+    this.ws.send(JSON.stringify(m));
+    return true;
   }
 
   /** How many others are here */
@@ -289,6 +300,12 @@ export class CampusOnline {
       case 'go':
         this.opts.onGo(m.c, m.code, m.ids);
         break;
+      case 'm':
+        this.opts.onSaid(m.id, m.m);
+        break;
+      case 'hush':
+        this.opts.onHush();
+        break;
       case 'full':
         // no room here: leave (without waiting for the room to close it) and try the next
         this.status = 'full';
@@ -380,15 +397,20 @@ export function stateOf(
   },
   out: State,
 ): State {
-  const shown = p.mode !== 'ride' && !p.showroom && !p.seat;
+  const shown = !p.showroom && !p.seat;
+  const riding = p.mode === 'ride';
   out[S.x] = p.x;
   out[S.y] = p.y;
   out[S.z] = p.z;
   out[S.facing] = p.facing;
-  out[S.speed] = p.mode === 'walk' ? p.speed : 0;
+  out[S.speed] = p.mode === 'walk' || riding ? Math.abs(p.speed) : 0;
   out[S.turnRate] = p.turnRate;
   out[S.flags] =
-    (p.airborne ? FLAG.airborne : 0) | (p.jet.equipped ? FLAG.jet : 0) | (p.glide.on ? FLAG.gliding : 0) | (shown ? FLAG.shown : 0);
+    (p.airborne ? FLAG.airborne : 0) |
+    (p.jet.equipped && !riding ? FLAG.jet : 0) |
+    (p.glide.on && !riding ? FLAG.gliding : 0) |
+    (shown ? FLAG.shown : 0) |
+    (riding ? FLAG.riding : 0);
   out[S.open] = p.glide.open;
   out[S.boost] = p.glide.boost;
   out[S.climb] = p.glide.climb;

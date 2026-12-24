@@ -1,15 +1,22 @@
 # campus-online
 
 The room behind online play on the andyxu.dev campus: everyone with the
-campus open sees everyone else walk, jump, jetpack and glide, trails and all.
+campus open sees everyone else walk, jump, ride, jetpack and glide, trails and
+all, as ghosts, and what they say over their heads.
 
 - `src/index.ts`: a Cloudflare Worker that sends each visitor's WebSocket to
   one of four rooms (`/room/0` … `/room/3`), and the rooms themselves, one
   Durable Object each, up to 24 people. Everyone starts in the first, so that
   they meet; the page tries the next room when one is full.
 - `../../src/windows/campus/onlineProtocol.ts`: what's said, shared with the
-  page. Only numbers (where you are, how you're moving); nobody types
-  anything, so there's nothing to moderate. Both sides check and clamp them.
+  page: where you are and how you're moving, as numbers, and what you say in
+  the chat. Both sides check and clamp it.
+- `src/tidy.ts`: the chat. Anything said is one line of up to 90 characters,
+  with nothing hidden in it, and stars over slurs and swearing (the word list
+  is [obscenity](https://www.npmjs.com/package/obscenity)'s: no list catches
+  everything). It goes to everyone in the room, whoever said it too, and isn't
+  kept or logged. Four in a row, then one every two seconds. Anyone who'd
+  rather not see it can turn it off (Settings, Chat from other people).
 - `../../src/windows/campus/online.ts` and `Visitors.tsx`: the page's side.
 - The rooms keep the lines, too: anyone can say they've got next at a court,
   everyone's told who's waiting and who's playing, and when there are enough
@@ -25,7 +32,7 @@ campus open sees everyone else walk, jump, jetpack and glide, trails and all.
 
 What the room keeps: each open connection's random id, look and latest
 position, and a salted hash of its address, gone when it closes. No names,
-no addresses, no logs. A connection may send 20 messages a second (the page
+no addresses, no logs, nothing anyone's said. A connection may send 20 messages a second (the page
 sends 10 while moving, 1 standing still); past that the extra are dropped,
 and after five such seconds it's let go. Anything that isn't a state (not
 text, too long, not numbers) closes the connection at once, as does sending
@@ -83,6 +90,7 @@ redeploy the site.
 npm ci
 npx wrangler dev --port 8787 --var ALLOWED_ORIGINS:http://localhost:5173
 node test/e2e.mjs                     # checks the room end to end (IDLE=1 also checks the idle timeout, ~1 min)
+node test/chat.mjs                    # what's said
 node test/next.mjs                    # who's got next
 node test/match.mjs                   # and a match (GRACE=1 also waits for a dropped player's place to go, ~30 s)
 # and in the site: VITE_CAMPUS_ONLINE_URL=http://localhost:8787 npm run dev

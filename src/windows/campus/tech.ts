@@ -167,6 +167,14 @@ export const TECH: TechGroup[] = [
         from: 'gotNext.ts, volleyNet.ts, duel.ts',
       },
       {
+        id: 'ghosts',
+        title: 'Ghosts you can talk to',
+        what: 'The other people here now, each a see-through figure in a colour of their own, with what they say over their heads.',
+        how: 'Each is drawn twice: first only how near every part of them is, then their colour over what that leaves, so the campus shows through and their own far arm doesn’t. What’s said is ordinary text on top, kept over the right head, and stacked when a few of you are talking at once.',
+        try: 'Enter, when it says someone else is here.',
+        from: 'Visitors.tsx, chat.ts, ChatPlaces.tsx',
+      },
+      {
         id: 'kick',
         title: 'Field goals in a crosswind',
         what: 'From a chip shot to 65 yards, with a wind that’s different every kick.',

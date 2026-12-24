@@ -697,6 +697,42 @@ if (vKit.x > 0.5) {
   }
 }`;
 
+/** Someone real, from somewhere else (Visitors.tsx): see-through, lit from
+    inside in a colour of their own (it's their top's), more round the edges,
+    and less and less of them toward the ground */
+const GHOST = /* glsl */ `
+float edgeOn = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
+float rim = edgeOn * edgeOn;
+vec3 glow = vGlow;
+float shade = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+outgoingLight = outgoingLight * 0.2 + glow * (0.5 + 1.1 * shade) + glow * rim * 1.6;
+diffuseColor.a = mix(0.5, 0.96, rim) * mix(0.16, 1.0, smoothstep(0.0, 0.6, vRest.y));
+`;
+function ghostMaterial(atlas: THREE.Texture, bones: THREE.Texture, side: THREE.Side) {
+  const m = bodyMaterial(atlas, bones, side);
+  const body = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    body.call(m, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('varying vec3 vTint;', 'varying vec3 vTint;\nvarying vec3 vGlow;')
+      .replace('vPart = partId;', 'vPart = partId;\nvGlow = personTexel(2).rgb;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('varying vec3 vTint;', 'varying vec3 vTint;\nvarying vec3 vGlow;')
+      .replace('#include <opaque_fragment>', `${GHOST}\n#include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'campus-human-ghost';
+  m.transparent = true;
+  m.depthWrite = false;
+  return m;
+}
+/** Only how near they are, drawn first: so it's what's behind them that shows through, not their own far arm */
+function veilMaterial(atlas: THREE.Texture, bones: THREE.Texture, side: THREE.Side) {
+  const m = bodyMaterial(atlas, bones, side);
+  m.transparent = true;
+  m.colorWrite = false;
+  return m;
+}
+
 function bodyMaterial(atlas: THREE.Texture, bones: THREE.Texture, side: THREE.Side) {
   const m = new THREE.MeshStandardMaterial({ map: atlas, side, roughness: 0.8, envMapIntensity: 0.5 });
   m.onBeforeCompile = (shader) => {
@@ -751,17 +787,20 @@ export class HumanCrowd {
   private readonly bones: THREE.DataTexture;
   private readonly materials: THREE.Material[];
 
-  constructor(set: HumanSet, max: number) {
+  /** `ghosts`: see-through, each lit in the colour given for their top */
+  constructor(set: HumanSet, max: number, ghosts = false) {
     this.models = set.models;
     this.data = new Float32Array(ROW * max * 4);
     this.bones = new THREE.DataTexture(this.data, ROW, max, THREE.RGBAFormat, THREE.FloatType);
     this.bones.magFilter = this.bones.minFilter = THREE.NearestFilter;
     this.bones.generateMipmaps = false;
     this.bones.needsUpdate = true;
-    const front = bodyMaterial(set.atlas, this.bones, THREE.FrontSide);
-    const both = bodyMaterial(set.atlas, this.bones, THREE.DoubleSide);
+    const make = ghosts ? ghostMaterial : bodyMaterial;
+    const front = make(set.atlas, this.bones, THREE.FrontSide);
+    const both = make(set.atlas, this.bones, THREE.DoubleSide);
+    const veil = ghosts ? [THREE.FrontSide, THREE.DoubleSide].map((s) => veilMaterial(set.atlas, this.bones, s as THREE.Side)) : null;
     const depth = depthMaterial(this.bones);
-    this.materials = [front, both, depth];
+    this.materials = [front, both, depth, ...(veil ?? [])];
     this.rows = [];
     this.counts = [];
     this.meshes = set.models.map((m, mi) => {
@@ -782,10 +821,19 @@ export class HumanCrowd {
         const mesh = new THREE.Mesh(g, [front, both]);
         mesh.frustumCulled = false;
         // the furthest don't cast shadows (they'd be a few pixels)
-        mesh.castShadow = li < 2;
+        mesh.castShadow = li < 2 && !ghosts;
         mesh.receiveShadow = true;
         mesh.customDepthMaterial = depth;
         mesh.visible = false;
+        if (veil) {
+          const first = new THREE.Mesh(g, veil);
+          first.frustumCulled = false;
+          first.renderOrder = 2;
+          mesh.renderOrder = 3;
+          mesh.receiveShadow = false;
+          mesh.userData.noAO = first.userData.noAO = true;
+          mesh.add(first);
+        }
         return mesh;
       });
     });

@@ -64,6 +64,8 @@ export type CampusGraphics = {
   blood: boolean;
   /** a game's best plays, shown again */
   replays: boolean;
+  /** what other people on the campus say, over their heads */
+  chat: boolean;
   /** 0 silent … 1 full */
   volume: number;
   /** the buskers' music, against the rest: 0 off … 1 full */
@@ -168,6 +170,7 @@ function defaults(): CampusGraphics {
     hdr: false,
     radar: true,
     blood: true,
+    chat: true,
     replays: true,
     volume: 0.7,
     music: 0.7,
@@ -205,6 +208,7 @@ function load(): CampusGraphics {
       hdr: bool(saved.hdr, base.hdr),
       radar: bool(saved.radar, base.radar),
       blood: bool(saved.blood, base.blood),
+      chat: bool(saved.chat, base.chat),
       replays: bool(saved.replays, base.replays),
       volume: clampTo(saved.volume, 0, 1, base.volume),
       music: clampTo(saved.music, 0, 1, base.music),
@@ -236,6 +240,7 @@ export function resetViewSettings() {
     hdr: d.hdr,
     radar: d.radar,
     blood: d.blood,
+    chat: d.chat,
     replays: d.replays,
   });
 }
