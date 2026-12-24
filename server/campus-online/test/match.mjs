@@ -8,7 +8,7 @@ const ORIGIN = process.env.ORIGIN ?? 'http://localhost:5173';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const madeUp = () => Array.from({ length: 6 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
-const [PENALTY, VOLLEY] = [0, 1];
+const [PENALTY, VOLLEY, TENNIS] = [0, 1, 3];
 /** A match's code, had as anyone has one: two get in line for a game, and the room sends them to it */
 async function newCode(court = PENALTY) {
   const line = await Promise.all(
@@ -163,6 +163,22 @@ async function main() {
   assert.equal(odd.closed, 1003);
   seats[2].ws.close();
   taken.ws.close();
+
+  // two at tennis, whose page has it as a match for four: whoever's left is told who's here, not just that someone's gone
+  const singles = await newCode(TENNIS);
+  const [near, far] = [0, 1].map((as) => join(singles, token(), ORIGIN, `&n=4&as=${as}`));
+  await Promise.all([near.ready, far.ready]);
+  await sleep(100);
+  assert.deepEqual(near.heard.filter((m) => m.t === 'duel').at(-1).here, [true, true, false, false]);
+  near.heard.length = 0;
+  far.say({ t: 'bye' });
+  assert.deepEqual((await near.next('duel')).here, [true, false, false, false]);
+  near.ws.close();
+  // (and an odd number of places is no number at all)
+  const odder = join(await newCode(TENNIS), token(), ORIGIN, '&n=2.5');
+  await odder.ready;
+  assert.equal((await odder.next('duel')).here.length, 2);
+  odder.ws.close();
 
   if (process.env.GRACE) {
     a.heard.length = 0;
