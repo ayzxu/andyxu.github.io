@@ -91,6 +91,9 @@ const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi 
 const num = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(clamp(v, lo, hi) * 1e4) / 1e4 : NaN);
 const bit = (v: unknown): 0 | 1 => (v ? 1 : 0);
 export const isSeat = (v: unknown): v is Seat => v === 0 || v === 1 || v === 2 || v === 3;
+/** A game's own numbers, for a game to go by what it's told: at most `most`
+    either way (they come from someone else's page, which can say what it likes) */
+export const within = (v: number, most: number) => clamp(v, -most, most);
 /** each of a list clamped to its own limits, or null */
 function nums(v: unknown, limits: [number, number][]): number[] | null {
   if (!Array.isArray(v) || v.length !== limits.length) return null;
