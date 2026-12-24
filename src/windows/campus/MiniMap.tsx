@@ -85,6 +85,18 @@ export function MiniMap({ player, onOpen }: { player: RefObject<PlayerState>; on
         g.fillStyle = '#000000';
         g.fillText(p.pin!, x, y + 0.5);
       }
+      // (somebody's got next there: at the edge, if it's further than that)
+      for (const o of mapBlips.next) {
+        const [x, y] = onRadar(o.x - s.x, o.z - s.z, look, k);
+        if (!inside(x, y, 7)) continue;
+        g.beginPath();
+        g.arc(x, y, 7, 0, Math.PI * 2);
+        g.fillStyle = '#ffc72c';
+        g.fill();
+        g.lineWidth = 2;
+        g.strokeStyle = '#101418';
+        g.stroke();
+      }
       for (const o of mapBlips.others) {
         const [x, y] = onRadar(o.x - s.x, o.z - s.z, look, k);
         if (!inside(x, y, 5)) continue;

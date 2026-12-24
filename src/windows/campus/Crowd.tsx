@@ -487,9 +487,9 @@ export function Crowd({ player, walkers, near, still }: Props) {
           const x = side ? -ax : ax;
           hung(Part.ArmL + side, tmp.a, trunk, x, ay, az, l.rx, 0, l.rz);
           human.joint(row, Joint.UpperL + side, tmp.a, x, ay, az);
-          hung(Part.ForeL + side, tmp.b, tmp.a, 0, -sk.upper, 0, l.bend, 0, l.end);
+          hung(Part.ForeL + side, tmp.b, tmp.a, 0, -sk.upper, 0, l.bend, l.roll ?? 0, l.end);
           human.joint(row, Joint.ForeL + side, tmp.b, x, ay - sk.upper, az);
-          joint(tmp.c, tmp.b, 0, -sk.fore, 0, 0, 0, 0);
+          joint(tmp.c, tmp.b, 0, -sk.fore, 0, -(l.wrist ?? 0), 0, 0);
           human.joint(row, Joint.HandL + side, tmp.c, x, ay - sk.upper - sk.fore, az);
           if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
           if (side === 1 && w.dog) holdLead(w.dog, tmp.c);

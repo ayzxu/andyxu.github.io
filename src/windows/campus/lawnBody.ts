@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import { Act, type Person } from './crowdSim';
 import { ROOM, applyTouch, footTo, holdIn, notePalms, fromBody, reachRig, toBody, toTorso, touchOf, type Legs } from './contact';
 import type { Limb, Pose } from './crowdPose';
-import { SPIKE_HIT } from './lawnMoves';
+import { CHANNELS, Ch, SPIKE_HIT, lawnFrame, swingLeg } from './lawnMoves';
 import { heldBy, motionClock, palmOf, reach, type Arms } from './npcMotion';
 import { SPRAWL_REACH, makeSprawl, offFeet, sprawl } from './sprawl';
 import { ANKLE, CROUCH, Carry, bob, makeFeet, stepFeet, type Feet, type Stand } from './footwork';
@@ -46,8 +46,9 @@ export const spikeLift = (t: number) => (t <= 0 || t >= SPIKE_AIR ? 0 : (4 * SPI
 /** Half the width a body's stood at, by how low it is (m) */
 const HALF = 0.125;
 
-/** Limbs (16), then nod, turn, lean, lift, bend, twist, side, roll */
-const N = 24;
+/** Limbs (16), the hitting forearm's roll and wrist, then nod, turn, lean, lift, bend, twist, side, roll */
+const N = 26;
+const TRUNK = 18;
 
 /** From the hips to the shoulders (m) */
 const WAISTED = 0.46;
@@ -115,6 +116,8 @@ const stepped = new Float64Array(8);
 const LEGS_QUICK = 22;
 const legFlick = (dt: number) => 0.2 + 36 * dt;
 const at = [0, 0, 0];
+/** a spike's frame, this one's */
+const swing = new Float32Array(CHANNELS);
 /** a dive, this frame's */
 const dive = makeSprawl();
 const stand: Stand = { x: 0, z: 0, yaw: 0, size: 1, half: HALF, air: false };
@@ -138,6 +141,8 @@ function read(o: Pose, v: Float64Array) {
     v[j++] = l.bend;
     v[j++] = l.end;
   }
+  v[j++] = o.armR.roll ?? 0;
+  v[j++] = o.armR.wrist ?? 0;
   v[j++] = o.nod;
   v[j++] = o.turn;
   v[j++] = o.lean;
@@ -159,6 +164,8 @@ function write(o: Pose, v: Float64Array) {
   // (no elbow or knee the wrong way, however fast it was going)
   o.armL.bend = Math.min(0, o.armL.bend);
   o.armR.bend = Math.min(0, o.armR.bend);
+  o.armR.roll = v[j++];
+  o.armR.wrist = v[j++];
   o.nod = v[j++];
   o.turn = v[j++];
   o.lean = v[j++];
@@ -334,7 +341,9 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   read(o, told);
   const began = p.move !== b.move || w.react !== b.react || p.t < b.t - 1e-3;
   if (began) b.carry.quick = w.react !== Act.None ? 22 : quickFor(p.move);
-  b.carry.step(told, dt, began, 0.05 + 6 * dt, 16, 0.015 + 1.5 * dt);
+  // (a swing's whip is meant: it isn't smoothed away)
+  const whip = p.move === 'spike' ? 0.4 : 0;
+  b.carry.step(told, dt, began, 0.05 + 6 * dt + whip, TRUNK, 0.015 + 1.5 * dt + 0.3 * whip);
   // (down into it before a hop for joy)
   if (began && p.move === 'cheer' && dt > 0) b.dipV -= 2.3;
   b.move = p.move;
@@ -552,7 +561,7 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   b.arms.quick = 26;
   // (let go of, or taken hold of, on its own terms: a reach eased in is just followed)
   // (a dive's arms come through in no time: any flick of theirs is carried over sooner)
-  b.arms.step(reached, dt, false, diving ? 0.1 + 6 * dt : 0.16 + 9 * dt);
+  b.arms.step(reached, dt, false, (diving ? 0.1 + 6 * dt : 0.16 + 9 * dt) + 1.5 * whip);
   j = 0;
   for (const l of [o.armL, o.armR]) {
     l.rx = b.arms.shown[j++];
@@ -565,8 +574,10 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   if (diving) for (let i = 0; i < 2; i++) offGrass(w, o, i, size, arms, legs, drawAt);
 
   /* the legs, to the feet */
-  // (in the air: gathered under them for a spike, trailing a little otherwise)
-  const tuck = p.move === 'spike' ? smooth(0, 0.2, p.t) * (1 - smooth(0.42, SPIKE_AIR, p.t)) : 0.25;
+  // (in the air: trailing a little; and in a spike the heels kicked up behind, then snapped through in front)
+  const tuck = 0.25;
+  const swinging = p.move === 'spike';
+  if (swinging) lawnFrame('spike', p.t - SPIKE_HIT, swing);
   for (let i = 0; i < 2; i++) {
     const l = i === 0 ? o.legL : o.legR;
     const s = i === 0 ? 1 : -1;
@@ -577,6 +588,12 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
     l.rz = mix(s * 0.08, l.rz, k);
     l.bend = Math.max(0, mix(0.22 + 1.05 * tuck + (i === 0 ? 0 : 0.15 * tuck), l.bend, k));
     l.end = mix(0.5, l.end, k);
+    if (swinging) {
+      const w = swingLeg(swing[Ch.Kick], swing[Ch.Pike], i, leg);
+      l.rx = mix(l.rx, leg.rx - o.lean, w);
+      l.bend = mix(l.bend, leg.bend, w);
+      l.end = mix(l.end, leg.end, w);
+    }
     if (f.w > 0) footOn(w, o, l, i, f, size, legs, drawAt);
     stepped[j] = l.rx;
     stepped[j + 1] = l.rz;
@@ -687,9 +704,10 @@ const leg = { rx: 0, rz: 0, bend: 0, end: 0 };
  * poseFlow.ts): your feet put down and left there, whichever way you're
  * going and whatever way you face; the weight into it; your eyes on
  * `eyes`. `facing` is the scene's; `crouch` how low the pose has you (0 … 1);
- * `diving` how far into a dive you are (s from its touch), or null.
+ * `diving` how far into a dive you are (s from its touch), or null; and
+ * `hitting` the same of a spike.
  */
-export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, facing: number, airborne: boolean, crouch: number, eyes: readonly number[] | null, diving: number | null, dt: number, floor: (x: number, z: number) => number) {
+export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, facing: number, airborne: boolean, crouch: number, eyes: readonly number[] | null, diving: number | null, hitting: number | null, dt: number, floor: (x: number, z: number) => number) {
   const f = y.feet;
   const fresh = !y.on;
   if (fresh) {
@@ -815,15 +833,24 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   if (airborne && !y.up) y.rise = 7;
   y.up = airborne;
   const free = (1 - f.w) * (1 - over);
-  if (free > 0)
+  if (free > 0) {
+    if (hitting !== null) lawnFrame('spike', hitting, swing);
     for (let i = 0; i < 2; i++) {
       inTheAir(y.rise, i, leg);
+      if (hitting !== null) {
+        const { rx, bend, end } = leg;
+        const w = swingLeg(swing[Ch.Kick], swing[Ch.Pike], i, leg);
+        leg.rx = mix(rx, leg.rx, w);
+        leg.bend = mix(bend, leg.bend, w);
+        leg.end = mix(end, leg.end, w);
+      }
       const hip = rig.hip[i].rotation;
       hip.x = mix(hip.x, leg.rx, free);
       hip.z = mix(hip.z, leg.rz, free);
       rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, leg.bend, free);
       rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, leg.end, free);
     }
+  }
   if (f.w > 0) standOn(rig, y, fresh, dt, floor);
   // (and one that has to be somewhere else, all of a sudden, goes there: no knee snaps)
   for (let i = 0; i < 2; i++) {

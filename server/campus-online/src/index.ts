@@ -13,19 +13,28 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import {
+  COURTS,
   IDLE_CLOSE,
   IDLE_SECONDS,
   LOOKS,
   MAX_MESSAGE,
   MAX_RATE,
+  PLACES,
   ROOM_SIZE,
   ROOMS,
   readFromVisitor,
+  type Line,
   type State,
 } from '../../../src/windows/campus/onlineProtocol';
+import { CODE_LENGTH, CODE_LETTERS, isCode } from '../../../src/windows/campus/duelProtocol';
+import type { Match } from './match';
+
+export { Match } from './match';
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
+  /** two people's penalty shootouts (match.ts), one for each invitation */
+  MATCHES: DurableObjectNamespace<Match>;
   /** comma-separated pages allowed to connect */
   ALLOWED_ORIGINS: string;
 }
@@ -44,6 +53,12 @@ type Visitor = {
   last: number;
   /** a salted hash of their address, or '' when not known */
   ip: string;
+  /** the court they're in line for, or playing at (−1: neither), and since when (ms: first come, first on) */
+  court: number;
+  at: number;
+  /** the match they've been given ('': still waiting), and how it went (0: it's on, 1: lost, 2: won) */
+  match: string;
+  over: 0 | 1 | 2;
 };
 
 /** Sent past the rate this many times, a visitor is let go */
@@ -77,13 +92,16 @@ export default {
     // only the plain numbers: /room/00 is not a fifth room
     const m = /^\/room\/(0|[1-9]\d{0,2})$/.exec(url.pathname);
     const n = m ? Number(m[1]) : NaN;
-    if (!(n >= 0 && n < ROOMS)) return new Response('Not found\n', { status: 404 });
+    // (or an invitation's code: /match/ABC234)
+    const code = url.pathname.startsWith('/match/') ? url.pathname.slice(7) : '';
+    if (!(n >= 0 && n < ROOMS) && !isCode(code)) return new Response('Not found\n', { status: 404 });
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected a WebSocket\n', { status: 426 });
     }
     const origin = request.headers.get('Origin') ?? '';
     const allowed = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
     if (!allowed.includes(origin)) return new Response('Forbidden\n', { status: 403 });
+    if (code) return env.MATCHES.get(env.MATCHES.idFromName(code)).fetch(request);
     const room = env.ROOMS.get(env.ROOMS.idFromName(`campus-${n}`));
     // the room hears a hash of the visitor's address, never the address
     const headers = new Headers(request.headers);
@@ -118,10 +136,11 @@ export class Room extends DurableObject<Env> {
     const fewest = Math.min(...worn);
     const free = worn.flatMap((c, i) => (c === fewest ? [i] : []));
     const look = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
-    const me: Visitor = { id, look, s: null, win: 0, n: 0, strikes: 0, last: Date.now(), ip };
+    const me: Visitor = { id, look, s: null, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0 };
     server.serializeAttachment(me);
     server.send(JSON.stringify({ t: 'hi', id, look, peers: here.map((v) => [v.id, v.look, v.s]) }));
     this.tell(JSON.stringify({ t: 'join', id, look }), server);
+    if (here.some((v) => v.court >= 0)) server.send(this.lines());
     // someone's here: look in now and then for those gone quiet
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
     return new Response(null, { status: 101, webSocket: client });
@@ -161,11 +180,88 @@ export class Room extends DurableObject<Env> {
     // the page only ever sends a state: anything else is let go
     if (typeof message !== 'string') return this.kick(ws, UNSUPPORTED, 'text only');
     if (message.length > MAX_MESSAGE) return this.kick(ws, TOO_BIG, 'too long');
-    const s = readFromVisitor(message);
-    if (!s) return this.kick(ws, UNSUPPORTED, 'not a state');
-    me.s = s;
+    const m = readFromVisitor(message);
+    if (!m) return this.kick(ws, UNSUPPORTED, 'not a state');
+    if ('s' in m) {
+      me.s = m.s;
+      ws.serializeAttachment(me);
+      this.tell(JSON.stringify({ t: 's', id: me.id, s: m.s }), ws);
+      return;
+    }
+    if ('n' in m) {
+      // (in line already: they keep their place in it)
+      if (m.n === me.court && !me.match) return;
+      Object.assign(me, { court: m.n, at: ms, match: '', over: 0 });
+    } else if ('e' in m) {
+      if (!me.match) return;
+      me.over = m.e ? 2 : 1;
+    } else if (me.court < 0 || me.match) return;
     ws.serializeAttachment(me);
-    this.tell(JSON.stringify({ t: 's', id: me.id, s }), ws);
+    if (me.court >= 0) this.fill(me.court, 'g' in m);
+    this.announce();
+  }
+
+  /* --- Who's got next ----------------------------------------------------------- */
+
+  /** Everyone at a court, first come first */
+  private at(court: number): [WebSocket, Visitor][] {
+    const out: [WebSocket, Visitor][] = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      const v = ws.deserializeAttachment() as Visitor | null;
+      if (v && v.court === court && ws.readyState === 1) out.push([ws, v]);
+    }
+    return out.sort((a, b) => a[1].at - b[1].at || a[1].id - b[1].id);
+  }
+
+  /** Get a game going there, if there are enough for one (`now`: with two or
+      more, the computer making up the numbers) */
+  private fill(court: number, now = false) {
+    const all = this.at(court);
+    // someone's waiting: whoever's finished comes off. Winners stay on, first in line; losers go to the back of it
+    if (all.some(([, v]) => !v.match))
+      for (const [ws, v] of all)
+        if (v.match && v.over) {
+          // (after whoever's just come, who's come this very moment)
+          Object.assign(v, { match: '', at: v.over === 2 ? 0 : Date.now() + 1, over: 0 });
+          ws.serializeAttachment(v);
+        }
+    const places = PLACES[COURTS[court]];
+    let line = this.at(court).filter(([, v]) => !v.match);
+    while (line.length >= places || (now && line.length >= 2)) {
+      const on = line.slice(0, places);
+      line = line.slice(places);
+      now = false;
+      const code = Array.from(crypto.getRandomValues(new Uint8Array(CODE_LENGTH)), (b) => CODE_LETTERS[b % CODE_LETTERS.length]).join('');
+      const go = JSON.stringify({ t: 'go', c: court, code, ids: on.map(([, v]) => v.id) });
+      for (const [ws, v] of on) {
+        Object.assign(v, { match: code, over: 0 });
+        ws.serializeAttachment(v);
+        ws.send(go);
+      }
+    }
+  }
+
+  /** How every court's line stands */
+  private lines(): string {
+    const c: Line[] = [];
+    for (let court = 0; court < COURTS.length; court++) {
+      const all = this.at(court);
+      if (all.length) c.push([court, all.filter(([, v]) => !v.match).map(([, v]) => v.id), all.filter(([, v]) => v.match).map(([, v]) => v.id)]);
+    }
+    return JSON.stringify({ t: 'next', c });
+  }
+
+  /** and everyone told */
+  private announce() {
+    const text = this.lines();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!ws.deserializeAttachment()) continue;
+      try {
+        ws.send(text);
+      } catch {
+        /* closing */
+      }
+    }
   }
 
   /** Close a socket from our side, and tell the others they've gone */
@@ -196,6 +292,7 @@ export class Room extends DurableObject<Env> {
     if (!me) return;
     ws.serializeAttachment(null);
     this.tell(JSON.stringify({ t: 'bye', id: me.id }), ws);
+    if (me.court >= 0) this.announce();
   }
 
   /** Everyone in the room (not the sockets on their way out) */

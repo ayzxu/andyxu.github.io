@@ -82,6 +82,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['`'], what: 'The look: 1984 or today (anywhere on the desktop, too)' },
       { keys: ['I'], what: 'Sound off or on' },
       { keys: ['B'], what: 'By a court: play 2-on-2, tennis, volleyball or spikeball. By a soccer goal: a penalty shootout' },
+      { keys: ['N'], what: 'By the volleyball or a soccer goal: you’ve got next, for a game with whoever else is on campus' },
       { keys: ['K'], what: 'By the field: kick a field goal' },
       { keys: ['C'], what: 'By the chess table: sit down and play. Click a piece on the board, then where it goes; Esc stands you up' },
       { keys: ['T'], what: 'On the stadium’s track: run Tartan Topple' },
@@ -210,6 +211,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['↑', '↓'], what: 'With it, for the top corner, or the foot of the post' },
       { keys: ['Space'], what: 'In goal: wave your arms at them. In between: skip on' },
       { keys: ['←', '→', '↑', '↓'], what: 'After a goal: how to celebrate' },
+      { keys: ['N'], what: 'Got next: play whoever else is on campus. In goal nothing shows you where it’s going, so pick a side' },
       { keys: ['B'], what: 'Leave the shootout' },
     ],
   },
@@ -400,6 +402,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Chip'], what: 'Chip it. Fake stutters your run, to send the keeper early' },
       { keys: ['Tap'], what: 'Their kick: you’re in goal. As they shoot, tap the side it’s going (the stick does too)' },
       { keys: ['Wave'], what: 'In goal: wave your arms at them' },
+      { keys: ['Got next'], what: 'Play whoever else is on campus. In goal nothing shows you where it’s going, so pick a side' },
     ],
   },
   {
