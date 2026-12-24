@@ -1,65 +1,87 @@
 /* Visitors — the other people on the campus right now, from the online room.
 
-   Each is the same rig as you (walking, jumping, the jetpack and its wings,
-   the trail off the wingtips), dressed as one of a few looks the room hands
-   out, and played back from what the room passes on (online.ts). Nothing
-   shows, and nothing connects, unless the site was built with a room. */
+   Each is the same rig as you, and drawn just as they've been drawn on
+   their own page (pose.ts): whatever they're doing, run, trick, throw, fall
+   or dunk, it's their own joints it comes from, a moment ago. With them goes
+   what they're riding (ghostRide.ts), its sparks and the rubber it lays, the
+   ball they're playing with, and their snowballs.
+
+   They're ghosts (ghosts.ts), so you know them from the crowd, in the outfit
+   they've got on themselves. A long way off there's a light over each, seen
+   through whatever's in the way. Nothing shows, and nothing connects, unless
+   the site was built with a room. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { animateRunner, buildRunner, fitRig, poseFigure, poseGlider, type FigureRest, type PlayerState, type RunnerAnim } from './runner';
+import { buildRunner, fitRig, poseFigure, poseGlider, wear, type FigureRest, type PlayerState } from './runner';
 import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { WingTrail } from './wingTrail';
-import { standAt } from './world';
 import { clearedAt } from './keepOff';
-import { campusRoom } from './gotNext';
-import { stateOf } from './online';
-import { penalty } from './penalty';
+import { campusRoom, playingWith } from './gotNext';
+import type { Peer } from './online';
+import { arena } from './arena';
+import { SIZE } from './ballPhysics';
 import { mapBlips } from './campusMap';
-import { seated } from './ferris';
+import { heads, someoneHere, writing, YOU, youWriting } from './chat';
+import { FITS, type Closet } from './closet';
+import { othersThrows } from './contact';
+import { initialRide, type RideState } from './drive';
+import { GhostRide } from './ghostRide';
+import { ghostly, ghostOf, makeLight, placeLight } from './ghosts';
+import { Particles } from './particles';
+import { CAR, HAS, newPose, RIDE, type Pose } from './pose';
+import { RideTrail } from './Ride';
+import { SkidMarks } from './skids';
+import { sportsBody } from './trafficSim';
+import type { Garage } from './vehicle';
+import { BODIES, jointsOf, readWear, readYou, wearOf, yourself } from './yourself';
 import type { HudEls } from './CampusScene';
-import { FLAG, LOOKS, ROOM_SIZE, S, STATE_LENGTH, type State } from './onlineProtocol';
+import { ROOM_SIZE } from './onlineProtocol';
 
 /** Figures further than this are drawn lighter, and further still lighter again */
 const LOD_NEAR = 18;
 const LOD_MID = 50;
 /** Not drawn at all past this */
-const DRAW = 400;
+const DRAW = 600;
+/** over their head, from the neck (m) */
+const OVER = 0.52;
 
-/** The looks the room hands out: skin, hair, top, bottom, and which outfit */
-const LOOK: { skin: string; hair: string; top: string; bottom: string; outfit: [string, 'male' | 'female'] }[] = [
-  { skin: '#e0b597', hair: '#2b1d14', top: '#1f6f8b', bottom: '#2d2d34', outfit: ['sweater', 'female'] },
-  { skin: '#8d5a3b', hair: '#121010', top: '#e4a72b', bottom: '#33415c', outfit: ['jacket', 'male'] },
-  { skin: '#f1cdb0', hair: '#a5642e', top: '#3a8f4f', bottom: '#4a3b2f', outfit: ['tee-jeans', 'female'] },
-  { skin: '#c68e6a', hair: '#1a1411', top: '#6c3fa0', bottom: '#22252b', outfit: ['tee-jeans', 'male'] },
-  { skin: '#5e3b27', hair: '#0e0c0b', top: '#d9483b', bottom: '#2f3d4f', outfit: ['sport', 'female'] },
-  { skin: '#eac2a2', hair: '#d7b16b', top: '#ececec', bottom: '#3c4f6e', outfit: ['shirt', 'male'] },
-  { skin: '#b07a55', hair: '#3a2416', top: '#ef7aa0', bottom: '#2b2b2b', outfit: ['sweater', 'female'] },
-  { skin: '#d9a684', hair: '#2a2a2a', top: '#2a9d8f', bottom: '#5b4636', outfit: ['polo-cargo', 'male'] },
+/** What each sort of ball's drawn as: how big, and its colour (the last's a football: kicking.ts) */
+const BALL_LOOK: [number, string][] = [
+  [SIZE.basket, '#d0622a'],
+  [SIZE.soccer, '#f4f4f0'],
+  [SIZE.tennis, '#d8ec4a'],
+  [SIZE.volley, '#f6ecc8'],
+  [SIZE.spike, '#ffd23a'],
+  [0.13, '#8a4b2a'],
 ];
-
-function outfitIndex(set: HumanSet, look: number) {
-  const [name, sex] = LOOK[look % LOOKS].outfit;
-  let i = set.models.findIndex((m) => m.name === name && m.sex === sex);
-  if (i < 0) i = set.models.findIndex((m) => m.sex === sex);
-  return Math.max(0, i) % set.models.length;
-}
 
 type Shown = {
   id: number;
   look: number;
   rig: ReturnType<typeof buildRunner>;
-  anim: RunnerAnim;
+  joints: THREE.Object3D[];
+  pose: Pose;
   trails: [WingTrail, WingTrail];
-  /** the MakeHuman body, once loaded: its outfit, row in the crowd, and rest pose */
+  /** over their head, a long way off */
+  light: THREE.Sprite;
+  /** the MakeHuman body, once loaded: its outfit, row in the crowd, and rest pose; and what they had on when it was put on */
   body: { model: number; row: number; rest: FigureRest } | null;
+  worn: string;
+  ride: GhostRide | null;
+  /** what the ride leaves behind it goes by (Ride.tsx) */
+  rolling: RideState;
+  trail: RideTrail;
+  slot: number;
+  ball: THREE.Mesh;
 };
 
 const at = new THREE.Vector3();
-const hips = new THREE.Vector3();
+const ahead = new THREE.Vector3();
+const turned = new THREE.Quaternion();
 
-export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>; hud: React.RefObject<HudEls> }) {
+export function Visitors({ player, hud, closet, garage, modern }: { player: React.RefObject<PlayerState>; hud: React.RefObject<HudEls>; closet: Closet; garage: Garage; modern: boolean }) {
   const online = campusRoom;
   // in the room while the campus is open and the tab is in view
   useEffect(() => {
@@ -72,6 +94,8 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
       online.stop();
     };
   }, [online]);
+  // (what you've got on, for theirs)
+  useEffect(() => online?.wear(wearOf(closet, garage)), [online, closet, garage]);
 
   const group = useMemo(() => new THREE.Group(), []);
   const shown = useRef(new Map<number, Shown>());
@@ -82,7 +106,7 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     let made: HumanCrowd | null = null;
     loadHumans().then((set) => {
       if (!live || !set) return;
-      made = new HumanCrowd(set, ROOM_SIZE);
+      made = new HumanCrowd(set, ROOM_SIZE, true);
       setCrowd({ set, human: made });
     });
     return () => {
@@ -97,17 +121,29 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     group.add(...meshes);
     return () => void group.remove(...meshes);
   }, [crowd, group]);
+  // what everyone's rides throw up and leave behind
+  const left = useMemo(() => ({ sparks: new Particles(420, 0.09, 13), skids: new SkidMarks({ count: 1500 }), ball: new THREE.SphereGeometry(1, 20, 14), balls: BALL_LOOK.map(([, c]) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, emissive: c, emissiveIntensity: 0.18 })) }), []);
+  useEffect(
+    () => () => {
+      left.sparks.dispose();
+      left.skids.dispose();
+      left.ball.dispose();
+      left.balls.forEach((m) => m.dispose());
+    },
+    [left],
+  );
   // everyone shown goes when the campus closes
   useEffect(() => {
     const map = shown.current;
+    // (for a page that's testing it, to compare them with whoever they are)
+    group.userData.shown = map;
     return () => {
       for (const v of map.values()) forget(group, v);
       map.clear();
     };
   }, [group]);
 
-  const mine = useMemo<State>(() => new Array(STATE_LENGTH).fill(0), []);
-  const theirs = useMemo<State>(() => new Array(STATE_LENGTH).fill(0), []);
+  const mine = useMemo(() => newPose(), []);
   const clock = useRef(0);
   const said = useRef('');
   const { camera } = useThree();
@@ -117,9 +153,11 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     const dt = Math.min(delta, 0.05);
     clock.current += dt;
     const s = player.current;
-    // (sat in a Ferris wheel car, you're hidden, as on the ride)
-    // (nor when you're taking penalties against a friend: you're there twice over, for them)
-    if (s) online.offer(stateOf(s.mode === 'walk' && (seated() || penalty.rival) ? { ...s, seat: true } : s, mine));
+    // (after Runner and the rides, so as you're drawn this frame)
+    if (s && readYou(s, online.now, mine)) {
+      if (youWriting()) mine.flags |= HAS.typing;
+      if (online.offer(mine)) yourself.jumped = false;
+    }
 
     const map = shown.current;
     // those who've left
@@ -129,34 +167,91 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
         map.delete(id);
       }
     }
+    for (const id of heads.keys()) {
+      if (id === YOU || online.peers.has(id)) continue;
+      heads.delete(id);
+      writing(id, false);
+    }
+    someoneHere(online.count > 0);
+    const tall = 2 * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360);
     // (on the maps too, while there's one open)
     if (mapBlips.open) mapBlips.others.length = 0;
+    left.skids.tick(clock.current);
+    left.sparks.update(dt);
     const human = crowd?.human;
     human?.begin();
     for (const p of online.peers.values()) {
       let v = map.get(p.id);
-      // (nobody on ground a game's cleared for itself)
-      const visible = online.sample(p.id, theirs) && !clearedAt(theirs[S.x], theirs[S.z]);
-      if (visible && mapBlips.open) mapBlips.others.push({ x: theirs[S.x], z: theirs[S.z] });
       if (!v) {
-        if (!visible) continue;
-        v = meet(p.id, p.look);
-        group.add(v.rig.root, v.trails[0].mesh, v.trails[1].mesh);
+        if (!p.track.latest) continue;
+        v = meet(p, map, left);
+        group.add(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light, v.ball);
         map.set(p.id, v);
       }
-      if (crowd && !v.body) v.body = dress(v, crowd, map);
-      const far = visible ? camera.position.distanceTo(at.set(theirs[S.x], theirs[S.y], theirs[S.z])) : Infinity;
-      v.rig.root.visible = visible && far < DRAW;
-      const wings = visible ? pose(v, theirs, dt) : 0;
-      if (wings > 0 || v.trails[0].mesh.visible || v.trails[1].mesh.visible) v.rig.root.updateMatrixWorld(true);
+      const { pose, rig } = v;
+      const here = online.play(p.id, pose);
+      // (nobody on ground a game's cleared for itself; nor anyone you're playing: they're there already, as its player)
+      const visible = here && !clearedAt(pose.x, pose.z) && !(arena.on && playingWith(p.id));
+      writing(p.id, here && (pose.flags & HAS.typing) !== 0);
+      if (crowd) dress(v, p, crowd, map);
+      const far = here ? camera.position.distanceTo(at.set(pose.x, pose.y, pose.z)) : Infinity;
+      const drawn = visible && far < DRAW;
+      rig.root.visible = drawn;
+      if (here) {
+        putOn(v, clock.current);
+        rig.root.updateMatrixWorld(true);
+        // (what they say goes over their head, wherever that is)
+        rig.neck.getWorldPosition(at);
+        const h = heads.get(p.id) ?? { x: 0, y: 0, z: 0 };
+        h.x = at.x;
+        h.y = at.y + OVER;
+        h.z = at.z;
+        heads.set(p.id, h);
+        if (visible && mapBlips.open) mapBlips.others.push({ x: pose.x, z: pose.z });
+        // (their light: not over a game you're in)
+        if (visible && !arena.on) placeLight(v.light, h.x, h.y + 0.3, h.z, far, tall);
+        else v.light.visible = false;
+        if (p.track.threw(pose) && visible) othersThrows.push({ ...pose.thrown });
+      } else v.light.visible = false;
+
+      // what they're on
+      const on = drawn && pose.flags & HAS.ride ? pose.ride : null;
+      if (v.ride && v.ride.kind !== on?.kind) {
+        group.remove(v.ride.root);
+        v.ride = null;
+      }
+      if (on && !v.ride) {
+        const { wheels, paint } = readWear(p.wear ?? []);
+        v.ride = GhostRide.make(on.kind, wheels, paint, v.look);
+        if (v.ride) group.add(v.ride.root);
+      }
+      if (on && v.ride) {
+        v.ride.put(on, dt);
+        leave(v, on, dt, modern ? 1 : 0.4);
+      }
+
+      // the ball they're playing with
+      const ball = drawn && pose.flags & HAS.ball ? pose.ball : null;
+      v.ball.visible = !!ball;
+      if (ball) {
+        const [r] = BALL_LOOK[ball.kind] ?? BALL_LOOK[0];
+        v.ball.material = left.balls[ball.kind] ?? left.balls[0];
+        v.ball.position.set(ball.x, ball.y, ball.z);
+        v.ball.scale.setScalar(r);
+        v.ball.rotation.x += dt * 5;
+      }
+
+      // vapour off the wingtips; and off a ride that's really going
+      const wings = drawn && pose.flags & HAS.jet && pose.open > 0.02 ? pose.open * 0.8 : 0;
+      const going = on ? THREE.MathUtils.smoothstep(Math.abs(on.speed), 12, 30) * 0.45 : 0;
       for (let i = 0; i < 2; i++) {
-        v.rig.tips[i].getWorldPosition(hips);
-        v.trails[i].push(hips.x, hips.y, hips.z, wings, clock.current);
+        const tip = on && v.ride ? (v.ride.rear[i % v.ride.rear.length] ?? v.ride.root) : rig.tips[i];
+        tip.getWorldPosition(at);
+        v.trails[i].push(at.x, at.y + (on ? 0.35 : 0), at.z, Math.max(wings, going), clock.current);
         v.trails[i].update(camera.position, 0.14 + 0.08 * Math.min(1, wings), clock.current);
       }
-      if (human && v.body && v.rig.root.visible) {
-        v.rig.root.updateMatrixWorld(true);
-        poseFigure(v.rig, v.body.rest, human, v.body.row);
+      if (human && v.body && drawn) {
+        poseFigure(rig, v.body.rest, human, v.body.row);
         human.draw(v.body.model, far < LOD_NEAR ? 0 : far < LOD_MID ? 1 : 2, v.body.row);
       }
     }
@@ -171,72 +266,126 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
   });
 
   if (!online) return null;
-  return <primitive object={group} />;
+  return (
+    <>
+      <primitive object={group} />
+      <primitive object={left.sparks.points} />
+      <primitive object={left.skids.mesh} />
+    </>
+  );
 }
 
-/** A new visitor's rig and trails */
-function meet(id: number, look: number): Shown {
+type Left = { sparks: Particles; skids: SkidMarks; ball: THREE.SphereGeometry; balls: THREE.MeshStandardMaterial[] };
+
+/** A new visitor's rig, and what goes with them */
+function meet(p: Peer, map: Map<number, Shown>, left: Left): Shown {
   const rig = buildRunner();
-  rig.racket.visible = false;
-  return { id, look, rig, anim: { phase: 0, time: 0, air: 0, bank: 0 }, trails: [new WingTrail(), new WingTrail()], body: null };
+  // see-through, whatever they've got with them (but for the jetpack's flames, and what's a light already)
+  const veil = ghostly(p.look);
+  rig.root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    o.castShadow = o.receiveShadow = false;
+    o.renderOrder = 3;
+    if (!((o.material as THREE.Material) instanceof THREE.MeshBasicMaterial)) o.material = veil;
+  });
+  const colour = ghostOf(p.look).glow;
+  let slot = 0;
+  while ([...map.values()].some((o) => o.slot === slot)) slot++;
+  const ball = new THREE.Mesh(left.ball, left.balls[0]);
+  ball.castShadow = true;
+  ball.visible = false;
+  return {
+    id: p.id,
+    look: p.look,
+    rig,
+    joints: jointsOf(rig),
+    pose: newPose(),
+    trails: [new WingTrail({ colour }), new WingTrail({ colour })],
+    light: makeLight(p.look),
+    body: null,
+    worn: '',
+    ride: null,
+    rolling: initialRide(0, 0, 0),
+    // (each one's tyres are its own: a skateboard has the most, two a side)
+    trail: new RideTrail(left.sparks, left.skids, null, slot * 4),
+    slot,
+    ball,
+  };
 }
 
-/** Into a MakeHuman body: a free row in the crowd, coloured by their look */
-function dress(v: Shown, crowd: { set: HumanSet; human: HumanCrowd }, map: Map<number, Shown>) {
-  const used = new Set<number>();
-  for (const o of map.values()) if (o.body) used.add(o.body.row);
-  let row = 0;
-  while (used.has(row)) row++;
-  if (row >= ROOM_SIZE) return null;
-  const model = outfitIndex(crowd.set, v.look);
+/** Into a MakeHuman body: a free row in the crowd, in the outfit they've
+    got on (so their legs are as long as they are on their own page, and
+    their feet are where they put them) */
+function dress(v: Shown, p: Peer, crowd: { set: HumanSet; human: HumanCrowd }, map: Map<number, Shown>) {
+  const worn = (p.wear ?? []).join();
+  if (v.body && v.worn === worn) return;
+  let row = v.body?.row ?? -1;
+  if (row < 0) {
+    const used = new Set<number>();
+    for (const o of map.values()) if (o.body) used.add(o.body.row);
+    row = 0;
+    while (used.has(row)) row++;
+    if (row >= ROOM_SIZE) return;
+  }
+  const w = readWear(p.wear ?? [0, 0xc8977a, 0x1c1613, 0, 0x2e4164, 0, 0]);
+  const fit = FITS[w.fit];
+  const model = Math.max(0, crowd.set.models.findIndex((m) => m.name === fit.model && (m.sex === 'male') === (fit.build === 'm')));
   const rest = fitRig(v.rig, crowd.set.models[model].skeleton);
-  const L = LOOK[v.look % LOOKS];
-  crowd.human.colours(row, new THREE.Color(L.skin), new THREE.Color(L.hair), new THREE.Color(L.top), new THREE.Color(L.bottom), 0.1);
-  return { model, row, rest };
+  crowd.human.colours(row, new THREE.Color(w.skin), new THREE.Color(w.hair), new THREE.Color(ghostOf(v.look).glow), new THREE.Color(w.bottom), 0.15);
+  v.body = { model, row, rest };
+  v.worn = worn;
 }
 
-/** Pose a visitor's rig from their state, as yours is posed; how much vapour
-    their wingtips trail */
-function pose(v: Shown, s: State, dt: number): number {
-  const { rig, anim } = v;
-  const flags = s[S.flags];
-  const jet = (flags & FLAG.jet) !== 0;
-  const airborne = (flags & FLAG.airborne) !== 0;
-  const gliding = (flags & FLAG.gliding) !== 0;
-  rig.jet.visible = jet;
-  for (const p of rig.pack) p.visible = !jet;
-  const t = jet ? s[S.thrust] : 0;
+/** Their rig, as theirs was */
+function putOn(v: Shown, time: number) {
+  const { rig, pose: p, joints } = v;
+  const jet = (p.flags & HAS.jet) !== 0;
+  // (the wings' own fold and flutter; what it does to the body is in the pose already)
+  poseGlider(rig, jet ? p.open : 0, p.boost, time);
+  rig.root.position.set(p.x, p.y, p.z);
+  rig.root.quaternion.fromArray(p.q);
+  rig.body.position.set(p.body[0], p.body[1], p.body[2]);
+  joints.forEach((o, j) => o.quaternion.fromArray(p.joints, j * 4));
+  rig.wrist[0] = p.wrists[0];
+  rig.wrist[1] = p.wrists[1];
+  wear(rig.jet, jet ? 1 : 0);
+  const pack = p.flags & HAS.pack ? 1 : 0;
+  for (const o of rig.pack) wear(o, pack);
+  for (const o of rig.straps) wear(o, jet ? 1 : pack);
+  rig.racket.visible = (p.flags & HAS.racket) !== 0;
+  const t = jet ? p.thrust : 0;
   for (let i = 0; i < rig.flames.length; i++) {
     const f = rig.flames[i];
     f.visible = t > 0.02;
     const flicker = 0.8 + 0.35 * Math.random();
     f.scale.set(0.75 + 0.35 * t, t * flicker * (i % 2 ? 1.1 : 1), 0.75 + 0.35 * t);
   }
-  const x = s[S.x];
-  const y = s[S.y];
-  const z = s[S.z];
-  const facing = s[S.facing];
-  rig.root.position.set(x, y, z);
-  rig.root.rotation.set(0, facing + Math.PI, 0);
-  rig.body.position.z = 0;
-  anim.loose = true;
-  animateRunner(rig, anim, s[S.speed], airborne, s[S.turnRate], dt, (px, pz) => standAt(px, pz, y).y);
-  const open = jet ? s[S.open] : 0;
-  poseGlider(rig, open, s[S.boost], anim.time);
-  if (open > 0.001) {
-    const tilt = open * (Math.PI / 2 - 0.1 - s[S.climb] * 0.85);
-    const roll = -open * THREE.MathUtils.clamp(s[S.turn] * 0.5, -0.95, 0.95);
-    rig.root.rotation.set(tilt, facing + Math.PI, roll, 'YZX');
-    hips.set(0, 0.95, 0).applyEuler(rig.root.rotation);
-    rig.root.position.set(x - hips.x, y + 0.95 - hips.y, z - hips.z);
-  }
-  if (!gliding) return 0;
-  const fast = THREE.MathUtils.smoothstep(s[S.airSpeed], 8, 30);
-  return open * (0.4 + 0.6 * fast);
+}
+
+/** Sparks off their tyres in a drift, flames in a boost, rubber on the road: as yours has (Ride.tsx) */
+function leave(v: Shown, on: Pose['ride'], dt: number, glow: number) {
+  const r = v.rolling;
+  ahead.set(0, 0, 1).applyQuaternion(turned.fromArray(on.q));
+  Object.assign(r, {
+    x: on.x,
+    y: on.y,
+    z: on.z,
+    heading: Math.atan2(-ahead.x, -ahead.z),
+    speed: on.speed,
+    drift: on.drift,
+    tier: on.tier,
+    boost: on.flags & RIDE.boost ? 1 : 0,
+    boostTier: on.boostTier,
+    airborne: (on.flags & RIDE.airborne) !== 0,
+    braking: (on.flags & RIDE.braking) !== 0,
+  });
+  v.trail.emit(v.ride!, r, on.kind >= CAR ? (sportsBody(on.kind - CAR) ?? 'car') : BODIES[on.kind], dt, glow, true);
 }
 
 function forget(group: THREE.Group, v: Shown) {
-  group.remove(v.rig.root, v.trails[0].mesh, v.trails[1].mesh);
+  group.remove(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light, v.ball);
+  if (v.ride) group.remove(v.ride.root);
+  v.light.material.dispose();
   v.rig.dispose();
   v.trails[0].dispose();
   v.trails[1].dispose();

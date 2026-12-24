@@ -28,14 +28,12 @@ import { clearedAt } from './keepOff';
 import { penalty, penaltyNear } from './penalty';
 import { stepNets } from './goal';
 import type { PlayerState } from './runner';
+import { yourBall } from './contact';
 import { sfx } from './sfx';
 import { sim, stepOf } from './sim';
 
 /** By a court you could start a game on: which kind */
 export type NearCourt = 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | null;
-
-/** Your ball, while you have one */
-const yourBall: { ball: Ball | null; phase: number } = { ball: null, phase: 0 };
 
 /** Shots go at a hoop this close; nearer than this, F reaches for a loose ball */
 const SHOOT_RANGE = 11;

@@ -36,7 +36,7 @@ export const SKATE_KEYS = new Set(['KeyQ', 'KeyR', 'KeyC', 'KeyF', 'KeyT', 'KeyZ
     the two above: a new one belongs here and on the page below */
 export const ACTION_KEYS = [
   'KeyK', 'KeyC', 'KeyB', 'KeyQ', 'KeyP', 'Space', 'KeyV', 'KeyE', 'KeyJ', 'KeyF', 'KeyG', 'KeyM', 'KeyR', 'KeyX', 'Enter', 'Escape',
-  'KeyT', 'KeyL', 'KeyU', 'KeyN', 'KeyZ', 'KeyI', 'KeyY',
+  'KeyT', 'KeyL', 'KeyU', 'KeyN', 'KeyZ', 'KeyI', 'KeyY', 'Slash',
 ] as const;
 
 /** By the stadium's track: run Tartan Topple, and leave it */
@@ -52,7 +52,9 @@ export const keyLabel = (code: string) =>
         ? 'Shift'
         : code === 'Escape'
           ? 'Esc'
-          : code;
+          : code === 'Slash'
+            ? '/'
+            : code;
 
 export type ControlRow = { keys: string[]; what: string };
 export type SectionId = 'window' | 'map' | 'walk' | 'jet' | 'ride' | 'skate' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
@@ -478,6 +480,7 @@ function windowSection(canFull: boolean): ControlSection {
       canFull
         ? { keys: [keyLabel(FULL_KEY)], what: 'Full screen on or off' }
         : { keys: [keyLabel(FULL_KEY)], what: 'Full screen (this browser doesn’t allow it)' },
+      { keys: ['Enter', '/'], what: 'Say something: type it, and Enter puts it up over your head, for everyone on campus. The ghosts are the other people here now (in a shootout it’s only /)' },
       { keys: [keyLabel(CURSOR_KEY)], what: 'Free the cursor, to click the buttons. Click the view to look around again' },
       { keys: ['Esc'], what: 'Free the cursor too. In full screen: pause; held, leave full screen' },
       { keys: [keyLabel('KeyX')], what: 'While Kit’s showing you round: skip the guide' },
@@ -492,6 +495,7 @@ function touchWindow(canFull: boolean): ControlSection {
     title: 'Screen',
     rows: [
       { keys: ['Menu'], what: 'The ☰ button at the top: Andy’s tour, Go to, the buggy race, the garage, the closet, settings, photos, the flyover and the sound' },
+      { keys: ['Chat'], what: 'The speech bubble, whenever anyone else is here: say something, and it goes up over your head for everyone on campus. The ghosts are the other people' },
       canFull
         ? { keys: ['Full screen'], what: 'The corner button fills the screen, and gives it back' }
         : { keys: ['Turn sideways'], what: 'This browser doesn’t let a page fill the screen, so turn the phone for the most room' },

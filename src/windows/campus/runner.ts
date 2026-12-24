@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import { groundAt, isFree } from './world';
 import { initialRide, type Boarding, type RideState } from './drive';
-import { type Body, type Spec } from './vehicle';
+import type { Spec } from './vehicle';
 import { isCarBody } from './sportsCars';
 import { carSpot } from './carPark';
 import { LOB_RELEASE, PASS_RELEASE } from './arena';
@@ -1075,7 +1075,8 @@ type RiderPose = {
 
 /** Seated on each ride, with the hips at the seat: tucked over the tank of
     the motorcycle, upright on the scooter, legs out in the kart */
-const RIDER: Record<Body, RiderPose> = {
+/** (every last thing there is to sit on: a body from the garage, or a car off the road) */
+const RIDER: Record<Spec['body'], RiderPose> = {
   sport: { spine: 0.62, hip: -1.25, splay: 0.3, knee: 2.0, ankle: -0.55, shoulder: -1.5, armSplay: 0.2, elbow: -0.35, neck: -0.62 },
   scooter: { spine: 0.08, hip: -1.5, splay: 0.12, knee: 1.55, ankle: -0.05, shoulder: -1.3, armSplay: 0.22, elbow: -0.4, neck: -0.06 },
   kart: { spine: -0.15, hip: -1.4, splay: 0.2, knee: 0.25, ankle: 0.2, shoulder: -0.9, armSplay: 0.16, elbow: -0.25, neck: 0.12 },
@@ -1089,6 +1090,8 @@ const RIDER: Record<Body, RiderPose> = {
   bessemer: { spine: -0.34, hip: -1.5, splay: 0.1, knee: 0.52, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.3 },
   tanuki: { spine: -0.36, hip: -1.52, splay: 0.1, knee: 0.5, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.31 },
   razorbill: { spine: -0.4, hip: -1.5, splay: 0.1, knee: 0.4, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.35 },
+  // upright at the wheel of an ordinary car
+  car: { spine: -0.12, hip: -1.42, splay: 0.12, knee: 1.05, ankle: 0.15, shoulder: -1.05, armSplay: 0.14, elbow: -0.35, neck: 0.1 },
   peregrine: { spine: -0.42, hip: -1.5, splay: 0.1, knee: 0.4, ankle: 0.3, shoulder: -0.9, armSplay: 0.14, elbow: -0.4, neck: 0.37 },
 };
 
@@ -1112,7 +1115,7 @@ const WEIGHT_W = 11;
 const WEIGHT_DAMP = 0.45;
 const WEIGHT_PULL = 0.016;
 
-export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, lean: number, speed: number, dt: number, feel?: RideFeel) {
+export function poseRider(rig: Rig, a: RunnerAnim, body: Spec['body'], steer: number, lean: number, speed: number, dt: number, feel?: RideFeel) {
   a.time += dt;
   a.air = 0;
   a.bank = 0;
@@ -1142,7 +1145,7 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
     const accel = w.primed ? THREE.MathUtils.clamp((feel.speed - w.was) / dt, -30, 30) : 0;
     // (back only as far as your arms let you: your hands are on the grips)
     // (strapped into a sports car's seat, there's nowhere to go but forward against the belts)
-    const back = isCarBody(body) ? 0.015 : body === 'kart' ? 0.19 : body === 'scooter' ? 0.03 : 0.1;
+    const back = isCarBody(body) ? 0.015 : body === 'kart' || body === 'car' ? 0.19 : body === 'scooter' ? 0.03 : 0.1;
     const to = THREE.MathUtils.clamp(-accel * WEIGHT_PULL, -back * 0.65, 0.3) - (feel.boost ? back * 0.3 : 0);
     const n = Math.max(1, Math.ceil(dt / 0.008));
     const h = dt / n;
@@ -1168,7 +1171,7 @@ export function poseRider(rig: Rig, a: RunnerAnim, body: Body, steer: number, le
     rig.spine.rotation.x += Math.abs(steer) * 0.16;
   }
   // (sat in a kart there's less of you to throw about, and nothing to stand on)
-  const sat = body === 'kart' || isCarBody(body);
+  const sat = body === 'kart' || body === 'car' || isCarBody(body);
   const seated = isCarBody(body) ? 0.22 : sat ? 0.55 : 1;
   rig.spine.rotation.x += pitch * seated;
   // the head stays on the road
@@ -1202,7 +1205,7 @@ const LEAP = { hip: [-0.85, -0.3], knee: [1.4, 0.8], ankle: 0.3, shoulder: -0.75
  * straight as they leave the ground, tucked in the air, and into the seat
  * as they come down on it. rig.root is at the hips throughout (as riding).
  */
-export function poseBoarding(rig: Rig, a: RunnerAnim, body: Body, k: number, dt: number) {
+export function poseBoarding(rig: Rig, a: RunnerAnim, body: Spec['body'], k: number, dt: number) {
   poseRider(rig, a, body, 0, 0, 0, dt);
   const up = smooth(0, 0.3, k);
   const sit = smooth(0.4, 1, k);

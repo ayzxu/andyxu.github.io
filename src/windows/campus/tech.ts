@@ -167,6 +167,14 @@ export const TECH: TechGroup[] = [
         from: 'gotNext.ts, volleyNet.ts, duel.ts',
       },
       {
+        id: 'ghosts',
+        title: 'Ghosts of everyone else here',
+        what: 'The other people here now, doing just what they’re doing on their own screens: every trick, dunk, crash and car.',
+        how: 'Your page doesn’t say what you’re doing; it says how you came out: every joint of you, in about ninety bytes, a dozen times a second and more as you strike or throw. Theirs draws a smooth line through those by your clock, not by when they arrived, a fifth of a second behind.',
+        try: 'Enter, when it says someone else is here.',
+        from: 'pose.ts, yourself.ts, ghostRide.ts, Visitors.tsx, chat.ts',
+      },
+      {
         id: 'kick',
         title: 'Field goals in a crosswind',
         what: 'From a chip shot to 65 yards, with a wind that’s different every kick.',

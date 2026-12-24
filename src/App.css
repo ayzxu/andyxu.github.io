@@ -6389,6 +6389,192 @@ button.chess-move-san.current {
   }
 }
 
+/* What people say, over their heads (ChatLayer.tsx): the scene keeps each
+   where it belongs (ChatPlaces.tsx), standing on its foot */
+.campus-chat {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.campus-chat-heard {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.campus-say {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: min(260px, calc(100% - 20px));
+  transform-origin: 50% 100%;
+  will-change: transform;
+}
+
+.campus-say[hidden] {
+  display: none;
+}
+
+.campus-say p {
+  position: relative;
+  box-sizing: border-box;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 11px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 14px;
+  color: #000000;
+  font-size: 17px;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+  animation: campus-say-up 0.16s ease-out;
+}
+
+/* the newest points down at whoever said it (not from the edge of the picture: they're not there) */
+.campus-say > p:last-of-type {
+  margin-bottom: 9px;
+}
+
+.campus-say > p:last-of-type::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  width: 12px;
+  height: 12px;
+  background: inherit;
+  border: inherit;
+  border-width: 0 2px 2px 0;
+  transform: translateX(-50%) rotate(45deg) skew(12deg, 12deg);
+}
+
+.campus-say[data-edge="true"] > p:last-of-type {
+  margin-bottom: 0;
+}
+
+.campus-say[data-edge="true"] > p:last-of-type::after,
+.campus-say:has(> form) > p:last-of-type::after {
+  display: none;
+}
+
+.campus-say-who {
+  padding: 1px 8px;
+  background: #000000;
+  border-radius: 9px;
+  color: var(--glow);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.campus-say-far {
+  color: #ffffff;
+}
+
+.campus-say-note {
+  padding: 2px 9px;
+  background: #000000;
+  border-radius: 9px;
+  color: #ffffff;
+  font-size: 14px;
+}
+
+.campus-say .campus-say-dots {
+  display: flex;
+  gap: 4px;
+  padding: 9px 12px;
+}
+
+.campus-say-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: campus-say-dot 1.1s infinite;
+}
+
+.campus-say-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.campus-say-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.campus-say form {
+  display: flex;
+  gap: 6px;
+  width: 260px;
+  max-width: 100%;
+  margin-bottom: 4px;
+  pointer-events: auto;
+}
+
+/* (room for the button beside it, and a good few words) */
+.is-touch .campus-say:has(> form) {
+  max-width: min(330px, calc(100% - 20px));
+}
+
+.is-touch .campus-say form {
+  width: 330px;
+}
+
+/* (16px at the least, or a phone zooms the page in on it) */
+.campus-say input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 12px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  border-radius: 18px;
+  color: #000000;
+  font: inherit;
+  font-size: 17px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--glow);
+}
+
+@keyframes campus-say-up {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.85;
+  }
+}
+
+@keyframes campus-say-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+  }
+
+  30% {
+    opacity: 1;
+    translate: 0 -2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-say p,
+  .campus-say-dots i {
+    animation: none;
+  }
+}
+
 /* (off to one side, so you can see who's celebrating) */
 .campus-pen-final {
   top: auto;
@@ -7704,6 +7890,13 @@ button.chess-move-san.current {
   content: "";
   position: absolute;
   inset: -5px -3px;
+}
+
+/* (an upright phone hasn't the width for it beside the map's credit: under it) */
+@container campus-hud (max-width: 520px) {
+  .is-touch .campus-touch-here {
+    margin-top: 20px;
+  }
 }
 
 .is-touch .campus-touch-here .mac-button::after {

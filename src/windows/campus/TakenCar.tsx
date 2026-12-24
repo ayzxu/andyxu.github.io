@@ -9,6 +9,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { atWheel, buildSportsCar, driveRig, settleCar } from './sportsCarRig';
 import { jack } from './carjack';
+import { yourself } from './yourself';
 import { CAR_TYPES, LOUD_PAINTS, sportsBody, type Car } from './trafficSim';
 import { crumpleRig, uncrumple } from './crumple';
 import { Particles } from './particles';
@@ -82,6 +83,7 @@ export function TakenCar({ player, seat, light, modern }: { player: React.RefObj
     if (driving) {
       seat.current = n.rig.seat;
       atWheel.rig = n.rig;
+      yourself.ride = n.rig;
     }
     if (sim.paused) return;
     driveRig(n.rig, r, spec, dt);
