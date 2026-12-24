@@ -12,7 +12,9 @@ import { animateRunner, buildRunner, fitRig, poseFigure, poseGlider, type Figure
 import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { WingTrail } from './wingTrail';
 import { standAt } from './world';
+import { clearedAt } from './keepOff';
 import { CampusOnline, ONLINE_URL, stateOf } from './online';
+import { penalty } from './penalty';
 import { mapBlips } from './campusMap';
 import { seated } from './ferris';
 import type { HudEls } from './CampusScene';
@@ -115,7 +117,8 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     clock.current += dt;
     const s = player.current;
     // (sat in a Ferris wheel car, you're hidden, as on the ride)
-    if (s) online.offer(stateOf(s.mode === 'walk' && seated() ? { ...s, seat: true } : s, mine));
+    // (nor when you're taking penalties against a friend: you're there twice over, for them)
+    if (s) online.offer(stateOf(s.mode === 'walk' && (seated() || penalty.rival) ? { ...s, seat: true } : s, mine));
 
     const map = shown.current;
     // those who've left
@@ -131,7 +134,8 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     human?.begin();
     for (const p of online.peers.values()) {
       let v = map.get(p.id);
-      const visible = online.sample(p.id, theirs);
+      // (nobody on ground a game's cleared for itself)
+      const visible = online.sample(p.id, theirs) && !clearedAt(theirs[S.x], theirs[S.z]);
       if (visible && mapBlips.open) mapBlips.others.push({ x: theirs[S.x], z: theirs[S.z] });
       if (!v) {
         if (!visible) continue;

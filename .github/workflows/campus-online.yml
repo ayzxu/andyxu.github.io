@@ -11,6 +11,7 @@ on:
     paths:
       - 'server/campus-online/**'
       - 'src/windows/campus/onlineProtocol.ts'
+      - 'src/windows/campus/duelProtocol.ts'
       - '.github/workflows/campus-online.yml'
   workflow_dispatch:
 

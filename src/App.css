@@ -6320,6 +6320,74 @@ button.chess-move-san.current {
   font-size: 13px;
 }
 
+.campus-pen-again {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.campus-pen-again:empty {
+  display: none;
+}
+
+.campus-pen-away {
+  position: absolute;
+  z-index: 3;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  box-sizing: border-box;
+  background: #ffc72c;
+  color: #14181e;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+}
+
+/* A shootout with a friend, before it's on (FriendPanel.tsx) */
+.campus-friend {
+  width: 280px;
+  flex-shrink: 1;
+}
+
+.campus-friend-link {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid #8a8f98;
+  background: #ffffff;
+  color: #14181e;
+  font: 13px/1.3 ui-monospace, Menlo, Consolas, monospace;
+  text-overflow: ellipsis;
+}
+
+.campus-friend-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.campus-friend-wait i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #35c46a;
+  animation: campus-friend-wait 1.4s ease-in-out infinite;
+}
+
+@keyframes campus-friend-wait {
+  50% {
+    opacity: 0.25;
+  }
+}
+
 /* (off to one side, so you can see who's celebrating) */
 .campus-pen-final {
   top: auto;
@@ -6335,6 +6403,7 @@ button.chess-move-san.current {
 
   .campus-pen-title,
   .campus-pen-strip,
+  .campus-friend-wait i,
   .campus-pen-pips i[data-kick="goal"] {
     animation: none;
   }

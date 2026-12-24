@@ -23,9 +23,15 @@ import {
   readFromVisitor,
   type State,
 } from '../../../src/windows/campus/onlineProtocol';
+import { isCode } from '../../../src/windows/campus/duelProtocol';
+import type { Match } from './match';
+
+export { Match } from './match';
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
+  /** two people's penalty shootouts (match.ts), one for each invitation */
+  MATCHES: DurableObjectNamespace<Match>;
   /** comma-separated pages allowed to connect */
   ALLOWED_ORIGINS: string;
 }
@@ -77,13 +83,16 @@ export default {
     // only the plain numbers: /room/00 is not a fifth room
     const m = /^\/room\/(0|[1-9]\d{0,2})$/.exec(url.pathname);
     const n = m ? Number(m[1]) : NaN;
-    if (!(n >= 0 && n < ROOMS)) return new Response('Not found\n', { status: 404 });
+    // (or an invitation's code: /match/ABC234)
+    const code = url.pathname.startsWith('/match/') ? url.pathname.slice(7) : '';
+    if (!(n >= 0 && n < ROOMS) && !isCode(code)) return new Response('Not found\n', { status: 404 });
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected a WebSocket\n', { status: 426 });
     }
     const origin = request.headers.get('Origin') ?? '';
     const allowed = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
     if (!allowed.includes(origin)) return new Response('Forbidden\n', { status: 403 });
+    if (code) return env.MATCHES.get(env.MATCHES.idFromName(code)).fetch(request);
     const room = env.ROOMS.get(env.ROOMS.idFromName(`campus-${n}`));
     // the room hears a hash of the visitor's address, never the address
     const headers = new Headers(request.headers);

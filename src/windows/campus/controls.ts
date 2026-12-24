@@ -210,6 +210,7 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['↑', '↓'], what: 'With it, for the top corner, or the foot of the post' },
       { keys: ['Space'], what: 'In goal: wave your arms at them. In between: skip on' },
       { keys: ['←', '→', '↑', '↓'], what: 'After a goal: how to celebrate' },
+      { keys: ['Menu'], what: 'Play a friend: send them the link, and it’s the two of you. In goal nothing shows you where it’s going, so pick a side' },
       { keys: ['B'], what: 'Leave the shootout' },
     ],
   },
@@ -400,6 +401,7 @@ const TOUCH: ControlSection[] = [
       { keys: ['Chip'], what: 'Chip it. Fake stutters your run, to send the keeper early' },
       { keys: ['Tap'], what: 'Their kick: you’re in goal. As they shoot, tap the side it’s going (the stick does too)' },
       { keys: ['Wave'], what: 'In goal: wave your arms at them' },
+      { keys: ['Play a friend'], what: 'In the menu: send them the link, and it’s the two of you. In goal nothing shows you where it’s going, so pick a side' },
     ],
   },
   {

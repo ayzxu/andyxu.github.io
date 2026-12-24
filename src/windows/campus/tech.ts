@@ -159,6 +159,14 @@ export const TECH: TechGroup[] = [
         from: 'penalty.ts, PenaltyStadium.tsx, crowdNoise.ts',
       },
       {
+        id: 'friend',
+        title: 'Penalties against a friend, wherever they are',
+        what: 'Send a link, and it’s the two of you: one shoots, the other’s in goal.',
+        how: 'Only the kick and the dive are sent; each page works out the flight in the same tiny steps, so both see the same one. The keeper’s page says if it’s saved, and the kicker’s ball is slowed in the air by just as long as that takes to come back.',
+        try: 'Menu, then Play a friend.',
+        from: 'duel.ts, duelProtocol.ts, penalty.ts',
+      },
+      {
         id: 'kick',
         title: 'Field goals in a crosswind',
         what: 'From a chip shot to 65 yards, with a wind that’s different every kick.',
