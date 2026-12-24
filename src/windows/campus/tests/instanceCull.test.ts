@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
-import { CulledInstances, SHADOW_ONLY_LAYER, shadowFrustum, viewFrustum } from './instanceCull';
+import { CulledInstances, SHADOW_ONLY_LAYER, shadowFrustum, viewFrustum } from '../instanceCull';
 
 const geo = new THREE.SphereGeometry(1);
 geo.computeBoundingSphere();
