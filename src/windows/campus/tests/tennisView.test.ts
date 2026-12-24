@@ -14,15 +14,18 @@ const DT = 1 / 60;
 /* A bot plays points on three courts, running up and back and across, while
    the test looks through the game's camera on a wide screen and a phone
    held upright: your feet, the ball as it reaches you and them must be in
-   the frame. */
+   the frame; and clear of a phone's title bar, across the top of it. */
 describe('the tennis camera', () => {
-  afterEach(restoreRandom);
+  afterEach(() => {
+    restoreRandom();
+    arena.covered = 0;
+  });
   // (the bot's presses, and the game's own play, run on Math.random: seeded, so a run is the same
   // every time; TENNIS_VIEW=n [TENNIS_VIEW_BASE=first] tries n seeds)
   for (const seed of seedsFor('TENNIS_VIEW', [1])) {
     it(`keeps you, the ball by you and them in the frame, wide or tall (seed ${seed})`, () => {
       seedRandom(seed);
-      for (const aspect of [1.6, 0.46]) {
+      for (const [aspect, covered] of [[1.6, 0], [0.46, 0], [1.9, 0.12]]) {
         const stats = {
           mark: 0,
           marks: 0,
@@ -42,13 +45,14 @@ describe('the tennis camera', () => {
           people.length = 0;
           joinGames();
           (arena as unknown as { aspect: number }).aspect = aspect;
+          arena.covered = covered;
           startTennis(c, x0, z0);
           let you = { x: x0, z: z0 };
           const cam = new THREE.PerspectiveCamera(50, aspect, 0.1, 1000);
           const v = new THREE.Vector3();
           const inView = (x: number, y: number, z: number) => {
             v.set(x, y, z).project(cam);
-            return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1 && v.z > -1;
+            return Math.abs(v.x) <= 1 && v.y >= -1 && v.y <= 1 - 2 * covered && v.z < 1 && v.z > -1;
           };
           let wander = 0;
           let first = true;

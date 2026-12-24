@@ -101,6 +101,8 @@ export const arena = {
   cam: { x: 0, y: 0, z: 0, lx: 0, ly: 0, lz: 0, fov: 0 },
   /** the screen's width over its height (the scene keeps it up to date) */
   aspect: 0,
+  /** how much of its height is behind the window's title bar, at the top (0 … 1: a phone's is see-through, over the picture) */
+  covered: 0,
   /** cut straight to the camera asked for, this once, instead of easing there */
   cut: false,
   /** a jolt to the camera, decaying (a dunk, a smash) */

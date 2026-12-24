@@ -10,7 +10,7 @@
    set before the crowd moves. */
 
 import { useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { PITCHES, floorAt, groundAt } from './world';
 import { pitchWorld } from './pitches';
@@ -222,6 +222,13 @@ const SPIKE_SHOWN = 1.4;
 const MAX = 16;
 
 export function Ballgames({ player, onNearCourt }: { player: React.RefObject<PlayerState>; onNearCourt?: (near: NearCourt) => void }) {
+  // (a phone's title bar is over the top of the picture: the games' cameras keep what matters out from behind it)
+  const { gl, size } = useThree();
+  useEffect(() => {
+    const view = gl.domElement.getBoundingClientRect();
+    const bar = gl.domElement.closest('.mac-window')?.querySelector('.title-bar')?.getBoundingClientRect();
+    arena.covered = bar && view.height ? Math.min(0.25, Math.max(0, bar.bottom - view.top) / view.height) : 0;
+  }, [gl, size]);
   const parts = useMemo(() => {
     layOutBalls();
     const geo = new THREE.SphereGeometry(1, 22, 14);

@@ -10,9 +10,9 @@ import { TouchHint } from './TouchHint';
 
 import { CursorFree } from './CursorFree';
 
-type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
+type Props = { touch: boolean; onRematch: () => void; /** with somebody else: another, when you've both asked */ onAgain: () => void; asked: boolean; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
-export function TennisHud({ touch, onRematch, onLeave, onOver }: Props) {
+export function TennisHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeTennis, tennisVersion);
   const charge = useRef<HTMLDivElement>(null);
   const power = useRef<HTMLDivElement>(null);
@@ -43,7 +43,7 @@ export function TennisHud({ touch, onRematch, onLeave, onOver }: Props) {
   }, []);
 
   if (!tennis.on) return null;
-  const { games, banner, phase, name, server } = tennis;
+  const { together, games, banner, phase, name, server } = tennis;
   const serving = phase === 'serve' && server === 'you';
   const keys = touch
     ? serving
@@ -87,8 +87,8 @@ export function TennisHud({ touch, onRematch, onLeave, onOver }: Props) {
             {games.you} – {games.them}
           </span>
           <div className="campus-race-buttons">
-            <button type="button" className="mac-button default" onClick={onRematch}>
-              Rematch
+            <button type="button" className="mac-button default" aria-disabled={(together && asked) || undefined} onClick={together ? onAgain : onRematch}>
+              {together && asked ? `Waiting for ${name}…` : 'Rematch'}
             </button>
             <button type="button" className="mac-button" onClick={onLeave}>
               Done

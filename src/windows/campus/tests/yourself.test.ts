@@ -11,8 +11,10 @@ import { GhostRide } from '../ghostRide';
 import { apart, CAR, HAS, JOINT_COUNT, newPose, packPose, readPose, RIDE } from '../pose';
 import { buildRunner, initialPlayer, poseBoarding, poseRider, type RunnerAnim } from '../runner';
 import { cleanWear } from '../onlineProtocol';
+import { endTennis, startTennisNet, tennis } from '../tennisGame';
 import { CAR_TYPES, newCar } from '../trafficSim';
 import { buildVehicle, GARAGE_BODIES, type Body } from '../vehicle';
+import { PITCHES } from '../world';
 import { BODIES, jointsOf, leftStanding, readWear, readYou, wearOf, yourself } from '../yourself';
 
 const anim = (): RunnerAnim => ({ phase: 0, time: 0, air: 0, bank: 0 });
@@ -114,6 +116,21 @@ describe('you, for everyone else', () => {
     expect(ride.flags).toBe(HAS.ride);
     expect(ride.ride).toMatchObject({ kind: 4, speed: 0, drift: 0, tier: 0, flags: RIDE.airborne });
     expect(p.ride.speed).toBe(30);
+  });
+
+  it('have the ball with them in a game; but with other people in it, only whoever’s running it does, or there’d be one each', () => {
+    const rig = (yourself.rig = buildRunner());
+    const c = PITCHES.find((p) => p.kind === 'tennis')!;
+    const p = newPose();
+    const sent = (me: number, host: number) => {
+      startTennisNet(c, { who: me ? ['them', 'cpu', 'you', 'cpu'] : ['you', 'cpu', 'them', 'cpu'], me, host, runs: me === host, lag: 0.05, names: ['', '', '', ''], seed: 1, say: () => {} }, 0);
+      rig.root.position.set(tennis.ball!.x, tennis.ball!.y, tennis.ball!.z);
+      readYou(initialPlayer(), 4, p);
+      endTennis();
+      return (p.flags & HAS.ball) !== 0;
+    };
+    expect([sent(0, 0), sent(2, 0), sent(2, 2)]).toEqual([true, false, true]);
+    rig.dispose();
   });
 
   it('have on what you’ve got on', () => {

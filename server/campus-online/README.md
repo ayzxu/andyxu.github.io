@@ -42,7 +42,7 @@ their heads.
   seconds, and starts a rematch when everyone's asked. What's said is in
   `../../src/windows/campus/duelProtocol.ts`; the page's side is `gotNext.ts`
   there, with `duel.ts` for penalties, and `squad.ts` and `together.ts` for
-  the games on a court (`volleyNet.ts`, `hoopsNet.ts`). It keeps the score and a throwaway token each, till they've gone.
+  the games on a court (`volleyNet.ts`, `hoopsNet.ts`, `tennisNet.ts`). It keeps the score and a throwaway token each, till they've gone.
 
 What the room keeps: each open connection's random id, look, latest pose and
 outfit, and a salted hash of its address, gone when it closes. No names,
