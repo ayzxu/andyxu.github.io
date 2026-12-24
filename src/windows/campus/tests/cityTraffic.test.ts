@@ -9,7 +9,13 @@ import { bringToTown, carComing, cityCars, cityExtra, lanePoint, stepCityCars } 
 import { WORLDS, chunkFromRaw, outskirts, resetOutskirts, setOutskirtsActive, setWorlds, worldFromManifest, type Chunk } from '../outskirts';
 import { network } from '../routes';
 import { sim } from '../sim';
-import { CAR_TYPES, cars, driveCars, newCar, placeCar, type Car } from '../trafficSim';
+import { BUS, CAR_TYPES, SPORTS, cars, driveCars, newCar, placeCar, type Car } from '../trafficSim';
+import { TAKE_SPEED, carToTake, jack, leaveCar, resetJack, stepLeft, syncJack, takeCar } from '../carjack';
+import { town } from '../cityCrowd';
+import { resetWalks } from '../cityWalks';
+import { Act, people, populate, stepCrowd } from '../crowdSim';
+import { stepRide } from '../drive';
+import { initialPlayer } from '../runner';
 
 /* Driving in San Francisco, on the few chunks of it kept here: Lombard Street,
    Pier 39 and a block of the Castro. */
@@ -46,12 +52,21 @@ const overlap = (a: Box, b: Box, slack = 0.15) => {
   });
 };
 
+let seed = 11;
+/** The same minute of traffic every time (whatever runs these takes numbers of its own between one thing and the next, so it's said again once a test's begun) */
+const again = (n = 11) => {
+  seed = n;
+  sim.time = 0;
+};
 beforeEach(() => {
-  let s = 11;
-  vi.spyOn(Math, 'random').mockImplementation(() => (s = (s * 16807) % 2147483647) / 2147483647);
+  again();
+  vi.spyOn(Math, 'random').mockImplementation(() => (seed = (seed * 16807) % 2147483647) / 2147483647);
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  resetJack();
+  resetWalks();
+  people.length = 0;
   cars.length = 0;
   resetRoads();
   laid.clear();
@@ -193,8 +208,9 @@ describe('the lights', () => {
 });
 
 describe('driving in town', () => {
-  /** Some of the Castro's traffic, `each` frame of it */
-  const drive = (seconds: number, each: (t: number) => void, you: { x: number; z: number }[] = []) => {
+  /** Some of the Castro's traffic, `each` frame of it (till that says it's seen enough) */
+  const drive = (seconds: number, each: (t: number) => boolean | void, you: { x: number; z: number }[] = []) => {
+    again();
     const castro = castroOf(open());
     const stands = signalsUp(castro);
     const [x, z] = [castro.x0 + 128, castro.z0 + 128];
@@ -211,7 +227,7 @@ describe('driving in town', () => {
         if (c.far > 400 || c.town!.lost) bringToTown(c, x, z, false, () => true);
       }
       driveCars(DT, you);
-      each(t);
+      if (each(t)) break;
     }
     return { castro, stands };
   };
@@ -261,8 +277,13 @@ describe('driving in town', () => {
   });
 
   it('stops for somebody in the road', () => {
-    drive(6, () => {});
-    const c = cars.find((q) => q.speed > 4 && q.speed < 9.5 && q.town!.on < 0 && !cars.some((o) => o !== q && Math.hypot(o.x - q.x, o.z - q.z) < 20))!;
+    // one that's going straight on for a while yet, with nobody near it
+    let c!: Car;
+    drive(60, (t) => {
+      const next = cars.find((q) => q.far < 140 && q.speed > 4 && q.speed < 9.5 && q.town!.on < 0 && (!q.town!.move || (q.town!.move.from - q.d) * q.dir > 30) && Math.abs(q.yawRate) < 0.02 && !cars.some((o) => o !== q && Math.hypot(o.x - q.x, o.z - q.z) < 20));
+      if (next) c = next;
+      return t > 5 && !!next;
+    });
     expect(c).toBeDefined();
     const you = { x: c.x + Math.sin(c.yaw) * 17, z: c.z + Math.cos(c.yaw) * 17, you: true };
     // (somebody at the kerb, about to step out where it'll be in two seconds; and in ten)
@@ -289,6 +310,62 @@ describe('driving in town', () => {
     expect(c.loose).toBe(false);
     expect(c.back === 1 || c.parked).toBe(true);
     expect(Number.isFinite(c.x + c.z)).toBe(true);
+  });
+
+  it('can be taken, driven off, left in the road, and is the traffic’s again after', () => {
+    const { castro } = drive(8, () => {});
+    const c = cars.find((q) => q.type < SPORTS && q.type !== BUS && q.speed < TAKE_SPEED && q.far < 120 && q.town!.on < 0)!;
+    expect(c).toBeDefined();
+    const s = initialPlayer();
+    const side = CAR_TYPES[c.type].wid / 2 + 0.6;
+    Object.assign(s, { x: c.x + Math.cos(c.yaw) * side, z: c.z - Math.sin(c.yaw) * side, y: c.y });
+    populate(30, 0, 0);
+    // (with the pavements in, for whoever's thrown out of it to walk off along)
+    for (let t = 0; t < 10; t += DT) stepCrowd(DT, s, () => true);
+    expect(town.here).toBe(true);
+    Object.assign(s, { x: c.x + Math.cos(c.yaw) * side, z: c.z - Math.sin(c.yaw) * side, y: c.y });
+    expect(carToTake(s)).toBe(c);
+    takeCar(s, c);
+    const thrown = people.filter((w) => w.react === Act.Knocked && Math.hypot(w.x - c.x, w.z - c.z) < 4);
+    expect(thrown).toHaveLength(1);
+    expect(thrown[0].city).toBe(true);
+    expect(jack.car).toBe(c);
+    const from = { x: c.x, z: c.z };
+    const others = () => {
+      for (const o of cars) o.far = Math.hypot(o.x - s.ride.x, o.z - s.ride.z);
+      driveCars(DT, [{ x: s.ride.x, z: s.ride.z, you: true }]);
+    };
+    let furthest = 0;
+    for (let t = 0; t < 4; t += DT) {
+      sim.time += DT;
+      stepRide(s.ride, jack.spec!, { throttle: 1, brake: 0, steer: 0, drift: false }, DT, jack.car);
+      syncJack(s, DT);
+      others();
+      // it goes where you do, and nowhere of its own
+      expect(Math.hypot(c.x - s.ride.x, c.z - s.ride.z)).toBeLessThan(0.01);
+      furthest = Math.max(furthest, Math.hypot(c.x - from.x, c.z - from.z));
+    }
+    expect(furthest).toBeGreaterThan(3);
+    leaveCar(s);
+    expect(c.parked).toBe(true);
+    for (let t = 0; t < 8; t += DT) {
+      sim.time += DT;
+      stepLeft(DT);
+      syncJack(s, DT);
+      others();
+    }
+    // (stopped, as near as makes no difference)
+    expect(c.speed).toBeLessThan(0.02);
+    expect(Number.isFinite(c.x + c.y + c.z)).toBe(true);
+    // whoever was in it is somewhere sensible, too
+    for (const w of people) expect(Number.isFinite(w.x + w.y + w.z)).toBe(true);
+    expect(bringToTown(c, castro.x0 + 128, castro.z0 + 128, true, () => true)).toBe(true);
+    expect(c.parked || c.driven).toBe(false);
+    for (let t = 0; t < 3; t += DT) {
+      sim.time += DT;
+      driveCars(DT, []);
+    }
+    expect(cityRoads.routes[c.route]).toBeDefined();
   });
 
   it('is a campus car again when it’s brought home', () => {

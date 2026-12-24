@@ -504,7 +504,8 @@ export function ejectDriver(x: number, y: number, z: number, vx: number, vz: num
   let w: Person | null = null;
   for (const o of people) if (o.kind === 'walk' && !o.play && !floored(o) && (!w || o.far > w.far)) w = o;
   if (!w) return null;
-  const net = network(false);
+  // (once they've picked themselves up, they walk off along whatever's here: a city's pavements, in a city)
+  const net = town.here ? cityWalks : network(false);
   let spot = null;
   for (const far of [8, 20, 45, 100]) if ((spot = spotAround(net, x, z, 0, far))) break;
   if (!spot) return null;
