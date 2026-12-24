@@ -5,7 +5,7 @@ import { inRoadway, streetsOf } from '../bayStreets';
 import { laid, standing, wallsOf } from '../bayProps';
 import { planChunk } from '../city';
 import { town, tramNear } from '../cityCrowd';
-import { STAY_ROOM, clearStays, keepStays } from '../cityStay';
+import { STAY_ROOM, clearStays, keepStays, roomForAll, staysOf } from '../cityStay';
 import { addWalks, cityWalks, dropWalks, resetWalks, walksOf, wantOf } from '../cityWalks';
 import { CAR_LINES, carAt } from '../bayCars';
 import { Act, blank, people, populate, stepCrowd } from '../crowdSim';
@@ -255,6 +255,28 @@ describe('those who stay put', () => {
     // gone with it, and nobody else with them
     keepStays(1, s.x + 5000, s.z, false);
     expect(people).toHaveLength(before);
+  });
+
+  it('are never left talking to themselves', () => {
+    const castro = castroOf(open());
+    lay(castro);
+    const { routes } = walksOf(castro);
+    const all = staysOf(castro, routes, laid.get(castro.key)!);
+    const size = (list: typeof all) => list.reduce((m, p) => (p.party ? m.set(p.party, (m.get(p.party) ?? 0) + 1) : m), new Map<number, number>());
+    const whole = size(all);
+    expect([...whole.values()].some((n) => n > 1)).toBe(true);
+    for (let room = 0; room <= all.length; room++) {
+      const kept = roomForAll(all, room);
+      expect(kept.length).toBeLessThanOrEqual(room);
+      for (const [party, n] of size(kept)) expect(n).toBe(whole.get(party));
+    }
+    expect(roomForAll(all, all.length)).toHaveLength(all.length);
+    // (each of a pair or three stood talking has somebody in front of them)
+    for (const p of all) {
+      if (p.kind !== 'stand' || !p.party || whole.get(p.party)! < 2) continue;
+      const near = Math.min(...all.filter((q) => q !== p && q.party === p.party).map((q) => Math.hypot(q.x - p.x, q.z - p.z)));
+      expect(near).toBeLessThan(1.8);
+    }
   });
 
   it('sit on a chair, not on the ground or through it', () => {

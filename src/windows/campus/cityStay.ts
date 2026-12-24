@@ -27,7 +27,8 @@ const OUT = 330;
 const CHAIR = 0.465;
 const BENCH = 0.505;
 
-type Spot = { kind: 'sit' | 'stand'; x: number; z: number; /** facing (sin, cos) */ yaw: number; seat?: number; y?: number };
+type Spot = { kind: 'sit' | 'stand'; x: number; z: number; /** facing (sin, cos) */ yaw: number; seat?: number; y?: number; /** who they're with: a number to a group */ party: number };
+type Place = Omit<Spot, 'party'>;
 
 /** Something at (u, v) in a stand's own frame, out in the world */
 const from = (s: Stand, u: number, v: number): [number, number] => [s.x + Math.cos(s.yaw) * u + Math.sin(s.yaw) * v, s.z - Math.sin(s.yaw) * u + Math.cos(s.yaw) * v];
@@ -42,6 +43,13 @@ const inRing = (x: number, z: number, ring: [number, number][]) => {
   return hit;
 };
 
+/** As many of them as there's room for, nobody left talking to themselves */
+export function roomForAll(spots: Spot[], room: number): Spot[] {
+  let n = Math.min(spots.length, Math.max(0, room));
+  while (n > 0 && n < spots.length && spots[n].party === spots[n - 1].party) n--;
+  return spots.slice(0, n);
+}
+
 /** Where a chunk's people are: `things`, what's stood along its streets */
 export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stand[]; shelter: Stand[]; all: { x: number; z: number }[] }, dark = false): Spot[] {
   const out: Spot[] = [];
@@ -51,16 +59,20 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
   /** room for somebody: not in a wall, or a lamp post, or somebody else */
   const free = (x: number, z: number, room = 0.55) =>
     mine(x, z) && ![[0, 0], [0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.35]].some(([a, b]) => walled(x + a, z + b)) && !things.all.some((t) => Math.hypot(t.x - x, t.z - z) < room + 0.35) && !out.some((p) => Math.hypot(p.x - x, p.z - z) < room);
-  const some = (n: number, list: Spot[]) => out.push(...list.slice(0, Math.max(0, n)));
+  let parties = 0;
+  const together = (list: Place[]) => {
+    parties++;
+    for (const p of list) out.push({ ...p, party: parties });
+  };
 
   // at the tables: one, or two across from each other
   for (const t of things.table) {
     const c = chance(t.x, t.z, 91);
     if (c > (dark ? 0.3 : 0.66)) continue;
-    for (const side of c < (dark ? 0.2 : 0.46) ? [1, -1] : [c < 0.56 ? 1 : -1]) {
+    together((c < (dark ? 0.2 : 0.46) ? [1, -1] : [c < 0.56 ? 1 : -1]).map((side): Place => {
       const [x, z] = from(t, side * 0.57, 0);
-      out.push({ kind: 'sit', x, z, yaw: facing(x, z, t.x, t.z), seat: CHAIR, y: t.y });
-    }
+      return { kind: 'sit', x, z, yaw: facing(x, z, t.x, t.z), seat: CHAIR, y: t.y };
+    }));
   }
   // waiting for a bus: sat on the bench, or stood out by the kerb looking up the street
   for (const s of things.shelter) {
@@ -68,12 +80,12 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
     for (const [k, v] of [[0.2, -0.75], [0.55, 0.1], [0.8, 0.8]]) if (c < k) {
       const [x, z] = from(s, -0.14, v);
       const [tx, tz] = from(s, 3, v);
-      out.push({ kind: 'sit', x, z, yaw: facing(x, z, tx, tz), seat: BENCH, y: s.y });
+      together([{ kind: 'sit', x, z, yaw: facing(x, z, tx, tz), seat: BENCH, y: s.y }]);
     }
     if (c > 0.35) {
       const [x, z] = from(s, 0.75, 1.5);
       const [tx, tz] = from(s, 2.2, 6);
-      if (free(x, z, 0.4)) out.push({ kind: 'stand', x, z, yaw: facing(x, z, tx, tz) });
+      if (free(x, z, 0.4)) together([{ kind: 'stand', x, z, yaw: facing(x, z, tx, tz) }]);
     }
   }
   // outside the shops, a couple of them at a time, back from where people walk
@@ -88,7 +100,7 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
       const side = inRoadway(streets, p.x - p.uz * 2.4, p.z + p.ux * 2.4, 0) ? -1 : 1;
       const [gx, gz] = [p.x - p.uz * side * 0.95, p.z + p.ux * side * 0.95];
       const n = chance(gx, gz, 94) < 0.6 ? 2 : 3;
-      const list: Spot[] = [];
+      const list: Place[] = [];
       const turn = chance(gx, gz, 95) * 6.28;
       for (let k = 0; k < n; k++) {
         const a = turn + (k / n) * Math.PI * 2;
@@ -97,7 +109,7 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
       }
       if (list.length < 2) continue;
       groups++;
-      some(n, list);
+      together(list);
     }
   }
   // a line out of the door: back along the wall from it, one behind another
@@ -118,7 +130,7 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
       if (!best) continue;
       const w: { ux: number; uz: number; nx: number; nz: number } = best;
       const n = 3 + Math.floor(chance(s.x, s.z, 98) * 4);
-      const list: Spot[] = [];
+      const list: Place[] = [];
       for (let k = 0; k < n; k++) {
         const [x, z] = [s.x + w.nx * 0.75 + w.ux * (0.6 + k * 0.85), s.z + w.nz * 0.75 + w.uz * (0.6 + k * 0.85)];
         if (!free(x, z, 0.5)) break;
@@ -126,7 +138,7 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
       }
       if (list.length < 3) continue;
       lines++;
-      some(n, list);
+      together(list);
     }
   // on the grass: sat about, or stood, a few to a group
   if (!dark) {
@@ -148,7 +160,7 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
           const sat = chance(gx, gz, 104) < 0.72;
           const n = 2 + Math.floor(chance(gx, gz, 105) * 2.6);
           const ring = (sat ? 0.85 : 0.6) + n * 0.08;
-          const list: Spot[] = [];
+          const list: Place[] = [];
           for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2 + chance(gx, gz, 106 + k) * 0.5;
             const [x, z] = [gx + Math.cos(a) * ring, gz + Math.sin(a) * ring];
@@ -156,11 +168,14 @@ export function staysOf(chunk: Chunk, routes: CityRoute[], things: { table: Stan
           }
           if (list.length < 2) continue;
           picnics++;
-          some(n, list);
+          together(list);
         }
     }
   }
-  return out;
+  // (some of each, where there's not room for all of them: whole groups, in no order)
+  const turn = new Map<number, number>();
+  for (const p of out) if (!turn.has(p.party)) turn.set(p.party, chance(p.x, p.z, 111));
+  return out.sort((a, b) => turn.get(a.party)! - turn.get(b.party)! || a.party - b.party);
 }
 
 const here = new Map<string, { chunk: Chunk; who: Person[] }>();
@@ -199,7 +214,7 @@ export function keepStays(dt: number, x: number, z: number, dark: boolean) {
   if (!next || count >= STAY_ROOM) return;
   const things = laid.get(next.key) ?? { table: [], shelter: [], all: [] };
   const inside = (r: CityRoute | undefined): r is CityRoute => !!r && r.pts[0][0] >= next.x0 - 1 && r.pts[0][0] <= next.x0 + next.size + 1 && r.pts[0][1] >= next.z0 - 1 && r.pts[0][1] <= next.z0 + next.size + 1;
-  const spots = staysOf(next, Object.values(cityWalks.routes).filter(inside), things, dark).slice(0, Math.min(A_CHUNK, STAY_ROOM - count));
+  const spots = roomForAll(staysOf(next, Object.values(cityWalks.routes).filter(inside), things, dark), Math.min(A_CHUNK, STAY_ROOM - count));
   const who = spots.map((p) => {
     const w = blank(p.kind);
     w.home = [p.x, p.z, p.yaw];
