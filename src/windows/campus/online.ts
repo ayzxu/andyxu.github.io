@@ -52,7 +52,8 @@ export type OnlineOptions = {
   open?: (url: string) => Socketish;
   /** for waits between tries */
   later?: (f: () => void, seconds: number) => () => void;
-  /** the first room to try (picked at random, so visitors spread) */
+  /** the first room to try (the same one for everybody, so that two people
+      who come at once meet; the others are for when it's full) */
   firstRoom?: number;
   /** 0…1, for spreading out waits (so a dropped room isn't rushed all at once) */
   random?: () => number;
@@ -94,7 +95,7 @@ export class CampusOnline {
         const h = setTimeout(f, s * 1000);
         return () => clearTimeout(h);
       },
-      firstRoom: Math.floor(Math.random() * ROOMS),
+      firstRoom: 0,
       random: Math.random,
       ...options,
     };

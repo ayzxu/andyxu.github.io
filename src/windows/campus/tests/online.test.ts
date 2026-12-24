@@ -236,6 +236,20 @@ describe('online play', () => {
     expect(r.online.sample(2, out)).toBe(false);
   });
 
+  it('has everybody start in the same room, so they meet', () => {
+    for (let i = 0; i < 20; i++) {
+      const urls: string[] = [];
+      const open = (u: string) => {
+        urls.push(u);
+        return new FakeSocket(u);
+      };
+      const online = new CampusOnline({ url: 'https://campus.example.workers.dev/', open });
+      online.start();
+      online.stop();
+      expect(urls).toEqual(['wss://campus.example.workers.dev/room/0']);
+    }
+  });
+
   it('tries the next room when one is full, and rests when all are', () => {
     const r = setup(ROOMS - 1);
     r.online.start();

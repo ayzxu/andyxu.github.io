@@ -5,8 +5,8 @@ campus open sees everyone else walk, jump, jetpack and glide, trails and all.
 
 - `src/index.ts`: a Cloudflare Worker that sends each visitor's WebSocket to
   one of four rooms (`/room/0` … `/room/3`), and the rooms themselves, one
-  Durable Object each, up to 24 people. The page tries another room when one
-  is full.
+  Durable Object each, up to 24 people. Everyone starts in the first, so that
+  they meet; the page tries the next room when one is full.
 - `../../src/windows/campus/onlineProtocol.ts`: what's said, shared with the
   page. Only numbers (where you are, how you're moving); nobody types
   anything, so there's nothing to moderate. Both sides check and clamp them.
