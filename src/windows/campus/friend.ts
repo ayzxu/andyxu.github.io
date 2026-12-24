@@ -1,45 +1,32 @@
-/* friend — the one shootout against a friend this page can have on: the
-   connection (duel.ts) and the game (penalty.ts) put together, for the
-   window to show and start.
+/* friend — the one shootout against somebody else this page can have on: the
+   connection (duel.ts) and the game (penalty.ts) put together, and the
+   line for it (gotNext.ts), which is how you come to be in one.
 
    The place you've got in a match is remembered for as long as this tab's
    open, so a reload in the middle of one comes back to it. */
 
-import { DuelLink, newCode, type Rival } from './duel';
+import { DuelLink, type Rival } from './duel';
 import { isCode, isToken } from './duelProtocol';
-import { ONLINE_URL } from './online';
+import { matchOver, neverMind, playedBy } from './gotNext';
 import { duelAway, duelLeft, endPenalties, penalty, startDuel, subscribePenalty } from './penalty';
 
-/** Whether there's a room to play in at all */
-export const canInvite = !!ONLINE_URL;
-
-const listeners = new Set<() => void>();
-let version = 0;
-export const friendVersion = () => version;
-export function subscribeFriend(f: () => void) {
-  listeners.add(f);
-  return () => void listeners.delete(f);
-}
-function changed() {
-  version++;
-  listeners.forEach((f) => f());
-}
-
 /** Whoever's to be got ready for it: off your bike, out of any other game (the window's to do) */
-let ready: ((r: Rival) => void) | null = null;
-export function onFriend(f: ((r: Rival) => void) | null) {
+let ready: (() => void) | null = null;
+export function onSent(f: (() => void) | null) {
   ready = f;
 }
+/** You're wanted for a match: on foot, and out of whatever you were at */
+export const getReady = () => ready?.();
 
 /* Where you were, for a reload */
 const KEY = 'andyos-campus-duel-v1';
 /** a place is only kept so long after you've gone (s): no use going back later */
 const STILL = 45;
-type Kept = { code: string; me: string; host: boolean; at: number };
+type Kept = { code: string; me: string; at: number };
 function kept(): Kept | null {
   try {
     const k = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Partial<Kept> | null;
-    return k && isCode(k.code) && isToken(k.me) && typeof k.at === 'number' ? { code: k.code, me: k.me, host: !!k.host, at: k.at } : null;
+    return k && isCode(k.code) && isToken(k.me) && typeof k.at === 'number' ? { code: k.code, me: k.me, at: k.at } : null;
   } catch {
     return null;
   }
@@ -54,55 +41,84 @@ function keep(k: Kept | null) {
 }
 
 const was = kept();
+/** how long you've both got to take in how it ended, before whoever's waiting is brought on (s) */
+const TAKE_IT_IN = 7;
+let ending = 0;
+let playing = false;
+
 export const friend: DuelLink = new DuelLink(
   {
-    begin: (r) => {
-      if (penalty.rival !== r) ready?.(r);
+    begin: (r: Rival) => {
+      if (penalty.rival !== r) ready?.();
       startDuel(r);
       playing = true;
     },
     changed: () => {
       duelAway(friend.status === 'away');
       if (friend.status === 'full' || friend.status === 'lost') keep(null);
-      changed();
     },
-    left: () => {
-      duelLeft();
-      changed();
-    },
+    left: () => duelLeft(),
   },
   was ? { me: was.me } : {},
 );
-let playing = false;
-// (left the game, however: a race begun, B, the window closed. So you've left the match)
+
 subscribePenalty(() => {
-  if (!playing || penalty.rival === friend.rival) return;
-  playing = false;
-  leaveFriend();
+  if (!playing) return;
+  // (left the game, however: a race begun, B, the window closed. So you've left the match, and the line)
+  if (penalty.rival !== friend.rival) {
+    playing = false;
+    leaveMatch();
+    neverMind();
+    return;
+  }
+  // it's over: winner stays on, if anyone's waiting
+  if (penalty.phase !== 'over' || !penalty.winner) {
+    window.clearTimeout(ending);
+    ending = 0;
+  } else if (!ending) {
+    const won = penalty.winner === 'you';
+    ending = window.setTimeout(() => matchOver(won), TAKE_IT_IN * 1000);
+  }
 });
+
 let still = 0;
-export function joinFriend(code: string, host: boolean) {
-  friend.join(code, host);
-  keep({ code, me: friend.me, host, at: Date.now() });
+function join(code: string, first: boolean) {
+  friend.join(code, first);
+  keep({ code, me: friend.me, at: Date.now() });
   // still here: so a reload now comes back
   window.clearInterval(still);
   still = window.setInterval(() => {
     if (friend.status === 'off') window.clearInterval(still);
-    else keep({ code: friend.code, me: friend.me, host: friend.host, at: Date.now() });
+    else keep({ code: friend.code, me: friend.me, at: Date.now() });
   }, 4000);
 }
-/** Ask someone: a new code, and wait for them */
-export const inviteFriend = () => joinFriend(newCode(), true);
-export function leaveFriend() {
+function leaveMatch() {
+  window.clearTimeout(ending);
+  ending = 0;
   friend.leave();
   keep(null);
 }
-/** Out of the match and the game both */
-export function quitFriend() {
-  leaveFriend();
+/** Out of the match and off the pitch, but still in line */
+function comeOff() {
+  playing = false;
+  leaveMatch();
   if (penalty.rival) endPenalties();
 }
-/** The match a reload interrupted, if it was only just now */
-export function unfinished(): { code: string; host: boolean } | null {
-  return was && Date.now() - was.at < STILL * 1000 ? was : null;
+playedBy('penalty', {
+  go: (code, first) => {
+    // (winner stays on: from the last one straight to this)
+    comeOff();
+    join(code, first);
+  },
+  off: comeOff,
+});
+
+/** Out of it altogether: the match, the pitch and the line */
+export function quitMatch() {
+  comeOff();
+  neverMind();
+}
+/** The match a reload interrupted, if it was only just now: back to it */
+export function pickUp() {
+  if (was && friend.status === 'off' && Date.now() - was.at < STILL * 1000) join(was.code, false);
 }

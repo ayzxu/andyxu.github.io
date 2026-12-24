@@ -20,8 +20,10 @@ type Props = {
   onPress: () => void;
   onLift: () => void;
   onRematch: () => void;
-  /** your friend's left: play the computer instead */
+  /** whoever you were playing has left: play the computer instead */
   onComputer: () => void;
+  /** and back in line for somebody else */
+  onNext: () => void;
   onLeave: () => void;
   /** the result's up, with its buttons: the cursor's wanted */
   onOver?: () => void;
@@ -77,7 +79,7 @@ function Power() {
 function cue(touch: boolean): string {
   const { phase, turn, power, tapped, choosing, rival, waiting, away, hurry } = penalty;
   if (away) return '';
-  if (waiting && phase === 'set') return 'Waiting for your friend…';
+  if (waiting && phase === 'set') return 'Waiting for them to be ready…';
   if (hurry >= 0 && phase === 'set') return `${touch ? 'Run up' : 'Space to run up'}: ${hurry} s left`;
   if (choosing) return touch ? 'Push the stick to celebrate' : 'Celebrate: ← slide · ↑ leap · → aeroplane · ↓ ear';
   if (turn === 'you') {
@@ -91,11 +93,11 @@ function cue(touch: boolean): string {
   return touch ? 'As they shoot, tap the side it’s going' : 'As they shoot, press ← or → the way it’s going';
 }
 
-export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onLeave, onOver }: Props) {
+export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onNext, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribePenalty, penaltyVersion);
   if (!penalty.on) return null;
   const { kicks, banner, timing, phase, turn, winner, taker, number, replay, view, chip, way, rival, left, asked, away } = penalty;
-  const them_ = rival ? 'FRIEND' : 'PITT';
+  const them_ = rival ? 'RIVAL' : 'PITT';
   const over = phase === 'over';
   const you = goalsOf(kicks.you);
   const them = goalsOf(kicks.them);
@@ -108,7 +110,7 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onLe
   const decider = live ? matchKick() : null;
   const s = penaltyStats;
   // (whose face it is, under it: theirs in goal, or whoever's taking it)
-  const strip = phase !== 'walk' ? null : view === 'keeper' ? { n: 1, who: rival ? 'YOUR FRIEND' : 'OTTO', side: 'them' } : view === 'you' ? { n: YOU.number, who: YOU.name, side: 'us' } : view === 'you in goal' ? { n: 1, who: YOU.name, side: 'us' } : { n: number, who: rival ? 'YOUR FRIEND' : taker, side: 'them' };
+  const strip = phase !== 'walk' ? null : view === 'keeper' ? { n: 1, who: rival ? 'YOUR RIVAL' : 'OTTO', side: 'them' } : view === 'you' ? { n: YOU.number, who: YOU.name, side: 'us' } : view === 'you in goal' ? { n: 1, who: YOU.name, side: 'us' } : { n: number, who: rival ? 'YOUR RIVAL' : taker, side: 'them' };
   const keeping = view === 'keeper' || view === 'you in goal';
   return (
     <>
@@ -123,7 +125,7 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onLe
         <div
           className="campus-pen-bug"
           role="status"
-          aria-label={`Penalty shootout: you ${you} from ${kicks.you.length}, ${rival ? 'your friend' : 'them'} ${them} from ${kicks.them.length}, ${round > KICKS ? 'sudden death' : `round ${round} of ${KICKS}`}`}
+          aria-label={`Penalty shootout: you ${you} from ${kicks.you.length}, ${rival ? 'your rival' : 'them'} ${them} from ${kicks.them.length}, ${round > KICKS ? 'sudden death' : `round ${round} of ${KICKS}`}`}
         >
           <div data-side="us" data-up={mine && live ? 'yes' : undefined}>
             <b>CMU</b>
@@ -169,7 +171,7 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onLe
           <div key={view} className="campus-pen-wipe" aria-hidden />
         </>
       )}
-      {!over && !replay && away && <p className="campus-pen-away" role="status">Your friend’s connection dropped. Waiting for them…</p>}
+      {!over && !replay && away && <p className="campus-pen-away" role="status">Their connection dropped. Waiting for them…</p>}
       {!over && (now || (mine && live)) && (
         <div className="campus-pen-foot">
           {now && <p className="campus-pen-now">{now}</p>}
@@ -220,7 +222,7 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onLe
       {over && (
         <div className="campus-panel campus-hoops-final campus-pen-final" role="dialog" aria-label="Shootout over">
           <CursorFree free={onOver} />
-          <strong data-tone={winner === 'you' ? 'good' : winner ? 'bad' : undefined}>{winner === 'you' ? 'You win the shootout' : winner ? (rival ? 'Your friend wins the shootout' : 'They win the shootout') : 'Your friend left'}</strong>
+          <strong data-tone={winner === 'you' ? 'good' : winner ? 'bad' : undefined}>{winner === 'you' ? 'You win the shootout' : winner ? (rival ? 'Your rival wins the shootout' : 'They win the shootout') : 'Your rival left'}</strong>
           <span className="campus-hoops-final-score">
             {you} – {them}
           </span>
@@ -229,14 +231,19 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onLe
           </span>
           {rival && winner && (
             <span className="campus-pen-again" role="status">
-              {left ? 'Your friend has left' : away ? 'Your friend’s connection dropped' : asked ? 'Asked for another. Waiting for your friend…' : rival.again ? 'Your friend wants another' : ''}
+              {left ? 'They’ve left' : away ? 'Their connection dropped' : asked ? 'Asked for another. Waiting for them…' : rival.again ? 'They want another' : ''}
             </span>
           )}
           <div className="campus-race-buttons">
             {left ? (
-              <button type="button" className="mac-button default" onClick={onComputer}>
-                Play the computer
-              </button>
+              <>
+                <button type="button" className="mac-button default" onClick={onNext}>
+                  Got next
+                </button>
+                <button type="button" className="mac-button" onClick={onComputer}>
+                  Play the computer
+                </button>
+              </>
             ) : (
               <button type="button" className="mac-button default" aria-disabled={asked || undefined} onClick={onRematch}>
                 {rival ? 'Rematch' : 'Again'}

@@ -46,8 +46,8 @@ const PRINTS: Print[] = [
   // the fronts
   { word: 'TARTANS', ink: '#ffffff' },
   { word: 'PITT', ink: '#ffc72c' },
-  // someone you've asked to play you
-  { name: 'FRIEND', number: 10, ink: '#ffc72c' },
+  // whoever you're playing, off campus
+  { name: 'RIVAL', number: 10, ink: '#ffc72c' },
 ];
 const FRONT_US = 13;
 const FRONT_THEM = 14;

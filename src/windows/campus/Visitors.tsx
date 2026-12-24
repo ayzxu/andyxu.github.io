@@ -13,7 +13,8 @@ import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { WingTrail } from './wingTrail';
 import { standAt } from './world';
 import { clearedAt } from './keepOff';
-import { CampusOnline, ONLINE_URL, stateOf } from './online';
+import { campusRoom } from './gotNext';
+import { stateOf } from './online';
 import { penalty } from './penalty';
 import { mapBlips } from './campusMap';
 import { seated } from './ferris';
@@ -59,7 +60,7 @@ const at = new THREE.Vector3();
 const hips = new THREE.Vector3();
 
 export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>; hud: React.RefObject<HudEls> }) {
-  const online = useMemo(() => (ONLINE_URL ? new CampusOnline({ url: ONLINE_URL }) : null), []);
+  const online = campusRoom;
   // in the room while the campus is open and the tab is in view
   useEffect(() => {
     if (!online) return;

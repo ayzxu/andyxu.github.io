@@ -11,7 +11,27 @@
                     {"t":"s","id","s": State}
                     {"t":"bye","id"}
                     {"t":"full"}                   no room here, try another
+
+   And who's got next. Anyone can get in line for a game at one of the
+   courts, wherever they are on campus, and everyone's told who's waiting and
+   who's playing. When there are enough (or two or more would sooner start,
+   with the computer making up the numbers) the room gives them a match of
+   their own to go to (duelProtocol.ts). Winner stays on, if anyone's waiting.
+
+   Visitor → room:  {"n": court}                  I've got next there (−1: never mind)
+                    {"g": 1}                      start with whoever's here
+                    {"e": 0|1}                    our match is over: I lost, or won
+   Room → visitor:  {"t":"next","c":[[court,[waiting ids],[playing ids]]…]}
+                    {"t":"go","c":court,"code","ids":[…]}   off you go
 */
+
+import { isCode } from './duelProtocol';
+
+/** The courts there's a line for, by number (they travel as numbers: only ever add to the end) */
+export const COURTS = ['penalty', 'volley', 'hoops', 'tennis', 'spike', 'chess'] as const;
+export type Court = (typeof COURTS)[number];
+/** How many a full game is, at each */
+export const PLACES: Record<Court, number> = { penalty: 2, volley: 4, hoops: 4, tennis: 2, spike: 4, chess: 2 };
 
 /** Where a visitor is and how they move, as numbers in this order */
 export const S = {
@@ -101,8 +121,15 @@ export type FromRoom =
   | { t: 'join'; id: number; look: number }
   | { t: 's'; id: number; s: State }
   | { t: 'bye'; id: number }
-  | { t: 'full' };
+  | { t: 'full' }
+  | { t: 'next'; c: Line[] }
+  | { t: 'go'; c: number; code: string; ids: number[] };
 
+/** A court's line: which court, who's waiting (first in line first), and who's playing */
+export type Line = [court: number, waiting: number[], playing: number[]];
+
+const isCourt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < COURTS.length;
+const idsOf = (v: unknown): number[] => (Array.isArray(v) ? v.slice(0, ROOM_SIZE).filter(isId) : []);
 const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1e9;
 const isLook = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < LOOKS;
 
@@ -138,18 +165,36 @@ export function readFromRoom(text: string): FromRoom | null {
       return isId(o.id) ? { t: 'bye', id: o.id } : null;
     case 'full':
       return { t: 'full' };
+    case 'next': {
+      if (!Array.isArray(o.c)) return null;
+      const c: Line[] = [];
+      for (const l of o.c.slice(0, COURTS.length)) if (Array.isArray(l) && isCourt(l[0])) c.push([l[0], idsOf(l[1]), idsOf(l[2])]);
+      return { t: 'next', c };
+    }
+    case 'go':
+      return isCourt(o.c) && isCode(o.code) ? { t: 'go', c: o.c, code: o.code, ids: idsOf(o.ids) } : null;
     default:
       return null;
   }
 }
 
-/** What a visitor said, checked: their state, or null to ignore it */
-export function readFromVisitor(text: string): State | null {
+/** What a visitor says: how they are now, or about the line for a game */
+export type FromVisitor = { s: State } | { n: number } | { g: 1 } | { e: 0 | 1 };
+
+/** What a visitor said, checked; or null if it makes no sense */
+export function readFromVisitor(text: string): FromVisitor | null {
   if (text.length > MAX_MESSAGE) return null;
+  let m: unknown;
   try {
-    const m = JSON.parse(text) as { s?: unknown } | null;
-    return m && typeof m === 'object' ? cleanState(m.s) : null;
+    m = JSON.parse(text);
   } catch {
     return null;
   }
+  if (!m || typeof m !== 'object') return null;
+  const o = m as Record<string, unknown>;
+  if ('n' in o) return o.n === -1 || isCourt(o.n) ? { n: o.n as number } : null;
+  if ('g' in o) return o.g === 1 ? { g: 1 } : null;
+  if ('e' in o) return o.e === 0 || o.e === 1 ? { e: o.e } : null;
+  const s = cleanState(o.s);
+  return s && { s };
 }

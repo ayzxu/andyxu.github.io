@@ -1,24 +1,21 @@
 /* duel — a penalty shootout against a friend: the connection to the match
    room (server/campus-online, Match), and what's been heard from them.
 
-   One of you makes a code and sends it (a link that opens the campus and
-   joins); whoever opens it is the other. penalty.ts plays it, with `Rival`
+   The campus's room sends the two of you to a match of your own, by its code
+   (gotNext.ts: you were next in line). penalty.ts plays it, with `Rival`
    where the computer would be: it says what you do (`say`), and reads what
    they've done from `got`, each about the kick it says it is. Here that's
    carried: joined, kept alive, tried again when it drops (your place is
    kept a while), and timed, so the game knows how far away they are.
 
-   Nothing's sent till you ask someone to play, or follow their link; and
-   then only what duelProtocol.ts has. */
+   Nothing's sent till you've got next; and then only what duelProtocol.ts
+   has. */
 
 import {
-  CODE_LENGTH,
-  CODE_LETTERS,
   GRACE,
   PING,
   PING_EVERY,
   PONG,
-  isCode,
   readFromMatch,
   type FromMatch,
   type Move,
@@ -94,20 +91,6 @@ export function forgetMoves(r: Rival) {
   Object.assign(r.got, { line: null, run: null, ran: 0, kick: null, dive: null, by: null, res: null, yay: null });
 }
 
-/** A new code, for a link nobody'll guess */
-export function newCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(CODE_LENGTH));
-  // (32 letters: no letter's likelier than another)
-  return Array.from(bytes, (b) => CODE_LETTERS[b % CODE_LETTERS.length]).join('');
-}
-/** The link that joins it */
-export const inviteLink = (code: string) => `${window.location.origin}${import.meta.env.BASE_URL}cmu/?shootout=${code}`;
-/** The code in a link's query, if there's one (however it's been typed) */
-export function invitedTo(q: URLSearchParams): string | null {
-  const code = (q.get('shootout') ?? '').trim().toUpperCase();
-  return isCode(code) ? code : null;
-}
-
 /** 'off' · 'calling' the room · 'waiting' for them · 'on' · 'away': one of you has dropped out, for now · 'left' · 'full': two in there already · 'lost': the room can't be reached */
 export type DuelStatus = 'off' | 'calling' | 'waiting' | 'on' | 'away' | 'left' | 'full' | 'lost';
 
@@ -140,7 +123,7 @@ const TRIES = [0.4, 1, 2, 3, 4, 5, 5];
 export class DuelLink {
   status: DuelStatus = 'off';
   code = '';
-  /** you made the code (the one who's waiting), rather than followed it */
+  /** you were first in line */
   host = false;
   readonly rival: Rival;
 

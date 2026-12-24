@@ -267,14 +267,10 @@ describe('what the two of them say', () => {
     expect(readFromMatch('{"t":"duel","me":2,"here":[true,true],"game":0,"kicks":["",""]}')).toBeNull();
   });
 
-  it('has a code that’s easy to read out, in a link that’s checked', async () => {
-    const { D } = await player();
-    const codes = new Set(Array.from({ length: 200 }, () => D.newCode()));
-    expect(codes.size).toBe(200);
-    for (const c of codes) expect(isCode(c)).toBe(true);
+  it('has codes that nothing in them looks like something else', () => {
     for (const c of 'IO01') expect(CODE_LETTERS).not.toContain(c);
-    expect(D.invitedTo(new URLSearchParams('shootout=abc234'))).toBe('ABC234');
-    for (const q of ['', 'shootout=', 'shootout=ABC', 'shootout=ABCDE0', 'shootout=<b>hi</b>']) expect(D.invitedTo(new URLSearchParams(q))).toBeNull();
+    expect(isCode('ABC234')).toBe(true);
+    for (const c of ['', 'ABC', 'ABCDE0', 'abc234', 'ABC2345', 7]) expect(isCode(c)).toBe(false);
   });
 });
 

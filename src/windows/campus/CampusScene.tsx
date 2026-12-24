@@ -116,6 +116,7 @@ import { pushView } from './pushers';
 import { FieldGoal } from './FieldGoal';
 import { GoalNets } from './GoalNets';
 import { PenaltyFx, PenaltyStep } from './PenaltyFx';
+import { NextSigns } from './NextSigns';
 import { PenaltyStadium } from './PenaltyStadium';
 import { stands } from './stands';
 import { SPOT, kickWay, penalty, subscribePenalty, yourKickT } from './penalty';
@@ -348,6 +349,7 @@ export default function CampusScene({
       <CarFx player={player} light={light} modern={modern} effects={reducedMotion ? 0 : graphics.fovEffects} inside={graphics.view === 'eyes'} />
       <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} still={reducedMotion} />
       <Visitors player={player} hud={hud} />
+      <NextSigns />
       <Guide player={player} garage={garage} touch={touch} modern={modern} />
       <Ballgames player={player} onNearCourt={onNearCourt} />
       <CourtFx player={player} />

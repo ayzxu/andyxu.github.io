@@ -60,9 +60,9 @@ import { endSpike, rematchSpike, spike, spikeNear, startSpike, subscribeSpike } 
 import { SpikeHud } from './SpikeHud';
 import { endPenalties, penalty, penaltyButton, penaltyNear, rematchPenalties, startPenalties, subscribePenalty } from './penalty';
 import { PenaltyHud } from './PenaltyHud';
-import { FriendPanel } from './FriendPanel';
-import { invitedTo } from './duel';
-import { canInvite, friend, inviteFriend, joinFriend, leaveFriend, onFriend, quitFriend, subscribeFriend, unfinished } from './friend';
+import { NextPanel } from './NextPanel';
+import { onSent, pickUp, quitMatch } from './friend';
+import { COURT_LABEL, callNext, hasLine, lineAt, neverMind, nextVersion, onCalled, subscribeNext, yourCourt } from './gotNext';
 import { endVolley, rematchVolley, startVolley, subscribeVolley, volley, volleyNear } from './volleyGame';
 import { VolleyHud } from './VolleyHud';
 import type { NearCourt } from './Ballgames';
@@ -504,8 +504,6 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   }, [boot]);
   // a shared link opens on its view (read once, as the window opens)
   const [opening] = useState(() => readSharedView(launchQuery));
-  // a friend's asked you to play penalties
-  const [invite] = useState(() => invitedTo(launchQuery));
   // a link to a painted Fence opens in front of it
   const [sharedFence] = useState(() => decodePaint(launchQuery.get('fence')));
   const [first] = useState(() => {
@@ -571,7 +569,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       endVolley();
       endSpike();
       endPenalties();
-      leaveFriend();
+      quitMatch();
       leaveTopple();
       if (kick.phase !== 'off') leaveKick();
       if (trial.phase !== 'off') leaveTrial();
@@ -587,8 +585,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const playingVolley = useSyncExternalStore(subscribeVolley, () => volley.on);
   const playingSpike = useSyncExternalStore(subscribeSpike, () => spike.on);
   const takingPenalties = useSyncExternalStore(subscribePenalty, () => penalty.on);
-  /** a match with a friend, being set up (friend.ts) */
-  const inviting = useSyncExternalStore(subscribeFriend, () => friend.status !== 'off' && friend.status !== 'on');
+  /** in line for a game with whoever's here (gotNext.ts) */
+  useSyncExternalStore(subscribeNext, nextVersion);
+  const inLine = yourCourt();
   /** what a shootout's button does now ('' : nothing) */
   const penaltyDoes = useSyncExternalStore(subscribePenalty, penaltyButton);
   const penaltyKicking = useSyncExternalStore(subscribePenalty, () => penalty.on && penalty.turn === 'you' && !penalty.replay && (penalty.phase === 'set' || penalty.phase === 'run'));
@@ -1135,8 +1134,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     setTourAt(null);
     focusView();
   };
-  /** A friend's come to play penalties: whatever you were at, on foot now */
-  const readyForFriend = () => {
+  /** It's your turn on court: whatever you were at, on foot now */
+  const readyToPlay = () => {
     const s = player.current;
     if (shooting) leavePhoto();
     if (seated) standUp();
@@ -1154,32 +1153,46 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     setPanel(null);
     focusView();
   };
-  const readyRef = useRef(readyForFriend);
-  readyRef.current = readyForFriend;
+  const readyRef = useRef(readyToPlay);
+  readyRef.current = readyToPlay;
   useEffect(() => {
-    onFriend(() => readyRef.current());
-    // a friend's link opens straight into it (or a reload, back into one)
-    // (once you can see it: they'd only be stood waiting for you)
+    onSent(() => readyRef.current());
+    // (a reload in the middle of a match: back to it, once you can see it)
     const go = () => {
       if (boot.get().stage !== 'ready') return;
       stop();
-      launchQuery.delete('shootout');
-      const was = invite ? null : unfinished();
-      if (!canInvite || friend.status !== 'off') return;
-      if (invite) joinFriend(invite, false);
-      else if (was) joinFriend(was.code, was.host);
+      pickUp();
     };
     const stop = boot.subscribe(go);
     const t = window.setTimeout(go);
     return () => {
       window.clearTimeout(t);
       stop();
-      onFriend(null);
+      onSent(null);
     };
-  }, [boot, invite]);
-  const playFriend = () => {
-    setPanel(null);
-    inviteFriend();
+  }, [boot]);
+  // somebody's waiting for a game: said once, to anyone who isn't in one
+  const calledRef = useRef<(court: Parameters<typeof lineAt>[0]) => void>(() => {});
+  calledRef.current = (court) => {
+    if (!inGame && race === 'off' && !shooting) setNote(`Someone’s got next at ${COURT_LABEL[court]}. Go and join them`);
+  };
+  useEffect(() => {
+    onCalled((court) => calledRef.current(court));
+    return () => onCalled(null);
+  }, []);
+  /** Back in line where you've just been playing */
+  const backInLine = () => {
+    const court = yourCourt();
+    quitMatch();
+    if (court) callNext(court);
+    focusView();
+  };
+  /** In line at the court you're by, or out of it */
+  const gotNext = () => {
+    if (!nearCourt || !hasLine(nearCourt)) return;
+    if (inLine === nearCourt) neverMind();
+    else callNext(nearCourt);
+    focusView();
   };
   const leaveHoops = () => {
     endMatch();
@@ -1190,10 +1203,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
     backToView();
   };
-  /** Your friend's gone: the same again, against the computer */
+  /** Whoever you were playing's gone: the same again, against the computer */
   const playComputer = () => {
     const g = penalty.goal;
-    quitFriend();
+    quitMatch();
     if (g) startPenalties(g.x + g.ox * 14, g.z + g.oz * 14);
   };
   /** The shootout's button: run up, then held for the power; and let go of */
@@ -1375,13 +1388,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /* --- Kit's guide: on a first visit, a moment after the campus opens ------------ */
   useEffect(() => {
     // (not when a link opened on a view or a Fence: they came to see that)
-    if (opening || sharedFence || invite || guideSeen()) return;
+    if (opening || sharedFence || guideSeen()) return;
     const t = window.setTimeout(() => {
       const s = player.current;
       if (s.mode === 'walk' && !photo.on && !s.seat && !aboard()) startGuide(s);
     }, 1600);
     return () => window.clearTimeout(t);
-  }, [opening, sharedFence, invite]);
+  }, [opening, sharedFence]);
   // closed part way: it shows again next time
   useEffect(() => () => resetGuide(), []);
   // a panel open, photo mode or the chess table: she waits
@@ -1758,7 +1771,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         if (!e.repeat) openPanel('garage');
         return;
       case 'KeyN':
-        // (the turbo, held, in a sports car: the scene reads it)
+        // (the turbo, held, in a sports car: the scene reads it; on foot by a court, you've got next)
+        if (s.mode === 'walk') {
+          if (!e.repeat && !inGame) gotNext();
+          return;
+        }
         s.keys.add('KeyN');
         return;
       case 'KeyU':
@@ -1953,7 +1970,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             nearCar && race === 'off' && !inGame ? 'E take the car' : nearWheel && race === 'off' && !inGame && !toppling ? 'E ride the Ferris wheel' : '',
             nearPark && !nearCar && race === 'off' && !inGame ? 'E get on a skateboard' : '',
             jetOn && !inGame ? 'Shift in the air to glide' : '',
-            inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}` : '',
+            inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}${hasLine(nearCourt) ? ` · N got next` : ''}` : '',
             nearField && kicking === 'off' && race === 'off' && !inGame ? 'K kick a field goal' : '',
             nearTrack && !toppling && race === 'off' && !inGame ? `${keyLabel(TOPPLE_KEY)} run Tartan Topple` : '',
             nearChess && !inGame ? 'C play chess' : '',
@@ -2091,9 +2108,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       {inGame ? 'Leave game' : nearCourt ? `Play ${COURT_NAME[nearCourt]}` : ''}
     </button>
   );
-  const friendButton = canInvite && !inviting && !takingPenalties && race === 'off' && (
-    <button type="button" className="mac-button" onClick={playFriend}>
-      Play a friend
+  /** who's waiting at the court you're by */
+  const nextHere = nearCourt && hasLine(nearCourt) ? lineAt(nearCourt) : null;
+  const nextButton = mode === 'walk' && race === 'off' && !inGame && nextHere && (
+    <button type="button" className={`mac-button${nextHere.waiting && inLine !== nearCourt ? ' default' : ''}`} aria-pressed={inLine === nearCourt} onClick={gotNext}>
+      {inLine === nearCourt ? 'In line' : 'Got next'}
+      {nextHere.waiting > 0 && ` · ${nextHere.waiting} of ${nextHere.places}`}
+      {cap('KeyN')}
     </button>
   );
   const chessButton = mode === 'walk' && nearChess && (
@@ -2239,7 +2260,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </>
   );
   // (these stay out of the menu)
-  const here = (touch ? [boardButton, paintButton, !onFerris && wheelButton, !inGame && gameButton, !inGame && nearCourt === 'penalty' && friendButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton] : [paintButton, takeCarButton, wheelButton, boardButton, gameButton, !inGame && nearCourt === 'penalty' && friendButton, chessButton, kickButton, toppleButton, race !== 'off' && raceButton, mode === 'fly' && flyButton])
+  const here = (touch ? [boardButton, paintButton, !onFerris && wheelButton, !inGame && gameButton, nextButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton] : [paintButton, takeCarButton, wheelButton, boardButton, gameButton, nextButton, chessButton, kickButton, toppleButton, race !== 'off' && raceButton, mode === 'fly' && flyButton])
     .filter(Boolean)
     .map((b, i) => <Fragment key={i}>{b}</Fragment>);
   const helpButton = (
@@ -2424,7 +2445,6 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 {!touch && jetButton}
                 {tourButton}
                 {(touch || race === 'off') && raceButton}
-                {friendButton}
                 {garageButton}
                 {closetButton}
                 {photoButton}
@@ -2434,7 +2454,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
               </div>
             )}
 
-            {inviting && !panel && !inGame && race === 'off' && tourAt === null && <FriendPanel touch={touch} />}
+            {inLine && !panel && !inGame && race === 'off' && tourAt === null && <NextPanel />}
 
             {tourAt !== null && TOUR[tourAt] && (
               <div className="campus-panel campus-tour" id="campus-tour" role="dialog" aria-label="Andy's tour">
@@ -3058,7 +3078,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {playingTennis && !shooting && <TennisHud touch={touch} onRematch={again(rematchTennis)} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={again(rematchVolley)} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onLeave={leaveHoops} onOver={freeCursor} />}
-        {takingPenalties && !shooting && <PenaltyHud touch={touch} onPress={pressPenalty} onLift={liftPenalty} onRematch={again(rematchPenalties)} onComputer={again(playComputer)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {takingPenalties && !shooting && <PenaltyHud touch={touch} onPress={pressPenalty} onLift={liftPenalty} onRematch={again(rematchPenalties)} onComputer={again(playComputer)} onNext={backInLine} onLeave={leaveHoops} onOver={freeCursor} />}
 
         {mode === 'walk' && jetOn && !panel && !shooting && (
           <div

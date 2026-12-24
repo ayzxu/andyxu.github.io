@@ -21,7 +21,7 @@ describe('what the room accepts', () => {
     expect(text.length).toBeLessThan(MAX_MESSAGE);
     s[S.flags] = FLAG.shown;
     const back = readFromVisitor(JSON.stringify({ s }));
-    expect(back?.[S.x]).toBeCloseTo(-BOUND + 0.01, 2);
+    expect(back && 's' in back && back.s[S.x]).toBeCloseTo(-BOUND + 0.01, 2);
   });
 
   it('takes a good state, rounded', () => {
@@ -54,6 +54,12 @@ describe('what the room accepts', () => {
     expect(readFromVisitor('{')).toBeNull();
     expect(readFromVisitor(JSON.stringify({ s: still(), pad: 'x'.repeat(1000) }))).toBeNull();
     expect(readFromVisitor('null')).toBeNull();
+    // (in line for a game: a court there is, or none)
+    expect(readFromVisitor('{"n":1}')).toEqual({ n: 1 });
+    expect(readFromVisitor('{"n":-1}')).toEqual({ n: -1 });
+    expect(readFromVisitor('{"g":1}')).toEqual({ g: 1 });
+    expect(readFromVisitor('{"e":0}')).toEqual({ e: 0 });
+    for (const bad of ['{"n":99}', '{"n":1.5}', '{"n":"1"}', '{"g":2}', '{"e":2}', '{}']) expect(readFromVisitor(bad), bad).toBeNull();
   });
 
   it('checks what the room says', () => {

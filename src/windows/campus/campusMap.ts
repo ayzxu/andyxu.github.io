@@ -279,7 +279,7 @@ export function wayTo(x: number, z: number, tx: number, tz: number): string {
 /** What the maps can't tell from you alone: everyone else on campus just now
     (Visitors.tsx keeps that, while there's a map open to want it), and which
     way the camera's looking (CampusScene.tsx; radians, as `facing`) */
-export const mapBlips = { open: 0, others: [] as { x: number; z: number }[], look: 0 };
+export const mapBlips = { open: 0, others: [] as { x: number; z: number }[], next: [] as { x: number; z: number }[], look: 0 };
 
 /* --- The one in the corner ------------------------------------------------------------- */
 

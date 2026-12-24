@@ -1418,7 +1418,7 @@ function decide(v: Verdict) {
     if (goal) say(penalty.chip ? 'Panenka!' : now.wood ? 'In off the woodwork!' : 'GOAL!', 'big');
     else say(v === 'saved' ? 'Saved!' : v === 'post' ? 'Off the woodwork!' : v === 'over' ? 'Over the bar!' : 'Wide!', 'bad');
   } else {
-    if (goal) say(penalty.rival ? 'Your friend scores' : `${penalty.taker} scores`, 'bad');
+    if (goal) say(penalty.rival ? 'They score' : `${penalty.taker} scores`, 'bad');
     else say(v === 'saved' ? 'WHAT A SAVE!' : v === 'post' ? 'Off the woodwork!' : v === 'over' ? 'Over the bar!' : 'Wide!', 'big');
   }
   penalty.winner = winnerOf(penalty.kicks.you, penalty.kicks.them);
@@ -1500,7 +1500,7 @@ function finish(winner: Side | null) {
   }
   erupt(won ? 'us' : 'them', 1);
   if (won) stands.tape = 0;
-  say(won ? 'You win the shootout!' : penalty.rival ? 'Your friend wins the shootout' : 'They win the shootout', won ? 'big' : 'bad');
+  say(won ? 'You win the shootout!' : penalty.rival ? 'They win the shootout' : 'They win the shootout', won ? 'big' : 'bad');
 }
 
 /* --- Putting everything where it is ---------------------------------------------------------------- */

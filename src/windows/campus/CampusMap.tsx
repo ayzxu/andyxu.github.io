@@ -147,6 +147,8 @@ function drawBlips(g: CanvasRenderingContext2D, v: MapView, w: number, h: number
     g.stroke();
   };
   for (const o of mapBlips.others) dot(o.x, o.z, 5.5, '#5cc8ff');
+  // (somebody's got next there)
+  for (const o of mapBlips.next) dot(o.x, o.z, 8, '#ffc72c');
   if (s.mode !== 'ride' && !s.ride.gone) drawRide(g, ...toScreen(v, w, h, s.ride.x, s.ride.z));
   if (picked) {
     const [px, py] = toScreen(v, w, h, picked.x, picked.z);
