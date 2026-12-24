@@ -23,6 +23,15 @@ their heads.
   kept or logged. Four in a row, then one every two seconds. Anyone who'd
   rather not see it can turn it off (Settings, Chat from other people).
 - `../../src/windows/campus/online.ts` and `Visitors.tsx`: the page's side.
+- Somebody whose page is out of sight (another tab, another window over it) is
+  still on campus: left stood where they were, with AFK over their head, and out
+  of any line they were in till they're back. They're gone when the page is
+  shut, two and a half minutes after it's last heard from, or in half an hour.
+- A page may have been open since before the last deploy. `VERSION` (in
+  `onlineProtocol.ts`) is what each says it speaks as it joins: **add one
+  whenever a change to what's said would leave an older page making no sense**.
+  Older pages are then told, and say "Reload to see who's here", where they'd
+  otherwise be let go and be straight back, over and over.
 - The rooms keep the lines, too: anyone can say they've got next at a court,
   everyone's told who's waiting and who's playing, and when there are enough
   (or two or more would sooner start) the room gives them a match's code.
@@ -32,19 +41,21 @@ their heads.
   keeps a shootout's score, holds the place of someone who drops out for 25
   seconds, and starts a rematch when everyone's asked. What's said is in
   `../../src/windows/campus/duelProtocol.ts`; the page's side is `gotNext.ts`
-  there, with `duel.ts` for penalties, and `squad.ts` and `volleyNet.ts` for
-  volleyball. It keeps the score and a throwaway token each, till they've gone.
+  there, with `duel.ts` for penalties, and `squad.ts` and `together.ts` for
+  the games on a court (`volleyNet.ts`, `hoopsNet.ts`). It keeps the score and a throwaway token each, till they've gone.
 
 What the room keeps: each open connection's random id, look, latest pose and
 outfit, and a salted hash of its address, gone when it closes. No names,
-no addresses, no logs, nothing anyone's said. A connection may send 32 messages a second (the page
-sends a dozen while moving, up to 21 or so in the thick of something, 1
-standing still, and 1 every 5 seconds with nobody else there); past that the extra are dropped,
-and after five such seconds it's let go. Anything that isn't what the page
-would send (not text, too long, not a pose) closes the connection at once, as does sending
-nothing for 30 seconds (the page sends while it's in view and leaves when
-it's hidden). At most three connections from one address share a room; a
-fourth is sent on to the next room. Only pages on the domains in
+no addresses, no logs, nothing anyone's said. A connection may send 32
+messages a second (the page sends a dozen while moving, up to 21 or so in the
+thick of something, 1 standing still, 1 every 5 seconds with nobody else
+there, and 1 every 20 while it's out of sight); past that the extra are
+dropped, and after five such seconds, near enough in a row, it's let go.
+Anything that isn't what the page would send (not text, too long, not a pose)
+closes the connection at once, as does sending nothing for 30 seconds (150, if
+it's said the page is out of sight). At most eight connections from one
+address share a room, so that a house or a hall of residence isn't split up; a
+ninth is sent on to the next room. Only pages on the domains in
 `ALLOWED_ORIGINS` (wrangler.toml) can connect, which keeps other sites out
 but not a script that claims to be one of them: the limits above are what
 stop those from filling the rooms.

@@ -28,14 +28,14 @@ import { FITS, type Closet } from './closet';
 import { othersThrows } from './contact';
 import { initialRide, type RideState } from './drive';
 import { GhostRide } from './ghostRide';
-import { ghostly, ghostOf, makeLight, placeLight } from './ghosts';
+import { ghostly, ghostOf, makeAfk, makeLight, placeAfk, placeLight } from './ghosts';
 import { Particles } from './particles';
-import { CAR, HAS, newPose, RIDE, type Pose } from './pose';
+import { CAR, copyPose, HAS, newPose, RIDE, type Pose } from './pose';
 import { RideTrail } from './Ride';
 import { SkidMarks } from './skids';
 import { sportsBody } from './trafficSim';
 import type { Garage } from './vehicle';
-import { BODIES, jointsOf, readWear, readYou, wearOf, yourself } from './yourself';
+import { BODIES, jointsOf, leftStanding, onFoot, readWear, readYou, wearOf, yourself } from './yourself';
 import type { HudEls } from './CampusScene';
 import { ROOM_SIZE } from './onlineProtocol';
 
@@ -66,6 +66,8 @@ type Shown = {
   trails: [WingTrail, WingTrail];
   /** over their head, a long way off */
   light: THREE.Sprite;
+  /** and this, if nobody's looking at their page */
+  afk: THREE.Sprite;
   /** the MakeHuman body, once loaded: its outfit, row in the crowd, and rest pose; and what they had on when it was put on */
   body: { model: number; row: number; rest: FigureRest } | null;
   worn: string;
@@ -83,17 +85,29 @@ const turned = new THREE.Quaternion();
 
 export function Visitors({ player, hud, closet, garage, modern }: { player: React.RefObject<PlayerState>; hud: React.RefObject<HudEls>; closet: Closet; garage: Garage; modern: boolean }) {
   const online = campusRoom;
-  // in the room while the campus is open and the tab is in view
+  /** you, this frame; and the last time you were stood doing nothing */
+  const mine = useMemo(() => newPose(), []);
+  const stood = useMemo(() => newPose(), []);
+  // in the room while the campus is open. With the page out of sight (another
+  // tab, or a window right over it) nothing's drawn, but you haven't gone
+  // anywhere: you're left stood there, till you're back
   useEffect(() => {
     if (!online) return;
-    const sync = () => (document.hidden ? online.stop() : online.start());
+    const sync = () => {
+      if (!document.hidden) {
+        online.start();
+        online.away(null);
+      } else if (mine.at) online.away(leftStanding(mine, !!player.current && !!onFoot(player.current), stood, online.now));
+      // (not so much as a frame of you yet)
+      else online.stop();
+    };
     sync();
     document.addEventListener('visibilitychange', sync);
     return () => {
       document.removeEventListener('visibilitychange', sync);
       online.stop();
     };
-  }, [online]);
+  }, [online, player, mine, stood]);
   // (what you've got on, for theirs)
   useEffect(() => online?.wear(wearOf(closet, garage)), [online, closet, garage]);
 
@@ -143,7 +157,6 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
     };
   }, [group]);
 
-  const mine = useMemo(() => newPose(), []);
   const clock = useRef(0);
   const said = useRef('');
   const { camera } = useThree();
@@ -156,6 +169,7 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
     // (after Runner and the rides, so as you're drawn this frame)
     if (s && readYou(s, online.now, mine)) {
       if (youWriting()) mine.flags |= HAS.typing;
+      if (onFoot(s) === false && !(mine.flags & ~HAS.pack)) copyPose(mine, stood);
       if (online.offer(mine)) yourself.jumped = false;
     }
 
@@ -185,7 +199,7 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
       if (!v) {
         if (!p.track.latest) continue;
         v = meet(p, map, left);
-        group.add(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light, v.ball);
+        group.add(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light, v.afk, v.ball);
         map.set(p.id, v);
       }
       const { pose, rig } = v;
@@ -211,8 +225,10 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
         // (their light: not over a game you're in)
         if (visible && !arena.on) placeLight(v.light, h.x, h.y + 0.3, h.z, far, tall);
         else v.light.visible = false;
+        if (visible && p.away && !arena.on) placeAfk(v.afk, h.x, h.y - 0.1, h.z, far, tall);
+        else v.afk.visible = false;
         if (p.track.threw(pose) && visible) othersThrows.push({ ...pose.thrown });
-      } else v.light.visible = false;
+      } else v.light.visible = v.afk.visible = false;
 
       // what they're on
       const on = drawn && pose.flags & HAS.ride ? pose.ride : null;
@@ -256,11 +272,11 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
       }
     }
     human?.end();
-    // "· 3 others here", beside the place's name
+    // "· 3 others here", beside the place's name (or that the site's changed since this page was opened)
     const el = hud.current?.online;
     if (el) {
       const n = online.status === 'on' ? online.count : 0;
-      const text = n ? ` · ${n} ${n === 1 ? 'other' : 'others'} here` : '';
+      const text = online.status === 'old' ? ' · Reload to see who’s here' : n ? ` · ${n} ${n === 1 ? 'other' : 'others'} here` : '';
       if (text !== said.current) el.textContent = said.current = text;
     }
   });
@@ -302,6 +318,7 @@ function meet(p: Peer, map: Map<number, Shown>, left: Left): Shown {
     pose: newPose(),
     trails: [new WingTrail({ colour }), new WingTrail({ colour })],
     light: makeLight(p.look),
+    afk: makeAfk(),
     body: null,
     worn: '',
     ride: null,
@@ -383,9 +400,10 @@ function leave(v: Shown, on: Pose['ride'], dt: number, glow: number) {
 }
 
 function forget(group: THREE.Group, v: Shown) {
-  group.remove(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light, v.ball);
+  group.remove(v.rig.root, v.trails[0].mesh, v.trails[1].mesh, v.light, v.afk, v.ball);
   if (v.ride) group.remove(v.ride.root);
   v.light.material.dispose();
+  v.afk.material.dispose();
   v.rig.dispose();
   v.trails[0].dispose();
   v.trails[1].dispose();

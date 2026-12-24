@@ -11,7 +11,7 @@
    What goes out is that, what you're wearing, and what you say in the chat
    (see onlineProtocol.ts): nobody's name, and nothing else you type. */
 
-import { IDLE_CLOSE, ROOM_SIZE, ROOMS, readFromRoom, type FromVisitor, type Line, type Wear } from './onlineProtocol';
+import { BEAT, IDLE_CLOSE, ROOM_SIZE, ROOMS, readFromRoom, VERSION, type FromVisitor, type Line, type Wear } from './onlineProtocol';
 import { copyPose, GAP, gapFor, newPose, packPose, startling, Track, type Pose } from './pose';
 
 /** The room's address, if the site has one */
@@ -21,6 +21,8 @@ export const ONLINE_URL: string = (import.meta.env.VITE_CAMPUS_ONLINE_URL ?? '')
 const ALONE = 5;
 /** and once there have been this many in the last second, whatever's going on, they're spaced out evenly (the room drops what's over MAX_RATE, and there's the chat to come out of that too) */
 const BURST = 20;
+/** Nobody having looked at the page for this long, you've gone home (s) */
+const GONE_HOME = 30 * 60;
 /** Waits between tries when the room can't be reached, seconds */
 const BACKOFF = [1, 2, 5, 10, 30, 60];
 
@@ -31,6 +33,8 @@ export type Peer = {
   track: Track;
   /** what they've got on, once they've said */
   wear: Wear | null;
+  /** nobody's looking at their page: they're stood where they were */
+  away: boolean;
 };
 
 /** As much of a WebSocket as is used, here and in duel.ts (a test can stand in for one) */
@@ -66,17 +70,17 @@ export type OnlineOptions = {
 
 const OPEN = 1;
 
-/** The address of room `n` at `base` (http(s) becomes ws(s)) */
+/** The address of room `n` at `base` (http(s) becomes ws(s)), and which version of it all this page speaks */
 export function roomAddress(base: string, n: number): string {
   const u = base.replace(/\/+$/, '').replace(/^http(s?):\/\//, 'ws$1://');
-  return `${u}/room/${n}`;
+  return `${u}/room/${n}?v=${VERSION}`;
 }
 
 export class CampusOnline {
   /** everyone else in the room */
   readonly peers = new Map<number, Peer>();
-  /** 'off' until started; 'trying' while connecting; 'on' in a room; 'full' if every room was */
-  status: 'off' | 'trying' | 'on' | 'full' = 'off';
+  /** 'off' until started; 'trying' while connecting; 'on' in a room; 'full' if every room was; 'old' if the site's changed since this page was opened, and it needs reloading */
+  status: 'off' | 'trying' | 'on' | 'full' | 'old' = 'off';
   /** our id and look in the room, once in */
   me: { id: number; look: number } | null = null;
   /** who's waiting and playing at each court, and the one you want to be in line for (−1: none) */
@@ -100,6 +104,10 @@ export class CampusOnline {
   private readonly lately: number[] = [];
   /** let go for going quiet: back in when there's something to send */
   private idle = false;
+  /** nobody's looking at this page, since when; how you were left; and what's said now and then meanwhile */
+  private leftAt: number | null = null;
+  private stood = '';
+  private cancelBeat: (() => void) | null = null;
 
   constructor(options: OnlineOptions) {
     this.opts = {
@@ -122,7 +130,7 @@ export class CampusOnline {
 
   /** Join (and keep rejoining if dropped) until stopped */
   start() {
-    if (this.wanted) return;
+    if (this.wanted || this.status === 'old') return;
     this.wanted = true;
     this.roomsTried = 0;
     this.connect();
@@ -132,10 +140,58 @@ export class CampusOnline {
   stop() {
     this.wanted = false;
     this.idle = false;
+    this.leftAt = null;
+    this.cancelBeat?.();
+    this.cancelBeat = null;
     this.cancelWait?.();
     this.cancelWait = null;
     this.drop();
-    this.status = 'off';
+    if (this.status !== 'old') this.status = 'off';
+  }
+
+  /** Nobody's looking at the page now, so it isn't drawn, and there'll be
+      nothing new to say (`p`: how to leave you); or they are again. You're
+      still here meanwhile, for everyone else: only not in line for a game,
+      which would be waiting on somebody who can't see it. */
+  away(p: Pose | null) {
+    if (!this.wanted || !!p === (this.leftAt !== null)) return;
+    if (p) {
+      this.leftAt = this.opts.now();
+      this.stood = packPose(p);
+      this.sayAway();
+      if (this.waiting) this.tell({ n: -1 });
+      return;
+    }
+    this.leftAt = null;
+    this.cancelBeat?.();
+    this.cancelBeat = null;
+    this.lastSent = -Infinity;
+    this.tell({ a: 0 });
+    if (this.court >= 0 && !this.playing) this.tell({ n: this.court });
+  }
+  private sayAway() {
+    this.tell({ p: this.stood });
+    const beat = () => {
+      if (this.leftAt === null) return;
+      if (this.opts.now() - this.leftAt > GONE_HOME) {
+        // (the next offer, when they're back, has you back too)
+        this.drop();
+        this.idle = true;
+        this.status = 'trying';
+        return;
+      }
+      this.tell({ a: 1 });
+      this.cancelBeat = this.opts.later(beat, BEAT);
+    };
+    this.cancelBeat?.();
+    beat();
+  }
+  /** you're in a match, as the room has it; or in line for one */
+  private get playing() {
+    return this.lines.some((l) => l[2].includes(this.me?.id ?? -1));
+  }
+  private get waiting() {
+    return this.court >= 0 && !this.playing;
   }
 
   /** In line for a game at a court (by number; −1: never mind) */
@@ -179,6 +235,7 @@ export class CampusOnline {
 
   /** How we are, offered every frame: sent (true) when it's time to, or something's happened */
   offer(p: Pose): boolean {
+    if (this.leftAt !== null) return false;
     if (this.idle && this.wanted && !this.ws) {
       this.idle = false;
       this.connect();
@@ -210,7 +267,8 @@ export class CampusOnline {
   /** Visitor `id` as they're to be shown now (a little behind), written into
       `out`; false if they're not to be */
   play(id: number, out: Pose): boolean {
-    return this.peers.get(id)?.track.play(this.opts.now(), out) ?? false;
+    const p = this.peers.get(id);
+    return p?.track.play(this.opts.now(), out, p.away) ?? false;
   }
 
   private connect() {
@@ -258,18 +316,19 @@ export class CampusOnline {
         this.peers.clear();
         this.lastSent = -Infinity;
         // (back in after a drop: in line again, if you were)
-        if (this.court >= 0) this.tell({ n: this.court });
         if (this.worn) this.tell({ w: this.worn });
-        for (const [id, look, p, wear] of m.peers) {
+        if (this.leftAt !== null) this.sayAway();
+        else if (this.court >= 0) this.tell({ n: this.court });
+        for (const [id, look, p, wear, away] of m.peers) {
           if (id === m.id) continue;
           const track = new Track();
           if (p) track.hear(p, now);
-          this.peers.set(id, { id, look, track, wear });
+          this.peers.set(id, { id, look, track, wear, away });
         }
         break;
       case 'join':
         if (this.me && m.id !== this.me.id && this.roomFor(m.id)) {
-          this.peers.set(m.id, { id: m.id, look: m.look, track: new Track(), wear: null });
+          this.peers.set(m.id, { id: m.id, look: m.look, track: new Track(), wear: null, away: false });
           // (so they've somewhere to see us, as we are)
           this.lastSent = -Infinity;
         }
@@ -280,6 +339,11 @@ export class CampusOnline {
       case 'w': {
         const p = this.known(m.id);
         if (p) p.wear = m.w;
+        break;
+      }
+      case 'a': {
+        const p = this.known(m.id);
+        if (p) p.away = m.a;
         break;
       }
       case 'bye':
@@ -304,6 +368,11 @@ export class CampusOnline {
         this.drop();
         this.nextRoom();
         break;
+      case 'old':
+        // (nothing for it but to load the page again: till then, no more knocking)
+        this.status = 'old';
+        this.stop();
+        break;
     }
   }
 
@@ -317,7 +386,7 @@ export class CampusOnline {
   private known(id: number): Peer | null {
     if (id === this.me?.id || !this.roomFor(id)) return null;
     let p = this.peers.get(id);
-    if (!p) this.peers.set(id, (p = { id, look: id % 8, track: new Track(), wear: null }));
+    if (!p) this.peers.set(id, (p = { id, look: id % 8, track: new Track(), wear: null, away: false }));
     return p;
   }
 

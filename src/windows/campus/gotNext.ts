@@ -13,6 +13,7 @@
 
 import { CampusOnline, ONLINE_URL } from './online';
 import { COURTS, PLACES, type Court } from './onlineProtocol';
+import { ghostOf } from './ghosts';
 
 const listeners = new Set<() => void>();
 let version = 0;
@@ -28,8 +29,8 @@ function changed() {
   listeners.forEach((f) => f());
 }
 
-/** Off to a match: its code, which of those in it you are (0: first in line), and how many of you there are */
-type Play = { go: (code: string, seat: number, people: number) => void; off: () => void };
+/** Off to a match: its code, which of those in it you are (0: first in line), how many of you there are, and what each is called */
+type Play = { go: (code: string, seat: number, people: number, names: string[]) => void; off: () => void };
 const games: Partial<Record<Court, Play>> = {};
 /** How a court's game is played between people: gone to (`go`), and come off when the winner stays on without you (`off`) */
 export function playedBy(court: Court, play: Play) {
@@ -63,7 +64,7 @@ export const campusRoom: CampusOnline | null = ONLINE_URL
         sent = true;
         withYou.clear();
         for (const id of ids) if (id !== me) withYou.add(id);
-        games[court].go(code, ids.indexOf(me), ids.length);
+        games[court].go(code, ids.indexOf(me), ids.length, ids.map((id) => ghostOf((id === me ? campusRoom?.me?.look : campusRoom?.peers.get(id)?.look) ?? 0).name));
         changed();
       },
     })

@@ -1265,7 +1265,7 @@
   font-weight: 700;
 }
 
-:root[data-theme="modern"] .campus-volley-point {
+:root[data-theme="modern"] :is(.campus-volley-point, .campus-hoops-clock) {
   color: #a3172b;
   font-weight: 700;
 }

@@ -58,6 +58,7 @@ import { armsAt, bodyAt, byRim, CONTACT, dunkFlight, DUNKS, FEET, LIFT, nextPack
 import { crossOver, placeHeldBall } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
+import type { Net } from './together';
 import { makeReplay, noReplays } from './replay';
 import { applyBlend, ease, fovToHold, makeBlend, safeFraming, startBlend } from './courtCam';
 
@@ -300,12 +301,21 @@ type Match = {
   /** a shot (or a dunk) blocked: on its way from the shooter's hands (`from`)
       to the blocker's, `T` seconds of it, then hit (and the hand's
       follow-through, from where it met it) */
-  swat: { w: Who; by: Who; spike: boolean; dunk: boolean; t: number; T: number; from: [number, number, number]; hit: boolean } | null;
+  /** (`mine`: seen to here; otherwise it's hit when they say it is) */
+  swat: { w: Who; by: Who; spike: boolean; dunk: boolean; t: number; T: number; from: [number, number, number]; hit: boolean; mine: boolean } | null;
   banner: { text: string; tone: 'good' | 'bad' | 'info' | 'big'; id: number } | null;
   /** a dunk of yours, or a shot let go just right, shown again: nothing's live till it's over */
   replay: boolean;
   winner: Side | null;
   version: number;
+  /** with other people in it (hoopsNet.ts) */
+  together: boolean;
+  /** how many times it's been checked (two people on a side take turns at it) */
+  checks: number;
+  /** in a game with others: how long whoever has it has left to shoot (s) */
+  shotClock: number;
+  /** who's called for it */
+  caller: Who | null;
 };
 
 export const match: Match = {
@@ -379,6 +389,10 @@ export const match: Match = {
   banner: null,
   winner: null,
   version: 0,
+  together: false,
+  checks: 0,
+  shotClock: 0,
+  caller: null,
 };
 
 /* --- Your dunk package (kept between visits) ------------------------------------------ */
@@ -508,7 +522,7 @@ const HOLDS_GROUND = 0.06;
     With the ball, you can barge a defender out of your way; without it,
     nobody in the game goes over, or drops it, for being run into: it's
     taken with a hand (F), or not at all. */
-const barges = (w: Person) => match.on && match.holder === 'you' && match.opp.includes(w);
+const barges = (w: Person) => match.on && !net && match.holder === 'you' && match.opp.includes(w);
 /** Someone in a game: they stand their ground when you run into them (but for one you may barge) */
 export const standsFirm = (w: Person) => !!w.play && !barges(w);
 /** someone stood on the floor in the way (not up in the air, hung on the rim or going over) */
@@ -554,6 +568,701 @@ function spots(): [number, number][] {
     [a(4.4), 1.9],
     [a(4.4), -1.9],
   ];
+}
+
+/* --- With other people (hoopsNet.ts) -------------------------------------------------------- */
+
+/* Each page says what its own player does, and what that does to the ball:
+   where they are (SAY.at), a shot, a pass, a catch, a steal, a block
+   (SAY.act). Everyone hears of it a moment later, and has it happen there
+   as well, by the very same code.
+
+   Two of you can do things that can't both have happened: get to the same
+   rebound, or one of you shoot as another has it off them. So one page
+   (whoever came first; if they go, the next) runs what's nobody's, the
+   computer's players and the calls, and has the last word: it goes by what
+   it hears in the order it hears it, and says how it all stands every so
+   often (SAY.truth), with how much of what each of you has said it had
+   heard by then. Anyone who's got it otherwise, and has said nothing since,
+   comes round to that. */
+
+let net: Net | null = null;
+/** Whether it's for this page to say (who's scored, whose ball it is) */
+const decides = () => !net || net.runs;
+/** Whoever has this place, seen from here; and which place somebody has */
+function whoAt(g: number): Who {
+  const me = net!.me;
+  if (g === me) return 'you';
+  return g < 2 === me < 2 ? match.mate! : match.opp[g % 2];
+}
+function slotOf(w: Who): number {
+  const me = net!.me;
+  if (w === 'you') return me;
+  return w === match.mate ? me ^ 1 : (me < 2 ? 2 : 0) + match.opp.indexOf(w);
+}
+/** A side, as everyone has them, and back */
+const knownSide = (s: Side) => ((s === 'us') === net!.me < 2 ? 0 : 1);
+const sideAt = (k: number): Side => ((k === 0) === net!.me < 2 ? 'us' : 'them');
+/** You, or somebody else's player */
+const human = (w: Who): boolean => w === 'you' || (!!net && net.who[slotOf(w)] === 'them');
+/** Moved by another page: somebody else's, or the computer's if it isn't this one that runs those */
+const elsewhere = (w: Who): boolean => !!net && w !== 'you' && (!net.runs || net.who[slotOf(w)] === 'them');
+/** (for someone else's player) on their way up with it */
+const goingUp = (w: Who) => w !== 'you' && (w.play!.move === 'shoot' || w.play!.move === 'dunk');
+/** How fast someone's going (m/s) */
+function velOf(w: Who, you: YouInput): [number, number] {
+  if (w === 'you') return [you.vx, you.vz];
+  const g = net && NT.got[slotOf(w)];
+  return g ? [g.vx, g.vz] : [0, 0];
+}
+
+/** What's said, first number in each */
+const SAY = { at: 1, act: 2, truth: 3 };
+const ACT = { shot: 1, pass: 2, grab: 3, strip: 4, swat: 5, hit: 6, shove: 7, drop: 8, clear: 9, stepped: 10, call: 11, ankles: 12, toss: 13, basket: 14, whistle: 15 };
+const PHASES: Phase[] = ['intro', 'check', 'live', 'out', 'scored', 'over'];
+const FLIGHTS = ['', 'shot', 'pass', 'loose'] as const;
+const WHYS = ['Out of bounds', 'Gone out', 'Held ball', 'Shot clock'];
+const STYLES = Object.keys(DUNKS) as DunkId[];
+const MOVES: Move[] = ['none', 'ready', 'dribble', 'hold', 'shoot', 'defend', 'block', 'cheer', 'dunk', 'hang', 'shove', 'swipe', 'pass', 'catch'];
+/** how often everyone's told where the ones moved here are, and how it stands: with the ball in the air, and otherwise (s) */
+const TELL = 1 / 15;
+const TRUTH_FLYING = 1 / 12;
+const TRUTH = 0.4;
+/** not having been able to go by what's said for this long, it's gone by anyway (s) */
+const LOST = 1.5;
+/** in a game with other people, this long to get a shot off (s), and from here it's counted down on the scoreboard */
+export const SHOT_CLOCK = 20;
+export const CLOCK_SHOWN = 6;
+
+type Heard = { x: number; z: number; hop: number; vh: number; yaw: number; vx: number; vz: number; move: Move; t: number; style: DunkId; hand: 1 | -1; age: number };
+const NT = {
+  /** where the ones moved elsewhere were last heard to be, by place */
+  got: [null, null, null, null] as (Heard | null)[],
+  /** how much has been said here; and how much heard from each place */
+  seq: 0,
+  heard: [0, 0, 0, 0],
+  told: 0,
+  truthT: 0,
+  /** how it stood when that was last said */
+  sig: '',
+  /** since what was said could last be gone by */
+  sure: 0,
+  /** whose the shot clock's running on */
+  side: 'us' as Side,
+  /** you, last frame */
+  you: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, facing: 0, up: 0, shoot: false, press: false, pass: false, turbo: false } as YouInput,
+};
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/** Say that something's been done */
+function act(kind: number, who: Who, ...more: number[]) {
+  net!.say([SAY.act, ++NT.seq, kind, slotOf(who), ...more.map(r3)]);
+}
+/** The ball, where it is and the way it's going */
+function ballSaid(): number[] {
+  const b = match.ball!;
+  const h = match.hoop!;
+  return [b.x - h.x, b.y - h.y, b.z - h.z, b.vx, b.vy, b.vz].map(r3);
+}
+/** The shot that's just gone up: the ball, how far out it's from, and what sort */
+function shotSaid(): number[] {
+  const s = match.shot!;
+  return [...ballSaid(), r3(s.dist), (s.counts ? 1 : 0) + (s.dunk ? 2 : 0) + (s.perfect ? 4 : 0), s.style ? STYLES.indexOf(s.style) : -1];
+}
+/** The ball where it's said to be, `ago` since: on by that long, and drawn easing there from where it was */
+function putBall(d: number[], i: number, ago: number) {
+  const b = match.ball!;
+  const h = match.hoop!;
+  const [wx, wy, wz] = [b.x + (b.shift?.[0] ?? 0), b.y + (b.shift?.[1] ?? 0), b.z + (b.shift?.[2] ?? 0)];
+  let [x, y, z] = [h.x + d[i], h.y + d[i + 1], h.z + d[i + 2]];
+  const [vx, , vz] = [d[i + 3], 0, d[i + 5]];
+  let vy = d[i + 4];
+  // (not through the floor, nor by the rim, where which way it goes is a matter of millimetres)
+  const t = Math.min(0.25, ago);
+  const ny = y + vy * t - 4.905 * t * t;
+  const clear = Math.hypot(x - h.x, z - h.z) > 0.9 || Math.abs(y - h.y) > 0.9;
+  if (clear && ny > floorAt(x, z, y + 0.3).y + b.r + 0.02) {
+    x += vx * t;
+    z += vz * t;
+    y = ny;
+    vy -= 9.81 * t;
+  }
+  Object.assign(b, { x, y, z, vx, vy, vz, grounded: false, still: 0 });
+  const off = Math.hypot(wx - x, wy - y, wz - z);
+  b.shift = off < 5 ? [wx - x, wy - y, wz - z] : undefined;
+}
+
+/** Into a game with others: which match it is between you, too (they take turns to start with it) */
+export function startHoopsNet(h: Hoop, n: Net, game: number) {
+  startMatch(h);
+  net = n;
+  match.together = true;
+  Object.assign(NT, { got: [null, null, null, null], seq: 0, heard: [0, 0, 0, 0], told: 0, truthT: 0, sig: '', sure: 0 });
+  called();
+  startOver(game);
+  enter('intro');
+}
+/** Another, between the same of you */
+export function hoopsMatch(game: number) {
+  if (!net) return;
+  startOver(game);
+  enter('check');
+  say('Run it back', 'big');
+}
+function startOver(game: number) {
+  match.score = { us: 0, them: 0 };
+  match.poss = sideAt(game % 2);
+  match.winner = null;
+  match.streak = new Map();
+  match.misses = new Map();
+  match.cold = new Set();
+  match.hot = match.coldNews = match.spike = null;
+  match.turbo = 1;
+  match.checks = 0;
+  Object.assign(match, { passing: null, throwing: null, spun: 0, sinceCut: 9, ankleCool: 0 });
+  // (each of you in a place of your own to start from)
+  const k = net!.me % 2;
+  match.placeYou = match.poss === 'us' ? (k ? toWorld(...spots()[1]) : toWorld(frame.arc + 2.2, 0)) : k ? toWorld(3.6, -2.4) : toWorld(frame.arc + 0.2, 0.6);
+}
+/** What everyone's called, and a bag on the back of anyone who's a person, as you have */
+function called() {
+  const name = (w: Person) => {
+    const g = slotOf(w);
+    return net!.names[g] || NAMES[(net!.seed + g * 5) % NAMES.length];
+  };
+  match.names = { mate: name(match.mate!), opp: [name(match.opp[0]), name(match.opp[1])] };
+  for (const w of players()) w.look.pack = human(w) ? 0 : -1;
+}
+/** Somebody's come or gone: the computer has their place, or they have it back */
+export function hoopsWho(n: Net) {
+  if (!net) return;
+  net = n;
+  called();
+  match.think = 0.4;
+  NT.sig = '';
+  // (a block that was theirs to see through)
+  if (match.swat && n.runs && !human(match.swat.w)) match.swat.mine = true;
+  changed();
+}
+
+/* Telling them ------------------------------------------------------------------------------------ */
+
+/** What your arms are at, as one of theirs would be */
+function yourMove(you: YouInput): [Move, number] {
+  const T = arena.poseT;
+  const f = arena.flight;
+  switch (arena.pose) {
+    case 'dunk':
+      return ['dunk', f && !f.hang ? (f.t / f.T) * NPC_DUNK : NPC_DUNK];
+    case 'ballUp':
+      return ['shoot', Math.min(0.4, match.jumper?.t ?? 0)];
+    case 'release':
+      return ['shoot', 0.42 + T];
+    case 'spike':
+      return ['block', 0.6 + Math.max(0, T)];
+    case 'lob':
+    case 'pass':
+      return ['pass', T];
+    case 'dribble':
+    case 'hold':
+    case 'block':
+    case 'cheer':
+    case 'hang':
+    case 'shove':
+    case 'swipe':
+    case 'catch':
+      return [arena.pose, Math.max(0, T)];
+  }
+  const pace = Math.hypot(you.vx, you.vz);
+  if (match.phase === 'live' && match.poss === 'them' && pace < 2.4) return ['defend', T];
+  return [pace < 0.7 ? 'ready' : 'none', T];
+}
+
+function tellThem(dt: number, you: YouInput) {
+  const n = net!;
+  const h = match.hoop!;
+  NT.told -= dt;
+  if (NT.told <= 0) {
+    NT.told = TELL;
+    const d: number[] = [SAY.at];
+    for (let g = 0; g < 4; g++) {
+      const w = whoAt(g);
+      if (elsewhere(w)) continue;
+      if (w === 'you') {
+        const [move, t] = yourMove(you);
+        const hand = arena.cross >= 0 ? -arena.hand : arena.hand;
+        d.push(g, r3(you.x - h.x), r3(you.z - h.z), r3(Math.max(0, you.up)), r3(wrapA(you.facing + Math.PI)), r3(you.vx), r3(you.vz), MOVES.indexOf(move), r3(t), (STYLES.indexOf(arena.dunk) + 1) * hand);
+      } else {
+        const p = w.play!;
+        const v = p.pace;
+        const [dx, dz] = [p.tx - w.home[0], p.tz - w.home[1]];
+        const l = Math.hypot(dx, dz);
+        const k = l > 0.05 && w.hop <= 0 ? v / l : 0;
+        d.push(g, r3(w.x - h.x), r3(w.z - h.z), r3(w.hop), r3(wrapA(w.yaw + w.spin)), r3(dx * k), r3(dz * k), Math.max(0, MOVES.indexOf(p.move)), r3(p.t), (STYLES.indexOf(p.style ?? 'power') + 1) * ((p.cross ?? -1) >= 0 ? -(p.hand ?? 1) : (p.hand ?? 1)));
+      }
+    }
+    n.say(d);
+  }
+  if (!n.runs) return;
+  NT.truthT -= dt;
+  const flying = match.phase === 'live' && !match.holder;
+  const holder = match.holder ? slotOf(match.holder) : -1;
+  const f = match.flight;
+  const sig = [match.phase, holder, f?.kind, match.poss, match.score.us, match.score.them, match.winner, match.checks].join();
+  if (sig === NT.sig && NT.truthT > 0) return;
+  NT.sig = sig;
+  NT.truthT = flying ? TRUTH_FLYING : TRUTH;
+  const mine = knownSide('us') === 0;
+  let cold = 0;
+  for (const w of match.cold) cold |= 1 << slotOf(w);
+  n.say([
+    SAY.truth,
+    ...[0, 1, 2, 3].map((g) => (g === n.me ? NT.seq : NT.heard[g])),
+    PHASES.indexOf(match.phase),
+    r3(match.t),
+    knownSide(match.poss),
+    holder,
+    (match.clear ? 1 : 0) + (match.wasIn ? 2 : 0),
+    f ? FLIGHTS.indexOf(f.kind) : 0,
+    r3(f?.t ?? 0),
+    mine ? match.score.us : match.score.them,
+    mine ? match.score.them : match.score.us,
+    match.winner ? knownSide(match.winner) : -1,
+    match.hot ? slotOf(match.hot) : -1,
+    match.hotLeft,
+    cold,
+    match.checks,
+    r3(match.shotClock),
+    match.toss ? 1 : 0,
+    ...ballSaid(),
+  ]);
+}
+
+/* Hearing them ------------------------------------------------------------------------------------- */
+
+/** Each frame, before the game's: the ones moved elsewhere to where they've got to */
+function hearFrame(dt: number, you: YouInput) {
+  NT.you = you;
+  NT.sure += dt;
+  const b = match.ball!;
+  if (b.shift) {
+    const k = Math.exp(-14 * dt);
+    b.shift = [b.shift[0] * k, b.shift[1] * k, b.shift[2] * k];
+    if (b.held || Math.hypot(...b.shift) < 0.004) b.shift = undefined;
+  }
+  for (const w of players()) if (elsewhere(w)) stepElsewhere(w, dt);
+}
+
+function stepElsewhere(w: Person, dt: number) {
+  const g = NT.got[slotOf(w)];
+  if (!g || knocked(w)) return;
+  const p = w.play!;
+  const h = match.hoop!;
+  g.age += dt;
+  g.t += dt;
+  const on = Math.min(g.age, 0.25);
+  const dx = h.x + g.x + g.vx * on - w.home[0];
+  const dz = h.z + g.z + g.vz * on - w.home[1];
+  const k = Math.hypot(dx, dz) > 4 ? 1 : 1 - Math.exp(-14 * dt);
+  w.home[0] += dx * k;
+  w.home[1] += dz * k;
+  p.pace += (Math.hypot(g.vx, g.vz) - p.pace) * Math.min(1, dt * 10);
+  p.tx = w.home[0];
+  p.tz = w.home[1];
+  p.face = w.home[2] = g.yaw;
+  p.style = g.style;
+  // (the ball to the other hand: across in front, as they had it go)
+  if ((p.hand ?? 1) !== g.hand && (p.cross ?? -1) < 0) {
+    if (p.move === 'dribble' && w === match.holder && w.hop <= 0.05) p.cross = 0;
+    else p.hand = g.hand;
+  }
+  if (p.move !== g.move) {
+    setMove(w, g.move);
+    if (g.move !== 'dribble') p.t = g.t;
+    if (g.move === 'dunk' || g.move === 'block') sfx('jump', w.x, w.y, w.z, 0.7);
+  } else if (g.move !== 'dribble' && Math.abs(p.t - g.t) > 0.15) p.t = g.t;
+  const to = g.age < 0.4 ? Math.max(0, g.hop + g.vh * Math.min(on, 0.1)) : 0;
+  w.vy = 0;
+  w.hop += (to - w.hop) * (1 - Math.exp(-24 * dt));
+  if (w.hop < 0.01) w.hop = 0;
+}
+
+/** The ball with somebody moved elsewhere: wherever what they're doing has it */
+function carry(w: Person, dt: number, you: YouInput) {
+  const b = match.ball!;
+  const p = w.play!;
+  b.held = w;
+  switch (p.move) {
+    case 'shoot': {
+      const k = Math.min(1, p.t / windFor(false));
+      holdAt(b, gathered(hands(w, 0.32 - 0.1 * k, 1.15 + 1.0 * k + w.hop), dt));
+      return;
+    }
+    case 'dunk':
+      holdAt(b, gathered(dunkHold(w, p.style ?? 'power', Math.min(CONTACT, p.t / NPC_DUNK)), dt));
+      return;
+    case 'pass':
+    case 'catch':
+    case 'hold':
+      holdAt(b, gathered(hands(w, p.move === 'pass' ? 0.5 : 0.36, 1.15 + w.hop / w.look.size), dt));
+      return;
+    default: {
+      // (what they're doing's theirs to say: only the ball's bounced here)
+      const move = p.move;
+      dribble(w, dt, you);
+      if (move !== 'dribble') setMove(w, 'dribble');
+    }
+  }
+}
+
+/** What another page has said, `ago` (s) since; `by`: whose */
+export function hearHoops(d: number[], by: number, ago: number) {
+  if (!net || !match.on || !match.ball) return;
+  net.lag += (Math.min(0.4, ago) - net.lag) * 0.1;
+  switch (d[0]) {
+    case SAY.at: {
+      const h = match.hoop!;
+      for (let k = 1; k + 9 < d.length; k += 10) {
+        const g = d[k];
+        if (!(g >= 0 && g < 4) || !elsewhere(whoAt(g))) continue;
+        const was = NT.got[g];
+        const hop = Math.min(4, d[k + 3]);
+        const n = Math.abs(d[k + 9]);
+        const since = was ? was.age - Math.min(0.2, ago) : 0;
+        NT.got[g] = {
+          x: d[k + 1],
+          z: d[k + 2],
+          hop,
+          vh: was && since > 0.02 ? clamp((hop - was.hop) / Math.max(TELL, since), -9, 9) : 0,
+          yaw: d[k + 4],
+          vx: d[k + 5],
+          vz: d[k + 6],
+          move: MOVES[d[k + 7]] ?? 'none',
+          t: d[k + 8] + Math.min(0.2, ago),
+          style: STYLES[n - 1] ?? 'power',
+          hand: d[k + 9] < 0 ? -1 : 1,
+          age: Math.min(0.2, ago),
+        };
+        // (the first that's heard of them: they're there)
+        if (!was) {
+          const w = whoAt(g) as Person;
+          w.home[0] = w.x = w.rx = h.x + d[k + 1];
+          w.home[1] = w.z = w.rz = h.z + d[k + 2];
+          w.ox = w.oz = 0;
+        }
+      }
+      return;
+    }
+    case SAY.act:
+      NT.heard[by] = d[1];
+      heardAct(d, by === net.host, ago);
+      return;
+    case SAY.truth:
+      if (!net.runs && by === net.host) believe(d, ago);
+  }
+}
+
+/** The ball's not yours any more, whatever you were at with it */
+function giveUp() {
+  if (match.holder !== 'you') return;
+  match.jumper = match.dunking = match.passing = null;
+  match.charge = 0;
+  match.canDunk = 0;
+  if (arena.pose === 'ballUp' || arena.pose === 'dribble' || arena.pose === 'pass' || arena.pose === 'lob') setPose('none');
+}
+
+/** Something somebody's done: `boss` if it's from whoever has the last word */
+function heardAct(d: number[], boss: boolean, ago: number) {
+  const [, , kind, g] = d;
+  if (!(g >= 0 && g < 4)) return;
+  const w = whoAt(g);
+  const b = match.ball!;
+  const you = NT.you;
+  const live = match.phase === 'live';
+  // (only as it could have been from here: otherwise it's for the one who has the last word to say if it was)
+  const could = (yes: boolean) => boss || (live && yes);
+  if (w === 'you' && kind !== ACT.swat && kind !== ACT.hit && kind !== ACT.basket && kind !== ACT.whistle && kind !== ACT.toss) return;
+  switch (kind) {
+    case ACT.shot: {
+      if (!could(match.holder === w) || !live) return;
+      const [dist, flags, style] = d.slice(10);
+      const inHand: [number, number, number] = [b.x, b.y, b.z];
+      giveUp();
+      launch(b, 0, 0, 0, w);
+      const dunk = !!(flags & 2);
+      putBall(d, 4, dunk ? 0 : ago);
+      spinAlong(b, b.vx, b.vz, dunk ? 9 : dist < 2.2 ? SHOT_SPIN / 2 : SHOT_SPIN);
+      b.shotFrom = dunk ? 0 : dist;
+      match.holder = null;
+      match.held = 0;
+      match.flight = { kind: 'shot', t: ago, from: w };
+      match.shot = { by: w, side: sideOf(w), dist, counts: !!(flags & 1), dunk, ...(dunk && { style: STYLES[style] ?? 'power' }), ...(flags & 4 && { perfect: true }) };
+      match.shut = { w, t: 0.3 };
+      if (dunk) {
+        const h = match.hoop!;
+        arena.shake = 0.6;
+        sfx('rim', h.x, h.y, h.z, 1.6);
+        sfx('doink', h.x, h.y, h.z, 0.5);
+      } else {
+        sfx('throw', b.x, b.y, b.z, 0.8);
+        if (!match.swat && blocked(w, inHand[0], inHand[2], dist, inHand, you)) return;
+      }
+      changed();
+      return;
+    }
+    case ACT.pass: {
+      if (!could(match.holder === w) || !live) return;
+      giveUp();
+      launch(b, 0, 0, 0, w);
+      putBall(d, 6, ago);
+      spinAlong(b, b.vx, b.vz, d[5] ? -6 : -9);
+      match.holder = null;
+      match.held = 0;
+      match.shot = null;
+      match.flight = { kind: 'pass', t: ago, to: whoAt(d[4] & 3), from: w, oop: !!d[5] };
+      sfx('throw', b.x, b.y, b.z, 0.5);
+      if (d[5]) say('Alley—', 'info');
+      else changed();
+      return;
+    }
+    case ACT.grab: {
+      const near = w !== 'you' && Math.hypot(b.x - w.x, b.z - w.z) < 3.2;
+      if (!could(!match.holder && !match.swat && near) || !live) return;
+      giveUp();
+      match.swat = null;
+      catchBy(w, you);
+      return;
+    }
+    case ACT.strip: {
+      const from = whoAt(d[4] & 3);
+      if (!could(match.holder === from) || !live) return;
+      giveUp();
+      match.windup = match.slam = null;
+      stolen(from, w, you);
+      putBall(d, 5, ago);
+      return;
+    }
+    case ACT.swat: {
+      const by = whoAt(d[4] & 3);
+      const dunk = !!d[6];
+      const up = !match.holder && !match.swat && match.flight?.kind === 'shot' && match.shot?.by === by && match.flight.t < 0.9;
+      if (!could(up || (dunk && match.holder === by)) || !live) return;
+      giveUp();
+      match.holder = null;
+      match.windup = match.slam = null;
+      match.shut = { w: by, t: SHUT };
+      swat(w, by, !!d[5], dunk, you, false);
+      return;
+    }
+    case ACT.hit: {
+      if (!could(match.swat?.w === w) || !live) return;
+      const s = match.swat ?? { w, by: whoAt(d[4] & 3), spike: !!d[5], dunk: !!d[6], t: 0, T: 0, from: [b.x, b.y, b.z] as [number, number, number], hit: false, mine: false };
+      Object.assign(s, { hit: true, t: 0, from: [b.x, b.y, b.z] });
+      match.swat = s;
+      match.holder = null;
+      hitAway(s, you);
+      putBall(d, 7, ago);
+      if (w === 'you') setPose('spike', -0.12);
+      return;
+    }
+    case ACT.shove: {
+      const at = whoAt(d[4] & 3);
+      const [vx, vz] = [d[5], d[6]];
+      const rode = !!d[7];
+      if (at === 'you') shovedBy(w, vx, vz, rode);
+      else if (!human(at)) {
+        if (rode) {
+          at.vx += vx;
+          at.vz += vz;
+        } else knockPerson(at, vx, vz, true);
+        if (!rode && match.holder === at && !elsewhere(at)) fumble(at, 3);
+      }
+      return;
+    }
+    case ACT.ankles: {
+      const at = whoAt(d[4] & 3);
+      if (at !== 'you') {
+        if (!human(at)) knockPerson(at, d[5], d[6], !!d[7]);
+      } else if (!arena.flight && you.up < 0.1) {
+        match.shoved = { vx: d[5] * 1.3, vz: d[6] * 1.3 };
+        setPose('stagger');
+        say(`${nameOf(w)} shook you`, 'bad');
+      }
+      return;
+    }
+    case ACT.drop:
+      if (!could(match.holder === w) || !live) return;
+      giveUp();
+      launch(b, 0, 0, 0, w);
+      putBall(d, 4, ago);
+      match.holder = null;
+      match.windup = match.slam = null;
+      match.shot = null;
+      match.flight = { kind: 'loose', t: ago };
+      match.shut = { w, t: SHUT };
+      say('Loose ball', 'info');
+      return;
+    case ACT.clear:
+      if (match.holder === w) match.clear = false;
+      return;
+    case ACT.stepped:
+      if (net!.runs && live && match.holder === w) turnover('Out of bounds');
+      return;
+    case ACT.call:
+      match.called = ballClock();
+      match.caller = w;
+      if (w === match.mate && match.holder === 'you') say(`${nameOf(w)} wants it`, 'info');
+      return;
+    case ACT.toss:
+      if (!boss || (match.phase !== 'check' && match.phase !== 'intro') || match.toss) return;
+      toss(you);
+      return;
+    case ACT.basket: {
+      if (!boss || net!.runs) return;
+      giveUp();
+      const side = sideAt(d[5]);
+      if (d[4] < 0) {
+        match.shot = null;
+        b.by = null;
+        match.poss = side;
+      } else {
+        const [dist, flags, style] = d.slice(12);
+        match.shot = { by: whoAt(d[4] & 3), side, dist, counts: !!(flags & 1), dunk: !!(flags & 2), ...(flags & 2 && { style: STYLES[style] ?? 'power' }), ...(flags & 4 && { perfect: true }) };
+      }
+      match.holder = null;
+      scoredOn(b);
+      return;
+    }
+    case ACT.whistle: {
+      if (!boss || net!.runs) return;
+      giveUp();
+      const to = sideAt(d[5]);
+      if (WHYS[d[4]] === 'Gone out') {
+        goneOut(to);
+        return;
+      }
+      enter('check');
+      match.poss = to;
+      say(`${WHYS[d[4]] ?? 'Whistle'} · ${to === 'us' ? 'your ball' : 'their ball'}`, to === 'us' ? 'info' : 'bad');
+    }
+  }
+}
+
+/** Shoved, by somebody somewhere else: off your spot, and (unless you rode it out) the ball out of your hands */
+function shovedBy(w: Who, vx: number, vz: number, rode: boolean) {
+  // (not out of the air, at the rim)
+  if (arena.flight || match.phase === 'over') return;
+  match.shoved = { vx: vx * (rode ? 1 : 0.8), vz: vz * (rode ? 1 : 0.8) };
+  arena.shake = rode ? 0.3 : 0.7;
+  if (rode) {
+    say('Rode it out', 'good');
+    return;
+  }
+  const had = match.holder === 'you' && match.phase === 'live';
+  giveUp();
+  setPose('stagger');
+  if (!had) {
+    say(`Shoved by ${nameOf(w)}`, 'bad');
+    return;
+  }
+  const b = match.ball!;
+  b.held = null;
+  launch(b, vx * 0.3 + rand(-1.5, 1.5), 1.6, vz * 0.3 + rand(-1.5, 1.5), 'you');
+  match.holder = null;
+  match.flight = { kind: 'loose', t: 0 };
+  match.shut = { w: 'you', t: SHUT };
+  act(ACT.drop, 'you', ...ballSaid());
+  say('Shoved off it!', 'bad');
+}
+
+/** How it stands, from whoever has the last word */
+function believe(d: number[], ago: number) {
+  // (from before they'd heard something that has been here: it'll be along again in a moment)
+  const known = [0, 1, 2, 3].every((g) => d[1 + g] >= (g === net!.me ? NT.seq : NT.heard[g]));
+  if (!known && NT.sure < LOST) return;
+  NT.sure = 0;
+  for (let g = 0; g < 4; g++) if (g !== net!.me) NT.heard[g] = Math.min(NT.heard[g], d[1 + g]);
+  const [ph, t, poss, holder, bits, kind, ft, sa, sb, won, hot, hotLeft, cold, checks, clock, tossing] = d.slice(5);
+  const b = match.ball!;
+  const phase = PHASES[ph] ?? match.phase;
+  const has = holder >= 0 && holder < 4 ? whoAt(holder) : null;
+  const mine = knownSide('us') === 0;
+  const score = { us: mine ? sa : sb, them: mine ? sb : sa };
+  const news = score.us !== match.score.us || score.them !== match.score.them || match.poss !== sideAt(poss) || match.clear !== !!(bits & 1);
+  match.score = score;
+  match.winner = won < 0 ? null : sideAt(won);
+  match.checks = checks;
+  match.shotClock = clock;
+  if (phase !== match.phase) {
+    if (phase === 'live' && has && (match.phase === 'check' || match.phase === 'intro')) {
+      match.poss = sideAt(poss);
+      goLive(has, !!(bits & 1));
+    } else if (phase === 'over') onFrom();
+    else {
+      if (match.phase === 'out' || match.celebrate?.cut) easeBack();
+      giveUp();
+      enter(phase);
+      if (phase === 'out') match.phase = 'live';
+      if (phase === 'out') goneOut(sideAt(poss));
+    }
+    match.t = t + ago;
+  }
+  match.poss = sideAt(poss);
+  match.clear = !!(bits & 1);
+  const hotOne = hot < 0 ? null : whoAt(hot);
+  if (hotOne !== match.hot) match.hot = hotOne;
+  match.hotLeft = hotLeft;
+  for (let g = 0; g < 4; g++) {
+    const w = whoAt(g);
+    if (cold & (1 << g)) match.cold.add(w);
+    else match.cold.delete(w);
+  }
+  if ((match.phase === 'check' || match.phase === 'intro') && tossing && !match.toss) toss(NT.you);
+  if (match.phase === 'live') {
+    if (has && has !== match.holder) {
+      // somebody has it, and it isn't who it looked like
+      giveUp();
+      match.swat = match.shot = match.flight = null;
+      match.windup = match.slam = null;
+      match.holder = has;
+      match.held = 0;
+      match.wasIn = !!(bits & 2);
+      b.by = has;
+      b.held = has;
+      if (has === 'you') setPose('catch');
+      else gather(has);
+      changed();
+    } else if (!has) {
+      const f = FLIGHTS[kind] || 'loose';
+      if (match.holder) {
+        giveUp();
+        if (b.held !== null) b.held = null;
+        match.holder = null;
+        match.flight = { kind: f, t: ft };
+        changed();
+      }
+      if (match.flight && match.flight.kind !== f && f === 'loose') match.flight = { kind: 'loose', t: ft };
+      match.flight ??= { kind: f, t: ft };
+      if (b.held === null && !match.swat) putBall(d, 21, ago);
+    }
+  }
+  if (news) changed();
+}
+
+/** So long to shoot: from having it, or getting it back off the rim */
+function stepShotClock(dt: number) {
+  if (match.poss !== NT.side || match.flight?.kind === 'shot') {
+    NT.side = match.poss;
+    match.shotClock = SHOT_CLOCK;
+    return;
+  }
+  const was = Math.ceil(match.shotClock);
+  match.shotClock = Math.max(0, match.shotClock - dt);
+  if (Math.ceil(match.shotClock) !== was && was <= CLOCK_SHOWN + 1) changed();
+  // (already on the way up with it: that's in time)
+  if (match.shotClock > 0 || !decides() || !match.holder || match.jumper || match.dunking || match.windup || match.slam || goingUp(match.holder)) return;
+  sfx('buzzer', match.hoop!.x, match.hoop!.y, match.hoop!.z, 0.6);
+  turnover('Shot clock');
 }
 
 /* --- Who's who --------------------------------------------------------------------------- */
@@ -646,6 +1355,9 @@ export function startMatch(h: Hoop) {
   match.mate = mate;
   match.opp = opp;
   match.names = { mate: names[0], opp: [names[1], names[2]] };
+  match.together = false;
+  match.checks = 0;
+  match.caller = null;
   const [bx, bz] = toWorld(frame.arc + 1.3, 0);
   const ball = makeBall('basket', bx, floorAt(bx, bz).y + 0.12, bz, false);
   balls.push(ball);
@@ -742,11 +1454,13 @@ export function endMatch() {
   match.celebrate = null;
   match.hang = null;
   match.youHang = null;
+  net = null;
+  match.together = false;
   changed();
 }
 
 export function rematch() {
-  if (!match.on) return;
+  if (!match.on || net) return;
   stopReplay();
   match.score = { us: 0, them: 0 };
   match.poss = 'us';
@@ -803,6 +1517,7 @@ function enter(phase: Phase) {
   if (phase !== 'out') match.out = null;
   match.celebrate = null;
   if (phase === 'check' || phase === 'intro') {
+    if (decides()) match.checks++;
     match.holder = null;
     match.clear = false;
     match.ball!.held = 'script';
@@ -940,7 +1655,8 @@ const smooth = (k: number) => {
 /** How deep into a dunk's slow motion the game wants to be: 0 none, 1 all
     the way (as the dunker rises to the rim, and the ball's through) */
 export function dunkSlow(): number {
-  if (match.phase !== 'live') return 0;
+  // (nor at all with other people: it's their clock too)
+  if (net || match.phase !== 'live') return 0;
   // a block spiked into the floor: a beat of slow motion on the hit
   if ((match.spike && match.spike.t < SPIKE_SLOW) || (match.swat?.spike && !match.swat.hit)) return 1;
   // you, carried up to the rim
@@ -1028,8 +1744,8 @@ function placeCelebrateCamera(you: YouInput) {
 
 export function stepMatch(dt: number, you: YouInput) {
   if (!match.on || dt <= 0) return;
-  const h = match.hoop!;
   const b = match.ball!;
+  if (net) hearFrame(dt, you);
   if (!players().every((w) => people.includes(w))) {
     endMatch();
     return;
@@ -1065,7 +1781,7 @@ export function stepMatch(dt: number, you: YouInput) {
     b.vx = b.vy = b.vz = 0;
     const [x, z] = toWorld(frame.arc + 1.3, 0);
     [b.x, b.y, b.z] = [x, frame.floor + 1.1, z];
-    if (match.phase === 'live' || match.phase === 'out') enter('check');
+    if ((match.phase === 'live' || match.phase === 'out') && decides()) enter('check');
   }
   stepSlowmo(dt);
   stepHangs(dt, you);
@@ -1086,7 +1802,8 @@ export function stepMatch(dt: number, you: YouInput) {
 
   if (b.scoredT !== match.seenScore) {
     match.seenScore = b.scoredT;
-    if (match.phase === 'live' && hoopDist(b.x, b.z) < 1.2) scoredOn(b);
+    // (with others, it's in when whoever's running it says so)
+    if (match.phase === 'live' && hoopDist(b.x, b.z) < 1.2 && decides()) scoredOn(b);
   }
 
   switch (match.phase) {
@@ -1105,24 +1822,14 @@ export function stepMatch(dt: number, you: YouInput) {
       stepLoiter(dt, you);
       if (c) stepCelebrate(you);
       // (not while there's a replay on its way: a key still being hit from the play isn't a wish not to see it)
-      const skip = rp.at < 0 && match.t > SKIP_AFTER && (you.press || you.pass || !!you.skip || !!you.dunkPress);
-      if (match.t > (c ? (c.big ? CELEBRATE : CELEBRATE_SHORT) : 1.9) || skip) {
-        // from the scorer, swing back to the court
-        if (c?.cut) easeBack();
-        if (match.winner) {
-          enter('over');
-          sfx('buzzer', h.x, h.y, h.z);
-          sfx('cheer', h.x, h.y, h.z, 1.5);
-          cheerBench(h.court, 1);
-          say(match.winner === 'us' ? 'You win!' : `${match.names.opp[0]} & ${match.names.opp[1]} win`, match.winner === 'us' ? 'big' : 'bad');
-        } else enter('check');
-      }
+      const skip = !net && rp.at < 0 && match.t > SKIP_AFTER && (you.press || you.pass || !!you.skip || !!you.dunkPress);
+      if ((match.t > (c ? (c.big ? CELEBRATE : CELEBRATE_SHORT) : 1.9) || skip) && decides()) onFrom();
       break;
     }
     case 'over':
       stepLoiter(dt, you);
       for (const w of players()) {
-        if (hanging(w)) continue;
+        if (hanging(w) || elsewhere(w)) continue;
         if (sideOf(w) === match.winner && w.play!.move !== 'cheer' && Math.random() < dt * 0.6 && free(w)) {
           setMove(w, 'cheer');
           w.vy = 2.8;
@@ -1165,6 +1872,7 @@ export function stepMatch(dt: number, you: YouInput) {
     // offset straight back; and no more than a step a frame, so someone
     // landed on is eased out of the way, not put there)
     const shift = (w: Person, x: number, z: number) => {
+      if (elsewhere(w)) return;
       const l = Math.hypot(x, z);
       const k = l > 0.14 ? 0.14 / l : 1;
       w.x += x * k;
@@ -1212,7 +1920,7 @@ export function stepMatch(dt: number, you: YouInput) {
   // the backboard is solid for the players too: nobody jumps up through it
   // or stands inside it
   for (const w of players()) {
-    if (hanging(w)) continue;
+    if (hanging(w) || elsewhere(w)) continue;
     const p = boardPush(w.x, w.z, 0.3 * w.look.size, w.y + w.hop, 1.8 * w.look.size);
     if (p) {
       // (where they're drawn is their spot plus an offset: the offset)
@@ -1227,18 +1935,48 @@ export function stepMatch(dt: number, you: YouInput) {
   // ball gone out, the scene over) lands on the new camera, not this
   // frame's old one
   aim(you, dt);
+  if (net) tellThem(dt, you);
   tape.record(rp.clock, you.x, you.y, you.z, you.facing, Math.hypot(you.vx, you.vz), you.up > 0.02 || !!arena.flight);
+}
+
+/** A made basket's scene is over: back to the top with it, or that was the game */
+function onFrom() {
+  const h = match.hoop!;
+  // from the scorer, swing back to the court
+  if (match.celebrate?.cut) easeBack();
+  if (!match.winner) {
+    enter('check');
+    return;
+  }
+  enter('over');
+  sfx('buzzer', h.x, h.y, h.z);
+  sfx('cheer', h.x, h.y, h.z, 1.5);
+  cheerBench(h.court, 1);
+  say(match.winner === 'us' ? 'You win!' : `${match.names.opp[0]} & ${match.names.opp[1]} win`, match.winner === 'us' ? 'big' : 'bad');
+}
+
+/** Who takes the check, and who gives it to them: you, and the first of
+    them; with other people in it, whoever's a person on each side, turn about */
+export function checkPair(): [Who, Who] {
+  if (!net) return match.poss === 'us' ? ['you', match.opp[0]] : [match.opp[0], 'you'];
+  const of = (side: number): Who => {
+    const both = [side * 2, side * 2 + 1];
+    const real = both.filter((g) => net!.who[g] !== 'cpu');
+    const from = real.length ? real : both;
+    return whoAt(from[match.checks % from.length]);
+  };
+  const k = knownSide(match.poss);
+  return [of(k), of(1 - k)];
 }
 
 function stepCheck(dt: number, you: YouInput) {
   const b = match.ball!;
   const off = match.poss;
   const top = toWorld(frame.arc + 1.3, 0);
-  const checker: Who = off === 'us' ? 'you' : match.opp[0];
-  const giver: Who = off === 'us' ? match.opp[0] : 'you';
+  const [checker, giver] = checkPair();
   const sp = spots();
   for (const w of players()) {
-    if (hanging(w)) continue;
+    if (hanging(w) || elsewhere(w)) continue;
     const p = w.play!;
     let at: [number, number];
     if (w === checker) at = top;
@@ -1328,30 +2066,47 @@ function stepCheck(dt: number, you: YouInput) {
     // whoever's taking it, at the top (out past the arc), and the one
     // giving it come over: waited for, a while
     if (match.t < CHECK_WAIT) {
-      if (checker !== 'you') {
+      if (checker !== 'you' && !human(checker)) {
         if (Math.hypot(checker.x - top[0], checker.z - top[1]) > 1.2) return;
       } else {
-        if (!beyondArc(you.x, you.z) || Math.hypot(you.x - top[0], you.z - top[1]) > 3) {
-          if (!c.hinted && match.t > 1.6) {
+        const [tx, tz] = posOf(checker, you);
+        if (!beyondArc(tx, tz) || Math.hypot(tx - top[0], tz - top[1]) > 3) {
+          if (checker === 'you' && !c.hinted && match.t > 1.6) {
             c.hinted = true;
             say('Take it at the top', 'info');
           }
           return;
         }
-        if (giver !== 'you' && Math.hypot(giver.x - you.x, giver.z - you.z) > 2.6) return;
+        if (giver !== 'you' && !human(giver) && Math.hypot(giver.x - tx, giver.z - tz) > 2.6) return;
       }
     }
-    // (a long way still: a longer pass, not a faster one)
-    const [cx, cz] = posOf(checker, you);
-    spinAlong(b, cx - b.x, cz - b.z, -5);
-    match.toss = { t: 0, T: clamp(Math.hypot(cx - b.x, cz - b.z) / TOSS_SPEED, TOSS, 0.9), from: [b.x, b.y, b.z], lead: giver === 'you' ? PASS_RELEASE : NPC_PASS };
-    if (giver !== 'you') setMove(giver, 'pass');
-    else setPose('pass');
+    if (decides()) toss(you);
     return;
   }
+  // (with others: once whoever's running it says so, any moment now)
+  if (!decides()) return;
   // taken inside the arc (they never came out for it): it has to go out
   // before a basket counts, as off a rebound
-  const inside = !beyondArc(...posOf(checker, you));
+  goLive(checker, !beyondArc(...posOf(checker, you)));
+}
+
+/** The check, on its way from whoever's giving it to whoever's taking it */
+function toss(you: YouInput) {
+  const b = match.ball!;
+  const [checker, giver] = checkPair();
+  // (a long way still: a longer pass, not a faster one)
+  const [cx, cz] = posOf(checker, you);
+  spinAlong(b, cx - b.x, cz - b.z, -5);
+  match.toss = { t: 0, T: clamp(Math.hypot(cx - b.x, cz - b.z) / TOSS_SPEED, TOSS, 0.9), from: [b.x, b.y, b.z], lead: giver === 'you' ? PASS_RELEASE : NPC_PASS };
+  if (giver !== 'you') setMove(giver, 'pass');
+  else setPose('pass');
+  if (net && decides()) act(ACT.toss, giver);
+}
+
+/** Checked: `checker` has it, and it's on */
+function goLive(checker: Who, inside: boolean) {
+  const b = match.ball!;
+  const off = sideOf(checker);
   enter('live');
   match.holder = checker;
   match.held = 0;
@@ -1363,6 +2118,7 @@ function stepCheck(dt: number, you: YouInput) {
   else setPose('catch');
   sfx('catch', b.x, b.y, b.z, 0.7);
   match.clear = inside;
+  match.shotClock = SHOT_CLOCK;
   say(off === 'us' ? (inside ? 'Your ball · clear it' : 'Your ball') : 'Their ball', 'info');
 }
 
@@ -1374,7 +2130,7 @@ function stepLoiter(dt: number, you: YouInput) {
   const pal = star ? teammateOf(star) : null;
   const [sx, sz] = star ? posOf(star, you) : [you.x, you.z];
   for (const w of players()) {
-    if (hanging(w)) continue;
+    if (hanging(w) || elsewhere(w)) continue;
     const p = w.play!;
     const at = match.spots.get(w) ?? toWorld(rand(1.5, 5), rand(-3, 3));
     match.spots.set(w, at);
@@ -1416,7 +2172,9 @@ function stepLive(dt: number, you: YouInput) {
   match.lastVy = b.vy;
   if (match.shut && (match.shut.t -= dt) <= 0) match.shut = null;
   if (match.holder) match.held += dt;
-  if (match.holder && match.holder !== 'you' && knocked(match.holder) && match.slam?.w !== match.holder) fumble(match.holder, 3);
+  if (match.holder && match.holder !== 'you' && !elsewhere(match.holder) && knocked(match.holder) && match.slam?.w !== match.holder) fumble(match.holder, 3);
+  if (net) stepShotClock(dt);
+  if (match.phase !== 'live') return;
 
   /* a shot being blocked: nobody else's till it's been hit */
   if (match.swat) stepSwat(dt, you);
@@ -1460,11 +2218,17 @@ function stepLive(dt: number, you: YouInput) {
     const inside = inBounds(you.x, you.z, 0.4);
     if (inside) match.wasIn = true;
     else if (match.wasIn && !match.jumper && you.up < 0.05) {
-      turnover('Out of bounds');
+      if (decides()) turnover('Out of bounds');
+      else {
+        // (theirs to call: said once)
+        match.wasIn = false;
+        act(ACT.stepped, 'you');
+      }
       return;
     }
     if (match.clear && beyondArc(you.x, you.z)) {
       match.clear = false;
+      if (net) act(ACT.clear, 'you');
       say('Cleared', 'info');
     }
     const dist = hoopDist(you.x, you.z);
@@ -1529,6 +2293,8 @@ function stepLive(dt: number, you: YouInput) {
       if (!inBounds(you.x, you.z, 0.3)) say('Get back inbounds for it', 'info');
       else {
         match.called = ballClock();
+        match.caller = 'you';
+        if (net) act(ACT.call, 'you');
         say(hoopDist(you.x, you.z) < 3.6 ? 'Throw it up!' : 'Calling for it', 'info');
       }
     }
@@ -1542,7 +2308,7 @@ function stepLive(dt: number, you: YouInput) {
       else {
         setPose('swipe');
         const holder = match.holder;
-        if (holder && sideOf(holder) === 'them' && !match.windup && !match.slam) {
+        if (holder && sideOf(holder) === 'them' && !match.windup && !match.slam && !(net && goingUp(holder))) {
           const [hx, hz] = posOf(holder, you);
           const d = Math.hypot(hx - you.x, hz - you.z);
           // at the ball from the side it's on: a good chance; reaching
@@ -1555,7 +2321,7 @@ function stepLive(dt: number, you: YouInput) {
             say(match.reached ? 'Reaching again' : 'Reach', 'info');
             match.reached++;
             // (seen coming: it's switched to the hand away from you)
-            if (d < SWIPE_FROM) awayFrom(holder, you.x, you.z);
+            if (d < SWIPE_FROM && !elsewhere(holder)) awayFrom(holder, you.x, you.z);
           }
         }
       }
@@ -1574,10 +2340,11 @@ function stepLive(dt: number, you: YouInput) {
       if (f?.kind === 'pass' && f.t > 1.6) match.flight = { kind: 'loose', t: 0 };
       if (tryCatch(you)) return;
       // nobody's got to it in all this time (up on the rim, say): a held ball
-      if (match.flight && match.flight.kind === 'loose' && match.flight.t > STUCK) {
+      if (match.flight && match.flight.kind === 'loose' && match.flight.t > STUCK && decides()) {
         const last = lastTouch();
         enter('check');
         match.poss = last === 'us' ? 'them' : 'us';
+        if (net) act(ACT.whistle, 'you', WHYS.indexOf('Held ball'), knownSide(match.poss));
         say(`Held ball · ${match.poss === 'us' ? 'your ball' : 'their ball'}`, 'info');
         return;
       }
@@ -1585,7 +2352,7 @@ function stepLive(dt: number, you: YouInput) {
     // out: down (or off anything) past the lines, or past where anyone could
     // get to it, in the air or not
     const bounced = b.grounded || (prevVy < -0.3 && b.vy >= 0);
-    if ((bounced && !inBounds(b.x, b.z, 0.05)) || !inApron(b.x, b.z, 1)) {
+    if (((bounced && !inBounds(b.x, b.z, 0.05)) || !inApron(b.x, b.z, 1)) && decides()) {
       goneOut();
       return;
     }
@@ -1601,8 +2368,8 @@ function lastTouch(): Side {
   return match.poss;
 }
 
-/** Out of bounds: the other side's ball, after a look at it going */
-function goneOut() {
+/** Out of bounds: the other side's ball (`to`, if it's been said), after a look at it going */
+function goneOut(to?: Side) {
   const b = match.ball!;
   const last = lastTouch();
   const h = match.hoop!;
@@ -1623,7 +2390,8 @@ function goneOut() {
   if (keep) [cx, cz] = keep;
   enter('out');
   match.out = { x: b.x, z: b.z, dx, dz, cx, cz };
-  match.poss = last === 'us' ? 'them' : 'us';
+  match.poss = to ?? (last === 'us' ? 'them' : 'us');
+  if (net && decides()) act(ACT.whistle, 'you', WHYS.indexOf('Gone out'), knownSide(match.poss));
   for (const w of players()) if (w.play!.move !== 'cheer' && w.play!.move !== 'dunk') setMove(w, 'none');
   sfx('whistle', h.x, h.y - 1.5, h.z, 0.9);
   say(`Out of bounds · ${match.poss === 'us' ? 'your ball' : 'their ball'}`, 'info');
@@ -1634,7 +2402,7 @@ function stepOut(dt: number, you: YouInput) {
   const b = match.ball!;
   const h = match.hoop!;
   for (const w of players()) {
-    if (hanging(w)) continue;
+    if (hanging(w) || elsewhere(w)) continue;
     const p = w.play!;
     p.tx = w.home[0];
     p.tz = w.home[1];
@@ -1643,11 +2411,11 @@ function stepOut(dt: number, you: YouInput) {
     steer(w, dt);
     fence(w);
   }
-  const skip = match.t > SKIP_AFTER && (you.press || you.pass || !!you.skip || !!you.dunkPress);
+  const skip = !net && match.t > SKIP_AFTER && (you.press || you.pass || !!you.skip || !!you.dunkPress);
   // it's stopped (or as good as) out there, or it's gone right away
   const settled = match.t > 1.1 && b.grounded && Math.hypot(b.vx, b.vz) < 1.5;
   const gone = Math.hypot(b.x - h.x, b.z - h.z) > 70 || b.y < frame.floor - 20;
-  if (match.t > OUT_SCENE || skip || settled || gone) {
+  if ((match.t > OUT_SCENE || skip || settled || gone) && decides()) {
     enter('check');
     // back to the court
     easeBack();
@@ -1731,6 +2499,10 @@ function stepNpcs(dt: number, you: YouInput) {
   if (match.windup) stepWindup(dt, you);
   if (match.slam) stepSlam(dt, you);
   for (const w of players()) {
+    if (elsewhere(w)) {
+      if (w === match.holder && match.ball!.held === w) carry(w, dt, you);
+      continue;
+    }
     if (w === match.windup?.w || w === match.slam?.w || hanging(w)) continue;
     if (w === match.holder) stepHolder(w, dt, you);
     else stepOffBall(w, dt, you);
@@ -1739,6 +2511,7 @@ function stepNpcs(dt: number, you: YouInput) {
   }
   for (const w of players()) {
     const p = w.play!;
+    if (elsewhere(w)) continue;
     if ((p.move === 'block' || p.move === 'shoot') && p.t > 0.9 && w !== match.windup?.w && w !== match.slam?.w) setMove(w, 'none');
   }
 }
@@ -1765,8 +2538,7 @@ function jumpShot(you: YouInput) {
   match.charge = 0;
   setPose('release');
   arena.face = null;
-  release('you', x, y, z, error, 0.98, dist, you, false);
-  if (match.shot && perfect) match.shot.perfect = true;
+  release('you', x, y, z, error, 0.98, dist, you, false, perfect);
   rolling('you', 'shot', rp.clock - 0.95, you.x, you.z);
   rp.key = rp.clock;
   if (match.flight?.kind === 'shot' && !match.swat) say(perfect ? 'Perfect release' : top > 0.6 ? 'Good look' : 'Off the timing', perfect ? 'good' : 'info');
@@ -1838,6 +2610,7 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   match.held = 0;
   match.flight = { kind: 'shot', t: 0, from: by };
   match.shot = { by, side, dist: 0, counts: !match.clear, dunk: true, style };
+  if (net) act(ACT.shot, by, ...shotSaid());
   if (rp.who === by && rp.what === 'dunk') rp.key = rp.clock;
   arena.shake = by === 'you' ? 1.3 : 0.6;
   sfx('rim', h.x, h.y, h.z, 1.6);
@@ -1891,7 +2664,7 @@ function stepHangs(dt: number, you: YouInput) {
     }
   }
   // (one of theirs, off it and down on the floor again)
-  for (const w of players()) if (w.play!.move === 'dunk' && w !== match.slam?.w && w.hop <= 0) setMove(w, 'none');
+  for (const w of players()) if (w.play!.move === 'dunk' && w !== match.slam?.w && w.hop <= 0 && !elsewhere(w)) setMove(w, 'none');
   const nh = match.hang;
   if (nh) {
     const w = nh.w;
@@ -1985,7 +2758,7 @@ function dribble(w: Person, dt: number, you: YouInput) {
     const [foe, foeD] = nearestFoe(sideOf(w), w.x, w.z, you);
     if (foe && foeD < 2.4) {
       const [ox, oz] = posOf(foe, you);
-      if (handSide(w.x, w.z, fx, fz, ox, oz) === p.hand && Math.random() < dt * 2.2) p.cross = 0;
+      if (!elsewhere(w) && handSide(w.x, w.z, fx, fz, ox, oz) === p.hand && Math.random() < dt * 2.2) p.cross = 0;
     }
   }
   const floorY = (x: number, z: number) => floorAt(x, z, w.y + 0.5).y;
@@ -2045,7 +2818,9 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
     // carried out from the chest in both hands (up over the head, for a
     // lob), and let go at the end of the push
     th.t += dt;
-    const [tx, tz] = th.to === 'you' ? [you.x + you.vx * 0.35, you.z + you.vz * 0.35] : [th.to.x, th.to.z];
+    const [vx, vz] = human(th.to) ? velOf(th.to, you) : [0, 0];
+    const [px, pz] = posOf(th.to, you);
+    const [tx, tz] = [px + vx * 0.35, pz + vz * 0.35];
     p.tx = w.home[0];
     p.tz = w.home[1];
     p.face = yawTo(w.x, w.z, tx, tz);
@@ -2083,10 +2858,10 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
   if (match.think <= 0) {
     match.think = rand(0.25, 0.5);
     // you've called for it: up it goes (a lob if you're at the rim)
-    if (mate === 'you' && ballClock() - match.called < 1.5 && inBounds(you.x, you.z, 0.3)) {
+    if (human(mate) && (!net || match.caller === mate) && ballClock() - match.called < 1.5 && inBounds(mx, mz, 0.3)) {
       match.called = -10;
-      const oop = hoopDist(you.x, you.z) < 3.6;
-      windPass(w, 'you', oop);
+      const oop = hoopDist(mx, mz) < 3.6;
+      windPass(w, mate, oop);
       return;
     }
     if (!match.clear) {
@@ -2099,15 +2874,15 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
       if ((foeD > 2.1 || hot) && d < frame.arc + 1.4 && Math.random() < (hot ? 0.75 : 0.45 * shy)) return windup(w, false);
       // a teammate cutting to the rim: the lob
       const mateD = hoopDist(mx, mz);
-      if (mateD < 3.4 && mateFoe > 1.3 && mate !== 'you' && Math.random() < 0.5) {
+      if (mateD < 3.4 && mateFoe > 1.3 && !human(mate) && Math.random() < 0.5) {
         windPass(w, mate, true);
         return;
       }
-      if (mateFoe > 2.6 && Math.random() < (mate === 'you' ? 0.3 : 0.25) && match.held > 0.8 && (mate !== 'you' || inBounds(you.x, you.z, 0))) {
+      if (mateFoe > 2.6 && Math.random() < (human(mate) ? 0.3 : 0.25) && match.held > 0.8 && (!human(mate) || inBounds(mx, mz, 0))) {
         windPass(w, mate, false);
         return;
       }
-    } else if (match.held > 6 && mateFoe > 2.5 && (mate !== 'you' || inBounds(you.x, you.z, 0))) {
+    } else if (match.held > 6 && mateFoe > 2.5 && (!human(mate) || inBounds(mx, mz, 0))) {
       windPass(w, mate, false);
       return;
     }
@@ -2191,7 +2966,7 @@ function stepWindup(dt: number, you: YouInput) {
   const side = sideOf(w);
   for (const d of side === 'us' ? match.opp : [match.mate!]) {
     const dist = Math.hypot(d.x - w.x, d.z - w.z);
-    if (dist < 2.4 && d.play!.move !== 'block' && wu.t > T - 0.3 && free(d)) {
+    if (!elsewhere(d) && dist < 2.4 && d.play!.move !== 'block' && wu.t > T - 0.3 && free(d)) {
       setMove(d, 'block');
       d.vy = 5;
       d.hop = 0.01;
@@ -2285,6 +3060,20 @@ function slamBall(w: Person, style: DunkId, k: number): [number, number, number]
   return at(a.ball === 'left' ? 0 : 1);
 }
 
+/** and over the front of the rim as they get there, no further than their arms go (the hands stay on it) */
+function dunkHold(w: Person, style: DunkId, at: number): [number, number, number] {
+  const h = match.hoop!;
+  const ax = w.home[0] - h.x;
+  const az = w.home[1] - h.z;
+  const al = Math.hypot(ax, az) || 1;
+  const p = slamBall(w, style, at);
+  const s = slamAt(Math.min(at, CONTACT));
+  const q = byRim([h.x, h.y, h.z], ax / al, az / al, s.ball);
+  const to: [number, number, number] = [p[0] + (q[0] - p[0]) * s.w, p[1] + (q[1] - p[1]) * s.w, p[2] + (q[2] - p[2]) * s.w];
+  withinArms(w, armsAt(style, at).ball, match.ball!.r, to);
+  return to;
+}
+
 function stepSlam(dt: number, you: YouInput) {
   const sl = match.slam!;
   const w = sl.w;
@@ -2307,14 +3096,7 @@ function stepSlam(dt: number, you: YouInput) {
     npcUp(w, sl.style);
   }
   // in the hand the dunk's arms have it in, then over the front of the rim
-  const at = sl.t / NPC_DUNK;
-  const p = slamBall(w, sl.style, at);
-  const s = slamAt(Math.min(at, CONTACT));
-  const q = byRim([h.x, h.y, h.z], ax / al, az / al, s.ball);
-  const to: [number, number, number] = [p[0] + (q[0] - p[0]) * s.w, p[1] + (q[1] - p[1]) * s.w, p[2] + (q[2] - p[2]) * s.w];
-  // (no further than their arms go: the hands stay on it)
-  withinArms(w, armsAt(sl.style, at).ball, b.r, to);
-  holdAt(b, gathered(to, dt));
+  holdAt(b, gathered(dunkHold(w, sl.style, sl.t / NPC_DUNK), dt));
   if (sl.t > NPC_SLAM || (sl.up && sl.t > 0.25 && w.hop <= 0)) {
     match.slam = null;
     // (a reverse stays turned round till they're down: crowdSim.ts)
@@ -2324,7 +3106,7 @@ function stepSlam(dt: number, you: YouInput) {
   }
 }
 
-function release(by: Who, x: number, y: number, z: number, error: number, angle: number, dist: number, you: YouInput, dunk: boolean) {
+function release(by: Who, x: number, y: number, z: number, error: number, angle: number, dist: number, you: YouInput, dunk: boolean, perfect = false) {
   const b = match.ball!;
   const h = match.hoop!;
   const side = sideOf(by);
@@ -2342,10 +3124,22 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
   match.held = 0;
   match.flight = { kind: 'shot', t: 0, from: by };
   match.shot = { by, side, dist, counts: !match.clear, dunk };
+  if (perfect) match.shot.perfect = true;
   // (a shot just let go is still by the shooter's hands: not theirs again
   // straight off the release, only once it's come off the rim)
   match.shut = { w: by, t: 0.3 };
   sfx('throw', x, y, z, 0.8);
+  if (net) act(ACT.shot, by, ...shotSaid());
+  if (!blocked(by, x, z, dist, inHand, you)) changed();
+}
+
+/** Whether a shot just let go at (x, z) is blocked, by you or one of
+    theirs. (With others, each page sees to its own: you, for one, against
+    the shot as you saw it.) */
+function blocked(by: Who, x: number, z: number, dist: number, inHand: [number, number, number], you: YouInput): boolean {
+  const b = match.ball!;
+  const h = match.hoop!;
+  const side = sideOf(by);
   const blockers: { w: Who; chance: number; spike: boolean }[] = [];
   // (how far toward the rim from the shooter a blocker is: 1 square in
   // front, 0 to the side, below that behind them)
@@ -2364,11 +3158,12 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
     if (d < BLOCK_REACH) blockers.push({ w: 'you', chance: spike ? 1 : 0.85 * timing * place, spike });
   }
   for (const d of side === 'us' ? match.opp : [match.mate!]) {
+    if (elsewhere(d)) continue;
     const dd = Math.hypot(d.x - x, d.z - z);
     if (d.play!.move === 'block' && d.hop > 0.2 && dd < 1.7) {
       // (now and then, right on top of it, theirs is spiked too)
       const spike = dd < SPIKE_REACH && front(d.x, d.z) > 0.4 && Math.random() < 0.18;
-      blockers.push({ w: d, chance: (dist < 2.5 ? 0.22 : 0.12) * (2 - dd) * (by === 'you' ? 0.45 : 1), spike });
+      blockers.push({ w: d, chance: (dist < 2.5 ? 0.22 : 0.12) * (2 - dd) * (human(by) ? 0.45 : 1), spike });
     }
   }
   if (match.hot === by) blockers.length = 0;
@@ -2376,10 +3171,10 @@ function release(by: Who, x: number, y: number, z: number, error: number, angle:
     if (Math.random() < bl.chance) {
       [b.x, b.y, b.z] = inHand;
       swat(bl.w, by, bl.spike, false, you);
-      return;
+      return true;
     }
   }
-  changed();
+  return false;
 }
 
 /* --- Blocks ------------------------------------------------------------------------------ */
@@ -2440,11 +3235,12 @@ function raiseHands(you: YouInput) {
 }
 
 /** Blocked: from here (wherever the ball is) on its way to their hand */
-function swat(w: Who, by: Who, spike: boolean, dunk: boolean, you: YouInput) {
+function swat(w: Who, by: Who, spike: boolean, dunk: boolean, you: YouInput, mine = true) {
   const b = match.ball!;
   const at = meet(w, you, b.x, b.y, b.z);
   const T = clamp(Math.hypot(at[0] - b.x, at[1] - b.y, at[2] - b.z) / SWAT_PACE, SWAT_MIN, SWAT_MAX);
-  match.swat = { w, by, spike, dunk, t: 0, T, from: [b.x, b.y, b.z], hit: false };
+  match.swat = { w, by, spike, dunk, t: 0, T, from: [b.x, b.y, b.z], hit: false, mine };
+  if (net && mine) act(ACT.swat, w, slotOf(by), spike ? 1 : 0, dunk ? 1 : 0);
   b.held = 'script';
   match.flight ??= { kind: 'shot', t: 0, from: by };
   if (w !== 'you') {
@@ -2470,6 +3266,8 @@ function stepSwat(dt: number, you: YouInput) {
     if (s.w === 'you') arena.face = yawTo2(you.x, you.z, s.from[0], s.from[2]);
     reachTo(s.w, at, 1);
     if (k < 1) return;
+    // (somebody else's: hit when they say so; or if they never do)
+    if (!s.mine && s.t < s.T + 0.5) return;
     s.hit = true;
     s.t = 0;
     s.from = [b.x, b.y, b.z];
@@ -2513,6 +3311,7 @@ function hitAway(s: NonNullable<Match['swat']>, you: YouInput) {
   else if (s.dunk) launch(b, rand(-5, 5), 2, rand(-5, 5), s.w);
   else launch(b, (ax / l) * rand(4, 7) + rand(-2, 2), rand(0.5, 3), (az / l) * rand(4, 7) + rand(-2, 2), s.w);
   spinAlong(b, b.vx, b.vz, s.spike ? 22 : 13, odd);
+  if (net && s.mine) act(ACT.hit, s.w, slotOf(s.by), s.spike ? 1 : 0, s.dunk ? 1 : 0, ...ballSaid());
   match.flight = { kind: 'loose', t: 0 };
   // (the shooter, still up there, doesn't just catch it again)
   match.shut = { w: s.by, t: SHUT };
@@ -2534,7 +3333,7 @@ function hitAway(s: NonNullable<Match['swat']>, you: YouInput) {
     return;
   }
   match.spike = { by: s.w, t: 0 };
-  if (s.w === 'you' && !noReplays()) {
+  if (s.w === 'you' && !net && !noReplays()) {
     rolling('you', 'block', rp.clock - 1.05, x, z);
     rp.key = rp.clock;
     rp.made = rp.clock + Math.max(0.05, (y - frame.floor) / SPIKE_DOWN);
@@ -2587,6 +3386,7 @@ function passTo(from: Who, to: Who, x: number, y: number, z: number, tx: number,
   match.holder = null;
   match.held = 0;
   match.flight = { kind: 'pass', t: 0, to, from, oop };
+  if (net && !elsewhere(from)) act(ACT.pass, from, slotOf(to), oop ? 1 : 0, ...ballSaid());
   // (your own is already under way: it's wound up to this)
   if (from === 'you') {
     if (!wound) setPose(oop ? 'lob' : 'pass');
@@ -2626,7 +3426,8 @@ function tryCatch(you: YouInput): boolean {
   if (you.up > 0.1 || inBounds(you.x, you.z, 0.3)) consider('you', you.x, you.z, you.y, oop && f.to === 'you' ? 4 : 2.6);
   // (someone sent flying by a shove can't grab it on the way)
   for (const w of players()) if ((free(w) || (w.hop > 0 && !knocked(w))) && inBounds(w.x, w.z, 0.2)) consider(w, w.x, w.z, w.y + w.hop, oop && f.to === w ? 4 : 2.6);
-  if (!best) return false;
+  // (somebody else's page has it caught, when they do)
+  if (!best || elsewhere(best)) return false;
   catchBy(best, you);
   return true;
 }
@@ -2639,6 +3440,7 @@ function catchBy(w: Who, you: YouInput) {
   const oop = f?.kind === 'pass' && f.oop && f.to === w;
   match.holder = w;
   match.held = 0;
+  if (net && !elsewhere(w)) act(ACT.grab, w);
   // (in bounds, or up in the air saving it: either way it's in play)
   match.wasIn = true;
   match.flight = null;
@@ -2672,7 +3474,7 @@ function catchBy(w: Who, you: YouInput) {
   if (oop && side === match.poss && !match.clear) {
     if (w === 'you') {
       say('Caught it · dunk it!', 'good');
-    } else {
+    } else if (!human(w) && !elsewhere(w)) {
       npcDunk(w);
       say('—OOP!', side === 'us' ? 'big' : 'bad');
     }
@@ -2688,6 +3490,7 @@ function fumble(w: Person, pace: number) {
   match.windup = match.windup?.w === w ? null : match.windup;
   match.slam = match.slam?.w === w ? null : match.slam;
   match.flight = { kind: 'loose', t: 0 };
+  if (net && !elsewhere(w)) act(ACT.drop, w, ...ballSaid());
   say('Loose ball', 'info');
 }
 
@@ -2711,6 +3514,7 @@ function stolen(from: Who, by: Who, you: YouInput) {
   match.flight = { kind: 'loose', t: 0 };
   // (it's knocked from right by their hands: not straight back into them)
   match.shut = { w: from, t: SHUT };
+  if (net && !elsewhere(by)) act(ACT.strip, by, slotOf(from), ...ballSaid());
   sfx('steal', b.x, b.y, b.z, 1);
   const name = nameOf(from);
   say(by === 'you' ? 'Stripped!' : from === 'you' ? 'Picked your pocket' : by === match.mate ? `${match.names.mate} with the steal` : `${name} got stripped`, sideOf(by) === 'us' ? 'good' : 'bad');
@@ -2735,6 +3539,7 @@ function shoveFrom(you: YouInput) {
   const l = Math.hypot(dx, dz) || 1;
   // someone with the ball's braced for it: now and then they ride it out
   if (match.holder === best && Math.random() < RIDES_IT) {
+    if (net) act(ACT.shove, 'you', slotOf(best), (dx / l) * 2.2, (dz / l) * 2.2, 1);
     // (a nudge, not a knock: knocked, they'd lose it)
     best.vx += (dx / l) * 2.2;
     best.vz += (dz / l) * 2.2;
@@ -2742,9 +3547,11 @@ function shoveFrom(you: YouInput) {
     say(pick(['Kept it!', 'Rode it out', 'Too strong']), 'info');
     return;
   }
-  knockPerson(best, (dx / l) * 8, (dz / l) * 8, true);
+  if (net) act(ACT.shove, 'you', slotOf(best), (dx / l) * 8, (dz / l) * 8, 0);
+  // (another person's page is the one to put them off their feet, and the ball out of their hands)
+  if (!human(best)) knockPerson(best, (dx / l) * 8, (dz / l) * 8, true);
   arena.shake = 0.6;
-  if (match.holder === best) fumble(best, 3);
+  if (match.holder === best && !elsewhere(best)) fumble(best, 3);
   say(pick(['Shoved!', 'Down they go', 'Bodied!']), 'good');
 }
 
@@ -2803,7 +3610,8 @@ function breakAnkles(you: YouInput, move: 'cut' | 'double' | 'spin') {
   if (!foe || foe === 'you' || d > ANKLE_REACH || knocked(foe) || !free(foe)) return;
   const fast = Math.hypot(you.vx, you.vz) > 7.5;
   const chance = move === 'spin' ? 0.85 : move === 'double' ? 0.7 : fast ? 0.42 : 0.22;
-  if (Math.random() > chance) return;
+  // (people aren't so easily fooled)
+  if (Math.random() > (human(foe) ? chance * 0.5 : chance)) return;
   const down = move !== 'cut' || Math.random() < 0.3;
   // the way they were going (or, stood still, back off you): on, without you
   let ux = foe.vx;
@@ -2814,7 +3622,8 @@ function breakAnkles(you: YouInput, move: 'cut' | 'double' | 'spin') {
   }
   const l = Math.hypot(ux, uz) || 1;
   const v = down ? 3.4 : 2.6;
-  knockPerson(foe, (ux / l) * v, (uz / l) * v, down);
+  if (net) act(ACT.ankles, 'you', slotOf(foe), (ux / l) * v, (uz / l) * v, down ? 1 : 0);
+  if (!human(foe)) knockPerson(foe, (ux / l) * v, (uz / l) * v, down);
   match.ankleCool = ANKLE_COOL;
   match.turbo = Math.min(1, match.turbo + 0.3);
   arena.shake = down ? 0.35 : 0.15;
@@ -2825,6 +3634,7 @@ function turnover(why: string) {
   const lost = match.poss;
   enter('check');
   match.poss = lost === 'us' ? 'them' : 'us';
+  if (net) act(ACT.whistle, 'you', WHYS.indexOf(why), knownSide(match.poss));
   say(`${why} · ${match.poss === 'us' ? 'your ball' : 'their ball'}`, 'bad');
 }
 
@@ -2849,6 +3659,7 @@ function scoredOn(b: Ball) {
   const h = match.hoop!;
   const side: Side = shot ? shot.side : b.by ? sideOf(b.by) : match.poss;
   const counts = shot ? shot.counts : !match.clear;
+  if (net && decides()) act(ACT.basket, 'you', shot ? slotOf(shot.by) : -1, knownSide(side), ...(shot ? shotSaid() : []));
   if (!counts) {
     enter('scored');
     match.poss = side === 'us' ? 'them' : 'us';
@@ -2889,7 +3700,7 @@ function scoredOn(b: Ball) {
   cheerBench(h.court, side === 'us' ? 0.9 : 0.5);
   sfx('cheer', h.x, h.y, h.z, shot?.dunk ? 1.4 : points === 3 ? 1.2 : 0.8);
   for (const w of players()) {
-    if (sideOf(w) === side && free(w) && Math.random() < 0.6) {
+    if (sideOf(w) === side && !elsewhere(w) && free(w) && Math.random() < 0.6) {
       setMove(w, 'cheer');
       w.vy = 2.4;
       w.hop = 0.01;
@@ -2906,7 +3717,7 @@ function scoredOn(b: Ball) {
   // it waits till that's been shown): any dunk, the winner, and of your
   // side's shots any three, or one of yours let go just right
   const worth = !!shot && (shot.dunk || won || (side === 'us' && points === 3) || (by === 'you' && !!shot.perfect));
-  if (worth && by && rp.who === by && rp.key >= 0 && rp.clock - rp.from < REPLAY_LONGEST && !noReplays()) {
+  if (worth && !net && by && rp.who === by && rp.key >= 0 && rp.clock - rp.from < REPLAY_LONGEST && !noReplays()) {
     rp.made = rp.clock;
     rp.at = rp.clock + REPLAY_AFTER;
     match.t = Math.min(match.t, CELEBRATE_CUT - REPLAY_AFTER - 0.05);
@@ -2947,7 +3758,7 @@ function stepCelebrate(you: YouInput) {
       setPose('cheer');
       sfx('jump', you.x, you.y, you.z, 1.2);
     }
-  } else if (c.jumps < 2 && match.t > CELEBRATE_CUT + 0.1 + c.jumps * 0.9 && free(w)) {
+  } else if (c.jumps < 2 && !elsewhere(w) && match.t > CELEBRATE_CUT + 0.1 + c.jumps * 0.9 && free(w)) {
     c.jumps++;
     setMove(w, 'cheer');
     w.vy = 3.2;
@@ -3271,26 +4082,32 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
     p.face = yawTo(w.x, w.z, mx, mz);
     if (!busy(w)) stance(w, 'defend', 2, onBall);
     // you up for a shot or a dunk in front of them: they go up too
-    if (mark === 'you' && (match.jumper || match.dunking) && free(w) && Math.hypot(mx - w.x, mz - w.z) < 1.6 && Math.random() < dt * 1.2) {
+    if (human(mark) && (mark === 'you' ? match.jumper || match.dunking : goingUp(mark)) && free(w) && Math.hypot(mx - w.x, mz - w.z) < 1.6 && Math.random() < dt * 1.2) {
       setMove(w, 'block');
       w.vy = 5;
       w.hop = 0.01;
     }
-    if (mark === 'you' && p.move === 'block' && match.holder === 'you' && Math.hypot(mx - w.x, mz - w.z) < 2.2) goForBall(w, you, smooth(p.t / CONTEST));
+    if (human(mark) && p.move === 'block' && match.holder === mark && Math.hypot(mx - w.x, mz - w.z) < 2.2) goForBall(w, you, smooth(p.t / CONTEST));
     // (nobody strips you on your way up to the rim; nor in the moment after
     // a catch or a steal, which had it ping-ponging back to whoever just
     // lost it a fraction of a second later)
-    if (onBall && match.holder && match.held > GRACE && !match.windup && !match.slam && !match.dunking && free(w)) {
+    if (onBall && match.holder && match.held > GRACE && !match.windup && !match.slam && !match.dunking && !(net && mark !== 'you' && goingUp(mark)) && free(w)) {
       const d = Math.hypot(mx - w.x, mz - w.z);
-      const standing = mark === 'you' ? Math.hypot(you.vx, you.vz) < 1 : true;
+      const standing = human(mark) ? Math.hypot(...velOf(mark, you)) < 1 : true;
       // (easier at it from the side the ball's on)
-      const rate = (mark === 'you' ? 0.035 : 0.025) * (standing ? 1.5 : 1) * reachOdds(match.holder, w.x, w.z, you) * catchUp(sideOf(w));
+      const rate = (human(mark) ? 0.035 : 0.025) * (standing ? 1.5 : 1) * reachOdds(match.holder, w.x, w.z, you) * catchUp(sideOf(w));
       if (d < 1.15 && Math.random() < dt * rate) {
         // now and then not a swipe but a shove, as rough as you play
-        if (mark === 'you' && Math.random() < 0.25) {
-          const dx = you.x - w.x;
-          const dz = you.z - w.z;
+        if (human(mark) && Math.random() < 0.25) {
+          const dx = mx - w.x;
+          const dz = mz - w.z;
           const l = Math.hypot(dx, dz) || 1;
+          if (mark !== 'you') {
+            // (another person's: their page has them lose it)
+            act(ACT.shove, w, slotOf(mark), (dx / l) * 7, (dz / l) * 7, 0);
+            setMove(w, 'shove');
+            return;
+          }
           match.shoved = { vx: (dx / l) * 7, vz: (dz / l) * 7 };
           arena.shake = 0.7;
           stolen('you', w, you);
@@ -3311,3 +4128,6 @@ function landing(b: Ball): [number, number] {
   const t = disc > 0 ? Math.max(0, (-b.vy - Math.sqrt(disc)) / (2 * a)) : 0;
   return [b.x + b.vx * Math.min(t, 1.2), b.z + b.vz * Math.min(t, 1.2)];
 }
+
+/** For the tests */
+export const hoopsInside = { net: () => net, local: (x: number, z: number) => toLocal(x, z) };

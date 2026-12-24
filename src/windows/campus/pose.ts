@@ -468,11 +468,12 @@ export class Track {
     return this.kept[this.kept.length - 1] ?? null;
   }
 
-  /** Them as they were DELAY ago, into `out`; false if they're not to be shown */
-  play(now: number, out: Pose): boolean {
+  /** Them as they were DELAY ago, into `out`; false if they're not to be shown
+      (`away`: they've said there'll be nothing from them for a while, so what there was still holds) */
+  play(now: number, out: Pose, away = false): boolean {
     const k = this.kept;
     const n = k.length;
-    if (!n || now - this.heard > STALE) return false;
+    if (!n || (!away && now - this.heard > STALE)) return false;
     const t = now - this.off - DELAY;
     let i = n - 1;
     while (i > 0 && k[i - 1].at > t) i--;
