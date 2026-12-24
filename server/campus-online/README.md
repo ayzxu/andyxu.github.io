@@ -45,7 +45,9 @@ their heads.
   the games on a court (`volleyNet.ts`, `hoopsNet.ts`). It keeps the score and a throwaway token each, till they've gone.
 
 What the room keeps: each open connection's random id, look, latest pose and
-outfit, and a salted hash of its address, gone when it closes. No names,
+outfit, and a salted hash of the network it's on, gone when it closes. Each
+room makes up the salt for itself, tells nobody, and throws it away when it's
+empty, so a hash can't be worked back to an address. No names,
 no addresses, no logs, nothing anyone's said. A connection may send 32
 messages a second (the page sends a dozen while moving, up to 21 or so in the
 thick of something, 1 standing still, 1 every 5 seconds with nobody else
@@ -54,8 +56,11 @@ dropped, and after five such seconds, near enough in a row, it's let go.
 Anything that isn't what the page would send (not text, too long, not a pose)
 closes the connection at once, as does sending nothing for 30 seconds (150, if
 it's said the page is out of sight). At most eight connections from one
-address share a room, so that a house or a hall of residence isn't split up; a
-ninth is sent on to the next room. Only pages on the domains in
+network (an IPv4 address, or the first 56 bits of an IPv6 one, which is as much
+as a house has) share a room, so that a house or a hall of residence isn't split
+up; a ninth is sent on to the next room. Pages from before the last deploy count
+towards that too, and there's room for 24 of them besides the people. A match
+lets in only people with a code a room has just given out. Only pages on the domains in
 `ALLOWED_ORIGINS` (wrangler.toml) can connect, which keeps other sites out
 but not a script that claims to be one of them: the limits above are what
 stop those from filling the rooms.
@@ -64,7 +69,7 @@ stop those from filling the rooms.
 
 It fits Cloudflare's free Workers plan for light use. Durable Objects there
 are free with SQLite storage (which this uses, though it stores nothing but
-the room's next idle check), up to 100,000 requests and 13,000 GB-s of
+the room's next idle check and its salt), up to 100,000 requests and 13,000 GB-s of
 duration a day. Each 20 messages a visitor sends count as one request, and
 messages sent back are free, so requests allow roughly 40 visitor-hours a day
 of moving about with other people (and hardly count alone). Duration is likely the tighter limit: the page sends at

@@ -197,6 +197,45 @@ async function main() {
   await neighbour.next('hi');
   crowd.push(...home, neighbour);
 
+  // with IPv6 a house has as many addresses as it likes: they count as the one
+  for (let i = 0; i < 8; i++) {
+    const v = join(0, ORIGIN, `2001:db8:12:34${i.toString(16).padStart(2, '0')}:${i}::${i + 1}`);
+    await v.ready;
+    await v.next('hi');
+    crowd.push(v);
+  }
+  const roamer = join(0, ORIGIN, '2001:db8:12:34ff:dead:beef:0:9');
+  await roamer.ready;
+  await roamer.next('full');
+  const across = join(0, ORIGIN, '2001:db8:12:3500::1');
+  await across.ready;
+  await across.next('hi');
+  crowd.push(across);
+
+  // a page from before the site changed counts, too: so many from one address, and so many in all
+  const old = async (ip) => {
+    const v = join(2, ORIGIN, ip, '');
+    await v.ready;
+    if (!(await Promise.race([v.next('hi').then(() => true, () => false), v.next('full').then(() => false, () => true)]))) return null;
+    v.ws.send(JSON.stringify({ s: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }));
+    for (let i = 0; i < 300; i++, await sleep(10)) {
+      if (v.heard.some((m) => m.t === 'full')) return null;
+      if (v.heard.some((m) => m.t === 'hi')) break;
+    }
+    crowd.push(v);
+    return v;
+  };
+  let letIn = 0;
+  for (let i = 0; i < 10; i++) if (await old('192.0.2.77')) letIn++;
+  assert.equal(letIn, 8, 'eight from one address, whatever they say');
+  for (let i = 0; i < ROOM_SIZE; i++) if (await old(nextIp())) letIn++;
+  assert.equal(letIn, ROOM_SIZE, 'a roomful of them, and no more');
+  // (and they've taken nobody's place)
+  const today = join(2);
+  await today.ready;
+  await today.next('hi');
+  crowd.push(today);
+
   // gone quiet: let go after IDLE_SECONDS (30), within another 30 (slow, so only with IDLE=1)
   if (process.env.IDLE) {
     const quiet = join(2);
