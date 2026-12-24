@@ -30,7 +30,7 @@ export const CHEST = 1.19;
     it forward, rz out to the side: + for the left), then the bend at the
     middle joint (knee: + folds the shin back; elbow: − folds the forearm
     forward) and the end (ankle; for the arm, how far the forearm turns in) */
-export type Limb = { rx: number; rz: number; bend: number; end: number };
+export type Limb = import('./npcMotion').Limb;
 export type Pose = {
   legL: Limb;
   legR: Limb;

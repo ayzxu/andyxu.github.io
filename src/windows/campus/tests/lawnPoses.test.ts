@@ -38,8 +38,8 @@ describe('the lawn moves', () => {
         for (const v of now) expect(Number.isFinite(v), move).toBe(true);
         expect(f[Ch.RBend]).toBeLessThanOrEqual(0);
         expect(f[Ch.LBend]).toBeLessThanOrEqual(0);
-        // (the spike's whip is the fastest thing in it, about 25 rad/s)
-        if (prev) expect(jump(now, prev), `${move} at ${t.toFixed(2)}`).toBeLessThan(0.45);
+        // (the spike's whip is the fastest thing in it: the elbow snapping out at about 30 rad/s, as a good hitter's does)
+        if (prev) expect(jump(now, prev), `${move} at ${t.toFixed(2)}`).toBeLessThan(move === 'spike' ? 0.52 : 0.45);
         prev = now;
       }
     }
@@ -57,16 +57,66 @@ describe('the lawn moves', () => {
     lawnFrame('set', 0, f);
     expect(f[Ch.RRx]).toBeLessThan(-2);
     expect(f[Ch.RBend]).toBeLessThan(-1);
-    lawnFrame('spike', 0.03, f);
+    lawnFrame('spike', 0.01, f);
     expect(f[Ch.RRx]).toBeLessThan(-2.8);
     expect(f[Ch.RBend]).toBeGreaterThan(-0.3);
-    // the bow and arrow before it: the hitting elbow folded, the body turned
-    lawnFrame('spike', -0.2, f);
-    expect(f[Ch.RBend]).toBeLessThan(-1.6);
-    expect(f[Ch.Twist]).toBeGreaterThan(0.3);
-    // and through across the body after
-    lawnFrame('spike', 0.2, f);
-    expect(f[Ch.RRz]).toBeLessThan(0);
+  });
+
+  it('swing as it is taught: drawn back high, the chest round first, the elbow leading, over the top and through', () => {
+    const at = (t: number) => {
+      const f = new Float32Array(CHANNELS);
+      lawnFrame('spike', t, f);
+      return f;
+    };
+    /** Where the hitting elbow and hand are from the shoulder, on the trunk (m: + right, + up, + ahead) */
+    const arm = (f: Float32Array) => {
+      const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(f[Ch.RRx], 0, -f[Ch.RRz]));
+      const elbow = new THREE.Vector3(0, -0.28, 0).applyMatrix4(m);
+      const hand = new THREE.Vector3(0, -0.33, 0).applyEuler(new THREE.Euler(f[Ch.RBend], 0, 0)).applyMatrix4(m).add(elbow);
+      return { elbow: [-elbow.x, elbow.y, elbow.z], hand: [-hand.x, hand.y, hand.z] };
+    };
+    // the approach: both arms right back behind
+    expect(at(-0.65)[Ch.RRx]).toBeGreaterThan(0.9);
+    expect(at(-0.65)[Ch.LRx]).toBeGreaterThan(0.9);
+    // the bow and arrow: the elbow out at the shoulder's height, the hand behind it, that shoulder turned
+    // away, the other arm up at the ball, the back arched, the heels up behind
+    const bow = at(-0.12);
+    const drawn = arm(bow);
+    expect(drawn.elbow[0]).toBeGreaterThan(0.24);
+    expect(drawn.elbow[1]).toBeGreaterThan(0);
+    expect(drawn.hand[2]).toBeLessThan(-0.05);
+    expect(bow[Ch.Twist]).toBeGreaterThan(0.6);
+    expect(bow[Ch.LRx]).toBeLessThan(-2.3);
+    expect(bow[Ch.Lean]).toBeLessThan(-0.3);
+    expect(bow[Ch.Kick]).toBeGreaterThan(0.9);
+    // the chest's most of the way round, and the other arm on its way down, with the hand still back behind the elbow
+    const lag = at(-0.03);
+    expect(lag[Ch.Twist]).toBeLessThan(0.4 * bow[Ch.Twist]);
+    expect(lag[Ch.LRx]).toBeGreaterThan(-1.5);
+    const led = arm(lag);
+    expect(led.hand[2]).toBeLessThan(led.elbow[2] - 0.15);
+    // struck at full reach, a little out in front, the trunk tipped off it to get up there
+    const top = at(0.01);
+    const met = arm(top);
+    expect(met.hand[1]).toBeGreaterThan(0.55);
+    expect(met.hand[2]).toBeGreaterThan(0.02);
+    expect(top[Ch.Side]).toBeGreaterThan(0.25);
+    // the wrist over it after, not before; the arm on down across the body, the legs through in front
+    expect(lag[Ch.Wrist]).toBeLessThan(0);
+    expect(at(0.08)[Ch.Wrist]).toBeGreaterThan(0.6);
+    const through = at(0.2);
+    const done = arm(through);
+    expect(done.hand[1]).toBeLessThan(-0.3);
+    expect(done.hand[0]).toBeLessThan(-0.15);
+    expect(through[Ch.Twist]).toBeLessThan(-0.4);
+    expect(at(0.11)[Ch.Pike]).toBeGreaterThan(0.8);
+    // (one long way through: up to the ball, and down, never back up)
+    let was = -Infinity;
+    for (let t = 0.01; t <= 0.2; t += 0.01) {
+      const rx = at(t)[Ch.RRx];
+      expect(rx).toBeGreaterThanOrEqual(was - 1e-6);
+      was = rx;
+    }
   });
 });
 
@@ -97,7 +147,7 @@ describe('everyone else (sportPose)', () => {
         prev = now;
         for (let i = 0; i < 40; i++) {
           const next = frame();
-          expect(jump(next, prev), `${a} → ${b}, ${i} in`).toBeLessThan(0.5);
+          expect(jump(next, prev), `${a} → ${b}, ${i} in`).toBeLessThan(b === 'spike' ? 0.56 : 0.5);
           prev = next;
         }
       }

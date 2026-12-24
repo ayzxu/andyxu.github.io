@@ -29,7 +29,7 @@ import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
 import { armsAt, bodyAt, HANG_ARMS, LIFT, offRim, type Arm, type DunkId } from './dunks';
-import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, type LawnMove } from './lawnMoves';
+import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, swingLeg, type LawnMove } from './lawnMoves';
 import { partyAt, partyFrame } from './celebrate';
 import { STILL, keepAt, stanceAt, stanceWay, type Dive, type Stance } from './keeping';
 import { restOnKnees, type KneeRest } from './kneeRest';
@@ -208,6 +208,8 @@ export type Rig = {
   racket: THREE.Group;
   /** the palms, left then right: where a ball held in them goes */
   hands: THREE.Object3D[];
+  /** how far each wrist's snapped over (+) or laid back (−), rad: this frame's, from the pose */
+  wrist: [number, number];
   pack: THREE.Object3D[];
   /** the straps over the shoulders, the backpack's or the jetpack's */
   straps: THREE.Object3D[];
@@ -662,6 +664,7 @@ export function buildRunner(): Rig {
     tips,
     racket,
     hands,
+    wrist: [0, 0],
     pack: [bagMesh, flapMesh],
     straps,
     figure,
@@ -1664,6 +1667,7 @@ const SET_R = { rx: -2.0, rz: 0.08, bend: -1.4 };
 const SET_L = { rx: -1.75, rz: -0.42, bend: -1.5 };
 
 const party = partyFrame();
+const swung = { rx: 0, bend: 0, end: 0 };
 
 export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = {}) {
   const L = 0;
@@ -1727,6 +1731,9 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
     rig.spine.rotation.x += f[Ch.Lean] * body;
     // (+ the right shoulder back: a turn to the left's the other way)
     rig.spine.rotation.y -= f[Ch.Twist];
+    rig.spine.rotation.z -= f[Ch.Side];
+    rig.elbow[R].rotation.y = f[Ch.Roll] * arms;
+    rig.wrist[R] = f[Ch.Wrist] * arms;
     rig.neck.rotation.x = mix(rig.neck.rotation.x, f[Ch.Nod], arms);
     const c = f[Ch.Crouch] * (1 - a) * body;
     const k = f[Ch.Tuck] * a;
@@ -1738,6 +1745,12 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       hip.z += (i === L ? 1 : -1) * 0.08 * c;
       rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x + dk, 1.45, k);
       rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x - dh - dk, 0.45, k);
+      if (a > 0 && f[Ch.Kick] + f[Ch.Pike] > 0) {
+        const w = a * swingLeg(f[Ch.Kick], f[Ch.Pike], i, swung);
+        hip.x = mix(hip.x, swung.rx, w);
+        rig.knee[i].rotation.x = mix(rig.knee[i].rotation.x, swung.bend, w);
+        rig.ankle[i].rotation.x = mix(rig.ankle[i].rotation.x, swung.end, w);
+      }
     }
     ground = 1;
   };
@@ -2200,6 +2213,8 @@ export type FigureRest = {
   shoulder: [THREE.Vector3, THREE.Vector3];
   elbow: [THREE.Vector3, THREE.Vector3];
   neck: THREE.Vector3;
+  /** from the elbow to the wrist (m) */
+  fore: number;
 };
 
 /**
@@ -2218,6 +2233,7 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
     shoulder: pair((s) => new THREE.Vector3(s * sk.shoulder[0], sk.shoulder[1], sk.shoulder[2])),
     elbow: pair((s) => new THREE.Vector3(s * sk.shoulder[0], sk.shoulder[1] - sk.upper, sk.shoulder[2])),
     neck: new THREE.Vector3(...sk.neck),
+    fore: sk.fore,
   };
   const ankleY = sk.hip[1] - sk.thigh - sk.shin;
   for (let i = 0; i < 2; i++) {
@@ -2246,6 +2262,8 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
   return rest;
 }
 
+const wristAt = new THREE.Matrix4();
+
 /** Pose the figure in `row` of a crowd from the rig as it stands (once
     rig.root's matrices are up to date) */
 export function poseFigure(rig: Rig, rest: FigureRest, human: HumanCrowd, row: number) {
@@ -2258,7 +2276,9 @@ export function poseFigure(rig: Rig, rest: FigureRest, human: HumanCrowd, row: n
     put(Joint.FootL + i, rig.ankle[i], rest.ankle[i]);
     put(Joint.UpperL + i, rig.shoulder[i], rest.shoulder[i]);
     put(Joint.ForeL + i, rig.elbow[i], rest.elbow[i]);
-    // the hands go with the forearms
-    put(Joint.HandL + i, rig.elbow[i], rest.elbow[i]);
+    // the hands go with the forearms, but for the wrist
+    const at = rest.elbow[i];
+    wristAt.makeRotationX(-rig.wrist[i]).setPosition(0, -rest.fore, 0).premultiply(rig.elbow[i].matrixWorld);
+    human.joint(row, Joint.HandL + i, wristAt, at.x, at.y - rest.fore, at.z);
   }
 }

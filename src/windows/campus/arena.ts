@@ -158,7 +158,7 @@ export const arena = {
       ball (`racket`), or a palm (`hand` 1 left, −1 right, 0 both, side by
       side), at (x, y, z), `w` of the way from the pose; asked for each
       frame (game clock `at`) */
-  touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1, apart: 0.09 },
+  touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1, apart: 0.09, quick: false },
   /** a game where you shuffle, back-pedal and lunge (volleyball): your feet
       are put down and left there, whichever way you face (lawnBody.ts), your
       eyes on `eyes`, and you're drawn `nudge` (m) from where you stand,
@@ -170,7 +170,7 @@ export const arena = {
 
 /** Your hand (or racket) on a thing at (x, y, z) this frame, `w` of the way
     (both hands: each `apart` metres off it, either side) */
-export function touchYou(x: number, y: number, z: number, w: number, racket: boolean, hand: 1 | -1 | 0 = -1, apart = 0.09) {
+export function touchYou(x: number, y: number, z: number, w: number, racket: boolean, hand: 1 | -1 | 0 = -1, apart = 0.09, quick = false) {
   const t = arena.touch;
   t.x = x;
   t.y = y;
@@ -179,6 +179,7 @@ export function touchYou(x: number, y: number, z: number, w: number, racket: boo
   t.racket = racket;
   t.hand = hand;
   t.apart = apart;
+  t.quick = quick;
   t.at = performance.now();
 }
 

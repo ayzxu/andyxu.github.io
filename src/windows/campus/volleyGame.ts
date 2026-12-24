@@ -57,7 +57,7 @@ import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
 import { clearShow, hitBall, hitNet, punchIn, show, squashAt, stepShow, throwUp, timed, type Timing } from './volleyShow';
 import { heldBy } from './npcMotion';
 import { makeReplay, noReplays } from './replay';
-import { followThrough, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
+import { followThrough, strikeWeight, struck, touch as reachFor, whipWeight, type TouchKind } from './contact';
 import { claimArea, releaseArea } from './keepOff';
 import { fovFor } from './tennisGame';
 import { sfx } from './sfx';
@@ -405,7 +405,7 @@ const DIVE = 1.5;
 const APPROACH = 0.95;
 const TAKEOFF = 0.36;
 /** and before that their arms go back for it */
-const SWING_BACK = 0.29;
+const SWING_BACK = 0.46;
 /** Your jog back to your place between points (m/s, asked of your legs) */
 const JOG = 4.4;
 /** Your top speeds, and jump (m/s up, against the scene's gravity of 20: about 0.9 m) */
@@ -449,6 +449,11 @@ const SLAM_CARRY = 0.03;
     from your hand to the grass */
 const STEEP_CLEAR = 0.04;
 const SLAM_RATE = 0.3;
+/** From the press to your hand on the ball, spiking: the arm's whip from
+    where it's drawn back (s). (The ring's this much ahead of the ball.) */
+export const SWING = 0.05;
+/** and a hammered one's is seen: time slows for it as it starts */
+const SWING_RATE = 0.5;
 const SLAM_HOLD = 0.07;
 const SLAM_DIG = 0.4;
 const SLAM_STUFF = 0.4;
@@ -575,6 +580,11 @@ const S = {
   leap: false,
   /** your press, waiting for the ball */
   press: null as { alt: boolean; t: number } | null,
+  /** a swing of yours, on its way to the ball: when it gets there, on the game's clock (−1: none) */
+  swingAt: -1,
+  /** how high your feet were, and how fast they're going up (m/s) */
+  youY: 0,
+  youVy: 0,
   /** seconds since you last touched it */
   myT: 9,
   /** you were off the ground, last frame */
@@ -1108,9 +1118,16 @@ export function stepVolley(dt: number, you: LawnYou) {
     arena.sprint = down ? 0 : SPRINT;
     // (your side's to attack with: up to hit it, not just off the ground)
     arena.jump = down ? 0 : attacking() ? LEAP : JUMP;
+    S.youVy = you.airborne && dt > 0 && Math.abs(you.y - S.youY) < 0.5 ? (you.y - S.youY) / dt : 0;
+    S.youY = you.y;
     if (you.hit) S.press = { alt: false, t: 0 };
     if (you.alt) S.press = { alt: true, t: 0 };
     if (down || (S.press && (S.press.t += dt) > BUFFER)) S.press = null;
+    // (the ball's dead before your arm got to it)
+    if (S.swingAt >= 0 && !f.live && !S.toss) {
+      S.swingAt = -1;
+      missed();
+    }
     if (S.wasUp && !you.airborne) turf(you.x, you.z, 7, 1.2, you.vx * 0.15, you.vz * 0.15);
     S.wasUp = you.airborne;
     S.poseT += dt;
@@ -1152,7 +1169,7 @@ export function stepVolley(dt: number, you: LawnYou) {
       if (f.gen !== S.planGen) replan();
       stepNpcs(dt);
       if (volley.on && volley.phase === 'rally') stepYou(me);
-      if (volley.on) anticipate(me);
+      if (volley.on) anticipate(me, dt);
       if (volley.phase === 'rally' && f.gen !== S.planGen) replan();
       break;
     case 'point':
@@ -1241,8 +1258,9 @@ function turf(x: number, z: number, n: number, up: number, dx = 0, dz = 0) {
 
 /** The world's clock back to its own (if it was a spike of yours that slowed it), the fire out: joining, leaving */
 function endSlam() {
-  if (S.slamT >= 0) sim.rate = 1;
+  if (S.slamT !== -1) sim.rate = 1;
   S.slamT = -1;
+  S.swingAt = -1;
   volley.fx.hot = 0;
   volley.fx.boom = null;
   clearShow();
@@ -1683,7 +1701,7 @@ function leapServe(dt: number, i: number) {
     }
     walkTo(i, s * (LEAP_AT - 0.2), v, 2.2, dt, DEC, [px, pz]);
   }
-  if (left < 0.3 && p.move === 'spike') reachFor(w, 'palm', px, py, pz, R, -1, strikeWeight(-left, 0.26));
+  if (left < 0.3 && p.move === 'spike') reachFor(w, 'palm', px, py, pz, R, -1, strikeWeight(-left, 0.26), whipWeight(-left));
   if (left > 0) return;
   sl.up = false;
   if (p.move !== 'spike' || knocked(w)) {
@@ -1715,22 +1733,35 @@ function yourLeap(dt: number, you: LawnYou) {
   const dist = Math.hypot(b.x - you.x, b.z - you.z);
   const near = dist < REACH && rel > 1.1 && rel < REACH_UP + 0.2;
   // the arm back as you go up, and held there till you swing
-  if (you.airborne && toss.vh < 0) {
+  if (you.airborne && toss.vh < 0 && S.swingAt < 0) {
     if (arena.pose !== 'spike') {
       setPose('spike', clamp(left, 0.05, 0.3));
       S.poseT = -0.3;
     }
     arena.poseT = Math.min(arena.poseT, WAIT.spike);
     S.poseT = Math.min(S.poseT, WAIT.spike);
-    if (left < 0.25 && dist < REACH + 0.4) handsOn('palm', b.x, b.y, b.z, strikeWeight(-Math.max(0, left), 0.22) * 0.9, you.x, you.z);
+    if (left < 0.25 && dist < REACH + 0.4) handsOn('palm', b.x, b.y, b.z, strikeWeight(-Math.max(0, left), 0.22) * 0.9, you.x, you.z, 0);
   }
-  if (S.press && !S.press.alt && near && toss.vh < 0) {
+  const due = S.swingAt >= 0;
+  if (due) {
+    // (swinging: the hand to where it's going to be, as it gets there)
+    swingOn();
+    handsOn('palm', b.x, b.y, b.z, 1, you.x, you.z, whipWeight(-Math.max(0, S.swingAt - S.clock)));
+    if (S.clock < S.swingAt - 1e-6) return;
+    S.swingAt = -1;
+  } else if (S.press && !S.press.alt && near && toss.vh < 0 && you.airborne && you.up > 0.2) {
     S.press = null;
-    const air = you.airborne && you.up > 0.2;
+    S.swingAt = S.clock + SWING;
+    swingNow();
+    return;
+  }
+  if (due || (S.press && !S.press.alt && near && toss.vh < 0)) {
+    S.press = null;
+    const air = due || (you.airborne && you.up > 0.2);
     const qh = clamp(1 - Math.abs(rel - 2.3) / 1.1, 0, 1);
     const qu = clamp(you.up / 0.75, 0, 1);
     const q = air ? clamp(0.35 + 0.65 * qh * (0.4 + 0.6 * qu) - clamp((dist - 0.6) / 2, 0, 0.3), 0, 1) : 0.35;
-    if (arena.pose === 'spike') arena.poseT = Math.max(arena.poseT, -0.03);
+    if (arena.pose === 'spike') arena.poseT = Math.max(arena.poseT, 0);
     else setPose(air ? 'spike' : 'serve');
     S.poseT = 0;
     onIt(air ? 'spike' : 'serve');
@@ -3122,7 +3153,7 @@ function stepNpcs(dt: number) {
     // the fingers over it for a set, the palm for a spike
     // (out to where it'll be met, not up after it as it falls)
     const [px, pz] = toWorld(p.u, p.v);
-    if (p.kind !== 'block' && p.kind !== 'leave' && !p.miss && left < 0.3 && left > -0.05 && sl.block <= 0) reachFor(w, armsFor(p.kind, p.h), px, court.y + p.h, pz, R, -1, strikeWeight(-left, 0.26));
+    if (p.kind !== 'block' && p.kind !== 'leave' && !p.miss && left < 0.3 && left > -0.05 && sl.block <= 0) reachFor(w, armsFor(p.kind, p.h), px, court.y + p.h, pz, R, -1, strikeWeight(-left, 0.26), p.kind === 'spike' ? whipWeight(-left) : undefined);
     // (and the move itself begun before the ball's there: the platform made, the hands up)
     if ((p.kind === 'pass' || p.kind === 'set' || p.kind === 'over') && !p.miss && !p.dive && left > 0.03 && free(w) && !flying(w)) {
       const m = overhead(p.kind, p.h) ? 'set' : 'bump';
@@ -3350,7 +3381,33 @@ function stepYou(you: LawnYou) {
   const air = you.airborne;
   const inReach = dist <= REACH && rel >= (air ? 0.35 : 0.1) && rel <= REACH_UP + (air ? 0.2 : 0.05);
   const n = S.poss === 0 ? S.touches + 1 : 1;
+  // a swing on its way: the ball goes when your hand gets to it
+  if (S.swingAt >= 0) {
+    if (S.clock < S.swingAt - 1e-6) return;
+    S.swingAt = -1;
+    if (dist <= REACH + 0.2 && rel >= 0.3) yourSpike(you, rel, clamp((dist - 0.6) / (REACH - 0.6), 0, 1));
+    else missed();
+    return;
+  }
   const p = S.press;
+  if (p && air && !p.alt) {
+    // up, and swinging at it: to where the ball and you will be when your arm gets there
+    const [nu, nv] = toLocal(you.x + you.vx * SWING, you.z + you.vz * SWING);
+    const soon = Math.hypot(f.u + f.vu * SWING - nu, f.v + f.vv * SWING - nv);
+    const relSoon = rel + (f.vh - S.youVy) * SWING;
+    if (soon > REACH || relSoon < 0.35 || relSoon > REACH_UP + 0.2) return;
+    // (still coming nearer: a moment more, while the press counts)
+    if (soon > NEAR && soon < dist - 1e-4 && relSoon > 1.9 && p.t < BUFFER - 2 * FRAME) return;
+    S.press = null;
+    S.swingAt = S.clock + SWING;
+    swingNow();
+    // (one that's going to be hammered: you see it all)
+    if (S.slamT < 0 && spikeQuality(relSoon, you.up + S.youVy * SWING, clamp((soon - 0.6) / (REACH - 0.6), 0, 1)) > PERFECT) {
+      sim.rate = SWING_RATE;
+      S.slamT = -2;
+    }
+    return;
+  }
   if (!inReach) {
     // out of reach, low and all but down, the button pressed: a dive at it
     // (not at your own touch, nor a fourth: those are your partner's, or nobody's)
@@ -3374,7 +3431,7 @@ function stepYou(you: LawnYou) {
     // are on the ball when it goes, not swung at it from a stride away
     // (nor, for a pass or a set, while it's still dropping to where the
     // platform or the fingers are waiting for it)
-    const high = !(air && !p.alt) && !(n === 3 && !p.alt && rel > 1.9) && f.vh < 0 && rel > (p.alt ? MEET.set : MEET.bump) + 0.03;
+    const high = !(n === 3 && !p.alt && rel > 1.9) && f.vh < 0 && rel > (p.alt ? MEET.set : MEET.bump) + 0.03;
     if (dist > NEAR || high) {
       const [nu, nv] = toLocal(you.x + you.vx * FRAME, you.z + you.vz * FRAME);
       const next = Math.hypot(f.u + f.vu * FRAME - nu, f.v + f.vv * FRAME - nv);
@@ -3386,9 +3443,8 @@ function stepYou(you: LawnYou) {
     }
     S.press = null;
     const stretch = clamp((dist - 0.6) / (REACH - 0.6), 0, 1);
-    if (!(air && !p.alt)) judge(p.t, rel - (p.alt ? MEET.set : MEET.bump), stretch);
-    if (air && !p.alt) yourSpike(you, rel, stretch);
-    else if (p.alt) yourSet(you, n, stretch, rel);
+    judge(p.t, rel - (p.alt ? MEET.set : MEET.bump), stretch);
+    if (p.alt) yourSet(you, n, stretch, rel);
     else if (n === 1) yourPass(stretch, rel, false);
     else if (n === 3 && rel > 1.9) yourSpike(you, rel, stretch, true);
     else yourOver(you, 'bump');
@@ -3427,15 +3483,19 @@ const SAID = { perfect: ['Perfect!', 'good'], great: ['Great!', 'good'], good: [
 
 /** where each move waits for the ball (seconds from its touch): a block's, hands by your forehead */
 const WAIT: Record<'bump' | 'set' | 'spike' | 'block', number> = { bump: -0.07, set: -0.07, spike: -0.1, block: 0 };
+/** with one to go up and hit: how long before it's there your arms go back for it, and give up on it if you're still on the ground (s); and how far into the swing that is */
+const LOAD: [number, number] = [0.85, 0.12];
+const LOADED = -0.63;
 /** how far into a block your hands are all the way up over the net (s) */
 const BLOCK_UP = 0.16;
 /** how high over your feet each touch meets the ball (m) */
 const MEET = { bump: 0.95, set: 1.9, spike: 2.3 };
 
-function anticipate(you: LawnYou) {
+function anticipate(you: LawnYou, dt: number) {
   const f = S.f!;
   const c = volley.cue;
   let want: typeof S.ant = null;
+  let loading = false;
   let left = 0;
   if (!you.airborne) S.up = false;
   if (volley.phase === 'rally' && f.live && S.dive <= 0 && S.myT >= 0.3) {
@@ -3447,20 +3507,35 @@ function anticipate(you: LawnYou) {
       // the grass a pass (a set for the second touch, or with Q down)
       let move: 'bump' | 'set' | 'spike' | null = null;
       if (you.airborne) move = S.press?.alt ? 'set' : 'spike';
-      else if (S.cueKind !== 'spike' || S.press) move = S.press ? (S.press.alt ? 'set' : 'bump') : S.next.n === 2 ? 'set' : 'bump';
+      else if (S.cueKind === 'spike' && !S.press && c && c.who === 'you' && c.T - c.t < LOAD[0] && c.T - c.t > LOAD[1]) {
+        // (one to go up for: down into it, the arms thrown back behind, till you go)
+        move = 'spike';
+        loading = true;
+      } else if (S.cueKind !== 'spike' || S.press) move = S.press ? (S.press.alt ? 'set' : 'bump') : S.next.n === 2 ? 'set' : 'bump';
       if (move) {
         const at = you.y - court.y + MEET[move];
         const g = G + f.dip;
         const fall = f.vh * f.vh + 2 * g * (f.h - at);
         // (already under it and still dropping: a moment more, then it's gone by)
         left = f.h <= at ? (f.vh < 0 && f.h > at - 0.45 ? 0 : 9) : (f.vh + Math.sqrt(Math.max(0, fall))) / g;
+        // (on the grass still, it's to where you'll be up there for it)
+        if (loading) left = c!.T - c!.t + SWING;
         // (where it'll be then, against where you are: yours to reach, or not)
-        const near = Math.hypot(f.u + f.vu * left - S.yu, f.v + f.vv * left - S.yv) < REACH + 0.3;
+        const near = Math.hypot(f.u + f.vu * left - S.yu, f.v + f.vv * left - S.yv) < REACH + (loading ? 0.9 : 0.3);
         if (near && f.u + f.vu * left < 0.3) want = move;
         // (once begun it's held till the ball's played, past you or down: no letting go and starting over)
         else if (S.ant === move && Math.hypot(f.u - S.yu, f.v - S.yv) < REACH + 0.8 && f.h > you.y - court.y + 0.15) want = move;
       }
     }
+  }
+  if (S.swingAt >= 0) {
+    // (swinging: the hand to where it's going to be, as it gets there)
+    const t = Math.max(0, S.swingAt - S.clock);
+    const [x, z] = toWorld(f.u + f.vu * t, f.v + f.vv * t);
+    S.ant = 'spike';
+    swingOn();
+    handsOn('palm', x, court.y + rise(f.h, f.vh, t, G + f.dip), z, 1, you.x, you.z, whipWeight(-t));
+    return;
   }
   if (!want) {
     // (not coming, or gone by: the move's let go, and plays out; hands that
@@ -3499,9 +3574,16 @@ function anticipate(you: LawnYou) {
   if (left < 0.25) {
     const t = Math.max(0, left);
     const [x, z] = toWorld(f.u + f.vu * t, f.v + f.vv * t);
-    handsOn(want === 'spike' ? 'palm' : want, x, court.y + rise(f.h, f.vh, t, G + f.dip), z, strikeWeight(-t, 0.22) * 0.9, you.x, you.z);
+    // (a swing's body gets to it; the arm's held back till you go)
+    handsOn(want === 'spike' ? 'palm' : want, x, court.y + rise(f.h, f.vh, t, G + f.dip), z, strikeWeight(-t, 0.22) * 0.9, you.x, you.z, want === 'spike' ? 0 : undefined);
   }
-  const hold = WAIT[want];
+  const hold = loading ? LOADED : WAIT[want];
+  if (want === 'spike' && !loading && arena.poseT < WAIT.spike) {
+    // (up from the ground: through and back as quickly as it takes to be drawn when the ball's there)
+    const more = Math.max(0, (WAIT.spike - arena.poseT) / Math.max(0.09, left - SWING - 0.05) - 1) * dt;
+    arena.poseT += more;
+    S.poseT += more;
+  }
   if (arena.pose === want && arena.poseT > hold) arena.poseT = hold;
   if (S.poseT > hold) S.poseT = hold;
 }
@@ -3522,8 +3604,9 @@ const ARM_ROOM: Record<Hold, number> = { bump: 0.55, set: 0.2, palm: 0.4 };
 /** and the most you lean (a step, a lunge) */
 const LUNGE = 0.7;
 
-/** Your hands on a ball at (x, y, z), `w` of the way, leaning to it if it's a step off */
-function handsOn(how: Hold, x: number, y: number, z: number, w: number, mx: number, mz: number) {
+/** Your hands on a ball at (x, y, z), `w` of the way, leaning to it if it's
+    a step off (`arm`: how much of the way the arm is, if it's not as much) */
+function handsOn(how: Hold, x: number, y: number, z: number, w: number, mx: number, mz: number, arm = w) {
   if (w <= 0) return;
   const dx = x - mx;
   const dz = z - mz;
@@ -3538,13 +3621,15 @@ function handsOn(how: Hold, x: number, y: number, z: number, w: number, mx: numb
   // the back of it; the palm behind it and over the top)
   if (how === 'bump') touchYou(x + ux * 0.07, y - R - 0.05, z + uz * 0.07, w, false, 0, 0.045);
   else if (how === 'set') touchYou(x - ux * 0.04, y - 0.01, z - uz * 0.04, w, false, 0, 0.1);
-  else touchYou(x - ux * R * 0.7, y + R * 0.35, z - uz * R * 0.7, w, false, -1);
+  else touchYou(x - ux * R * 0.7, y + R * 0.35, z - uz * R * 0.7, arm, false, -1, undefined, true);
 }
 
 /** Your last touch at `t` on the game's clock: to the ball, on it, and through (from where you are, `mx`, `mz`) */
 function handsOnTouch(t: number, mx: number, mz: number) {
   if (S.touchT < 0) return;
-  handsOn(S.touchHow, S.touchAt[0], S.touchAt[1], S.touchAt[2], strikeWeight(t - S.touchT, 0.2, 0.2), mx, mz);
+  const w = strikeWeight(t - S.touchT, 0.2, 0.2);
+  // (a swing's there as it's struck, and gone on through)
+  handsOn(S.touchHow, S.touchAt[0], S.touchAt[1], S.touchAt[2], w, mx, mz, S.touchHow === 'palm' ? whipWeight(t - S.touchT) : w);
 }
 
 /** The lean eased to what's asked of it this frame (nothing, if nothing did) */
@@ -3569,7 +3654,7 @@ const LEAN_AXES = [
 
 /** The touch itself: the move you'd begun taken on through it, or begun at it */
 function strike(pose: ArenaPose) {
-  if (arena.pose === pose && S.ant === pose) arena.poseT = Math.max(arena.poseT, pose === 'spike' ? -0.03 : 0);
+  if (arena.pose === pose && S.ant === pose) arena.poseT = Math.max(arena.poseT, 0);
   else setPose(pose, 0);
   S.poseT = 0;
   S.ant = null;
@@ -3758,9 +3843,7 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
     yourOver(you, 'bump');
     return;
   }
-  const qh = clamp(1 - Math.abs(rel - 2.3) / 1.1, 0, 1);
-  const qu = clamp(you.up / 1.1, 0, 1);
-  const q = standing ? 0.3 : clamp(0.35 + 0.65 * qh * (0.4 + 0.6 * qu) - stretch * 0.15, 0, 1);
+  const q = standing ? 0.3 : spikeQuality(rel, you.up, stretch);
   const perfect = !standing && q > PERFECT;
   if (!yours('spike', 'spike', standing ? 0.8 : perfect ? 1.5 : 0.9 + q * 0.6)) return;
   volleyStats.spikes++;
@@ -3799,6 +3882,37 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
       arena.shake = 0.35;
     }
   }
+  // (not as sweet as it looked it'd be: the clock's its own again)
+  if (S.slamT === -2) S.slamT = SLAM_HOLD;
+}
+
+/** How well one's met: `rel` over your feet, `up` off the ground (m), `stretch` of your reach away (0 … 1) */
+function spikeQuality(rel: number, up: number, stretch: number): number {
+  const qh = clamp(1 - Math.abs(rel - MEET.spike) / 1.1, 0, 1);
+  const qu = clamp(up / 1.1, 0, 1);
+  return clamp(0.35 + 0.65 * qh * (0.4 + 0.6 * qu) - stretch * 0.15, 0, 1);
+}
+
+/** Your arm on its way through: from wherever it's drawn back to */
+function swingNow() {
+  if (arena.pose !== 'spike') setPose('spike', -WAIT.spike);
+  arena.poseT = WAIT.spike;
+  S.poseT = WAIT.spike;
+}
+/** where it is in the swing, with it on its way: at the ball as it's due there */
+function swingOn() {
+  const k = clamp(1 - (S.swingAt - S.clock) / SWING, 0, 1);
+  arena.poseT = S.poseT = WAIT.spike * (1 - k);
+}
+/** Swung, and it wasn't there */
+function missed() {
+  if (S.slamT === -2) {
+    S.slamT = -1;
+    sim.rate = 1;
+  }
+  arena.poseT = Math.max(arena.poseT, 0);
+  S.poseT = Math.max(S.poseT, 0);
+  S.ant = null;
 }
 
 /** Your side's ball, passed already: one to attack with */
@@ -3856,9 +3970,11 @@ function updateCue(you: LawnYou) {
   const mine = (volley.phase === 'rally' && !!c && c.who === 'you' && f.live) || (leap && !!c);
   if (c) {
     c.t = leap ? S.toss!.t : f.t - S.cueFrom;
+    // (a spike's is the press, and the swing's to come)
+    if (mine && S.cueKind === 'spike') c.t += SWING;
     // (yours, and now's the moment: jump for a spike, press for anything else)
     const left = c.T - c.t;
-    c.go = mine && (S.cueKind === 'spike' ? left < 0.5 && left > 0.16 : left < 0.3 && left > -0.1);
+    c.go = mine && (S.cueKind === 'spike' ? left < 0.5 - SWING && left > 0.16 - SWING : left < 0.3 && left > -0.1);
   }
   volley.pull.vx = volley.pull.vz = 0;
   if (S.dive > DIVE_DOWN - DIVE_SLIDE) {
@@ -4164,6 +4280,8 @@ function startReplay() {
   if (S.you < 0 || S.hitT < 0) return;
   // (a block, however late you pressed: slowed down like this, your hands
   // are there for the ball, not on their way up as it's going down)
+  // (and a swing: at its own pace, right through)
+  if (S.touchHow === 'palm' && Math.abs(S.touchT - S.hitT) < 0.05) tape.repose(S.hitT - 0.1, S.hitT, 'spike', (t) => t - S.hitT);
   if (S.blockT === S.hitT) tape.repose(S.hitT - BLOCK_EARLY - BLOCK_UP, S.hitT, 'block', (t) => Math.min(BLOCK_UP, BLOCK_UP + t - (S.hitT - BLOCK_EARLY)));
   if (!tape.start(S.hitT - REPLAY_LEAD)) return;
   // (not enough of it kept to show you going up for it)
@@ -4286,7 +4404,9 @@ function replayCamera(real: number) {
   cam.lx = rp.look[0];
   cam.ly = rp.look[1];
   cam.lz = rp.look[2];
-  cam.fov = 30 + 16 * w + 20 * up;
+  // (in close as you go up for it, to see the arm go through; wide again as it's gone)
+  const close = smooth(clamp((st.t - rp.hit + 0.8) / 0.45, 0, 1)) * (1 - w);
+  cam.fov = 30 - 11 * close + 16 * w + 20 * up;
 }
 
 /* --- For the tests ------------------------------------------------------------------------------- */

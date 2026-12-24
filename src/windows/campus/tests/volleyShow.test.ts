@@ -185,7 +185,8 @@ describe('jump serves', () => {
         jumped ||= jump;
         const me = you({ jump });
         const b = volley.ball!;
-        const hit = me.airborne && b.y - me.y < 2.38 && left < 0.2;
+        // (a moment before it's where it's hit: your arm's got to get there)
+        const hit = me.airborne && b.y - me.y < 2.62 && left < 0.2;
         if (hit) struck = b.y - groundAt(b.x, b.z);
         stepVolley(DT, { ...me, hit });
         top = Math.max(top, b.y - volleyInside.groundY());

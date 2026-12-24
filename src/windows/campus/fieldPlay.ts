@@ -1037,7 +1037,7 @@ function stepKick(g: Kickabout, dt: number, you: Watcher) {
 
 /* --- Posing ------------------------------------------------------------------------------- */
 
-type Limb = { rx: number; rz: number; bend: number; end: number };
+type Limb = import('./npcMotion').Limb;
 type PoseLike = { legL: Limb; legR: Limb; armL: Limb; armR: Limb; nod: number; turn: number; lean: number; lift: number; bend?: number; twist?: number; side?: number };
 
 const set = (l: Limb, rx: number, rz: number, bend: number, end: number) => {
@@ -1177,8 +1177,11 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       // (bent at the waist and turned on the hips; the legs are lawnBody's)
       set(out.armR, f[Ch.RRx], -f[Ch.RRz], f[Ch.RBend], 0);
       set(out.armL, f[Ch.LRx], f[Ch.LRz], f[Ch.LBend], 0);
+      out.armR.roll = f[Ch.Roll];
+      out.armR.wrist = f[Ch.Wrist];
       out.bend = 0.92 * f[Ch.Lean];
       out.twist = -f[Ch.Twist];
+      out.side = -f[Ch.Side];
       out.lean = 0.03;
       out.lift = -0.015 - CROUCH * f[Ch.Crouch];
       out.nod = f[Ch.Nod];

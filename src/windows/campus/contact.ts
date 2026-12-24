@@ -46,6 +46,9 @@ export type Touch = {
   hand: 1 | -1 | 0;
   /** how much (0 … 1) */
   w: number;
+  /** and how much of the arm's there: as much, but for a ball that's whipped
+      through, which the body goes to and the arm only gets to as it's struck */
+  arm: number;
 };
 
 const touches = new Map<Person, Touch>();
@@ -62,10 +65,10 @@ const INSTEP = 0.07;
  * Ask for `w` to be touching a thing at (x, y, z), radius r, this frame.
  * A touch not asked for again next frame is let go.
  */
-export function touch(w: Person, kind: TouchKind, x: number, y: number, z: number, r: number, hand: 1 | -1 | 0 = 0, weight = 1) {
+export function touch(w: Person, kind: TouchKind, x: number, y: number, z: number, r: number, hand: 1 | -1 | 0 = 0, weight = 1, arm = weight) {
   let t = touches.get(w);
   if (!t) {
-    t = { frame: 0, kind, x, y, z, r, hand, w: weight };
+    t = { frame: 0, kind, x, y, z, r, hand, w: weight, arm };
     touches.set(w, t);
   }
   t.frame = motionClock.frame;
@@ -76,6 +79,7 @@ export function touch(w: Person, kind: TouchKind, x: number, y: number, z: numbe
   t.r = r;
   t.hand = hand;
   t.w = weight;
+  t.arm = arm;
 }
 
 /** Let go of whatever `w` was touching */
@@ -123,7 +127,8 @@ export function followThrough(w: Person, dt: number): boolean {
     after.delete(w);
     return false;
   }
-  touch(w, a.kind, a.x, a.y, a.z, a.r, a.hand, strikeWeight(a.t));
+  const k = strikeWeight(a.t);
+  touch(w, a.kind, a.x, a.y, a.z, a.r, a.hand, k, w.play?.move === 'spike' ? whipWeight(a.t) : k);
   return true;
 }
 
@@ -143,6 +148,11 @@ export const ease = (k: number) => {
 export function strikeWeight(t: number, before = 0.22, after = 0.16): number {
   if (t < 0) return ease(1 + t / before);
   return 1 - ease((t - 0.03) / after);
+}
+
+/** and of an arm that's whipped through it: there as it's struck, not before, and gone on past */
+export function whipWeight(t: number): number {
+  return t < 0 ? ease(1 + t / 0.045) : 1 - ease(t / 0.05);
 }
 
 /* --- On the body ------------------------------------------------------------------------- */
@@ -309,7 +319,7 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
     case 'palm': {
       // the palm on the back of it (the side away from where it's sent: here, behind it)
       const side = t.hand === 0 ? -1 : t.hand;
-      oneOn(o, arms, side, bx, by + r * 0.4, bz - r * 0.6, r * 0.5, k);
+      oneOn(o, arms, side, bx, by + r * 0.4, bz - r * 0.6, r * 0.5, clamp(t.arm, 0, 1));
       return true;
     }
     case 'racket': {

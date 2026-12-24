@@ -1844,6 +1844,8 @@ function Runner({
     rig.racket.visible = arena.on && arena.racket;
     // (a reach's turn of the forearm, contact.ts, is only ever this frame's)
     rig.elbow[0].rotation.z = rig.elbow[1].rotation.z = 0;
+    rig.elbow[0].rotation.y = rig.elbow[1].rotation.y = 0;
+    rig.wrist[0] = rig.wrist[1] = 0;
     if (arena.on && s.mode === 'walk') {
       const f = arena.flight;
       poseArena(rig, arena.pose, arena.poseT, {
@@ -1904,7 +1906,7 @@ function Runner({
         // going by a foot can't take a step, and both are left behind and brought up again together)
         rig.root.position.x += arena.nudge.x;
         rig.root.position.z += arena.nudge.z;
-        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, dt, (x, z) => standAt(x, z, feet).y);
+        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, arena.pose === 'spike' ? arena.poseT : null, dt, (x, z) => standAt(x, z, feet).y);
         const ft = legsOn.feet;
         // (the arms swing with these feet, not the run's)
         anim.current.phase = (Math.PI * 2 * (ft.phase + 0.25)) % (Math.PI * 2);
@@ -1919,7 +1921,9 @@ function Runner({
       // (on the volleyball court it's quicker: a hard-hit ball's there and gone)
       const quick = dt / (arena.steps ? 0.07 : 0.12);
       const go = g.w <= 0 || (on && (tch.hand !== g.hand || tch.racket !== g.racket)) ? 0 : g.w;
-      g.w = on ? (tch.racket ? Math.max(tch.w, go - dt / 0.12) : THREE.MathUtils.clamp(tch.w, go - dt / 0.12, go + quick)) : Math.max(0, go - dt / 0.12);
+      // (and a hand whipped through a ball is on it, and gone)
+      const off = go - dt / (tch.quick ? 0.03 : 0.12);
+      g.w = on ? (tch.racket || tch.quick ? Math.max(tch.w, off) : THREE.MathUtils.clamp(tch.w, off, go + quick)) : Math.max(0, off);
       if (on) {
         g.hand = tch.hand;
         g.racket = tch.racket;

@@ -17,7 +17,11 @@ export type LawnMove = 'bump' | 'set' | 'spike' | 'slap' | 'dive' | 'block' | 'u
     (rz, + away from the body, − across it) and elbow (bend, − folded); the
     body's lean forward (+), twist (+ the right shoulder back), the head's
     nod (+ down, − looking up), how deep the knees bend (0 standing … 1 a
-    deep crouch), and the legs tucked under in the air (0 … 1) */
+    deep crouch), and the legs tucked under in the air (0 … 1); and, for a
+    hit in the air, the trunk tipped over to the left (+), the heels kicked
+    up behind (0 … 1) and the legs snapped through in front (0 … 1: swingLeg),
+    the hitting forearm rolled over about its own length (rad, + the palm
+    out in front) and the wrist (+ snapped over, − laid back) */
 export const enum Ch {
   RRx,
   RRz,
@@ -30,14 +34,22 @@ export const enum Ch {
   Nod,
   Crouch,
   Tuck,
+  Side,
+  Kick,
+  Pike,
+  Roll,
+  Wrist,
 }
-export const CHANNELS = 11;
+export const CHANNELS = 16;
 const STRIDE = CHANNELS + 1;
 
 /** The ready stance: low, weight forward, hands out in front at the waist */
-const READY = [-0.55, 0.3, -1.05, -0.55, 0.3, -1.05, 0.25, 0, -0.1, 0.55, 0];
+const READY = [-0.55, 0.3, -1.05, -0.55, 0.3, -1.05, 0.25, 0, -0.1, 0.55, 0, 0, 0, 0, 0, 0];
 
-const k = (t: number, f: number[]) => [t, ...f];
+/** a key: its time, then its channels (the last ones, left out, are 0) */
+const k = (t: number, f: number[]) => [t, ...f, ...new Array<number>(CHANNELS - f.length).fill(0)];
+/** one of a hit's: each arm, the trunk (lean, twist, tipped over), the knees, the legs in the air, the forearm and the wrist */
+const hit = (r: [number, number, number], l: [number, number, number], trunk: [number, number, number], nod: number, crouch: number, legs: [tuck: number, kick: number, pike: number], hand: [number, number]) => [...r, ...l, trunk[0], trunk[1], nod, crouch, legs[0], trunk[2], legs[1], legs[2], ...hand];
 const both = (rx: number, rz: number, bend: number, lean: number, twist: number, nod: number, crouch: number, tuck = 0) => [rx, rz, bend, rx, rz, bend, lean, twist, nod, crouch, tuck];
 const ready = (lean = 0.25, crouch = 0.55) => both(-0.55, 0.3, -1.05, lean, 0, -0.1, crouch);
 
@@ -64,19 +76,32 @@ const KEYS: Record<LawnMove, number[]> = {
     ...k(0.42, both(-1.5, 0.3, -0.55, 0.1, 0, -0.15, 0.25)),
     ...k(0.75, ready()),
   ],
-  // the approach's arms swung back, both flung up on the jump, the bow and
-  // arrow (the hitting elbow drawn back high, the other arm reaching), the
-  // whip (elbow first, the arm snapping straight at the top), through
-  // across the body, and a landing on both feet with the knees giving
+  // a swing as it's taught, everything in its turn from the ground up:
+  // the approach's arms thrown right back behind, and swung through and up
+  // with the jump; the bow and arrow (the hitting elbow drawn back as high
+  // as the shoulder, the hand open by the ear, that shoulder turned away,
+  // the other arm pointing at the ball, the back arched and the heels
+  // kicked up behind); then the chest comes round, the other arm pulled
+  // down into the belly with it, the elbow leading and the hand left
+  // behind the head; and last the arm, whipped out straight to the ball at
+  // the top of the reach, leant over off it; the wrist snapped over the
+  // ball, the arm on down across the body to the other hip as the legs
+  // snap through in front; and down on both feet, the knees giving
   spike: [
-    ...k(-0.65, [0.9, 0.15, -0.2, 0.9, 0.15, -0.2, 0.45, 0, 0.05, 0.7, 0]),
-    ...k(-0.45, [-2.6, 0.3, -0.35, -2.6, 0.3, -0.35, 0.05, 0, -0.3, 0.15, 0.5]),
-    ...k(-0.2, [-2.3, 0.8, -2.0, -2.6, 0.2, -0.25, -0.15, 0.5, -0.45, 0, 1]),
-    ...k(-0.04, [-2.55, 0.45, -1.3, -1.7, 0.3, -0.9, -0.05, 0.3, -0.4, 0, 0.9]),
-    ...k(0.03, [-3.0, 0.12, -0.05, -0.75, 0.3, -1.15, 0.22, -0.15, -0.25, 0, 0.6]),
-    ...k(0.2, [-0.6, -0.4, -0.35, -0.35, 0.35, -0.8, 0.45, -0.4, 0.15, 0, 0.35]),
-    ...k(0.45, both(-0.5, 0.3, -0.85, 0.35, -0.05, 0.05, 0.65)),
-    ...k(0.8, ready()),
+    ...k(-0.82, hit([0.1, 0.2, -0.5], [0.1, 0.2, -0.5], [0.3, 0, 0], -0.1, 0.4, [0, 0, 0], [0, 0])),
+    ...k(-0.63, hit([1.25, 0.26, -0.1], [1.25, 0.26, -0.1], [0.62, 0, 0], -0.3, 0.72, [0, 0, 0], [0, 0])),
+    ...k(-0.49, hit([-0.35, 0.18, -0.3], [-0.5, 0.18, -0.25], [0.34, 0.1, 0], -0.3, 0.5, [0.1, 0, 0], [0, 0])),
+    ...k(-0.34, hit([-2.15, 0.55, -0.95], [-2.45, 0.18, -0.2], [-0.02, 0.38, -0.05], -0.35, 0.05, [0.5, 0.3, 0], [0.5, -0.15])),
+    ...k(-0.2, hit([-2.12, 1.2, -1.72], [-2.78, 0.12, -0.12], [-0.27, 0.74, -0.13], -0.45, 0, [1, 0.85, 0], [1.1, -0.35])),
+    ...k(-0.1, hit([-2.2, 1.24, -1.92], [-2.45, 0.2, -0.3], [-0.38, 0.72, -0.08], -0.45, 0, [1, 1, 0], [1.2, -0.5])),
+    ...k(-0.055, hit([-2.42, 1.02, -1.75], [-1.3, 0.28, -1.2], [-0.29, 0.42, 0.1], -0.4, 0, [0.9, 0.88, 0.05], [1.2, -0.6])),
+    ...k(-0.022, hit([-2.72, 0.55, -1.08], [-0.75, 0.2, -1.7], [-0.12, 0.1, 0.25], -0.38, 0, [0.75, 0.62, 0.2], [1.2, -0.45])),
+    ...k(0.012, hit([-2.93, 0.08, -0.22], [-0.45, 0.12, -1.95], [0.08, -0.2, 0.33], -0.33, 0, [0.55, 0.32, 0.45], [1.2, 0.05])),
+    ...k(0.05, hit([-2.15, -0.12, -0.14], [-0.36, 0.1, -1.95], [0.26, -0.38, 0.3], -0.15, 0, [0.45, 0.12, 0.8], [1.15, 0.7])),
+    ...k(0.11, hit([-1.2, -0.38, -0.3], [-0.3, 0.14, -1.8], [0.44, -0.56, 0.2], 0, 0, [0.35, 0, 1], [0.9, 0.85])),
+    ...k(0.2, hit([-0.42, -0.56, -0.42], [-0.32, 0.24, -1.4], [0.5, -0.6, 0.1], 0.1, 0.05, [0.3, 0, 0.75], [0.6, 0.45])),
+    ...k(0.46, hit([-0.35, 0.05, -0.75], [-0.42, 0.3, -1.0], [0.4, -0.2, 0], 0.05, 0.65, [0, 0, 0.1], [0.1, 0.05])),
+    ...k(0.82, ready()),
   ],
   // both hands driven up from the chest and pressed over, held there
   block: [
@@ -155,7 +180,7 @@ const KEYS: Record<LawnMove, number[]> = {
 /** How long before the touch each move's wind-up begins: a game that knows
     a touch is coming may start the move this much early (fieldPlay.ts
     setMove's lead, arena.ts setPose's lead) */
-export const LAWN_LEAD: Record<LawnMove, number> = { bump: 0.3, set: 0.38, spike: 0.65, block: 0.15, slap: 0.3, dive: 0.25, underhand: 0, floater: 0.62, pump: 0, clap: 0, slump: 0 };
+export const LAWN_LEAD: Record<LawnMove, number> = { bump: 0.3, set: 0.38, spike: 0.82, block: 0.15, slap: 0.3, dive: 0.25, underhand: 0, floater: 0.62, pump: 0, clap: 0, slump: 0 };
 
 /** How long a fade from one pose to another takes (seconds), by the most
     any joint has to turn (radians): a small change quickly, a big one (the
@@ -167,7 +192,7 @@ export const SPIKE_HIT = 0.36;
 
 /** When each move's keyframes run out (seconds after the touch): a pose held
     till then plays its follow-through and recovery whole */
-export const LAWN_END: Record<LawnMove, number> = { bump: 0.72, set: 0.75, spike: 0.8, block: 0.4, slap: 0.5, dive: 0.9, underhand: 0.6, floater: 0.5, pump: 1.2, clap: 1.45, slump: 1.6 };
+export const LAWN_END: Record<LawnMove, number> = { bump: 0.72, set: 0.75, spike: 0.82, block: 0.4, slap: 0.5, dive: 0.9, underhand: 0.6, floater: 0.5, pump: 1.2, clap: 1.45, slump: 1.6 };
 
 /**
  * The body `t` seconds from the touch in `move`, into `out` (CHANNELS
@@ -182,6 +207,20 @@ export function lawnFrame(move: LawnMove, t: number, out: Float32Array | number[
   out[Ch.LBend] = Math.min(0, out[Ch.LBend]);
   out[Ch.Crouch] = Math.min(1, Math.max(0, out[Ch.Crouch]));
   out[Ch.Tuck] = Math.min(1, Math.max(0, out[Ch.Tuck]));
+  out[Ch.Kick] = Math.min(1, Math.max(0, out[Ch.Kick]));
+  out[Ch.Pike] = Math.min(1, Math.max(0, out[Ch.Pike]));
+}
+
+/** A leg (0 left, 1 right) in the air through a hit: how far it's drawn up
+    behind (`kick`) and snapped through in front (`pike`), into `out` (the
+    hip − forward, the knee's bend, the ankle); and how much of it is the
+    swing's rather than the jump's (0 … 1) */
+export function swingLeg(kick: number, pike: number, i: number, out: { rx: number; bend: number; end: number }): number {
+  // (the hitting side's heel comes up the higher)
+  out.rx = -0.08 + kick * (i ? 0.4 : 0.2) - pike * (i ? 0.5 : 0.36);
+  out.bend = 0.3 + kick * (i ? 1.45 : 0.95) + pike * 0.1;
+  out.end = 0.45 - 0.3 * pike;
+  return Math.min(1, kick + pike);
 }
 
 /** That curve, through any keys: rows `STRIDE` long, each its time and then its channels */
@@ -249,7 +288,7 @@ export function cheerFrame(t: number, out: Float32Array | number[]) {
   out[Ch.Twist] = 0;
   out[Ch.Nod] = -0.3 * up;
   out[Ch.Crouch] = 0.3 * dip + 0.12 * pump;
-  out[Ch.Tuck] = 0;
+  for (let c = Ch.Tuck; c < CHANNELS; c++) out[c] = 0;
 }
 
 function smooth01(x: number) {
