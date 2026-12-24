@@ -40,6 +40,15 @@ export function lampMaterial() {
   });
 }
 
+/** How many times brighter the ground is right under a lamp */
+const POOL = 30;
+/** How strong to make a lamp's pool with others this near it (m), for all of them together to come to one lamp's:
+    each brightens what the last one did, and three at a corner would be 30 × 30 × 30 */
+export function poolShare(others: number[], reach: number): number {
+  const n = 1 + others.reduce((sum, d) => sum + Math.max(0, 1 - d / reach) ** 2, 0);
+  return ((1 + POOL) ** (1 / n) - 1) / POOL;
+}
+
 /** A pool of light on the ground: what's there already, several times over and warmer */
 export function poolMaterial() {
   return new THREE.ShaderMaterial({
@@ -50,6 +59,9 @@ export function poolMaterial() {
         vec4 at = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         vAt = uv * 2.0 - 1.0;
         vFade = 1.0 - smoothstep(700.0, 1800.0, length(at.xyz));
+        #ifdef USE_INSTANCING_COLOR
+          vFade *= instanceColor.r;
+        #endif
         gl_Position = projectionMatrix * at;
       }`,
     fragmentShader: `
@@ -59,7 +71,7 @@ export function poolMaterial() {
         if (d > 1.0 || uNight < 0.01) discard;
         // (as light falls from a lamp: brightest beneath it, and gone at the edge)
         float a = pow(1.0 + 5.0 * d, -1.5) * (1.0 - d) * (1.0 - d);
-        gl_FragColor = vec4(vec3(1.0, 0.72, 0.42) * 30.0 * a * vFade * uNight * uNight, 1.0);
+        gl_FragColor = vec4(vec3(1.0, 0.72, 0.42) * ${POOL.toFixed(1)} * a * vFade * uNight * uNight, 1.0);
       }`,
     transparent: true,
     depthWrite: false,
@@ -79,6 +91,7 @@ const HEADS: Partial<Record<BayProp, { out: number; up: number; along: number; c
   dragon: { out: 0, up: 5.4, along: 0, colour: [1, 0.62, 0.32], pool: 10 },
 };
 const PLANE = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+const share = new THREE.Color();
 
 /** The lights of a chunk's lamps, from its corner; null if it has none */
 export function streetLights(stands: Record<BayProp, Stand[]>, corner: [number, number], glow: THREE.Material, pool: THREE.Material): { things: THREE.Object3D[]; own: { dispose(): void }[] } | null {
@@ -99,6 +112,7 @@ export function streetLights(stands: Record<BayProp, Stand[]>, corner: [number, 
     Z.set(-cz, s.grade ?? 0, cx).multiplyScalar(h.pool);
     m.makeBasis(X, Y.set(0, 1, 0), Z).setPosition(x, s.y + 0.12, z);
     pools.setMatrixAt(i, m);
+    pools.setColorAt(i, share.setScalar(poolShare(lit.filter((o) => o.s !== s).map((o) => Math.hypot(o.s.x - s.x, o.s.z - s.z)).filter((d) => d < h.pool), h.pool)));
   });
   pools.computeBoundingSphere();
   const g = new THREE.BufferGeometry();

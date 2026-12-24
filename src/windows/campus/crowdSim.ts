@@ -155,6 +155,8 @@ export type Person = {
   /** seconds stood at a kerb, looking both ways; and how many times it's looked and stayed there */
   wait?: number;
   kerb?: number;
+  /** seconds held back by a car stood in their way */
+  barred?: number;
   /** sat on a chair or a bench this high (m), and not on the ground */
   seat?: number;
   /** out with a dog (dogs.ts) */
@@ -851,7 +853,10 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
       }
       if (w.pause > 0) w.pause -= dt;
       else if (close && !w.dog && w.react === Act.None && Math.random() < dt * 0.006) w.pause = 3 + Math.random() * 6;
-      const stopped = w.pause > 0 || !!w.wait || facePlayer || w.react === Act.Stagger || flat;
+      // (a car stood on the crossing: they hold back a moment, and then go round it as best they can)
+      const barred = !!w.city && w.far < 70 && !w.wait && (cityWalks.routes[w.route] as CityRoute | undefined)?.cross && (w.barred ?? 0) < 6 && carAt(w.x + Math.sin(w.yaw) * 0.9, w.z + Math.cos(w.yaw) * 0.9, 0.2, w.y) !== null;
+      if (w.city) w.barred = barred ? (w.barred ?? 0) + dt : Math.max(0, (w.barred ?? 0) - dt * 0.5);
+      const stopped = barred || w.pause > 0 || !!w.wait || facePlayer || w.react === Act.Stagger || flat;
       const want = stopped ? 0 : w.react === Act.Flee ? 3.9 : w.stride;
       w.pace += (want - w.pace) * Math.min(1, dt * (want > w.pace ? 2.5 : 5));
       if (flat) w.pace = 0;
@@ -1086,7 +1091,13 @@ export function outOfPeople(x: number, z: number, r: number, y: number): [number
 /** Everyone in or by the roads near the player, for the traffic to stop
     for: walkers, and anyone knocked over */
 export function hazardsFromPeople(out: { x: number; z: number }[]) {
-  for (const w of people) if ((w.kind === 'walk' || w.fall > 0) && w.far < 320) out.push(w);
+  for (const w of people) {
+    if (!(w.kind === 'walk' || w.fall > 0) || w.far >= 320) continue;
+    // (a city's people keep to its pavements, and are in nobody's way till they cross, or are knocked into the road)
+    if (w.city && !w.fall && Math.abs(w.ox) + Math.abs(w.oz) < 0.3 && !(cityWalks.routes[w.route] as CityRoute | undefined)?.cross) continue;
+    if (w.city && w.wait) continue;
+    out.push(w);
+  }
 }
 
 /** Colours, made once */

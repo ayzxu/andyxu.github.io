@@ -219,6 +219,9 @@ function sew(line: { piece: Piece; flip: boolean }[]): RoadRoute {
   const lanes = open(1) ? most(1, on) : [];
   const other = open(-1) ? most(-1, back) : [];
   const len = cum[cum.length - 1];
+  const bend = bendsOf(pts, cum);
+  // (the crookedest street in the world: everybody wants to drive down that)
+  const crooked = half < ALLEY && bend.filter((v) => v < 4).length > 8;
   return {
     pts,
     cum,
@@ -232,10 +235,10 @@ function sew(line: { piece: Piece; flip: boolean }[]): RoadRoute {
     ys,
     lanes,
     back: other,
-    bend: bendsOf(pts, cum),
+    bend,
     // (a wide one-way deck is a freeway; a lane is a lane)
     limit: bridge && one && half >= 5.5 ? 23 : half < ALLEY ? 5 : half < 4.3 ? 7.5 : half < 6 ? 9.5 : half < 8 ? 11.5 : 13,
-    want: !lanes.length && !other.length ? 0 : half < ALLEY ? 0.05 : half < 4.3 ? 0.12 : half < 5.6 ? 0.2 : half < 6.2 ? 0.3 : half < 6.9 ? 0.45 : half < 8 ? 0.75 : 1.1,
+    want: !lanes.length && !other.length ? 0 : crooked ? 0.9 : half < ALLEY ? 0.05 : half < 4.3 ? 0.12 : half < 5.6 ? 0.2 : half < 6.2 ? 0.3 : half < 6.9 ? 0.45 : half < 8 ? 0.75 : 1.1,
     places: [],
   };
 }

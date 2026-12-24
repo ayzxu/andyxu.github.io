@@ -9,11 +9,12 @@ import { cityRoads, junctionOf, lightAt, placesNear, type Junction } from './cit
 /** Seen this far (m), and at most so many */
 const SEEN = 190;
 const MOST = 90;
-const RED = new THREE.Color(3.2, 0.32, 0.16);
-const AMBER = new THREE.Color(3, 1.5, 0.12);
-const GREEN = new THREE.Color(0.18, 2.7, 1.1);
-const WALK = new THREE.Color(2.6, 2.7, 2.8);
-const HAND = new THREE.Color(2.7, 0.95, 0.12);
+// (bright enough to glow, and no brighter: past that they'd all be white)
+const RED = new THREE.Color(1.5, 0.05, 0.03);
+const AMBER = new THREE.Color(1.5, 0.6, 0.02);
+const GREEN = new THREE.Color(0.03, 1.2, 0.5);
+const WALK = new THREE.Color(1.05, 1.1, 1.15);
+const HAND = new THREE.Color(1.3, 0.36, 0.02);
 
 type Known = { s: Stand; j: Junction | null; /** the way whoever's reading it is going */ ux: number; uz: number };
 

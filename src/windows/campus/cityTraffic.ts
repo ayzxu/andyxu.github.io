@@ -781,6 +781,8 @@ export function putDown(c: Car, route: number, d: number): boolean {
   const lanes = c.dir > 0 ? r.lanes : r.back;
   c.lane = lanes[Math.floor(share() * lanes.length)] ?? 0;
   pickType(c, r.half >= 6.2);
+  // (Muni's everywhere)
+  if (r.half >= 6.2 && share() < 0.06) Object.assign(c, { type: BUS, paint: 0 });
   const roll = share();
   c.town = freshTown(c.type === BUS ? 'muni' : c.type >= SPORTS || c.type === 3 ? null : roll < 0.1 ? 'taxi' : roll < 0.18 ? 'robot' : null);
   if (c.town.trade === 'robot') c.type = 2;

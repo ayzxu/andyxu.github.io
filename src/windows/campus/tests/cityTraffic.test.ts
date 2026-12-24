@@ -147,6 +147,7 @@ describe('a city’s streets, to drive', () => {
     expect(crooked).toBeDefined();
     expect(crooked!.ys[0] - crooked!.ys[crooked!.ys.length - 1]).toBeGreaterThan(8);
     expect(crooked!.lanes).toHaveLength(1);
+    expect(crooked!.want).toBeGreaterThan(0.5);
     expect(Math.min(...crooked!.bend)).toBeLessThan(3.7);
   });
 });
@@ -264,7 +265,11 @@ describe('driving in town', () => {
     const c = cars.find((q) => q.speed > 4 && q.speed < 9.5 && q.town!.on < 0 && !cars.some((o) => o !== q && Math.hypot(o.x - q.x, o.z - q.z) < 20))!;
     expect(c).toBeDefined();
     const you = { x: c.x + Math.sin(c.yaw) * 17, z: c.z + Math.cos(c.yaw) * 17, you: true };
-    expect(carComing(you.x - Math.cos(c.yaw) * 4, you.z + Math.sin(c.yaw) * 4, Math.cos(c.yaw), -Math.sin(c.yaw))).toBe(true);
+    // (somebody at the kerb, about to step out where it'll be in two seconds; and in ten)
+    const kerb = (s: number) => carComing(c.x + Math.sin(c.yaw) * c.speed * s - Math.cos(c.yaw) * 4, c.z + Math.cos(c.yaw) * c.speed * s + Math.sin(c.yaw) * 4, Math.cos(c.yaw), -Math.sin(c.yaw));
+    expect(kerb(2)).toBe(true);
+    cars.splice(0, cars.length, c);
+    expect(kerb(10)).toBe(false);
     for (let t = 0; t < 6; t += DT) {
       sim.time += DT;
       driveCars(DT, [you]);

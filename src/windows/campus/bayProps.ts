@@ -294,6 +294,15 @@ function faces(list: [P3, P3, P3, P3, string][]): THREE.BufferGeometry {
   return g;
 }
 
+/** For a material: one's own colour goes on what's white in its shape, its paint, and leaves its glass, lamps and tyres be */
+export const PAINTED = /* glsl */ `
+  vColor = vec4(1.0);
+  vColor.rgb *= color.rgb;
+  #ifdef USE_INSTANCING_COLOR
+    vColor.rgb *= mix(vec3(1.0), instanceColor.rgb, step(0.99, min(color.r, min(color.g, color.b))));
+  #endif
+`;
+
 type CarPlan = {
   /** down the body, nose (+x) to tail: x, height of its underside, of its shoulder, half its width at the shoulder */
   body: [number, number, number, number][];
@@ -303,8 +312,8 @@ type CarPlan = {
   tyre: number;
 };
 
-/** A car, nose along +x: white where it takes its paint */
-function carShape({ body, cabin, wheels, tyre }: CarPlan): THREE.BufferGeometry {
+/** A car, nose along +x: white where it takes its paint. (`parked`: with its wheels on) */
+function carShape({ body, cabin, wheels, tyre }: CarPlan, parked = true): THREE.BufferGeometry {
   const W = '#ffffff';
   const GLASS = '#1c242b';
   const DARK = '#1a1b1c';
@@ -361,9 +370,11 @@ function carShape({ body, cabin, wheels, tyre }: CarPlan): THREE.BufferGeometry 
   const wheel = wheels.flatMap((x) =>
     [-1, 1].flatMap((k) => {
       const z = k * (body[2][3] - 0.1);
+      // (the arch, then the tyre, then its hub)
+      const arch = paint(new THREE.CircleGeometry(tyre + 0.075, 14, 0, Math.PI).rotateY(k < 0 ? Math.PI : 0).translate(x, tyre, k * (body[2][3] + 0.006)), DARK);
+      if (!parked) return [arch];
       return [
-        // (the arch, then the tyre, then its hub)
-        paint(new THREE.CircleGeometry(tyre + 0.075, 14, 0, Math.PI).rotateY(k < 0 ? Math.PI : 0).translate(x, tyre, k * (body[2][3] + 0.006)), DARK),
+        arch,
         paint(new THREE.CylinderGeometry(tyre, tyre, 0.2, 14).rotateX(Math.PI / 2).translate(x, tyre, z), '#161617'),
         paint(new THREE.CylinderGeometry(tyre * 0.62, tyre * 0.62, 0.215, 10).rotateX(Math.PI / 2).translate(x, tyre, z), '#9a9da0'),
       ];
@@ -392,8 +403,25 @@ const SUV: CarPlan = {
   tyre: 0.37,
 };
 
+/** A car to drive: the same shapes, nose along +z and without the wheels, sized to a car of the traffic's; and where its lamps and wheels go */
+export type Driven = { shape: THREE.BufferGeometry; head: number; tail: number; /** how far apart its lamps are, beside a car's whole width */ lamps: number; wheels: [number, number] };
+export function drivenCars(sizes: { len: number; wid: number; high: number }[]): Driven[] {
+  const mid = (b: [number, number, number, number]) => b[1] + (b[2] - b[1]) * 0.52;
+  return sizes.map(({ len, high }, i): Driven => {
+    const plan = [SEDAN, HATCH, SUV][i] as CarPlan | undefined;
+    const g = (plan ? carShape(plan, false) : vanShape(false)).rotateY(-Math.PI / 2);
+    g.computeBoundingBox();
+    const { min, max } = g.boundingBox!;
+    const [along, up] = [len / (max.z - min.z), high / max.y];
+    g.translate(0, 0, -(max.z + min.z) / 2).scale(1, up, along);
+    if (!plan) return { shape: g, head: 0.94 * up, tail: 0.9 * up, lamps: 0.86, wheels: [(1.72 - (max.z + min.z) / 2) * along, (-1.62 - (max.z + min.z) / 2) * along] };
+    const [n, t] = [plan.body[0], plan.body[plan.body.length - 1]];
+    return { shape: g, head: (mid(n) + 0.075) * up, tail: (mid(t) + 0.105) * up, lamps: (n[3] - 0.05) / (plan.body[2][3] + 0.01), wheels: [(plan.wheels[0] - (max.z + min.z) / 2) * along, (plan.wheels[1] - (max.z + min.z) / 2) * along] };
+  });
+}
+
 /** A delivery van: a tall box, and a cab in front with a raked windscreen and a snub nose */
-function vanShape(): THREE.BufferGeometry {
+function vanShape(parked = true): THREE.BufferGeometry {
   const [W, GLASS, DARK] = ['#ffffff', '#1c242b', '#1a1b1c'];
   const list: [P3, P3, P3, P3, string][] = [];
   const both = (a: P3, b: P3, c: P3, d: P3, hex: string) => {
@@ -422,8 +450,7 @@ function vanShape(): THREE.BufferGeometry {
   const wheel = [-1.62, 1.72].flatMap((x) =>
     [-1, 1].flatMap((k) => [
       paint(new THREE.CircleGeometry(0.46, 14, 0, Math.PI).rotateY(k < 0 ? Math.PI : 0).translate(x, 0.38, k * 0.988), DARK),
-      paint(new THREE.CylinderGeometry(0.37, 0.37, 0.24, 14).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#161617'),
-      paint(new THREE.CylinderGeometry(0.22, 0.22, 0.255, 10).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#9a9da0'),
+      ...(parked ? [paint(new THREE.CylinderGeometry(0.37, 0.37, 0.24, 14).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#161617'), paint(new THREE.CylinderGeometry(0.22, 0.22, 0.255, 10).rotateX(Math.PI / 2).translate(x, 0.37, k * 0.885), '#9a9da0')] : []),
     ]),
   );
   return join([

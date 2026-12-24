@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { makeBayLook, type BayLook } from './bayLook';
 import { newSheets, raise, type BayCtx } from './bayCity';
 import { crosswalks, pavements, streetsOf, tracks, turntables } from './bayStreets';
-import { BAY_PROPS, bayShapes, laid, palmHere, standing, type BayProp, type Stand } from './bayProps';
+import { BAY_PROPS, PAINTED, bayShapes, laid, palmHere, standing, type BayProp, type Stand } from './bayProps';
 import { bayIcons } from './bayIcons';
 import { signMesh } from './bayShops';
 import { lampMaterial, poolMaterial, streetLights } from './bayLamps';
@@ -66,14 +66,6 @@ export function makeBay(aniso: number, modern: boolean, detail: boolean): BayKit
     },
   };
 }
-
-const PAINTED = /* glsl */ `
-  vColor = vec4(1.0);
-  vColor.rgb *= color.rgb;
-  #ifdef USE_INSTANCING_COLOR
-    vColor.rgb *= mix(vec3(1.0), instanceColor.rgb, step(0.99, min(color.r, min(color.g, color.b))));
-  #endif
-`;
 
 /** What's up of a chunk's city, one way or the other */
 export type BayShown = { near: boolean; group: THREE.Group; dispose(): void };
