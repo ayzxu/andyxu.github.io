@@ -6,7 +6,7 @@
    the arc; whoever's scored on gets the ball back at the top. A rebound or
    steal by the defence has to go back out past the arc before it counts.
 
-   The others are crowd people (crowd.ts) moved by fieldPlay.ts's helpers,
+   The others are crowd people (crowdSim.ts) moved by fieldPlay.ts's helpers,
    so a shove really sends them sprawling. The ball's a real one
    (ballPhysics.ts): shots, passes and blocks fly and rattle round the rim;
    catching is by being near it. Your side comes in as YouInput from

@@ -17,7 +17,7 @@ const __dirname = dirname(__filename);
 const SITE = 'https://andyxu.dev';
 
 /* Route → title shown in search results. Keep in sync with windowConfig.ts
-   (ROUTE_FOR_WINDOW) and public/sitemap.xml. */
+   (ROUTE_FOR_STATIC_WINDOW) and public/sitemap.xml. */
 const ROUTES = {
   projects: 'Projects — Andy Xu',
   fun: 'Fun — Andy Xu',
