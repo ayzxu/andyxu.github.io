@@ -24,6 +24,9 @@ export type Dog = {
   /** how fast it's going, and where it is in its stride */
   pace: number;
   phase: number;
+  /** the hand its lead's in, where it was last drawn (from the crowd's own origin), and whether that's this frame */
+  hand: THREE.Vector3;
+  held: boolean;
 };
 
 type Sort = { /** to the shoulder (m) */ leg: number; /** where the legs are: out to a side, and to the front and back */ wide: number; front: number; back: number; thick: number; tail: P3; long: number; neck: P3; coats: string[]; tails: boolean; build: () => Parts };
@@ -97,7 +100,13 @@ function leg(): Parts {
 
 export function newDog(): Dog {
   const kind = Math.floor(Math.random() * SORTS.length);
-  return { kind, coat: Math.floor(Math.random() * SORTS[kind].coats.length), size: 0.92 + Math.random() * 0.2, seed: Math.random() * 50, side: Math.random() < 0.5 ? 1 : -1, x: NaN, y: 0, z: 0, yaw: 0, pitch: 0, pace: 0, phase: 0 };
+  return { kind, coat: Math.floor(Math.random() * SORTS[kind].coats.length), size: 0.92 + Math.random() * 0.2, seed: Math.random() * 50, side: Math.random() < 0.5 ? 1 : -1, x: NaN, y: 0, z: 0, yaw: 0, pitch: 0, pace: 0, phase: 0, hand: new THREE.Vector3(), held: false };
+}
+
+/** Its lead's in the palm of the hand that's just been drawn at `wrist` */
+export function holdLead(d: Dog, wrist: THREE.Matrix4) {
+  d.hand.set(0, -0.08, 0.02).applyMatrix4(wrist);
+  d.held = true;
 }
 
 /** Where a dog would be, if whoever has it had been going along for a while */
@@ -235,7 +244,9 @@ export class DogPack {
       // the lead, from their hand to its collar: slack, and tauter the further off it is
       const [sin, cos] = [Math.sin(w.yaw + w.spin), Math.cos(w.yaw + w.spin)];
       const k = w.look.size;
-      const hand = v.set(w.x + (sin * 0.3 - cos * 0.21) * k - origin.x, w.y + 1.0 * k, w.z + (cos * 0.3 + sin * 0.21) * k - origin.z);
+      // (whoever's out of view hasn't been drawn, and it's about there)
+      const hand = d.held ? v.copy(d.hand) : v.set(w.x + (sin * 0.34 - cos * 0.2) * k - origin.x, w.y + 1.02 * k, w.z + (cos * 0.34 + sin * 0.2) * k - origin.z);
+      d.held = false;
       const collar = s.set(...sort.neck).applyMatrix4(root);
       const slack = 0.02 + 0.3 * Math.max(0, 1 - hand.distanceTo(collar) / LEAD);
       for (let i = 0; i < CUTS; i++)

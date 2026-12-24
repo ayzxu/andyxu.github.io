@@ -26,7 +26,7 @@ import { BUSK_ROOM, joinBuskers } from './busking';
 import { joinLife, LIFE_ROOM } from './campusLife';
 import { roomToChat } from './elbowRoom';
 import { photo } from './photo';
-import { DogPack, stepDogs } from './dogs';
+import { DogPack, holdLead, stepDogs } from './dogs';
 import { setDark } from './cityCrowd';
 import { clearStays, keepStays, STAY_ROOM } from './cityStay';
 import { resetWalks } from './cityWalks';
@@ -492,6 +492,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
           joint(tmp.c, tmp.b, 0, -sk.fore, 0, 0, 0, 0);
           human.joint(row, Joint.HandL + side, tmp.c, x, ay - sk.upper - sk.fore, az);
           if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
+          if (side === 1 && w.dog) holdLead(w.dog, tmp.c);
         }
         const [nx, ny, nz] = sk.neck;
         hung(Part.Head, tmp.a, trunk, nx, ny, nz, pose.nod, pose.turn, 0, 'YXZ');
@@ -533,6 +534,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         joint(tmp.c, tmp.b, 0, -FORE, 0, 0, 0, 0);
         put(kit.hands, i, tmp.c, skin);
         if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
+        if (side === 1 && w.dog) holdLead(w.dog, tmp.c);
       }
       hung(Part.Head, tmp.a, trunk, 0, NECK, 0, pose.nod, pose.turn, 0, 'YXZ');
       put(kit.head, n, tmp.a, skin);
