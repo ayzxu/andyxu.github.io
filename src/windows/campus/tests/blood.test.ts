@@ -90,4 +90,22 @@ describe('blood', () => {
     g = await import('../graphics');
     expect(g.getCampusGraphics().blood).toBe(true);
   });
+
+  it('goes off once for settings saved while it was on by default, and the rest stay', async () => {
+    const kept = new Map([['andyos-campus-v1', JSON.stringify({ blood: true, radar: false, volume: 0.2 })]]);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+    vi.resetModules();
+    let g = await import('../graphics');
+    expect(g.getCampusGraphics()).toMatchObject({ blood: false, radar: false, volume: 0.2 });
+    // saving something else doesn't bring it back
+    g.setCampusGraphics({ volume: 0.4 });
+    vi.resetModules();
+    g = await import('../graphics');
+    expect(g.getCampusGraphics()).toMatchObject({ blood: false, radar: false, volume: 0.4 });
+    // and turned on since, it stays on
+    g.setCampusGraphics({ blood: true });
+    vi.resetModules();
+    g = await import('../graphics');
+    expect(g.getCampusGraphics().blood).toBe(true);
+  });
 });
