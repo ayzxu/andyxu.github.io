@@ -3,17 +3,18 @@ import { join } from 'node:path';
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as boats from '../bayBoats';
-import { newSheets, raise } from '../bayCity';
+import { HEADROOM, awningTo, newSheets, raise } from '../bayCity';
 import { carShapes } from '../bayCars';
 import { bayIcons } from '../bayIcons';
 import { seaLion, things } from '../bayLife';
 import { lid, type V2 } from '../bayMesh';
 import { BAY_PROPS, bayShapes, standing, wallsOf } from '../bayProps';
 import { inRoadway, streetsOf } from '../bayStreets';
-import { planChunk } from '../city';
+import { inRing, planChunk } from '../city';
 import { DogPack, SORTS } from '../dogs';
 import { WORLDS, chunkFromRaw, resetOutskirts, setWorlds, worldFromManifest } from '../outskirts';
 import { chunkTrees, trussGeometry } from '../outskirtsGeometry';
+import { groundAt } from '../world';
 import { BELOW, ROUND, seenInto } from './solid';
 
 /* Nothing's drawn from behind, so a shape wound the wrong way, or missing a
@@ -79,6 +80,42 @@ describe('San Francisco holds together', () => {
         for (const up of [true, false]) lid(S, p.b.ring, [], (p.b.bottom > p.b.base + 0.5 ? p.b.bottom : p.b.foot) + 0.02, up, 'smooth', [90, 90, 90]);
         expect(seenInto(S.walls.geometry()!, { across: 90, from: [...ROUND.slice(4), ...BELOW] }), `${chunk.key} ${p.kind} ${p.b.name ?? ''} at ${p.b.centre.map((v) => v.toFixed(0))}`).toBeLessThan(0.035);
       }
+  });
+
+  it("nothing over a shop's pavement hangs down to where people's heads are", () => {
+    // the full way down, not so far where the ground's high, and not at all where it's higher
+    expect(awningTo(13.1, 10)).toBeCloseTo(12.46);
+    expect(awningTo(13.1, 10.4)! - 0.22).toBeCloseTo(10.4 + HEADROOM);
+    expect(awningTo(13.1, 11)).toBeNull();
+    const own = bayIcons();
+    let [hung, low] = [0, 0];
+    for (const chunk of open()) {
+      const walled = wallsOf(chunk.buildings);
+      const by = (x: number, z: number, r: number) => walled(x, z) || Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8).some((a) => walled(x + Math.cos(a) * r, z + Math.sin(a) * r));
+      const clear = (x: number, z: number) => !by(x, z, 0.75);
+      for (const p of planChunk(chunk.buildings, chunk.strips, true)) {
+        if (!p.b.shops?.length) continue;
+        const S = newSheets([chunk.x0, chunk.z0], false);
+        raise({ S, near: true, tile: null }, p, own);
+        const g = S.walls.geometry();
+        if (!g) continue;
+        const [at, index] = [g.getAttribute('position'), g.index];
+        const n = index ? index.count : at.count;
+        for (let t = 0; t < n; t += 3) {
+          const over = [0, 1, 2].map((k) => {
+            const i = index ? index.getX(t + k) : t + k;
+            const [x, z] = [at.getX(i) + chunk.x0, at.getZ(i) + chunk.z0];
+            return { x, z, h: at.getY(i) - groundAt(x, z) };
+          });
+          // (what comes down to the ground is stood on it, and gone round; what's further out than anything hangs is a flight of steps; and what's on the building's own roof isn't over the pavement)
+          if (over.some((v) => v.h < 1 || !by(v.x, v.z, 1.5) || inRing(v.x, v.z, p.b.ring)) || !over.some((v) => clear(v.x, v.z))) continue;
+          hung++;
+          if (over.some((v) => clear(v.x, v.z) && v.h < 1.7)) low++;
+        }
+      }
+    }
+    expect(hung).toBeGreaterThan(200);
+    expect(low).toBe(0);
   });
 
   it('nothing in its streets stands in a wall, in the road or in anything else', () => {

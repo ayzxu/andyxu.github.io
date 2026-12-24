@@ -316,6 +316,30 @@ function shopsBy(list: Shop[], walls: Wall[]): Shop[][] {
   return out;
 }
 
+/** Nothing hangs lower than this over a pavement: people walk under it (m) */
+export const HEADROOM = 2.1;
+/** …though a bay window may be only just over your head, as they are on the hills */
+const JUST_UNDER = 1.85;
+/** How low an awning that starts at `foot` can come down over ground as high as `ground`, its hem and all:
+    the full way, or as far as leaves room to walk under it, or not worth having (null) */
+export function awningTo(foot: number, ground: number): number | null {
+  const lo = Math.max(foot - 0.64, ground + HEADROOM + HEM);
+  return foot - lo < 0.28 ? null : lo;
+}
+/** The highest of the ground in front of a wall, from `s0` along it to `s1`, and `out` from it */
+function highest(e: Wall, s0: number, s1: number, out: number): number {
+  let y = -Infinity;
+  const n = Math.max(2, Math.ceil((s1 - s0) / 3));
+  for (let i = 0; i <= n; i++)
+    for (const o of [0.3, out]) {
+      const [x, , z] = spot(e, s0 + ((s1 - s0) * i) / n, 0, o);
+      y = Math.max(y, groundAt(x, z));
+    }
+  return y;
+}
+/** The strip along an awning's front edge */
+const HEM = 0.22;
+
 /** Shop windows along the pavement: each shop's own, with its name over it, and plain glass where nobody's known to be */
 function shops(c: Ctx, e: Wall, y0: number, y1: number, style: { trim: Paint; accent: Paint; base: Paint; baseWall: Layer }, seed: number, china: boolean, here: Shop[]) {
   const { S, near } = c;
@@ -364,23 +388,26 @@ function shops(c: Ctx, e: Wall, y0: number, y1: number, style: { trim: Paint; ac
     const wide = Math.min(s1 - s0 - 0.1, boardFor(shop.name, tall * 0.92));
     const board = (q: Wall, s: number, y: number, w: number, h: number, out: number) => S.signs.push({ words: shop.name, face, at: [spot(q, s + w / 2, y, out), spot(q, s - w / 2, y, out), spot(q, s - w / 2, y + h, out), spot(q, s + w / 2, y + h, out)], wide: w, high: h });
     board(e, mid, foot + tall * 0.04, wide, tall * 0.92, 0.14);
+    // (level itself, whatever the pavement does under it: it's the highest of that it has to clear)
+    const ground = highest(e, s0, s1, 1.2);
+    const lo = awningTo(foot, ground);
     const awn = share(k, 66) < (EATS.has(shop.kind) ? 0.55 : 0.3) && s1 - s0 < 12;
-    if (awn) {
+    if (awn && lo !== null) {
       // an awning, on its frame
       const col = share(k, 67) < 0.5 ? some(AWNING, k, 67) : dim(plate, 0.9);
-      const [hi, lo, out] = [foot + 0.02, foot - 0.64, 1.15];
+      const [hi, out] = [foot + 0.02, 1.15];
       const l = LAYER.smooth;
       const w = s1 - s0;
       S.walls.quad(spot(e, s1, lo, out), spot(e, s0, lo, out), spot(e, s0, hi, 0.08), spot(e, s1, hi, 0.08), 0, 0, w / 4, 0.3, col, l.index);
       S.walls.quad(spot(e, s0, lo, out), spot(e, s1, lo, out), spot(e, s1, hi, 0.08), spot(e, s0, hi, 0.08), 0, 0, w / 4, 0.3, dim(col, 0.6), l.index);
-      S.walls.quad(spot(e, s1, lo - 0.22, out), spot(e, s0, lo - 0.22, out), spot(e, s0, lo, out), spot(e, s1, lo, out), 0, 0, w / 4, 0.1, dim(col, 1.1), l.index);
-      S.walls.quad(spot(e, s0, lo - 0.22, out), spot(e, s1, lo - 0.22, out), spot(e, s1, lo, out), spot(e, s0, lo, out), 0, 0, w / 4, 0.1, dim(col, 0.6), l.index);
+      S.walls.quad(spot(e, s1, lo - HEM, out), spot(e, s0, lo - HEM, out), spot(e, s0, lo, out), spot(e, s1, lo, out), 0, 0, w / 4, 0.1, dim(col, 1.1), l.index);
+      S.walls.quad(spot(e, s0, lo - HEM, out), spot(e, s1, lo - HEM, out), spot(e, s1, lo, out), spot(e, s0, lo, out), 0, 0, w / 4, 0.1, dim(col, 0.6), l.index);
       for (const [q, r] of [[s0, s1], [s1, s0]]) {
         const pts: V3[] = q < r ? [spot(e, q, lo, 0.08), spot(e, q, hi, 0.08), spot(e, q, lo, out)] : [spot(e, q, lo, 0.08), spot(e, q, lo, out), spot(e, q, hi, 0.08)];
         S.walls.shape(pts, e.nx, e.nz, 'smooth', col);
         S.walls.shape([...pts].reverse(), e.nx, e.nz, 'smooth', dim(col, 0.6));
       }
-    } else if (share(k, 68) < 0.5 && wide / tall < 5.2 && y1 - foot > 0.4) {
+    } else if (!awn && share(k, 68) < 0.5 && wide / tall < 5.2 && y1 - foot > 0.4 && foot - 0.15 - Math.min(1.5, wide * 0.6) * ((tall * 0.92) / wide) > ground + HEADROOM) {
       // its name again on a board hung out over the pavement, to be read along the street
       const [w, h] = [Math.min(1.5, wide * 0.6), Math.min(1.5, wide * 0.6) * ((tall * 0.92) / wide)];
       const [y, o] = [foot - h - 0.12, 0.25];
@@ -492,7 +519,8 @@ function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: 
   const deep = f.line.map(([x, z]) => (x - e.ax) * e.nx + (z - e.az) * e.nz);
   const own = f.line.length > 3 && Math.max(...deep) - Math.min(...deep) > 0.32;
   const straight = !own;
-  const plan = straight && floors ? bayPlan(style, e.len, seed) : [];
+  // (not where the street's climbed so far up the front that it'd be in your way)
+  const plan = straight && floors ? bayPlan(style, e.len, seed).filter(({ s, wide }) => highest(e, s - wide / 2, s + wide / 2, style.bay!.out) < y1 - JUST_UNDER) : [];
   const upper = plan.length ? withBays(e, plan, style.bay!.out, style.bay!.splay) : straight ? [f.line[0], f.line[f.line.length - 1]] : f.line;
   const lower = straight ? [f.line[0], f.line[f.line.length - 1]] : f.line;
   const lowerWalls = wallsAlong(lower);
@@ -543,6 +571,7 @@ function facade(c: Ctx, p: Planned, f: Front, style: Style, eave: number, main: 
     for (let k = 0; k < floors; k++) {
       if (!near && k !== floors - 1) continue;
       if (share(seed, 95) > 0.7 && k !== floors - 1) continue;
+      if (!k && highest(e, 0, e.len, 1.1) > y1 - HEADROOM - 0.1) continue;
       const y = y1 + k * fh + 0.02;
       slab(S, e, 0.25, e.len - 0.25, 0, 1.05, y - 0.12, y, 'smooth', col);
       iron(S, spot(e, e.len - 0.25, y, 1.02), spot(e, 0.25, y, 1.02), 1, 'rail', col);
