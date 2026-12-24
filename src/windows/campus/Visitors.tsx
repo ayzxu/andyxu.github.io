@@ -16,7 +16,7 @@ import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { WingTrail } from './wingTrail';
 import { standAt } from './world';
 import { clearedAt } from './keepOff';
-import { campusRoom } from './gotNext';
+import { campusRoom, playingWith } from './gotNext';
 import { stateOf } from './online';
 import { penalty } from './penalty';
 import { arena } from './arena';
@@ -159,9 +159,9 @@ export function Visitors({ player, hud }: { player: React.RefObject<PlayerState>
     human?.begin();
     for (const p of online.peers.values()) {
       let v = map.get(p.id);
-      // (nobody on ground a game's cleared for itself)
+      // (nobody on ground a game's cleared for itself; nor anyone you're playing: they're there already, as its player)
       theirs[S.flags] = -1;
-      const visible = online.sample(p.id, theirs) && !clearedAt(theirs[S.x], theirs[S.z]);
+      const visible = online.sample(p.id, theirs) && !clearedAt(theirs[S.x], theirs[S.z]) && !(arena.on && playingWith(p.id));
       // (where they are, for what they say, even if they're not to be seen: across the net from you, say)
       const riding = (theirs[S.flags] & FLAG.riding) !== 0;
       if (theirs[S.flags] >= 0) {

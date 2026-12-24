@@ -61,6 +61,8 @@ export const campusRoom: CampusOnline | null = ONLINE_URL
         const me = campusRoom?.me?.id ?? -1;
         if (!games[court] || !ids.includes(me)) return;
         sent = true;
+        withYou.clear();
+        for (const id of ids) if (id !== me) withYou.add(id);
         games[court].go(code, ids.indexOf(me), ids.length);
         changed();
       },
@@ -69,6 +71,10 @@ export const campusRoom: CampusOnline | null = ONLINE_URL
 
 /** you've been sent to a match, and haven't come off */
 let sent = false;
+/** and who's in it with you, by their ids in the room */
+const withYou = new Set<number>();
+/** Whether this one's in the game you're in: they're on the court as its player, so not as they are on campus as well */
+export const playingWith = (id: number) => sent && withYou.has(id);
 
 export type Waiting = {
   court: Court;

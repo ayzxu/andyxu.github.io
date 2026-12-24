@@ -159,6 +159,20 @@ describe('saying it', () => {
     expect(p.chat.writing.size).toBe(0);
   });
 
+  it('knows who’s in a game with you: they’re on the court already, so their ghost isn’t', async () => {
+    const p = await page(true);
+    const N = await import('../gotNext');
+    const go = vi.fn();
+    N.playedBy('volley', { go, off: () => {} });
+    N.callNext('volley');
+    expect(N.playingWith(9)).toBe(false);
+    p.hear({ t: 'go', c: 1, code: 'ABC234', ids: [9, 7] });
+    expect(go).toHaveBeenCalledWith('ABC234', 1, 2);
+    expect([7, 8, 9].map(N.playingWith)).toEqual([false, false, true]);
+    N.neverMind();
+    expect(N.playingWith(9)).toBe(false);
+  });
+
   it('greets you once, the first time there’s anyone here', async () => {
     const p = await page(true);
     const met = vi.fn();
