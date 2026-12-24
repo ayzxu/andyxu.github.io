@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Seat } from '../duelProtocol';
+import { anything } from './anything';
 import { Hall, lineTo } from './matchRoom';
 import type { LawnYou } from '../volleyGame';
 import { mulberry } from './seeded';
@@ -247,4 +248,29 @@ describe('volleyball with other people', () => {
     expect(pages[0].V.volleyInside.net()).toBeNull();
     expect(pages[0].volley.together).toBe(false);
   }, 30_000);
+
+  // (whoever runs things, and whoever doesn't: they go by different things)
+  it.each([0, 1])('nothing the other page says can break yours, whatever it is (%i)', async (i) => {
+    const { pages, run } = await meet([0.04, 0.04]);
+    sit(pages);
+    run(14);
+    const x = pages[i];
+    const r = mulberry(77 + i);
+    expect(x.volley.on).toBe(true);
+    const fine = () => {
+      const b = x.volley.ball!;
+      return [b.x, b.y, b.z, x.at.x, x.at.z].every((v) => Number.isFinite(v) && Math.abs(v) < 1e5);
+    };
+    for (let n = 0; n < 12000 && x.volley.on; n++) {
+      x.V.hearVolley(anything(r, [1, 2, 2, 3, 4, 5]), r() * 0.5);
+      if (n % 3 === 0) x.frame();
+      if (!fine()) throw new Error(`lost, ${n} messages in`);
+    }
+    // and it's all still going afterwards, till you've had enough of them
+    for (let n = 0; n < 240; n++) x.frame();
+    expect(fine()).toBe(true);
+    x.together.leave();
+    expect(x.volley.on).toBe(false);
+    for (let n = 0; n < 60; n++) x.frame();
+  });
 });

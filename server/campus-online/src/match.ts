@@ -1,5 +1,6 @@
 /* A game between two to four people (duelProtocol.ts): one of these for each
-   match's code, that the campus's room makes up (index.ts).
+   match's code, that the campus's room makes up (index.ts) and tells it to
+   expect people by. Nobody's let in by any other.
 
    It gives them their places, passes what each says on to the others, and
    keeps the only thing that has to outlast a dropped connection: which match
@@ -38,8 +39,10 @@ type Duel = {
   game: number;
   kicks: [string, string];
   again: boolean[];
+  /** how long it's kept for whoever's been sent to it, with nobody here (ms: when till) */
+  until: number;
 };
-const fresh = (places = 2): Duel => ({ tokens: Array<string>(places).fill(''), gone: Array<number>(places).fill(0), game: 0, kicks: ['', ''], again: Array<boolean>(places).fill(false) });
+const fresh = (places = 2): Duel => ({ tokens: Array<string>(places).fill(''), gone: Array<number>(places).fill(0), game: 0, kicks: ['', ''], again: Array<boolean>(places).fill(false), until: 0 });
 
 /** What each socket carries through hibernation */
 type Player = { seat: Seat; since: number; win: number; n: number; strikes: number };
@@ -52,6 +55,8 @@ const ELSEWHERE = 4005;
 const STRIKES = 5;
 /** how often it looks in on them (ms) */
 const LOOK_IN = 30_000;
+/** how long they've got to get here, once they've been sent (ms) */
+const EXPECTED = 30_000;
 
 export class Match extends DurableObject {
   private duel: Duel = fresh();
@@ -68,16 +73,23 @@ export class Match extends DurableObject {
     return this.ctx.storage.put('duel', this.duel);
   }
 
+  /** The campus's room is about to send people here, to a match with this many places */
+  async expect(places: number) {
+    if (this.duel.tokens.some(Boolean)) throw new Error('there’s a match on here');
+    this.duel = { ...fresh(places), until: Date.now() + EXPECTED };
+    await this.keep();
+    await this.ctx.storage.setAlarm(this.duel.until);
+  }
+
   async fetch(request: Request): Promise<Response> {
     const q = new URL(request.url).searchParams;
     const token = q.get('me');
-    // (which place they've been given, and how many there are; else the first that's free, of two)
-    const places = Math.min(4, Math.max(2, Number(q.get('n')) || 2));
+    // (which place they've been given; else the first that's free)
     const given = q.has('as') ? Number(q.get('as')) : -1;
     if (!isToken(token)) return new Response('Bad request\n', { status: 400 });
+    if (!this.duel.tokens.some(Boolean) && !(this.duel.until > Date.now())) return new Response('Not found\n', { status: 404 });
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
-    if (!this.duel.tokens.some(Boolean) && this.duel.tokens.length !== places) this.duel = fresh(places);
     const d = this.duel;
     let seat = d.tokens.indexOf(token);
     if (seat < 0) seat = isSeat(given) ? (d.tokens[given] === '' ? given : -1) : d.tokens.indexOf('');
@@ -179,8 +191,10 @@ export class Match extends DurableObject {
       if (left <= 50) await this.free(seat);
       else next = Math.min(next, left);
     }
-    if (d.tokens.some(Boolean)) await this.ctx.storage.setAlarm(now + next);
-    else await this.ctx.storage.deleteAll();
+    if (d.tokens.some(Boolean)) return this.ctx.storage.setAlarm(now + next);
+    if (d.until > now) return this.ctx.storage.setAlarm(d.until);
+    this.duel = fresh();
+    await this.ctx.storage.deleteAll();
   }
 
   /** Close one from our side */
