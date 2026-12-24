@@ -61,6 +61,7 @@ export function stepTown(dt: number, x: number, z: number, speed: number, high: 
   if (!town.here || cityWalks.spots.size || high > HIGH) state.arriving = Math.max(0, state.arriving - dt);
   town.arriving = state.arriving > 0;
   town.high = Math.max(0, high);
+  if (town.here && speed <= FAST && high <= HIGH) keepWalks(x, z, town.arriving ? 60 : 6, town.arriving ? 12 : 2.5);
   state.clock -= dt;
   if (state.clock > 0) return;
   state.clock = town.arriving ? 0.05 : 0.25;
@@ -71,7 +72,6 @@ export function stepTown(dt: number, x: number, z: number, speed: number, high: 
     return;
   }
   if (speed > FAST || high > HIGH) return;
-  keepWalks(x, z);
   let sum = 0;
   near(x, z, ABOUT, (_s, r, d) => (sum += wantOf(r) * nearer(d)));
   town.want = Math.round(sum * TO_A_SPOT * (state.night ? AFTER_DARK : 1));

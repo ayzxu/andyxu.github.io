@@ -158,11 +158,11 @@ describe('the crowd, out in a city', () => {
     const chunks = open();
     const s = you(castroOf(chunks));
     populate(60, 0, 0);
-    for (let t = 0; t < 1; t += DT) stepCrowd(DT, s, () => true);
+    for (let t = 0; t < 12; t += DT) stepCrowd(DT, s, () => true);
     const busy = town.want;
     expect(busy).toBeGreaterThan(20);
     const lombard = you(chunks.find((c) => c.key.includes('/0_') || c.key.includes('/-1_'))!);
-    for (let t = 0; t < 1; t += DT) stepCrowd(DT, lombard, () => true);
+    for (let t = 0; t < 12; t += DT) stepCrowd(DT, lombard, () => true);
     expect(town.want).toBeLessThan(busy);
   });
 
@@ -196,7 +196,7 @@ describe('dogs', () => {
   it('keep up with whoever has them, on the same ground, and stand when they do', () => {
     const s = you(castroOf(open()));
     populate(80, 0, 0);
-    for (let t = 0; t < 2; t += DT) stepCrowd(DT, s, () => true);
+    for (let t = 0; t < 8; t += DT) stepCrowd(DT, s, () => true);
     const out = people.filter((w) => w.city && !w.look.sporty).slice(0, 12);
     expect(out).toHaveLength(12);
     for (const w of out) w.dog = newDog();
@@ -238,7 +238,7 @@ describe('those who stay put', () => {
     const s = you(castro);
     populate(10, 0, 0);
     const before = people.length;
-    for (let t = 0; t < 3; t += DT) {
+    for (let t = 0; t < 8; t += DT) {
       stepCrowd(DT, s, () => true);
       keepStays(DT, s.x, s.z, false);
     }

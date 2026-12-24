@@ -58,9 +58,13 @@ function pathsOf(strips: Strip[]): Strip[][] {
   return out;
 }
 
+/** Half a line that's only just clear of the walls (m) */
+const CLEAR = 0.7;
+
 type Kind = 'walk' | 'cross' | 'no';
 /** Cut a line where what it's on changes, a metre at a time */
-function cutUp(pts: [number, number][], what: (x: number, z: number) => Kind, half: number, bridge: boolean, park: boolean): Line[] {
+function* cutUp(pts: [number, number][], what: (x: number, z: number) => Kind, half: number, bridge: boolean, park: boolean): Generator<undefined, Line[], undefined> {
+  let far = 0;
   const out: Line[] = [];
   let now: [number, number][] = [];
   let kind: Kind = 'no';
@@ -78,6 +82,7 @@ function cutUp(pts: [number, number][], what: (x: number, z: number) => Kind, ha
     const n = Math.max(1, Math.round(len));
     for (let k = 1; k <= n; k++) {
       const p: [number, number] = [ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n];
+      if (++far % 24 === 0) yield;
       const next = what(p[0], p[1]);
       if (next !== kind) {
         // (halfway between the two, and it's where one line ends and the next begins; or the last
@@ -102,10 +107,57 @@ const cumOf = (pts: [number, number][]) => {
   return cum;
 };
 
-/** Work out a chunk's walks */
+type Walled = (x: number, z: number) => boolean;
+const wallsIn = new WeakMap<Chunk, Walled>();
+const wallsAt = (chunk: Chunk): Walled => {
+  let w = wallsIn.get(chunk);
+  if (!w) wallsIn.set(chunk, (w = wallsOf(chunk.buildings)));
+  return w;
+};
+/** Whether there's a wall at (x, z): the chunk's own, or, a step or two over its edge, next door's */
+function wallsAbout(chunk: Chunk): Walled {
+  const own = wallsAt(chunk);
+  const [world, at] = chunk.key.split('/');
+  const [ci, cj] = at.split('_').map(Number);
+  return (x, z) => {
+    const [a, b] = [Math.floor((x - chunk.x0) / chunk.size), Math.floor((z - chunk.z0) / chunk.size)];
+    if (!a && !b) return own(x, z);
+    const next = outskirts.chunks.get(`${world}/${ci + a}_${cj + b}`);
+    return own(x, z) || (!!next && wallsAt(next)(x, z));
+  };
+}
+/** How far out from the middle of a line people keep (crowdSim's lanes), of its `half` */
+const LANES = 0.75;
+/** A line as wide as there's room for: `half`, or no more than what's clear either side of any of them */
+function roomFor(l: Line, walled: Walled): Line {
+  if (l.half <= CLEAR || l.bridge) return l;
+  const o = l.half * LANES + 0.15;
+  for (let i = 1; i < l.pts.length; i++) {
+    const [[ax, az], [bx, bz]] = [l.pts[i - 1], l.pts[i]];
+    const len = Math.hypot(bx - ax, bz - az);
+    if (!len) continue;
+    const [ux, uz] = [(bx - ax) / len, (bz - az) / len];
+    for (let d = 0; d <= len; d += Math.min(1, len)) {
+      const [x, z] = [ax + ux * d, az + uz * d];
+      if (walled(x - uz * o, z + ux * o) || walled(x + uz * o, z - ux * o)) return { ...l, half: CLEAR };
+    }
+  }
+  return l;
+}
+
+/** Work out a chunk's walks, all in one go */
 export function walksOf(chunk: Chunk): ChunkWalks {
+  const work = tracing(chunk);
+  for (;;) {
+    const at = work.next();
+    if (at.done) return at.value;
+  }
+}
+
+/** …or a little at a time: each step's a fraction of a millisecond, and a chunk of a busy street takes a couple of hundred of them */
+function* tracing(chunk: Chunk): Generator<undefined, ChunkWalks, undefined> {
   const streets: Streets = streetsOf(chunk);
-  const walled = wallsOf(chunk.buildings);
+  const walled = wallsAbout(chunk);
   const sea = chunk.world.sea;
   // (a pond's level is the pond's alone: down the hill from it isn't under water)
   const step = chunk.size / chunk.n;
@@ -114,8 +166,12 @@ export function walksOf(chunk: Chunk): ChunkWalks {
   const R = 0.55;
   const tight = (x: number, z: number) => walled(x, z) || walled(x + R, z) || walled(x - R, z) || walled(x, z + R) || walled(x, z - R);
   const lines: Line[] = [];
+  yield;
   const twice = doubled(chunk.strips);
-  for (const path of pathsOf(chunk.strips)) {
+  yield;
+  const paths = pathsOf(chunk.strips);
+  yield;
+  for (const path of paths) {
     const s = path[0];
     if (!s.ma || path.some((q) => !q.ma || !q.mb)) continue;
     if (s.road) {
@@ -136,7 +192,8 @@ export function walksOf(chunk: Chunk): ChunkWalks {
           if (Math.hypot(q.bx - q.ax, q.bz - q.az) > 2.5) pts.push(at((q.ax + q.bx) / 2, (q.az + q.bz) / 2, half));
           pts.push(at(q.bx, q.bz, q.mb!));
         }
-        lines.push(...cutUp(pts, (x, z) => (tight(x, z) || wet(x, z) ? 'no' : inRoadway(streets, x, z, 0.3, s) ? 'cross' : 'walk'), s.kerb ? 0.7 : 0.6, false, false));
+        lines.push(...(yield* cutUp(pts, (x, z) => (tight(x, z) || wet(x, z) ? 'no' : inRoadway(streets, x, z, 0.3, s) ? 'cross' : 'walk'), s.kerb ? CLEAR : 0.6, false, false)));
+        yield;
       }
     } else {
       const own = path.filter((q) => !twice.has(q));
@@ -145,15 +202,19 @@ export function walksOf(chunk: Chunk): ChunkWalks {
       for (const run of pathsOf(own.map((q, i) => (i && own[i - 1].bx === q.ax && own[i - 1].bz === q.az ? q : { ...q, at: 0 })))) {
         const pts: [number, number][] = [[run[0].ax, run[0].az], ...run.map((q): [number, number] => [q.bx, q.bz])];
         const deck = run[0].bridge;
-        lines.push(...cutUp(pts, (x, z) => (deck ? 'walk' : tight(x, z) || wet(x, z) ? 'no' : inRoadway(streets, x, z, 0) ? 'cross' : 'walk'), Math.max(0.5, Math.min(run[0].half * 0.7, 2.4)), deck, true));
+        const cut = yield* cutUp(pts, (x, z) => (deck ? 'walk' : tight(x, z) || wet(x, z) ? 'no' : inRoadway(streets, x, z, 0) ? 'cross' : 'walk'), Math.max(0.5, Math.min(run[0].half * 0.7, 2.4)), deck, true);
+        for (const l of cut) {
+          yield;
+          lines.push(roomFor(l, walled));
+        }
       }
     }
   }
-  return join(chunk, lines);
+  return yield* join(chunk, lines);
 }
 
 /** Lines into routes: joined where they cross and where their ends meet */
-function join(chunk: Chunk, all: Line[]): ChunkWalks {
+function* join(chunk: Chunk, all: Line[]): Generator<undefined, ChunkWalks, undefined> {
   const sea = chunk.world.sea;
   const overWater = (pts: [number, number][]) => sea !== null && sea !== undefined && pts.some(([x, z]) => groundAt(x, z) < sea + 1);
   const edge = ([x, z]: [number, number]) => x < chunk.x0 + 0.6 || x > chunk.x0 + chunk.size - 0.6 || z < chunk.z0 + 0.6 || z > chunk.z0 + chunk.size - 0.6;
@@ -180,6 +241,7 @@ function join(chunk: Chunk, all: Line[]): ChunkWalks {
       return false;
     };
     const kept = lines.filter((l, i) => !l.cross || [l.pts[0], l.pts[l.pts.length - 1]].every((p) => edge(p) || met(p, i, 2.2)));
+    yield;
     if (kept.length === lines.length) break;
     lines = kept;
   }
@@ -204,8 +266,11 @@ function join(chunk: Chunk, all: Line[]): ChunkWalks {
         }
     }
   });
+  yield;
   const done = new Set<string>();
-  for (const list of grid.values())
+  let count = 0;
+  for (const list of grid.values()) {
+    if (++count % 40 === 0) yield;
     for (let p = 0; p < list.length; p++)
       for (let q = p + 1; q < list.length; q++) {
         const [s, o] = [list[p], list[q]];
@@ -223,6 +288,7 @@ function join(chunk: Chunk, all: Line[]): ChunkWalks {
         const db = cums[o.line][o.i - 1] + v * Math.hypot(tx, tz);
         meets.push({ a: s.line, da, b: o.line, db });
       }
+  }
 
   // ends that touch, and ends that come out near a line
   const ends: { line: number; d: number; x: number; z: number }[] = lines.flatMap((l, line) => [0, l.pts.length - 1].map((v) => ({ line, d: cums[line][v], x: l.pts[v][0], z: l.pts[v][1] })));
@@ -233,7 +299,10 @@ function join(chunk: Chunk, all: Line[]): ChunkWalks {
     if (list) list.push(e);
     else byCell.set(k, [e]);
   }
+  const order = new Map(ends.map((e, i) => [e, i]));
+  yield;
   for (const [n, e] of ends.entries()) {
+    if (n % 60 === 59) yield;
     let touched = false;
     for (let a = -1; a <= 1; a++)
       for (let b = -1; b <= 1; b++)
@@ -242,7 +311,7 @@ function join(chunk: Chunk, all: Line[]): ChunkWalks {
           const room = lines[e.line].cross && lines[o.line].cross ? 2.2 : TOUCH;
           if (o === e || o.line === e.line || Math.hypot(o.x - e.x, o.z - e.z) > room) continue;
           touched = true;
-          if (ends.indexOf(o) > n) meets.push({ a: e.line, da: e.d, b: o.line, db: o.d });
+          if (order.get(o)! > n) meets.push({ a: e.line, da: e.d, b: o.line, db: o.d });
         }
     if (touched || lines[e.line].cross || edge([e.x, e.z])) continue;
     let best: { line: number; d: number; far: number } | null = null;
@@ -266,9 +335,13 @@ function join(chunk: Chunk, all: Line[]): ChunkWalks {
     if (near === undefined) stops[line].push(d);
     return near ?? d;
   };
+  yield;
   const fixed = meets.map((m) => ({ ...m, da: stopAt(m.a, m.da), db: stopAt(m.b, m.db) }));
   const shops = chunk.buildings.flatMap((b) => b.shops ?? []);
-  const routes: CityRoute[] = lines.map((l, i) => {
+  yield;
+  const routes: CityRoute[] = [];
+  for (const [i, l] of lines.entries()) {
+    if (i % 25 === 24) yield;
     const whole: Route = { pts: l.pts, cum: cums[i], len: cums[i][cums[i].length - 1], half: l.half, bridge: l.bridge, joins: [] };
     const cum = stops[i].sort((a, b) => a - b);
     const pts = cum.map((d): [number, number] => {
@@ -284,8 +357,8 @@ function join(chunk: Chunk, all: Line[]): ChunkWalks {
             break;
           }
       }
-    return { ...whole, pts, cum, joins: pts.map(() => [] as Join[]), cross: l.cross, park: l.park, pier: overWater(l.pts), busy: Math.min(1, near / Math.max(1.5, whole.len / 11)) };
-  });
+    routes.push({ ...whole, pts, cum, joins: pts.map(() => [] as Join[]), cross: l.cross, park: l.park, pier: overWater(l.pts), busy: Math.min(1, near / Math.max(1.5, whole.len / 11)) });
+  }
   for (const m of fixed) {
     const [va, vb] = [routes[m.a].cum.indexOf(m.da), routes[m.b].cum.indexOf(m.db)];
     if (va < 0 || vb < 0) continue;
@@ -385,25 +458,51 @@ export function dropWalks(key: string) {
 }
 
 export function resetWalks() {
+  tracingNow = null;
+  patience = 0;
   for (const key of [...held.keys()]) dropWalks(key);
 }
 
-/** Keep the walks round (x, z) in, a chunk's worth a call at most: the nearest first */
-export function keepWalks(x: number, z: number) {
+/** Keep the walks round (x, z) in, the nearest first: called every frame, and
+    `steps` of the work done each time, or as many as there's time for (ms) */
+export function keepWalks(x: number, z: number, steps = 6, time = 2.5) {
+  const from = performance.now();
   for (const [key, h] of held) {
     // (a chunk that's been let go of and come back is another)
     const now = outskirts.chunks.get(key);
     if (now === h.chunk && Math.hypot(h.chunk.x0 + h.chunk.size / 2 - x, h.chunk.z0 + h.chunk.size / 2 - z) < OUT) continue;
     dropWalks(key);
   }
-  for (const key of chunksNear(x, z, IN)) {
-    if (held.has(key)) continue;
-    const chunk = outskirts.chunks.get(key);
-    if (!chunk) continue;
-    addWalks(key, chunk, walksOf(chunk));
+  // (the chunk that was being worked on has gone)
+  if (tracingNow && outskirts.chunks.get(tracingNow.key) !== tracingNow.chunk) tracingNow = null;
+  for (let left = steps; left > 0 && (left === steps || performance.now() - from < time); left--) {
+    if (!tracingNow) {
+      const wanted = chunksNear(x, z, IN).filter((k) => !held.has(k) && outskirts.chunks.has(k));
+      // (its neighbours' walls and streets count along its edges: they're given a moment to come in)
+      const key = wanted.find(surrounded) ?? (wanted.length && ++patience > PATIENCE ? wanted[0] : undefined);
+      if (!key) return;
+      patience = 0;
+      const chunk = outskirts.chunks.get(key)!;
+      tracingNow = { key, chunk, work: tracing(chunk) };
+    }
+    const at = tracingNow.work.next();
+    if (!at.done) continue;
+    addWalks(tracingNow.key, tracingNow.chunk, at.value);
+    tracingNow = null;
     return;
   }
 }
+const PATIENCE = 60;
+let patience = 0;
+const surrounded = (key: string) => {
+  const c = outskirts.chunks.get(key)!;
+  const [world, at] = key.split('/');
+  const [i, j] = at.split('_').map(Number);
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (c.world.has(i + a, j + b) && !outskirts.chunks.has(`${world}/${i + a}_${j + b}`)) return false;
+  return true;
+};
+/** The chunk that's part way through being worked out */
+let tracingNow: { key: string; chunk: Chunk; work: ReturnType<typeof tracing> } | null = null;
 
 /** What's under somebody's feet at (x, z), about as high up as `y`: the pavement, a deck, or a pier with the water under it */
 export function underfoot(x: number, z: number, y: number, route: CityRoute | undefined): number {
