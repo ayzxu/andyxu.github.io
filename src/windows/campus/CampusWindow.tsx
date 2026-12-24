@@ -61,6 +61,8 @@ import { SpikeHud } from './SpikeHud';
 import { endPenalties, penalty, penaltyButton, penaltyNear, rematchPenalties, startPenalties, subscribePenalty } from './penalty';
 import { PenaltyHud } from './PenaltyHud';
 import { NextPanel } from './NextPanel';
+import { ChatButton, ChatLayer } from './ChatLayer';
+import { chat, onMet, openChat } from './chat';
 import { onSent, pickUp, quitMatch } from './friend';
 import { COURT_LABEL, callNext, hasLine, lineAt, neverMind, nextVersion, onCalled, subscribeNext, yourCourt } from './gotNext';
 import { endVolley, rematchVolley, startVolley, subscribeVolley, volley, volleyNear } from './volleyGame';
@@ -759,7 +761,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       const on = !!el && document.pointerLockElement === el;
       setLocked(on);
       // in full screen, the browser taking the cursor back (Esc) pauses
-      if (!on && fullRef.current && !selfUnlock.current && pauseable.current) setPanel('settings');
+      // (but not from the chat: there it's only the box being put away)
+      if (!on && fullRef.current && !selfUnlock.current && pauseable.current && !chat.open) setPanel('settings');
       selfUnlock.current = false;
     };
     const onMove = (e: MouseEvent) => {
@@ -1187,6 +1190,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     onCalled((court) => calledRef.current(court));
     return () => onCalled(null);
   }, []);
+  /** Somebody else is on campus, the first time there is: how to talk to them */
+  const metRef = useRef(() => {});
+  metRef.current = () => {
+    if (!inGame && race === 'off' && !shooting) setNote(touch ? 'Someone’s here! Tap the speech bubble to say hi' : 'Someone’s here! Press Enter to say hi');
+  };
+  useEffect(() => {
+    onMet(() => metRef.current());
+    return () => onMet(null);
+  }, []);
   /** Back in line where you've just been playing */
   const backInLine = () => {
     const court = yourCourt();
@@ -1570,6 +1582,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         e.preventDefault();
         s.keys.add(e.code);
       }
+      return;
+    }
+    // something to say (in a shootout, Enter's a kick)
+    if (e.code === 'Slash' || (e.code === 'Enter' && !penalty.on)) {
+      // (or the press would be typed into the box, or send it)
+      e.preventDefault();
+      if (!e.repeat) openChat();
       return;
     }
     if (aboard() && s.mode === 'walk') {
@@ -2169,6 +2188,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       {cap('KeyP')}
     </button>
   );
+  const chatButton = (
+    <button type="button" className="mac-button" onClick={openChat}>
+      Chat
+      {cap('Enter')}
+    </button>
+  );
   const flyButton = (
     <button type="button" className={`mac-button${mode === 'fly' ? ' default' : ''}`} onClick={() => switchMode(mode === 'fly' ? 'walk' : 'fly')}>
       {mode === 'fly' ? 'Return to ground' : 'Flyover'}
@@ -2365,6 +2390,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         />
       </Canvas>
 
+      {!shooting && <ChatLayer others={graphics.chat} touch={touch} onDone={focusView} />}
+
       <div className="campus-hud">
         {!shooting && (
           <p className="campus-place" aria-live="polite">
@@ -2420,7 +2447,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   {helpButton}
                   {fullButton}
                 </div>
-                {here.length > 0 && <div className="campus-actions campus-touch-here">{here}</div>}
+                <div className="campus-actions campus-touch-here">
+                  {here}
+                  <ChatButton className={`mac-button${round}`} />
+                </div>
               </>
             ) : (
               <div className="campus-actions">
@@ -2455,6 +2485,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 {garageButton}
                 {closetButton}
                 {photoButton}
+                {!touch && chatButton}
                 {mode !== 'fly' && flyButton}
                 {settingsButton}
                 {soundButton}
@@ -2765,6 +2796,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                           <Segmented<WaterSetting> label="Bay water" value={graphics.water} options={WATER_LABEL} onChange={(water) => setCampusGraphics({ water })} />
                           <Toggle label="San Francisco fog" checked={graphics.seaFog} onChange={(seaFog) => setCampusGraphics({ seaFog })} />
                           <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
+                          <Toggle label="Chat from other people" checked={graphics.chat} onChange={(chat) => setCampusGraphics({ chat })} />
                           <Toggle label="Highlight replays" checked={graphics.replays} onChange={(replays) => setCampusGraphics({ replays })} />
                           <Hdr on={graphics.hdr} modern={modern} />
                           <Segmented<`${FpsCap}`>

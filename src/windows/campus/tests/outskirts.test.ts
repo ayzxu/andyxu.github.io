@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { BUILDINGS, CORE, addBuildings, addPaths, buildingGeometry, clearOfBuildings, floorAt, groundAt, isFree, placeNear, regionAt, removeBuildings, removePaths, setOuterGround } from '../world';
 import { COVER, WORLDS, chunkFromRaw, chunkKeyAt, chunksNear, easedInto, groundDrawn, onChunk, outskirts, resetOutskirts, setWorlds, unloadChunk, worldFromManifest, worldNamed, type Chunk, type World } from '../outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry } from '../outskirtsGeometry';
-import { BOUND } from '../onlineProtocol';
+import { BOUND } from '../pose';
 import { lightingFor, seasonIn } from '../graphics';
 import { readSharedView } from '../photo';
 

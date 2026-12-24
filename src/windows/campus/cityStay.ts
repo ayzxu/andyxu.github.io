@@ -212,7 +212,7 @@ export function keepStays(dt: number, x: number, z: number, dark: boolean) {
   for (const h of here.values()) count += h.who.length;
   const next = walked.filter((c) => !here.has(c.key) && away(c) < IN && (!c.world.def.bay || laid.has(c.key))).sort((a, b) => away(a) - away(b))[0];
   if (!next || count >= STAY_ROOM) return;
-  const things = laid.get(next.key) ?? { table: [], shelter: [], all: [] };
+  const things = laid.get(next.key) ?? { table: [], shelter: [], signal: [], all: [] };
   const inside = (r: CityRoute | undefined): r is CityRoute => !!r && r.pts[0][0] >= next.x0 - 1 && r.pts[0][0] <= next.x0 + next.size + 1 && r.pts[0][1] >= next.z0 - 1 && r.pts[0][1] <= next.z0 + next.size + 1;
   const spots = roomForAll(staysOf(next, Object.values(cityWalks.routes).filter(inside), things, dark), Math.min(A_CHUNK, STAY_ROOM - count));
   const who = spots.map((p) => {
