@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CampusOnline, roomAddress } from '../online';
-import { cleanWear, MAX_MESSAGE, MAX_RATE, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS } from '../onlineProtocol';
+import { AWAY_SECONDS, cleanWear, MAX_MESSAGE, MAX_RATE, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS, VERSION } from '../onlineProtocol';
 import { DELAY, newPose, packPose, type Pose } from '../pose';
 
 /** Someone stood at (x, z), at `at` on their own clock; `more` of whatever else */
@@ -109,9 +109,9 @@ function setup(firstRoom = 0, random = () => 0.5) {
 
 describe('online play', () => {
   it('finds the room at a ws address', () => {
-    expect(roomAddress('https://a.workers.dev/', 2)).toBe('wss://a.workers.dev/room/2');
-    expect(roomAddress('http://localhost:8787', 0)).toBe('ws://localhost:8787/room/0');
-    expect(roomAddress('wss://a.dev', 1)).toBe('wss://a.dev/room/1');
+    expect(roomAddress('https://a.workers.dev/', 2)).toBe(`wss://a.workers.dev/room/2?v=${VERSION}`);
+    expect(roomAddress('http://localhost:8787', 0)).toBe(`ws://localhost:8787/room/0?v=${VERSION}`);
+    expect(roomAddress('wss://a.dev', 1)).toBe(`wss://a.dev/room/1?v=${VERSION}`);
   });
 
   it('joins, lists the others, and drops those who leave', () => {
@@ -245,7 +245,7 @@ describe('online play', () => {
       const online = new CampusOnline({ url: 'https://campus.example.workers.dev/', open });
       online.start();
       online.stop();
-      expect(urls).toEqual(['wss://campus.example.workers.dev/room/0']);
+      expect(urls).toEqual([`wss://campus.example.workers.dev/room/0?v=${VERSION}`]);
     }
   });
 
@@ -300,7 +300,7 @@ describe('online play', () => {
     r.online.start();
     for (let i = 0; i < ROOMS; i++) {
       const ws = r.sockets[i];
-      expect(ws.url.endsWith(`/room/${(ROOMS - 1 + i) % ROOMS}`)).toBe(true);
+      expect(ws.url.endsWith(`/room/${(ROOMS - 1 + i) % ROOMS}?v=${VERSION}`)).toBe(true);
       ws.open();
       ws.say({ t: 'full' });
       expect(ws.closed).toBe(true);
@@ -373,6 +373,112 @@ describe('online play', () => {
     r.online.stop();
     r.online.offer(still());
     expect(r.sockets.length).toBe(2);
+  });
+
+  it('has you still here with the page out of sight: left stood there, and saying so now and then', () => {
+    const r = setup();
+    r.online.start();
+    const ws = r.sockets[0];
+    ws.open();
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [[2, 0, packPose(still(3, 3, 1)), null, 0]] });
+    r.online.offer(still(8, 8, 1));
+    ws.sent.length = 0;
+    r.online.away(still(9, 9, 2));
+    expect(ws.closed).toBe(false);
+    expect(ws.sent.map((x) => readFromVisitor(x))).toEqual([{ p: packPose(still(9, 9, 2)) }, { a: 1 }]);
+    // (nothing's drawn, and if it is it isn't said)
+    expect(r.online.offer(still(8, 8, 3))).toBe(false);
+    for (let i = 0; i < 5; i++) {
+      r.tick(20);
+      const w = r.waits.shift()!;
+      expect(w.s).toBeLessThan(AWAY_SECONDS / 2);
+      w.f();
+    }
+    expect(ws.sent.slice(2)).toEqual(Array(5).fill('{"a":1}'));
+    // dropped meanwhile, and back in: there as you were, for whoever's there
+    ws.drop();
+    r.waits.splice(0).forEach((w) => w.f());
+    const again = r.sockets[1];
+    again.open();
+    again.say({ t: 'hi', id: 3, look: 0, peers: [[2, 0, null, null, 0]] });
+    expect(again.sent.map((x) => readFromVisitor(x)).slice(-2)).toEqual([{ p: packPose(still(9, 9, 2)) }, { a: 1 }]);
+    // and looked at again, you're off
+    again.sent.length = 0;
+    r.online.away(null);
+    expect(r.online.offer(still(9, 9, 20))).toBe(true);
+    expect(again.sent[0]).toBe('{"a":0}');
+    expect(readFromVisitor(again.sent[1])).toHaveProperty('p');
+    expect(r.waits).toHaveLength(0);
+  });
+
+  it('has others still there while nobody’s looking at their page, however long; and gone when they’re gone', () => {
+    const r = setup();
+    r.online.start();
+    const ws = r.sockets[0];
+    ws.open();
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [[2, 0, packPose(still(3, 3, 1)), null, 0], [5, 1, packPose(still(6, 6, 1)), null, 1]] });
+    const out = newPose();
+    ws.say({ t: 'a', id: 2, a: 1 });
+    r.tick(300);
+    for (const [id, x] of [[2, 3], [5, 6]]) {
+      expect(r.online.play(id, out), `${id}`).toBe(true);
+      expect(out.x).toBe(x);
+    }
+    // back, and moving at once
+    ws.say({ t: 'a', id: 2, a: 0 });
+    ws.say({ t: 'p', id: 2, p: packPose(still(4, 3, 40)) });
+    r.tick(0.3);
+    expect(r.online.play(2, out)).toBe(true);
+    expect(out.x).toBe(4);
+    r.tick(5);
+    expect(r.online.play(2, out)).toBe(false);
+    ws.say({ t: 'bye', id: 5 });
+    expect(r.online.play(5, out)).toBe(false);
+  });
+
+  it('steps out of the line while you can’t see it, but not out of a match; and goes home in the end', () => {
+    const r = setup();
+    r.online.start();
+    const ws = r.sockets[0];
+    ws.open();
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
+    r.online.callNext(2);
+    ws.say({ t: 'next', c: [[2, [1], []]] });
+    ws.sent.length = 0;
+    r.online.away(still());
+    expect(ws.sent).toContain('{"n":-1}');
+    r.online.away(null);
+    expect(ws.sent.slice(-2)).toEqual(['{"a":0}', '{"n":2}']);
+    ws.say({ t: 'next', c: [[2, [], [1, 4]]] });
+    ws.sent.length = 0;
+    r.online.away(still());
+    r.online.away(null);
+    expect(ws.sent.filter((x) => x.includes('"n"'))).toEqual([]);
+    // half an hour of it, and that's that; till you're back
+    r.online.away(still());
+    r.tick(31 * 60);
+    r.waits.splice(0).forEach((w) => w.f());
+    expect(ws.closed).toBe(true);
+    expect(r.waits).toHaveLength(0);
+    r.online.away(null);
+    r.online.offer(still());
+    expect(r.sockets).toHaveLength(2);
+  });
+
+  it('stays away once it’s told it’s from before the site last changed', () => {
+    const r = setup();
+    r.online.start();
+    r.sockets[0].open();
+    r.sockets[0].say({ t: 'old' });
+    expect(r.online.status).toBe('old');
+    r.sockets[0].drop(4005);
+    // (however often the tab's gone back to)
+    r.online.stop();
+    r.online.start();
+    r.online.offer(still());
+    expect(r.sockets).toHaveLength(1);
+    expect(r.waits).toHaveLength(0);
+    expect(r.online.status).toBe('old');
   });
 
   it('stops for good when stopped', () => {

@@ -9,12 +9,13 @@ const ORIGIN = process.env.ORIGIN ?? 'http://localhost:5173';
 const ROOM_SIZE = 24;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// each visitor from an address of its own (the room lets in only a few per address)
+// each visitor from an address of its own (the room lets in only so many per address)
 let visitors = 0;
 const nextIp = () => `10.0.${(++visitors >> 8) & 255}.${visitors & 255}`;
 
-function join(room = 0, origin = ORIGIN, ip = nextIp()) {
-  const ws = new WebSocket(`${BASE}/room/${room}`, { headers: { Origin: origin, 'CF-Connecting-IP': ip } });
+const VERSION = 2;
+function join(room = 0, origin = ORIGIN, ip = nextIp(), v = `?v=${VERSION}`) {
+  const ws = new WebSocket(`${BASE}/room/${room}${v}`, { headers: { Origin: origin, 'CF-Connecting-IP': ip } });
   const heard = [];
   const c = { ws, heard, closed: null };
   ws.onmessage = (e) => heard.push(JSON.parse(e.data));
@@ -56,9 +57,15 @@ async function main() {
   await a.ready;
   const hiA = await a.next('hi');
   assert.equal(hiA.peers.length, 0);
+  a.ws.send(JSON.stringify({ a: 0 }));
+  await sleep(100);
   const b = join(1);
   await b.ready;
   const hiB = await b.next('hi');
+  // (told of when they've said something, and not before)
+  await sleep(150);
+  assert.equal(a.heard.filter((m) => m.t === 'join').length, 0);
+  b.ws.send(JSON.stringify({ a: 0 }));
   assert.deepEqual(hiB.peers.map((p) => p[0]), [hiA.id]);
   assert.notEqual(hiA.id, hiB.id);
   assert.notEqual(hiA.look, hiB.look, 'different looks while there are spare');
@@ -81,6 +88,7 @@ async function main() {
     const j = join(1);
     await j.ready;
     const hiJ = await j.next('hi');
+    j.ws.send(JSON.stringify({ p: pose(0) }));
     j.ws.send(junk);
     const left = await a.next('bye');
     assert.equal(left.id, hiJ.id);
@@ -90,7 +98,40 @@ async function main() {
     await b.next('bye');
   }
   await sleep(200);
-  assert.equal(b.heard.filter((m) => m.t === 'p').length, 0);
+  assert.equal(b.heard.filter((m) => m.t === 'p' && m.p !== pose(0)).length, 0);
+  a.heard.length = 0;
+  b.heard.length = 0;
+
+  // a page that's been open since before the site changed: one that says so
+  // is told, and one from before they did is let be, and nobody hears of either
+  const past = join(1, ORIGIN, nextIp(), '?v=1');
+  await past.ready;
+  await past.next('old');
+  const ahead = join(1, ORIGIN, nextIp(), '?v=99');
+  await ahead.ready;
+  await ahead.next('full');
+  const ancient = join(1, ORIGIN, nextIp(), '');
+  await ancient.ready;
+  await ancient.next('hi');
+  ancient.ws.send(JSON.stringify({ s: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }));
+  assert.deepEqual((await ancient.next('hi')).peers, []);
+  a.ws.send(JSON.stringify({ p: pose(5) }));
+  assert.equal((await b.next('p')).p, pose(5));
+  await sleep(200);
+  assert.deepEqual([...a.heard, ...b.heard, ...ancient.heard], []);
+  assert.equal(ancient.closed, null);
+  ancient.ws.close();
+  await sleep(100);
+  assert.deepEqual([...a.heard, ...b.heard], []);
+  a.ws.send(JSON.stringify({ p: pose(10) }));
+  await b.next('p');
+
+  // nobody looking at the page: still there, and everyone's told
+  a.ws.send(JSON.stringify({ a: 1 }));
+  assert.deepEqual(await b.next('a'), { t: 'a', id: hiA.id, a: 1 });
+  a.ws.send(JSON.stringify({ a: 1 }));
+  await sleep(150);
+  assert.equal(b.heard.length, 0, 'told the once');
   a.heard.length = 0;
   b.heard.length = 0;
 
@@ -101,8 +142,10 @@ async function main() {
   const seenA = hiC.peers.find((p) => p[0] === hiA.id);
   assert.equal(seenA[2], pose(10));
   assert.deepEqual(seenA[3], WEAR);
+  assert.equal(seenA[4], 1);
 
   // leaving tells the others
+  c.ws.send(JSON.stringify({ p: pose(3) }));
   c.ws.close();
   const gone = await a.next('bye');
   assert.equal(gone.id, hiC.id);
@@ -137,18 +180,18 @@ async function main() {
   await late.next('full');
   late.ws.close();
 
-  // no more than three from one address in a room; the fourth is sent on
+  // no more than eight from one address in a room; the ninth is sent on
   const home = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 8; i++) {
     const v = join(0, ORIGIN, '192.0.2.1');
     await v.ready;
     await v.next('hi');
     home.push(v);
   }
-  const fourth = join(0, ORIGIN, '192.0.2.1');
-  await fourth.ready;
-  await fourth.next('full');
-  fourth.ws.close();
+  const ninth = join(0, ORIGIN, '192.0.2.1');
+  await ninth.ready;
+  await ninth.next('full');
+  ninth.ws.close();
   const neighbour = join(0, ORIGIN, '192.0.2.2');
   await neighbour.ready;
   await neighbour.next('hi');
@@ -162,6 +205,13 @@ async function main() {
     const chatty = join(2);
     await chatty.ready;
     await chatty.next('hi');
+    quiet.ws.send(JSON.stringify({ a: 0 }));
+    // (and one whose page isn't being looked at isn't, yet)
+    const elsewhere = join(2);
+    await elsewhere.ready;
+    const hiElsewhere = await elsewhere.next('hi');
+    elsewhere.ws.send(JSON.stringify({ a: 1 }));
+    crowd.push(elsewhere);
     const tick = setInterval(() => chatty.ws.send(JSON.stringify({ p: pose(1) })), 1000);
     const told = () => chatty.heard.some((m) => m.t === 'bye' && m.id === hiQuiet.id);
     for (let i = 0; i < 140 && !told(); i++) await sleep(500);
@@ -171,6 +221,7 @@ async function main() {
     // (wrangler dev may not finish the close handshake; Cloudflare does)
     if (quiet.closed !== null) assert.equal(quiet.closed, 4003, 'let go for going quiet');
     assert.equal(chatty.closed, null, 'one who keeps talking stays');
+    assert.ok(!chatty.heard.some((m) => m.t === 'bye' && m.id === hiElsewhere.id), 'and one who said they were away');
     crowd.push(chatty);
   }
 

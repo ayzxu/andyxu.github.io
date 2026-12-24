@@ -1,19 +1,21 @@
 /* The room behind online play on the andyxu.dev campus.
 
    A Worker that sends each visitor's WebSocket to one of a few rooms, and
-   the rooms themselves: Durable Objects that pass each visitor's position on
-   to everyone else in the room, and what they say in the chat. The sockets hibernate between messages, so
-   an empty or quiet room costs nothing.
+   the rooms themselves: Durable Objects that pass on to everyone else in the
+   room how each visitor's drawn, and what they say in the chat. The sockets
+   hibernate between messages, so an empty or quiet room costs nothing.
 
    What's kept: nothing beyond each open socket's id, look, latest pose and
-   outfit, and a salted hash of its address (to let only a few in from one address),
-   gone when it closes. No addresses, no logs, and nothing that's said: it's
+   outfit, and a salted hash of its address (to let only so many in from one
+   address), gone when it closes. No addresses, no logs, and nothing that's said: it's
    passed on (tidy.ts) and forgotten. What's accepted: what's in
    onlineProtocol.ts, checked and clamped, at a capped rate; anything else
-   closes the socket, as does going quiet for IDLE_SECONDS. */
+   closes the socket, as does going quiet for IDLE_SECONDS (AWAY_SECONDS, if
+   it's said nobody's looking at the page). */
 
 import { DurableObject } from 'cloudflare:workers';
 import {
+  AWAY_SECONDS,
   CHAT_BURST,
   CHAT_EVERY,
   COURTS,
@@ -25,6 +27,7 @@ import {
   PLACES,
   ROOM_SIZE,
   ROOMS,
+  VERSION,
   readFromVisitor,
   type Line,
   type Wear,
@@ -47,13 +50,19 @@ export interface Env {
 type Visitor = {
   id: number;
   look: number;
+  /** they've said something that makes sense, so everyone's been told of them */
+  met: boolean;
+  /** a page from before any said which version they were, speaking as they did then: let be, but nobody's told of it, nor it of anybody */
+  past: boolean;
   /** how they are (pose.ts: not opened here), and what they've got on */
   p: string | null;
   w: Wear | null;
+  /** nobody's looking at their page: they're stood where they were */
+  away: boolean;
   /** the second this rate window began, and messages in it */
   win: number;
   n: number;
-  /** windows in which they went over the rate */
+  /** windows in which they went over the rate, less those since in which they didn't */
   strikes: number;
   /** when last heard from, ms */
   last: number;
@@ -70,7 +79,7 @@ type Visitor = {
   talkAt: number;
 };
 
-/** Sent past the rate this many times, a visitor is let go */
+/** Sent past the rate this many times, near enough in a row, a visitor is let go (a poor connection holds a second or two's up and lets it all through at once, now and then) */
 const STRIKES = 5;
 /** WebSocket close codes: room full, too chatty, too many from one address
     (idle is IDLE_CLOSE, shared with the page); and the standard ones for a
@@ -78,10 +87,11 @@ const STRIKES = 5;
 const FULL = 4001;
 const CHATTY = 4002;
 const CROWDED = 4004;
+const OLD = 4005;
 const UNSUPPORTED = 1003;
 const TOO_BIG = 1009;
-/** sockets let in from one address, per room */
-const PER_IP = 3;
+/** sockets let in from one address, per room (a house, or a hall of residence, has only the one between them: too few, and friends are put in different rooms) */
+const PER_IP = 8;
 /** the header the Worker passes each visitor's address hash in */
 const IP_HEADER = 'X-Campus-Visitor';
 const IDLE_MS = IDLE_SECONDS * 1000;
@@ -90,6 +100,11 @@ const IDLE_MS = IDLE_SECONDS * 1000;
 async function hashIp(ip: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`campus-online:${ip}`));
   return [...new Uint8Array(d, 0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** How a page said where it was, before poses (version 1): a line of numbers */
+function wasOurs(text: string): boolean {
+  return /^\{"s":\[[-\d.,e]+\]\}$/.test(text);
 }
 
 export default {
@@ -128,6 +143,14 @@ export class Room extends DurableObject<Env> {
     const here = this.visitors();
     const ip = request.headers.get(IP_HEADER) ?? '';
     this.ctx.acceptWebSocket(server);
+    // a page from before the last change to what's said (or, for the minute
+    // between the two being put up, from after it: that one tries again)
+    const v = Number(new URL(request.url).searchParams.get('v') ?? VERSION);
+    if (v !== VERSION) {
+      server.send(JSON.stringify({ t: v < VERSION ? 'old' : 'full' }));
+      server.close(v < VERSION ? OLD : FULL, 'another version');
+      return new Response(null, { status: 101, webSocket: client });
+    }
     // a full room, or already a few here from this address: try another room
     const crowded = ip !== '' && here.filter((v) => v.ip === ip).length >= PER_IP;
     if (here.length >= ROOM_SIZE || crowded) {
@@ -145,10 +168,9 @@ export class Room extends DurableObject<Env> {
     const fewest = Math.min(...worn);
     const free = worn.flatMap((c, i) => (c === fewest ? [i] : []));
     const look = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
-    const me: Visitor = { id, look, p: null, w: null, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
+    const me: Visitor = { id, look, met: false, past: false, p: null, w: null, away: false, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
     server.serializeAttachment(me);
-    server.send(JSON.stringify({ t: 'hi', id, look, peers: here.map((v) => [v.id, v.look, v.p, v.w]) }));
-    this.tell(JSON.stringify({ t: 'join', id, look }), server);
+    server.send(JSON.stringify({ t: 'hi', id, look, peers: here.filter((v) => v.met).map((v) => [v.id, v.look, v.p, v.w, v.away ? 1 : 0]) }));
     if (here.some((v) => v.court >= 0)) server.send(this.lines());
     // someone's here: look in now and then for those gone quiet
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
@@ -162,7 +184,7 @@ export class Room extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) {
       const v = ws.deserializeAttachment() as Visitor | null;
       if (!v) continue;
-      if (now - v.last > IDLE_MS || ws.readyState !== 1) this.kick(ws, IDLE_CLOSE, 'idle');
+      if (now - v.last > (v.away ? AWAY_SECONDS * 1000 : IDLE_MS) || ws.readyState !== 1) this.kick(ws, IDLE_CLOSE, 'idle');
       else left++;
     }
     if (left) await this.ctx.storage.setAlarm(now + IDLE_MS);
@@ -175,6 +197,7 @@ export class Room extends DurableObject<Env> {
     const ms = Date.now();
     const now = Math.floor(ms / 1000);
     if (now !== me.win) {
+      if (me.n <= MAX_RATE) me.strikes = Math.max(0, me.strikes - 1);
       me.win = now;
       me.n = 0;
     }
@@ -186,11 +209,24 @@ export class Room extends DurableObject<Env> {
       if (me.strikes >= STRIKES) this.kick(ws, CHATTY, 'too many messages');
       return;
     }
+    if (me.past) return ws.serializeAttachment(me);
     // only what the page would send: anything else is let go
     if (typeof message !== 'string') return this.kick(ws, UNSUPPORTED, 'text only');
     if (message.length > MAX_MESSAGE) return this.kick(ws, TOO_BIG, 'too long');
     const m = readFromVisitor(message);
-    if (!m) return this.kick(ws, UNSUPPORTED, 'not something we say');
+    if (!m) {
+      if (me.met || !wasOurs(message)) return this.kick(ws, UNSUPPORTED, 'not something we say');
+      // (let go, it'd be straight back, and again, for as long as it's open.
+      // So it stays, in what's an empty room as far as it can tell)
+      me.past = true;
+      ws.serializeAttachment(me);
+      ws.send(JSON.stringify({ t: 'hi', id: me.id, look: me.look, peers: [] }));
+      return;
+    }
+    if (!me.met) {
+      me.met = true;
+      this.tell(JSON.stringify({ t: 'join', id: me.id, look: me.look }), ws);
+    }
     if ('p' in m) {
       me.p = m.p;
       ws.serializeAttachment(me);
@@ -201,6 +237,13 @@ export class Room extends DurableObject<Env> {
       me.w = m.w;
       ws.serializeAttachment(me);
       this.tell(JSON.stringify({ t: 'w', id: me.id, w: m.w }), ws);
+      return;
+    }
+    if ('a' in m) {
+      const was = me.away;
+      me.away = m.a === 1;
+      ws.serializeAttachment(me);
+      if (me.away !== was) this.tell(JSON.stringify({ t: 'a', id: me.id, a: m.a }), ws);
       return;
     }
     if ('m' in m) {
@@ -308,7 +351,7 @@ export class Room extends DurableObject<Env> {
     const me = ws.deserializeAttachment() as Visitor | null;
     if (!me) return;
     ws.serializeAttachment(null);
-    this.tell(JSON.stringify({ t: 'bye', id: me.id }), ws);
+    if (me.met) this.tell(JSON.stringify({ t: 'bye', id: me.id }), ws);
     if (me.court >= 0) this.announce();
   }
 
@@ -317,7 +360,7 @@ export class Room extends DurableObject<Env> {
     const out: Visitor[] = [];
     for (const ws of this.ctx.getWebSockets()) {
       const v = ws.deserializeAttachment() as Visitor | null;
-      if (v && ws.readyState === 1) out.push(v);
+      if (v && !v.past && ws.readyState === 1) out.push(v);
     }
     return out;
   }
@@ -330,7 +373,9 @@ export class Room extends DurableObject<Env> {
   /** Pass a message to everyone but `from` */
   private tell(text: string, from: WebSocket | null) {
     for (const ws of this.ctx.getWebSockets()) {
-      if (ws === from || !ws.deserializeAttachment()) continue;
+      if (ws === from) continue;
+      const v = ws.deserializeAttachment() as Visitor | null;
+      if (!v || v.past) continue;
       try {
         ws.send(text);
       } catch {

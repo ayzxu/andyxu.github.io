@@ -64,9 +64,47 @@ export function makeLight(look: number): THREE.Sprite {
   s.visible = false;
   return s;
 }
+/* --- Nobody's looking at their page ----------------------------------------------------- */
+
+let afkMap: THREE.CanvasTexture | null = null;
+function afk(): THREE.CanvasTexture {
+  if (afkMap) return afkMap;
+  const c = document.createElement('canvas');
+  c.width = 192;
+  c.height = 88;
+  const g = c.getContext('2d')!;
+  g.fillStyle = 'rgba(14, 18, 24, 0.82)';
+  g.beginPath();
+  g.roundRect(4, 4, 184, 80, 40);
+  g.fill();
+  g.fillStyle = '#ffffff';
+  g.font = '800 48px system-ui, "Helvetica Neue", Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText('AFK', 96, 46);
+  afkMap = new THREE.CanvasTexture(c);
+  afkMap.colorSpace = THREE.SRGBColorSpace;
+  return afkMap;
+}
+/** For over the head of somebody who's here, but not looking: so that nobody thinks they're being ignored */
+export function makeAfk(): THREE.Sprite {
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: afk(), transparent: true, depthWrite: false, fog: false, toneMapped: false }));
+  s.renderOrder = 8;
+  s.visible = false;
+  return s;
+}
+/** Put over (x, y, z): as big as it'd be there, but never too small to read, till they're a long way off */
+export function placeAfk(s: THREE.Sprite, x: number, y: number, z: number, far: number, tall: number) {
+  s.visible = far < 60;
+  if (!s.visible) return;
+  const h = Math.max(0.17, far * tall * 0.026);
+  s.position.set(x, y + h / 2, z);
+  s.scale.set((h * 192) / 88, h, 1);
+}
+
 /** How brightly it shows, that far off */
 export const lightAt = (far: number) => THREE.MathUtils.smoothstep(far, LIT_FROM, LIT_BY);
-/** Put over (x, y, z), `far` from the camera, whose view's this tall at 1 m */
+/** The light put over (x, y, z), `far` from the camera, whose view's this tall at 1 m */
 export function placeLight(s: THREE.Sprite, x: number, y: number, z: number, far: number, tall: number) {
   const k = lightAt(far);
   s.visible = k > 0.01;
