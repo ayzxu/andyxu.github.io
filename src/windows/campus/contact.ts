@@ -16,6 +16,7 @@
 
    Nothing here allocates per frame. */
 
+import type { Ball } from './ballPhysics';
 import * as THREE from 'three';
 import { Act, type Person } from './crowdSim';
 import { motionClock, palmOf, reach, type Arms, type Limb, type PoseLike } from './npcMotion';
@@ -696,3 +697,7 @@ export function footRig(hip: THREE.Object3D, knee: THREE.Object3D, ankle: THREE.
 
 /** Your right hand as the scene last drew it (world), and when (performance.now): for what you throw */
 export const yourHand = { x: 0, y: 0, z: 0, at: -1 };
+/** Your ball, while you have one (Ballgames.tsx) */
+export const yourBall: { ball: Ball | null; phase: number } = { ball: null, phase: 0 };
+/** Snowballs let go of by other people on the campus, for Snowballs.tsx to throw: from where, and how fast */
+export const othersThrows: { x: number; y: number; z: number; vx: number; vy: number; vz: number }[] = [];

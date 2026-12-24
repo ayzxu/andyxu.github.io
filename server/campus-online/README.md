@@ -1,16 +1,21 @@
 # campus-online
 
 The room behind online play on the andyxu.dev campus: everyone with the
-campus open sees everyone else walk, jump, ride, jetpack and glide, trails and
-all, as ghosts, and what they say over their heads.
+campus open sees everyone else, as ghosts, doing whatever they're doing just
+as they see it themselves, on whatever they're riding, and what they say over
+their heads.
 
 - `src/index.ts`: a Cloudflare Worker that sends each visitor's WebSocket to
   one of four rooms (`/room/0` … `/room/3`), and the rooms themselves, one
   Durable Object each, up to 24 people. Everyone starts in the first, so that
   they meet; the page tries the next room when one is full.
 - `../../src/windows/campus/onlineProtocol.ts`: what's said, shared with the
-  page: where you are and how you're moving, as numbers, and what you say in
-  the chat. Both sides check and clamp it.
+  page: how you're drawn, what you're wearing, and what you say in the chat.
+  Both sides check it.
+- `../../src/windows/campus/pose.ts`: how you're drawn, every joint of you as
+  it is on your own screen, with your ride and the ball you're playing with, in
+  a line of 120 to 210 letters. The rooms pass it on without opening it, so
+  anything new anybody can do on campus needs nothing new here.
 - `src/tidy.ts`: the chat. Anything said is one line of up to 90 characters,
   with nothing hidden in it, and stars over slurs and swearing (the word list
   is [obscenity](https://www.npmjs.com/package/obscenity)'s: no list catches
@@ -30,12 +35,13 @@ all, as ghosts, and what they say over their heads.
   there, with `duel.ts` for penalties, and `squad.ts` and `volleyNet.ts` for
   volleyball. It keeps the score and a throwaway token each, till they've gone.
 
-What the room keeps: each open connection's random id, look and latest
-position, and a salted hash of its address, gone when it closes. No names,
-no addresses, no logs, nothing anyone's said. A connection may send 20 messages a second (the page
-sends 10 while moving, 1 standing still); past that the extra are dropped,
-and after five such seconds it's let go. Anything that isn't a state (not
-text, too long, not numbers) closes the connection at once, as does sending
+What the room keeps: each open connection's random id, look, latest pose and
+outfit, and a salted hash of its address, gone when it closes. No names,
+no addresses, no logs, nothing anyone's said. A connection may send 32 messages a second (the page
+sends a dozen while moving, up to 21 or so in the thick of something, 1
+standing still, and 1 every 5 seconds with nobody else there); past that the extra are dropped,
+and after five such seconds it's let go. Anything that isn't what the page
+would send (not text, too long, not a pose) closes the connection at once, as does sending
 nothing for 30 seconds (the page sends while it's in view and leaves when
 it's hidden). At most three connections from one address share a room; a
 fourth is sent on to the next room. Only pages on the domains in
@@ -49,8 +55,8 @@ It fits Cloudflare's free Workers plan for light use. Durable Objects there
 are free with SQLite storage (which this uses, though it stores nothing but
 the room's next idle check), up to 100,000 requests and 13,000 GB-s of
 duration a day. Each 20 messages a visitor sends count as one request, and
-messages sent back are free, so requests allow roughly 50 visitor-hours of
-moving about a day. Duration is likely the tighter limit: the page sends at
+messages sent back are free, so requests allow roughly 40 visitor-hours a day
+of moving about with other people (and hardly count alone). Duration is likely the tighter limit: the page sends at
 least once a second even standing still, so a room with anyone in it never
 gets the quiet it needs to hibernate, and is billed as awake (at 128 MB)
 the whole time. By our estimate that's about 29 room-hours a day: one room

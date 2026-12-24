@@ -34,7 +34,9 @@ function join(room = 0, origin = ORIGIN, ip = nextIp()) {
   };
   return c;
 }
-const state = (x) => [x, 1, 2, 0.5, 3, 0, 8, 0, 0, 0, 0, 0, 0];
+// (a pose: the room passes it on without opening it, so any letters of the right sort and length will do)
+const pose = (x) => `${'A'.repeat(100)}${String(x).padStart(4, '0')}`;
+const WEAR = [2, 0xc8977a, 0x1c1613, 0xa01b2e, 0x2e4164, 3, 1];
 
 async function main() {
   // the health page
@@ -63,16 +65,19 @@ async function main() {
   const joined = await a.next('join');
   assert.equal(joined.id, hiB.id);
 
-  a.ws.send(JSON.stringify({ s: state(10.123) }));
-  const moved = await b.next('s');
+  a.ws.send(JSON.stringify({ p: pose(10) }));
+  const moved = await b.next('p');
   assert.equal(moved.id, hiA.id);
-  assert.equal(moved.s[0], 10.12);
+  assert.equal(moved.p, pose(10));
+  // and what they've got on
+  a.ws.send(JSON.stringify({ w: WEAR }));
+  assert.deepEqual((await b.next('w')).w, WEAR);
   // nothing comes back to the sender
   await sleep(200);
-  assert.equal(a.heard.filter((m) => m.t === 's').length, 0);
+  assert.equal(a.heard.filter((m) => m.t === 'p').length, 0);
 
-  // rubbish isn't passed on, and its sender is let go (the page only sends states)
-  for (const [junk, code] of [['{', 1003], ['null', 1003], ['{"s":[1,2]}', 1003], [JSON.stringify({ s: state(NaN) }), 1003], ['x'.repeat(5000), 1009], [new Uint8Array(8), 1003], ['ping', 1003]]) {
+  // rubbish isn't passed on, and its sender is let go (only what the page would send)
+  for (const [junk, code] of [['{', 1003], ['null', 1003], ['{"p":"short"}', 1003], [JSON.stringify({ p: `${pose(1)}!` }), 1003], [JSON.stringify({ w: [1, 2] }), 1003], [JSON.stringify({ p: 'A'.repeat(300) }), 1003], ['x'.repeat(5000), 1009], [new Uint8Array(8), 1003], ['ping', 1003]]) {
     const j = join(1);
     await j.ready;
     const hiJ = await j.next('hi');
@@ -85,7 +90,7 @@ async function main() {
     await b.next('bye');
   }
   await sleep(200);
-  assert.equal(b.heard.filter((m) => m.t === 's').length, 0);
+  assert.equal(b.heard.filter((m) => m.t === 'p').length, 0);
   a.heard.length = 0;
   b.heard.length = 0;
 
@@ -94,7 +99,8 @@ async function main() {
   await c.ready;
   const hiC = await c.next('hi');
   const seenA = hiC.peers.find((p) => p[0] === hiA.id);
-  assert.deepEqual(seenA[2], state(10.12));
+  assert.equal(seenA[2], pose(10));
+  assert.deepEqual(seenA[3], WEAR);
 
   // leaving tells the others
   c.ws.close();
@@ -108,12 +114,12 @@ async function main() {
   const ear = join(2);
   await ear.ready;
   await ear.next('hi');
-  for (let i = 0; i < 100; i++) loud.ws.send(JSON.stringify({ s: state(i) }));
+  for (let i = 0; i < 100; i++) loud.ws.send(JSON.stringify({ p: pose(i) }));
   await sleep(500);
-  const passed = ear.heard.filter((m) => m.t === 's').length;
-  assert.ok(passed <= 40, `at most two seconds' worth passed on (${passed})`);
+  const passed = ear.heard.filter((m) => m.t === 'p').length;
+  assert.ok(passed <= 64, `at most two seconds' worth passed on (${passed})`);
   for (let k = 0; k < 6; k++) {
-    for (let i = 0; i < 40; i++) loud.ws.send(JSON.stringify({ s: state(i) }));
+    for (let i = 0; i < 40; i++) loud.ws.send(JSON.stringify({ p: pose(i) }));
     await sleep(1050);
   }
   assert.equal(loud.closed, 4002, 'let go for sending too much');
@@ -156,7 +162,7 @@ async function main() {
     const chatty = join(2);
     await chatty.ready;
     await chatty.next('hi');
-    const tick = setInterval(() => chatty.ws.send(JSON.stringify({ s: state(1) })), 1000);
+    const tick = setInterval(() => chatty.ws.send(JSON.stringify({ p: pose(1) })), 1000);
     const told = () => chatty.heard.some((m) => m.t === 'bye' && m.id === hiQuiet.id);
     for (let i = 0; i < 140 && !told(); i++) await sleep(500);
     clearInterval(tick);

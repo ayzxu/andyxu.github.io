@@ -1,15 +1,18 @@
 /* onlineProtocol — what the campus and its online room say to each other.
 
    Shared by the browser (online.ts) and the room server
-   (server/campus-online). Where you are and how you're moving travels as
-   numbers; the only words are what you say in the chat, which the room
-   passes on, tidied, and doesn't keep. Each side checks what it's sent and
-   clamps it to sense.
+   (server/campus-online). How somebody's drawn travels as a pose (pose.ts,
+   a line of letters the room passes on without opening), and what they've
+   got on as a few numbers; the only words are what's said in the chat,
+   which the room passes on, tidied, and doesn't keep. Each side checks what
+   it's sent.
 
-   Visitor → room:  {"s": State}                  how I am now
-   Room → visitor:  {"t":"hi","id","look","peers":[[id, look, State|null]…]}
+   Visitor → room:  {"p": Pose}                   how I am now
+                    {"w": Wear}                   what I'm wearing, and what's on my ride
+   Room → visitor:  {"t":"hi","id","look","peers":[[id, look, Pose|null, Wear|null]…]}
                     {"t":"join","id","look"}
-                    {"t":"s","id","s": State}
+                    {"t":"p","id","p": Pose}
+                    {"t":"w","id","w": Wear}
                     {"t":"bye","id"}
                     {"t":"full"}                   no room here, try another
 
@@ -35,6 +38,7 @@
 */
 
 import { isCode } from './duelProtocol';
+import { looksLikePose } from './pose';
 
 /** The courts there's a line for, by number (they travel as numbers: only ever add to the end) */
 export const COURTS = ['penalty', 'volley', 'hoops', 'tennis', 'spike', 'chess'] as const;
@@ -42,56 +46,14 @@ export type Court = (typeof COURTS)[number];
 /** How many a full game is, at each */
 export const PLACES: Record<Court, number> = { penalty: 2, volley: 4, hoops: 4, tennis: 2, spike: 4, chess: 2 };
 
-/** Where a visitor is and how they move, as numbers in this order */
-export const S = {
-  x: 0,
-  y: 1,
-  z: 2,
-  /** the way they face (0 north, positive west) */
-  facing: 3,
-  /** speed over the ground, m/s */
-  speed: 4,
-  /** how fast the facing is turning, rad/s */
-  turnRate: 5,
-  /** bits: FLAG.* */
-  flags: 6,
-  /** the wings: how open (0…1), the jetpack's push along the flight (0…1),
-      the climb angle and turn rate of the flight, and air speed */
-  open: 7,
-  boost: 8,
-  climb: 9,
-  turn: 10,
-  airSpeed: 11,
-  /** how hard the jetpack fires, 0…1 */
-  thrust: 12,
-} as const;
-export const STATE_LENGTH = 13;
-export type State = number[];
-
-export const FLAG = {
-  /** off the ground */
-  airborne: 1,
-  /** wearing the jetpack */
-  jet: 2,
-  /** the wings are out */
-  gliding: 4,
-  /** out on the campus where others can see them, not in a menu */
-  shown: 8,
-  /** on a ride, or in a car */
-  riding: 16,
-  /** writing something to say */
-  typing: 32,
-} as const;
-const EVERY_FLAG = 63;
-
 /** how many share one room; past this, a visitor tries the next room */
 export const ROOM_SIZE = 24;
 /** rooms a visitor tries before giving up */
 export const ROOMS = 4;
 /** looks the room hands out, one per visitor (colours of clothes) */
 export const LOOKS = 8;
-/** the most messages a visitor may send a second */
-export const MAX_RATE = 20;
+/** the most messages a visitor may send a second (the page: a dozen on the go, up to twenty-odd in the thick of it, one stood still) */
+export const MAX_RATE = 32;
 /** the longest message the room accepts, in characters */
 export const MAX_MESSAGE = 400;
 /** a visitor not heard from in this many seconds is let go, with this close
@@ -99,35 +61,14 @@ export const MAX_MESSAGE = 400;
 export const IDLE_SECONDS = 30;
 export const IDLE_CLOSE = 4003;
 
-/** how far from the middle of campus anyone can be, metres: far enough for
-    the cities set down round it (outskirts.ts) */
-export const BOUND = 60000;
-
-const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
-const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-/** two decimals is a centimetre: plenty, and short on the wire */
-const round = (v: number) => Math.round(v * 100) / 100;
-
-/** A state made safe: the right length, finite, within reason; or null */
-export function cleanState(raw: unknown): State | null {
-  if (!Array.isArray(raw) || raw.length !== STATE_LENGTH) return null;
-  for (const v of raw) if (typeof v !== 'number' || !Number.isFinite(v)) return null;
-  const s = raw as number[];
-  const out: State = new Array(STATE_LENGTH);
-  out[S.x] = round(clamp(s[S.x], -BOUND, BOUND));
-  out[S.y] = round(clamp(s[S.y], -500, 3000));
-  out[S.z] = round(clamp(s[S.z], -BOUND, BOUND));
-  out[S.facing] = round(wrap(s[S.facing]));
-  out[S.speed] = round(clamp(s[S.speed], 0, 120));
-  out[S.turnRate] = round(clamp(s[S.turnRate], -12, 12));
-  out[S.flags] = clamp(Math.round(s[S.flags]), 0, EVERY_FLAG);
-  out[S.open] = round(clamp(s[S.open], 0, 1));
-  out[S.boost] = round(clamp(s[S.boost], 0, 1));
-  out[S.climb] = round(clamp(s[S.climb], -1.6, 1.6));
-  out[S.turn] = round(clamp(s[S.turn], -6, 6));
-  out[S.airSpeed] = round(clamp(s[S.airSpeed], 0, 120));
-  out[S.thrust] = round(clamp(s[S.thrust], 0, 1));
-  return out;
+/** What somebody's wearing, and what's on their ride (yourself.ts): which
+    outfit, the colours of their skin, hair, top and bottom, which wheels and
+    which paint */
+export type Wear = number[];
+const WEAR_MOST = [31, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 15, 31];
+export function cleanWear(raw: unknown): Wear | null {
+  if (!Array.isArray(raw) || raw.length !== WEAR_MOST.length) return null;
+  return raw.every((v, i) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= WEAR_MOST[i]) ? raw : null;
 }
 
 /** The most that can be said at once, in characters (an emoji's one) */
@@ -155,9 +96,10 @@ export function cleanChat(raw: unknown): string | null {
 }
 
 export type FromRoom =
-  | { t: 'hi'; id: number; look: number; peers: [number, number, State | null][] }
+  | { t: 'hi'; id: number; look: number; peers: [number, number, string | null, Wear | null][] }
   | { t: 'join'; id: number; look: number }
-  | { t: 's'; id: number; s: State }
+  | { t: 'p'; id: number; p: string }
+  | { t: 'w'; id: number; w: Wear }
   | { t: 'bye'; id: number }
   | { t: 'full' }
   | { t: 'next'; c: Line[] }
@@ -187,19 +129,20 @@ export function readFromRoom(text: string): FromRoom | null {
   switch (o.t) {
     case 'hi': {
       if (!isId(o.id) || !isLook(o.look) || !Array.isArray(o.peers)) return null;
-      const peers: [number, number, State | null][] = [];
+      const peers: [number, number, string | null, Wear | null][] = [];
       for (const p of o.peers.slice(0, ROOM_SIZE)) {
         if (!Array.isArray(p) || !isId(p[0]) || !isLook(p[1])) continue;
-        peers.push([p[0], p[1], p[2] == null ? null : cleanState(p[2])]);
+        peers.push([p[0], p[1], looksLikePose(p[2]) ? p[2] : null, cleanWear(p[3])]);
       }
       return { t: 'hi', id: o.id, look: o.look, peers };
     }
     case 'join':
       return isId(o.id) && isLook(o.look) ? { t: 'join', id: o.id, look: o.look } : null;
-    case 's': {
-      if (!isId(o.id)) return null;
-      const s = cleanState(o.s);
-      return s ? { t: 's', id: o.id, s } : null;
+    case 'p':
+      return isId(o.id) && looksLikePose(o.p) ? { t: 'p', id: o.id, p: o.p } : null;
+    case 'w': {
+      const w = cleanWear(o.w);
+      return isId(o.id) && w ? { t: 'w', id: o.id, w } : null;
     }
     case 'bye':
       return isId(o.id) ? { t: 'bye', id: o.id } : null;
@@ -224,8 +167,8 @@ export function readFromRoom(text: string): FromRoom | null {
   }
 }
 
-/** What a visitor says: how they are now, about the line for a game, or in the chat */
-export type FromVisitor = { s: State } | { n: number } | { g: 1 } | { e: 0 | 1 } | { m: string };
+/** What a visitor says: how they are now, what they've got on, about the line for a game, or in the chat */
+export type FromVisitor = { p: string } | { w: Wear } | { n: number } | { g: 1 } | { e: 0 | 1 } | { m: string };
 
 /** What a visitor said, checked; or null if it makes no sense */
 export function readFromVisitor(text: string): FromVisitor | null {
@@ -245,6 +188,9 @@ export function readFromVisitor(text: string): FromVisitor | null {
     const m = cleanChat(o.m);
     return m ? { m } : null;
   }
-  const s = cleanState(o.s);
-  return s && { s };
+  if ('w' in o) {
+    const w = cleanWear(o.w);
+    return w && { w };
+  }
+  return looksLikePose(o.p) ? { p: o.p } : null;
 }

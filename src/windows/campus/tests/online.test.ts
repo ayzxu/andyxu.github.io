@@ -1,58 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { CampusOnline, DELAY, roomAddress, stateOf } from '../online';
-import { BOUND, cleanState, FLAG, MAX_MESSAGE, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS, S, STATE_LENGTH, type State } from '../onlineProtocol';
+import { CampusOnline, roomAddress } from '../online';
+import { cleanWear, MAX_MESSAGE, MAX_RATE, IDLE_CLOSE, readFromRoom, readFromVisitor, ROOM_SIZE, ROOMS } from '../onlineProtocol';
+import { DELAY, newPose, packPose, type Pose } from '../pose';
 
-const still = (x = 0, z = 0, flags: number = FLAG.shown): State => {
-  const s = new Array(STATE_LENGTH).fill(0);
-  s[S.x] = x;
-  s[S.z] = z;
-  s[S.flags] = flags;
-  return s;
+/** Someone stood at (x, z), at `at` on their own clock; `more` of whatever else */
+const still = (x = 0, z = 0, at = 0, more: (p: Pose) => void = () => {}): Pose => {
+  const p = newPose();
+  Object.assign(p, { x, z, at });
+  more(p);
+  return p;
 };
+const WEAR = [0, 0xc8977a, 0x1c1613, 0xa01b2e, 0x2e4164, 0, 0];
 
 describe('what the room accepts', () => {
-  it('takes a state from the far corner of the furthest world, as it is sent', () => {
-    // every number at its longest: the cities set down round the campus reach tens of kilometres
-    const s = new Array(STATE_LENGTH).fill(-1234.56);
-    s[S.x] = -BOUND + 0.01;
-    s[S.z] = -BOUND + 0.01;
-    s[S.y] = -499.99;
-    const text = JSON.stringify({ s: s.map((v: number) => Math.round(v * 100) / 100) });
-    expect(text.length).toBeLessThan(MAX_MESSAGE);
-    s[S.flags] = FLAG.shown;
-    const back = readFromVisitor(JSON.stringify({ s }));
-    expect(back && 's' in back && back.s[S.x]).toBeCloseTo(-BOUND + 0.01, 2);
-  });
-
-  it('takes a good state, rounded', () => {
-    const s = still(1.23456, -7.891);
-    expect(cleanState(s)).toEqual([1.23, 0, -7.89, 0, 0, 0, FLAG.shown, 0, 0, 0, 0, 0, 0]);
-  });
-
-  it('turns away anything that is not a state', () => {
-    for (const bad of [null, 'hi', {}, [1, 2, 3], new Array(STATE_LENGTH).fill('1'), [...still().slice(0, 12), NaN], [...still().slice(0, 12), Infinity], [...still(), 0]])
-      expect(cleanState(bad)).toBeNull();
-  });
-
-  it('clamps numbers to sense', () => {
-    const s = still(1e9, -1e9);
-    s[S.speed] = 1e6;
-    s[S.flags] = 99999;
-    s[S.open] = 7;
-    s[S.facing] = 10;
-    const c = cleanState(s)!;
-    expect(c[S.x]).toBe(BOUND);
-    expect(c[S.z]).toBe(-BOUND);
-    expect(c[S.speed]).toBe(120);
-    expect(c[S.flags]).toBe(63);
-    expect(c[S.open]).toBe(1);
-    expect(Math.abs(c[S.facing])).toBeLessThanOrEqual(Math.PI);
+  it('takes what they’ve got on, if it’s something there is', () => {
+    expect(cleanWear(WEAR)).toEqual(WEAR);
+    for (const bad of [null, [], WEAR.slice(1), [...WEAR, 0], WEAR.map(String), [-1, ...WEAR.slice(1)], [0.5, ...WEAR.slice(1)], [0, 0x1000000, 0, 0, 0, 0, 0]]) expect(cleanWear(bad)).toBeNull();
   });
 
   it('ignores long or broken messages from a visitor', () => {
-    expect(readFromVisitor(JSON.stringify({ s: still(5, 5) }))).not.toBeNull();
+    const p = packPose(still(5, 5));
+    expect(readFromVisitor(JSON.stringify({ p }))).toEqual({ p });
+    expect(readFromVisitor(JSON.stringify({ w: WEAR }))).toEqual({ w: WEAR });
     expect(readFromVisitor('{')).toBeNull();
-    expect(readFromVisitor(JSON.stringify({ s: still(), pad: 'x'.repeat(1000) }))).toBeNull();
+    expect(readFromVisitor(JSON.stringify({ p, pad: 'x'.repeat(MAX_MESSAGE) }))).toBeNull();
+    for (const bad of ['hello', `${p}!`, p + p + p, 7, null]) expect(readFromVisitor(JSON.stringify({ p: bad }))).toBeNull();
     expect(readFromVisitor('null')).toBeNull();
     // (in line for a game: a court there is, or none)
     expect(readFromVisitor('{"n":1}')).toEqual({ n: 1 });
@@ -65,7 +37,8 @@ describe('what the room accepts', () => {
   it('checks what the room says', () => {
     expect(readFromRoom('{"t":"bye","id":3}')).toEqual({ t: 'bye', id: 3 });
     expect(readFromRoom('{"t":"join","id":3,"look":99}')).toBeNull();
-    expect(readFromRoom('{"t":"s","id":3,"s":[1]}')).toBeNull();
+    expect(readFromRoom('{"t":"p","id":3,"p":"no"}')).toBeNull();
+    expect(readFromRoom('{"t":"w","id":3,"w":[1]}')).toBeNull();
     expect(readFromRoom('{"t":"evil"}')).toBeNull();
     expect(readFromRoom('nope')).toBeNull();
   });
@@ -165,81 +138,101 @@ describe('online play', () => {
     expect(r.online.count).toBe(0);
   });
 
-  it('sends often while moving and rarely while still', () => {
+  it('sends often on the go, more as something’s struck, rarely stood still, and hardly at all alone', () => {
     const r = setup();
     r.online.start();
     const ws = r.sockets[0];
     ws.open();
-    ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
-    const moving = still();
-    moving[S.speed] = 5;
-    for (let i = 0; i < 60; i++, r.tick(1 / 60)) r.online.offer(moving);
-    expect(ws.sent.length).toBeGreaterThanOrEqual(9);
-    expect(ws.sent.length).toBeLessThanOrEqual(11);
-    ws.sent.length = 0;
-    for (let i = 0; i < 300; i++, r.tick(1 / 60)) r.online.offer(still());
-    expect(ws.sent.length).toBeGreaterThanOrEqual(4);
-    expect(ws.sent.length).toBeLessThanOrEqual(6);
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [[2, 0, null, null]] });
+    let t = 0;
+    /** a minute's worth of frames of it, how many went out a second, and the most in any one */
+    const a = (secs: number, how: (t: number) => Pose) => {
+      ws.sent.length = 0;
+      const at: number[] = [];
+      for (let i = 0; i < secs * 60; i++, t += 1 / 60, r.tick(1 / 60)) if (r.online.offer(how(t))) at.push(t);
+      return { rate: ws.sent.length / secs, most: Math.max(...at.map((x) => at.filter((y) => y >= x && y < x + 1).length)) };
+    };
+    const turned = (p: Pose, j: number, by: number) => {
+      p.joints[j * 4] = Math.sin(by / 2);
+      p.joints[j * 4 + 3] = Math.cos(by / 2);
+    };
+    const going = a(5, (t) => still(t * 5, 0, t, (p) => turned(p, 4, Math.sin(t * 6) * 0.8)));
+    expect(going.rate).toBeGreaterThanOrEqual(11);
+    expect(going.rate).toBeLessThanOrEqual(13);
+    const hard = a(5, (t) => still(t * 5, 0, t, (p) => turned(p, 11, Math.sin(t * 25) * 1.4)));
+    expect(hard.rate).toBeGreaterThan(going.rate + 4);
+    // (never more than the room will take, with a few to spare for the chat)
+    expect(hard.most).toBeLessThan(MAX_RATE - 4);
+    const stood = a(10, (t) => still(9, 0, t));
+    expect(stood.rate).toBeLessThanOrEqual(1.3);
+    expect(stood.rate).toBeGreaterThanOrEqual(0.9);
     // what goes out is what the room accepts
     expect(readFromVisitor(ws.sent[0])).not.toBeNull();
+    ws.say({ t: 'bye', id: 2 });
+    expect(a(10, (t) => still(t * 5, 0, t)).rate).toBeLessThanOrEqual(0.3);
+    // and somebody new hears at once where you are
+    ws.sent.length = 0;
+    ws.say({ t: 'join', id: 3, look: 1 });
+    r.online.offer(still(1, 1, t));
+    expect(ws.sent).toHaveLength(1);
   });
 
-  it('plays others back smoothly between their updates', () => {
+  it('says how you were the moment before you started, if you’d been still', () => {
     const r = setup();
     r.online.start();
     const ws = r.sockets[0];
     ws.open();
-    ws.say({ t: 'hi', id: 1, look: 0, peers: [[2, 0, null]] });
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [[2, 0, null, null]] });
+    let t = 0;
+    const arm = (by: number) => still(0, 0, t, (p) => ((p.joints[44] = Math.sin(by / 2)), (p.joints[47] = Math.cos(by / 2))));
+    for (let i = 0; i < 90; i++, t += 1 / 60, r.tick(1 / 60)) r.online.offer(arm(0));
+    ws.sent.length = 0;
+    for (let i = 1; i < 4; i++, t += 1 / 60, r.tick(1 / 60)) r.online.offer(arm(i * 0.3));
+    expect(ws.sent.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('says what you’ve got on: when you come, and when it changes', () => {
+    const r = setup();
+    r.online.wear(WEAR);
+    r.online.start();
+    const ws = r.sockets[0];
+    ws.open();
+    expect(ws.sent).toEqual([]);
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [[2, 0, null, WEAR]] });
+    expect(ws.sent).toEqual([JSON.stringify({ w: WEAR })]);
+    r.online.wear([...WEAR]);
+    expect(ws.sent).toHaveLength(1);
+    r.online.wear([1, ...WEAR.slice(1)]);
+    expect(ws.sent).toHaveLength(2);
+    // and what they have
+    expect(r.online.peers.get(2)!.wear).toEqual(WEAR);
+    ws.say({ t: 'w', id: 2, w: [3, ...WEAR.slice(1)] });
+    expect(r.online.peers.get(2)!.wear![0]).toBe(3);
+  });
+
+  it('plays others back a little behind, and hides anyone who stops being heard', () => {
+    const r = setup();
+    r.online.start();
+    const ws = r.sockets[0];
+    ws.open();
+    ws.say({ t: 'hi', id: 1, look: 0, peers: [[2, 0, null, null], [4, 0, packPose(still(7, 7, 30)), null]] });
+    const out = newPose();
+    // (there from before you came)
+    expect(r.online.play(4, out)).toBe(true);
+    expect(out.x).toBe(7);
     // they walk 1 m every tenth of a second
+    expect(r.online.play(2, out)).toBe(false);
     for (let i = 0; i <= 10; i++) {
-      ws.say({ t: 's', id: 2, s: still(i, 0) });
-      r.tick(0.1);
+      ws.say({ t: 'p', id: 2, p: packPose(still(i, 0, 50 + i * 0.1)) });
+      if (i < 10) r.tick(0.1);
     }
-    const out = still();
-    // shown DELAY behind the last update: between the 9th and 10th metre
-    r.tick(-0.1);
-    expect(r.online.sample(2, out)).toBe(true);
-    expect(out[S.x]).toBeCloseTo(10 - DELAY * 10, 1);
+    expect(r.online.play(2, out)).toBe(true);
+    expect(out.x).toBeCloseTo(10 - DELAY * 10, 1);
     r.tick(0.05);
-    expect(r.online.sample(2, out)).toBe(true);
-    expect(out[S.x]).toBeCloseTo(10 - (DELAY - 0.05) * 10, 1);
-  });
-
-  it('turns the short way round', () => {
-    const r = setup();
-    r.online.start();
-    const ws = r.sockets[0];
-    ws.open();
-    ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
-    const a = still();
-    a[S.facing] = 3.0;
-    const b = still();
-    b[S.facing] = -3.0;
-    ws.say({ t: 's', id: 2, s: a });
-    r.tick(0.1);
-    ws.say({ t: 's', id: 2, s: b });
-    r.tick(DELAY - 0.05);
-    const out = still();
-    r.online.sample(2, out);
-    // half way from 3.0 to -3.0 across π, not through 0
-    expect(Math.abs(out[S.facing])).toBeGreaterThan(3.0);
-  });
-
-  it('hides someone who stops being heard, or is riding', () => {
-    const r = setup();
-    r.online.start();
-    const ws = r.sockets[0];
-    ws.open();
-    ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
-    ws.say({ t: 's', id: 2, s: still(0, 0, 0) });
-    const out = still();
-    r.tick(1);
-    expect(r.online.sample(2, out)).toBe(false);
-    ws.say({ t: 's', id: 2, s: still() });
-    r.tick(1);
-    expect(r.online.sample(2, out)).toBe(true);
+    r.online.play(2, out);
+    expect(out.x).toBeCloseTo(10 - (DELAY - 0.05) * 10, 1);
     r.tick(10);
-    expect(r.online.sample(2, out)).toBe(false);
+    expect(r.online.play(2, out)).toBe(false);
   });
 
   it('has everybody start in the same room, so they meet', () => {
@@ -351,11 +344,11 @@ describe('online play', () => {
     const ws = r.sockets[0];
     ws.open();
     ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
-    for (let i = 0; i < ROOM_SIZE + 50; i++) ws.say({ t: i % 2 ? 'join' : 's', id: 1000 + i, look: 0, s: still() });
+    for (let i = 0; i < ROOM_SIZE + 50; i++) ws.say({ t: i % 2 ? 'join' : 'p', id: 1000 + i, look: 0, p: packPose(still()) });
     expect(r.online.count).toBe(ROOM_SIZE);
     // those already in are still heard
-    ws.say({ t: 's', id: 1000, s: still(3, 3) });
-    expect(r.online.peers.get(1000)!.states.length).toBe(2);
+    ws.say({ t: 'p', id: 1000, p: packPose(still(3, 3, 1)) });
+    expect(r.online.peers.get(1000)!.track.latest!.x).toBe(3);
     // and someone leaving makes room
     ws.say({ t: 'bye', id: 1000 });
     ws.say({ t: 'join', id: 5, look: 1 });
@@ -382,20 +375,6 @@ describe('online play', () => {
     expect(r.sockets.length).toBe(2);
   });
 
-  it('never sends a state the room would turn away', () => {
-    const r = setup();
-    r.online.start();
-    const ws = r.sockets[0];
-    ws.open();
-    ws.say({ t: 'hi', id: 1, look: 0, peers: [] });
-    const bad = still();
-    bad[S.open] = NaN;
-    r.online.offer(bad);
-    expect(ws.sent.length).toBe(0);
-    r.online.offer(still());
-    expect(ws.sent.length).toBe(1);
-  });
-
   it('stops for good when stopped', () => {
     const r = setup();
     r.online.start();
@@ -403,37 +382,5 @@ describe('online play', () => {
     r.online.stop();
     expect(r.waits.length).toBe(0);
     expect(r.online.status).toBe('off');
-  });
-
-  it('describes the player as the room expects', () => {
-    const out = stateOf(
-      {
-        x: 1,
-        y: 2,
-        z: 3,
-        facing: 0.5,
-        speed: 4,
-        turnRate: 0,
-        airborne: true,
-        mode: 'walk',
-        showroom: false,
-        seat: null,
-        jet: { equipped: true, thrust: 0.5 },
-        glide: { on: true, open: 1, boost: 0, climb: 0.1, turn: 0.2, speed: 25 },
-      },
-      new Array(STATE_LENGTH).fill(0),
-    );
-    expect(out[S.flags]).toBe(FLAG.airborne | FLAG.jet | FLAG.gliding | FLAG.shown);
-    expect(cleanState(out)).not.toBeNull();
-  });
-
-  it('shows you on a ride, and how fast it’s going; but not in the garage, or sat at the chess table', () => {
-    const p = { x: 1, y: 2, z: 3, facing: 0.5, speed: -14, turnRate: 0.3, airborne: false, mode: 'ride', showroom: false, seat: null as unknown, jet: { equipped: true, thrust: 0 }, glide: { on: false, open: 0, boost: 0, climb: 0, turn: 0, speed: 0 } };
-    const out = stateOf(p, new Array(STATE_LENGTH).fill(0));
-    // (the jetpack's put away for it)
-    expect(out[S.flags]).toBe(FLAG.shown | FLAG.riding);
-    expect(out[S.speed]).toBe(14);
-    expect(cleanState(out)![S.flags]).toBe(FLAG.shown | FLAG.riding);
-    for (const hidden of [{ showroom: true }, { seat: {} }]) expect(stateOf({ ...p, ...hidden }, out)[S.flags] & FLAG.shown).toBe(0);
   });
 });

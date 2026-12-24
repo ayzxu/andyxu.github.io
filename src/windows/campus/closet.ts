@@ -1,7 +1,8 @@
 /* closet — what you're wearing: which of the people's outfits (humans.ts),
    whose hair, and the colours of your skin, hair, top and bottom. Picked in
-   the closet panel, kept in localStorage like the garage's ride. Only your
-   own view changes: the room still hands other visitors a look for you. */
+   the closet panel, kept in localStorage like the garage's ride. To other
+   people on the campus you're a ghost in it, your top the ghost's own colour
+   (Visitors.tsx). */
 
 export type Build = 'm' | 'f';
 

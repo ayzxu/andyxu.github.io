@@ -37,7 +37,7 @@ export type CarRig = {
 export type CarPaint = { colour: THREE.ColorRepresentation; metalness: number; roughness: number; map?: THREE.Texture | null };
 
 /** Doors right open: turned about x (up), y (out, for the left one) and z */
-const OPEN: Record<CarBody, [number, number, number]> = {
+export const OPEN: Record<CarBody, [number, number, number]> = {
   bessemer: [0, -1.05, 0],
   tanuki: [0, -1.0, 0],
   razorbill: [1.05, -0.1, -0.06],

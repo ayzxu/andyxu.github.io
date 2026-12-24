@@ -7,10 +7,11 @@ import * as THREE from 'three';
 import { heads, overHeads, YOU } from './chat';
 import { placeSaid, spread, type Box, type Put } from './chatPlace';
 import type { PlayerState } from './runner';
+import { yourself } from './yourself';
 
-/** over your own head (m), stood up and on a ride */
+/** how high it is stood up, and that much over your neck (m) */
 const HEAD = 2.02;
-const RIDING = 2.4;
+const OVER = 0.52;
 /** the camera nearer your head than this, it's your own eyes you're looking out of (m) */
 const EYES = 1.1;
 
@@ -23,9 +24,12 @@ export function ChatPlaces({ player, touch }: { player: React.RefObject<PlayerSt
   useFrame(({ camera, size }) => {
     const s = player.current;
     const you = heads.get(YOU) ?? { x: 0, y: 0, z: 0 };
-    you.x = s.x;
-    you.y = s.y + (s.mode === 'ride' ? RIDING : HEAD);
-    you.z = s.z;
+    // (wherever your head's got to: up at a rim, down on the grass, over a board)
+    if (yourself.rig) yourself.rig.neck.getWorldPosition(v);
+    else v.set(s.x, s.y + HEAD - OVER, s.z);
+    you.x = v.x;
+    you.y = v.y + OVER;
+    you.z = v.z;
     heads.set(YOU, you);
     if (!overHeads.size) return;
     camera.updateMatrixWorld();

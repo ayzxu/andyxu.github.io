@@ -15,7 +15,8 @@ import { THROW_RELEASE, type PlayerState } from './runner';
 import { sfx } from './sfx';
 import { sim } from './sim';
 import { arena } from './arena';
-import { inPalm, yourHand } from './contact';
+import { inPalm, othersThrows, yourHand } from './contact';
+import { yourself } from './yourself';
 
 const BALLS = 24;
 /** A snowball still in your hand (its age till it's let go of) */
@@ -69,7 +70,7 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
       splatMat,
       splats,
       puffs: new Particles(240, 0.12, 9),
-      ball: Array.from({ length: BALLS }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), age: -1, by: null as Person | null })),
+      ball: Array.from({ length: BALLS }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), age: -1, by: null as Person | null, theirs: false })),
       splat: Array.from({ length: SPLATS }, () => ({ p: new THREE.Vector3(), n: new THREE.Vector3(), size: 1, spin: 0, age: -1 })),
       nextBall: 0,
       nextSplat: 0,
@@ -122,8 +123,23 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
         // still back
         b.age = HELD;
         b.by = null;
+        b.theirs = false;
         sfx('throw', tmp.hand.x, tmp.hand.y, tmp.hand.z);
       }
+    }
+
+    /* any of other people's: seen, but they've done all they do on their own page */
+    yourself.threw.ago += dt;
+    while (othersThrows.length) {
+      const t = othersThrows.pop()!;
+      const b = parts.ball[parts.nextBall];
+      parts.nextBall = (parts.nextBall + 1) % BALLS;
+      b.p.set(t.x, t.y, t.z);
+      b.v.set(t.vx, t.vy, t.vz);
+      b.age = 0;
+      b.by = null;
+      b.theirs = true;
+      sfx('throw', t.x, t.y, t.z, 0.6);
     }
 
     /* and any thrown back at you */
@@ -137,6 +153,7 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
       b.v.set(t.vx, t.vy, t.vz);
       b.age = 0;
       b.by = t.by;
+      b.theirs = false;
     }
     const me = s.mode === 'ride' ? s.ride : s;
 
@@ -148,8 +165,10 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
       if (b.age === HELD) {
         if (handNow) b.p.set(yourHand.x, yourHand.y, yourHand.z);
         if (s.throwT >= RELEASE || !handNow) {
-          // (thrown from where the hand is, the same speed and aim)
+          // (thrown from where the hand is, the same speed and aim; and on everyone else's page: yourself.ts)
           b.age = 0;
+          const t = yourself.threw;
+          Object.assign(t, { n: (t.n + 1) & 255, x: b.p.x, y: b.p.y, z: b.p.z, vx: b.v.x, vy: b.v.y, vz: b.v.z, ago: 0 });
         } else {
           o.position.copy(b.p);
           o.scale.setScalar(1);
@@ -180,10 +199,10 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
           }
           const who = personAt(b.p.x, b.p.y, b.p.z, 0.08, b.by ?? undefined);
           if (who) {
-            hitPerson(who, b.v.x, b.v.z);
+            if (!b.theirs) hitPerson(who, b.v.x, b.v.z);
             hit = 'puff';
           } else if (carAt(b.p.x, b.p.z, 0.08, b.p.y)) hit = 'puff';
-          else if (b.by && s.mode !== 'fly' && Math.hypot(b.p.x - me.x, b.p.z - me.z) < 0.42 && b.p.y > me.y && b.p.y < me.y + 1.9) hit = 'puff';
+          else if ((b.by || b.theirs) && s.mode !== 'fly' && Math.hypot(b.p.x - me.x, b.p.z - me.z) < 0.42 && b.p.y > me.y && b.p.y < me.y + 1.9) hit = 'puff';
         }
       }
       if (hit) sfx('snowHit', b.p.x, b.p.y, b.p.z, Math.min(1.5, b.v.length() / 18));

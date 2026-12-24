@@ -5,8 +5,8 @@
    to everyone else in the room, and what they say in the chat. The sockets hibernate between messages, so
    an empty or quiet room costs nothing.
 
-   What's kept: nothing beyond each open socket's id, look, latest position
-   and a salted hash of its address (to let only a few in from one address),
+   What's kept: nothing beyond each open socket's id, look, latest pose and
+   outfit, and a salted hash of its address (to let only a few in from one address),
    gone when it closes. No addresses, no logs, and nothing that's said: it's
    passed on (tidy.ts) and forgotten. What's accepted: what's in
    onlineProtocol.ts, checked and clamped, at a capped rate; anything else
@@ -27,7 +27,7 @@ import {
   ROOMS,
   readFromVisitor,
   type Line,
-  type State,
+  type Wear,
 } from '../../../src/windows/campus/onlineProtocol';
 import { CODE_LENGTH, CODE_LETTERS, isCode } from '../../../src/windows/campus/duelProtocol';
 import type { Match } from './match';
@@ -47,7 +47,9 @@ export interface Env {
 type Visitor = {
   id: number;
   look: number;
-  s: State | null;
+  /** how they are (pose.ts: not opened here), and what they've got on */
+  p: string | null;
+  w: Wear | null;
   /** the second this rate window began, and messages in it */
   win: number;
   n: number;
@@ -143,9 +145,9 @@ export class Room extends DurableObject<Env> {
     const fewest = Math.min(...worn);
     const free = worn.flatMap((c, i) => (c === fewest ? [i] : []));
     const look = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
-    const me: Visitor = { id, look, s: null, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
+    const me: Visitor = { id, look, p: null, w: null, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
     server.serializeAttachment(me);
-    server.send(JSON.stringify({ t: 'hi', id, look, peers: here.map((v) => [v.id, v.look, v.s]) }));
+    server.send(JSON.stringify({ t: 'hi', id, look, peers: here.map((v) => [v.id, v.look, v.p, v.w]) }));
     this.tell(JSON.stringify({ t: 'join', id, look }), server);
     if (here.some((v) => v.court >= 0)) server.send(this.lines());
     // someone's here: look in now and then for those gone quiet
@@ -188,11 +190,17 @@ export class Room extends DurableObject<Env> {
     if (typeof message !== 'string') return this.kick(ws, UNSUPPORTED, 'text only');
     if (message.length > MAX_MESSAGE) return this.kick(ws, TOO_BIG, 'too long');
     const m = readFromVisitor(message);
-    if (!m) return this.kick(ws, UNSUPPORTED, 'not a state');
-    if ('s' in m) {
-      me.s = m.s;
+    if (!m) return this.kick(ws, UNSUPPORTED, 'not something we say');
+    if ('p' in m) {
+      me.p = m.p;
       ws.serializeAttachment(me);
-      this.tell(JSON.stringify({ t: 's', id: me.id, s: m.s }), ws);
+      this.tell(JSON.stringify({ t: 'p', id: me.id, p: m.p }), ws);
+      return;
+    }
+    if ('w' in m) {
+      me.w = m.w;
+      ws.serializeAttachment(me);
+      this.tell(JSON.stringify({ t: 'w', id: me.id, w: m.w }), ws);
       return;
     }
     if ('m' in m) {

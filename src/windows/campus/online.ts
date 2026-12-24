@@ -1,38 +1,36 @@
-/* online — the other people walking the campus right now.
+/* online — the other people on the campus right now.
 
    One WebSocket to the campus's room on Cloudflare (server/campus-online).
-   We send where we are a few times a second while moving, and once a second
-   standing still; the room passes it on to everyone else there. What comes
-   back is kept as a short history per visitor and played back a little
-   behind real time, so they move smoothly between the updates.
+   We send how we're drawn (pose.ts) a dozen times a second on the go, more
+   in the thick of something, and once a second standing still; the room
+   passes it on to everyone else there. What comes back is kept as a short
+   history for each of them, and played back a little behind real time, so
+   they move smoothly between one and the next.
 
    Nothing happens unless the site was built with VITE_CAMPUS_ONLINE_URL.
-   What goes out is where you are, as numbers, and what you say in the chat
+   What goes out is that, what you're wearing, and what you say in the chat
    (see onlineProtocol.ts): nobody's name, and nothing else you type. */
 
-import { FLAG, IDLE_CLOSE, ROOM_SIZE, ROOMS, S, STATE_LENGTH, readFromRoom, type FromVisitor, type Line, type State } from './onlineProtocol';
+import { IDLE_CLOSE, ROOM_SIZE, ROOMS, readFromRoom, type FromVisitor, type Line, type Wear } from './onlineProtocol';
+import { copyPose, GAP, gapFor, newPose, packPose, startling, Track, type Pose } from './pose';
 
 /** The room's address, if the site has one */
 export const ONLINE_URL: string = (import.meta.env.VITE_CAMPUS_ONLINE_URL ?? '').trim();
 
-/** How far behind real time others are shown, so there's always an update ahead */
-export const DELAY = 0.15;
-/** Sends a second while moving, and while still */
-const MOVING_RATE = 10;
-const STILL_RATE = 1;
-/** A visitor not heard from in this long is hidden (they've stalled, or gone) */
-const STALE = 4;
-/** Updates kept per visitor */
-const KEEP = 12;
+/** With nobody else here, only so often (s): enough that the room knows we haven't gone, and whoever comes next has somewhere to find us */
+const ALONE = 5;
+/** and once there have been this many in the last second, whatever's going on, they're spaced out evenly (the room drops what's over MAX_RATE, and there's the chat to come out of that too) */
+const BURST = 20;
 /** Waits between tries when the room can't be reached, seconds */
 const BACKOFF = [1, 2, 5, 10, 30, 60];
 
 export type Peer = {
   id: number;
   look: number;
-  /** their updates and when each arrived (seconds, our clock), oldest first */
-  times: number[];
-  states: State[];
+  /** how they've been, lately */
+  track: Track;
+  /** what they've got on, once they've said */
+  wear: Wear | null;
 };
 
 type Socketish = {
@@ -92,7 +90,13 @@ export class CampusOnline {
   private wanted = false;
   private cancelWait: (() => void) | null = null;
   private lastSent = -Infinity;
-  private sent: State | null = null;
+  /** how we were when we last said (packed and read again: what they've got), and what we've got on */
+  private readonly sent: Pose = newPose();
+  /** and how we were last frame */
+  private readonly before: Pose = newPose();
+  private worn: Wear | null = null;
+  /** when we've said it, this last second */
+  private readonly lately: number[] = [];
   /** let go for going quiet: back in when there's something to send */
   private idle = false;
 
@@ -160,62 +164,52 @@ export class CampusOnline {
     return this.peers.size;
   }
 
-  /** Our state, offered every frame: sent when it's time to */
-  offer(s: State) {
+  /** (their clock and ours are told apart by this one: seconds, steadily increasing) */
+  get now() {
+    return this.opts.now();
+  }
+
+  /** What we've got on: told to everyone here, and to anyone who comes */
+  wear(w: Wear) {
+    if (this.worn?.join() === w.join()) return;
+    this.worn = w;
+    this.tell({ w });
+  }
+
+  /** How we are, offered every frame: sent (true) when it's time to, or something's happened */
+  offer(p: Pose): boolean {
     if (this.idle && this.wanted && !this.ws) {
       this.idle = false;
       this.connect();
-      return;
+      return false;
     }
-    const ws = this.ws;
-    if (!ws || ws.readyState !== OPEN || !this.me) return;
-    // the room lets go of anyone who sends what isn't a state
-    if (!s.every(Number.isFinite)) return;
+    if (this.ws?.readyState !== OPEN || !this.me) return false;
     const now = this.opts.now();
-    const moving =
-      s[S.speed] > 0.05 ||
-      (s[S.flags] & FLAG.airborne) !== 0 ||
-      s[S.thrust] > 0.01 ||
-      (this.sent !== null && (s[S.flags] !== this.sent[S.flags] || Math.abs(s[S.open] - this.sent[S.open]) > 0.01));
-    const gap = 1 / (moving ? MOVING_RATE : STILL_RATE);
-    if (now - this.lastSent < gap) return;
+    const since = now - this.lastSent;
+    while (this.lately.length && now - this.lately[0] >= 1) this.lately.shift();
+    const gap = !this.peers.size ? ALONE : Math.max(this.lately.length < BURST ? GAP.strike : GAP.quick, gapFor(this.sent, p));
+    // (a hair early rather than a whole frame late)
+    if (since < gap - 0.004) {
+      copyPose(p, this.before);
+      return false;
+    }
+    // (something starting, after a quiet moment: and as we were the moment
+    // before, or it'd be eased into all the way from the last they heard)
+    if (this.peers.size && since > 0.06 && this.before.at > this.sent.at + 0.02 && p.at - this.before.at < 0.1 && startling(this.sent, this.before, p)) {
+      this.lately.push(now);
+      this.tell({ p: packPose(this.before) });
+    }
     this.lastSent = now;
-    this.sent = s.slice();
-    ws.send(JSON.stringify({ s: s.map((v) => Math.round(v * 100) / 100) }));
+    this.lately.push(now);
+    copyPose(p, this.sent);
+    copyPose(p, this.before);
+    return this.tell({ p: packPose(p) });
   }
 
-  /** Where visitor `id` is to be shown now (a little behind their updates),
-      written into `out`; false if they're not to be shown */
-  sample(id: number, out: State): boolean {
-    const p = this.peers.get(id);
-    if (!p || !p.states.length) return false;
-    const now = this.opts.now();
-    const n = p.times.length;
-    if (now - p.times[n - 1] > STALE) return false;
-    const t = now - DELAY;
-    // the two updates either side of t
-    let i = n - 1;
-    while (i > 0 && p.times[i - 1] > t) i--;
-    const b = p.states[i];
-    if (i === 0 || p.times[i] <= t) {
-      // only one update, or none newer than t: hold the latest
-      for (let k = 0; k < STATE_LENGTH; k++) out[k] = b[k];
-      return (b[S.flags] & FLAG.shown) !== 0;
-    }
-    const a = p.states[i - 1];
-    const ta = p.times[i - 1];
-    const tb = p.times[i];
-    const f = tb > ta ? Math.min(1, Math.max(0, (t - ta) / (tb - ta))) : 1;
-    // a long jump (a teleport to another part of campus) snaps rather than slides
-    const far = Math.hypot(b[S.x] - a[S.x], b[S.z] - a[S.z]) > 60;
-    for (let k = 0; k < STATE_LENGTH; k++) {
-      if (k === S.flags || far) out[k] = b[k];
-      else if (k === S.facing) out[k] = a[k] + angleDiff(a[k], b[k]) * f;
-      else out[k] = a[k] + (b[k] - a[k]) * f;
-    }
-    // flags follow the newer update (wings, jetpack) as soon as it's due
-    if (!far) out[S.flags] = f >= 0.5 ? b[S.flags] : a[S.flags];
-    return (out[S.flags] & FLAG.shown) !== 0;
+  /** Visitor `id` as they're to be shown now (a little behind), written into
+      `out`; false if they're not to be */
+  play(id: number, out: Pose): boolean {
+    return this.peers.get(id)?.track.play(this.opts.now(), out) ?? false;
   }
 
   private connect() {
@@ -264,30 +258,27 @@ export class CampusOnline {
         this.lastSent = -Infinity;
         // (back in after a drop: in line again, if you were)
         if (this.court >= 0) this.tell({ n: this.court });
-        for (const [id, look, s] of m.peers) {
+        if (this.worn) this.tell({ w: this.worn });
+        for (const [id, look, p, wear] of m.peers) {
           if (id === m.id) continue;
-          this.peers.set(id, { id, look, times: s ? [now] : [], states: s ? [s] : [] });
+          const track = new Track();
+          if (p) track.hear(p, now);
+          this.peers.set(id, { id, look, track, wear });
         }
         break;
       case 'join':
-        if (this.me && m.id !== this.me.id && this.roomFor(m.id))
-          this.peers.set(m.id, { id: m.id, look: m.look, times: [], states: [] });
+        if (this.me && m.id !== this.me.id && this.roomFor(m.id)) {
+          this.peers.set(m.id, { id: m.id, look: m.look, track: new Track(), wear: null });
+          // (so they've somewhere to see us, as we are)
+          this.lastSent = -Infinity;
+        }
         break;
-      case 's': {
-        if (this.me && m.id === this.me.id) break;
-        let p = this.peers.get(m.id);
-        if (!p) {
-          // (heard before their join: take them in with a plain look)
-          if (!this.roomFor(m.id)) break;
-          p = { id: m.id, look: m.id % 8, times: [], states: [] };
-          this.peers.set(m.id, p);
-        }
-        p.times.push(now);
-        p.states.push(m.s);
-        if (p.times.length > KEEP) {
-          p.times.shift();
-          p.states.shift();
-        }
+      case 'p':
+        this.known(m.id)?.track.hear(m.p, now);
+        break;
+      case 'w': {
+        const p = this.known(m.id);
+        if (p) p.wear = m.w;
         break;
       }
       case 'bye':
@@ -319,6 +310,14 @@ export class CampusOnline {
     if (!this.lines.length) return;
     this.lines = [];
     this.opts.onLines();
+  }
+
+  /** Visitor `id` (heard from before their join: taken in, with a plain look); null for us, or if there's no place for them */
+  private known(id: number): Peer | null {
+    if (id === this.me?.id || !this.roomFor(id)) return null;
+    let p = this.peers.get(id);
+    if (!p) this.peers.set(id, (p = { id, look: id % 8, track: new Track(), wear: null }));
+    return p;
   }
 
   /** Whether there's a place for visitor `id` (no more are kept than a room holds) */
@@ -370,52 +369,4 @@ export class CampusOnline {
       }
     }
   }
-}
-
-function angleDiff(a: number, b: number) {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
-}
-
-/** Our state as the room's numbers */
-export function stateOf(
-  p: {
-    x: number;
-    y: number;
-    z: number;
-    facing: number;
-    speed: number;
-    turnRate: number;
-    airborne: boolean;
-    mode: string;
-    showroom: boolean;
-    seat: unknown;
-    jet: { equipped: boolean; thrust: number };
-    glide: { on: boolean; open: number; boost: number; climb: number; turn: number; speed: number };
-  },
-  out: State,
-): State {
-  const shown = !p.showroom && !p.seat;
-  const riding = p.mode === 'ride';
-  out[S.x] = p.x;
-  out[S.y] = p.y;
-  out[S.z] = p.z;
-  out[S.facing] = p.facing;
-  out[S.speed] = p.mode === 'walk' || riding ? Math.abs(p.speed) : 0;
-  out[S.turnRate] = p.turnRate;
-  out[S.flags] =
-    (p.airborne ? FLAG.airborne : 0) |
-    (p.jet.equipped && !riding ? FLAG.jet : 0) |
-    (p.glide.on && !riding ? FLAG.gliding : 0) |
-    (shown ? FLAG.shown : 0) |
-    (riding ? FLAG.riding : 0);
-  out[S.open] = p.glide.open;
-  out[S.boost] = p.glide.boost;
-  out[S.climb] = p.glide.climb;
-  out[S.turn] = p.glide.turn;
-  out[S.airSpeed] = p.glide.speed;
-  out[S.thrust] = p.jet.thrust;
-  return out;
 }

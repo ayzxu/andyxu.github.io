@@ -705,8 +705,8 @@ float edgeOn = 1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition)));
 float rim = edgeOn * edgeOn;
 vec3 glow = vGlow;
 float shade = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-outgoingLight = outgoingLight * 0.2 + glow * (0.5 + 1.1 * shade) + glow * rim * 1.6;
-diffuseColor.a = mix(0.5, 0.96, rim) * mix(0.16, 1.0, smoothstep(0.0, 0.6, vRest.y));
+outgoingLight = outgoingLight * 0.22 + glow * (0.5 + 1.2 * shade) + glow * rim * 1.7;
+diffuseColor.a = mix(0.74, 1.0, rim) * mix(0.34, 1.0, smoothstep(0.0, 0.5, vRest.y));
 `;
 function ghostMaterial(atlas: THREE.Texture, bones: THREE.Texture, side: THREE.Side) {
   const m = bodyMaterial(atlas, bones, side);

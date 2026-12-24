@@ -80,6 +80,7 @@ import { feetOn } from './terrain';
 import { flightPitch, foldWings, GLIDE_MIN_HEIGHT, openWings, stepGlide } from './glide';
 import { WingTrail } from './wingTrail';
 import { Visitors } from './Visitors';
+import { yourself } from './yourself';
 import { ChatPlaces } from './ChatPlaces';
 import { mapBlips } from './campusMap';
 import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
@@ -349,7 +350,7 @@ export default function CampusScene({
       <TakenCar player={player} seat={seat} light={light} modern={modern} />
       <CarFx player={player} light={light} modern={modern} effects={reducedMotion ? 0 : graphics.fovEffects} inside={graphics.view === 'eyes'} />
       <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} still={reducedMotion} />
-      <Visitors player={player} hud={hud} />
+      <Visitors player={player} hud={hud} closet={closet} garage={garage} modern={modern} />
       <NextSigns />
       <Guide player={player} garage={garage} touch={touch} modern={modern} />
       <Ballgames player={player} onNearCourt={onNearCourt} />
@@ -1540,6 +1541,13 @@ function Runner({
 }) {
   const rig = useMemo(() => buildRunner(), []);
   useEffect(() => () => rig.dispose(), [rig]);
+  // (this is you, for everyone else's page too: yourself.ts)
+  useEffect(() => {
+    yourself.rig = rig;
+    return () => {
+      yourself.rig = null;
+    };
+  }, [rig]);
   // (at a penalty shootout you're in a football kit: a T-shirt of your build
   // with it painted on, the backpack left behind; and a keeper's in goal)
   const kitted = useSyncExternalStore(subscribePenalty, () => (!penalty.on ? null : penalty.turn === 'them' && penalty.phase !== 'over' ? YOU_KEEPING : YOU_KIT));
@@ -1640,8 +1648,8 @@ function Runner({
     const boarding = s.mode === 'ride' && !!s.boarding;
     // (what you're on: your own ride, or a car you took, a sports car's
     // seat being one you're seen in)
-    const on = (jack.car ? jack.spec!.body : body) as Garage['body'];
-    const inCar = !!jack.car && !isCarBody(on);
+    const on = jack.car ? jack.spec!.body : body;
+    const inCar = on === 'car';
     rig.root.visible = ((view === 'behind' ? !s.camClose : s.camOut) || arena.on || s.mode === 'fly' || s.showroom || dressingNow(s) || photo.on || fieldGoal.phase !== 'off' || !!s.seat) && (boarding || (!(s.mode === 'ride' && on === 'buggy') && !inCar)) && !topple.on;
     // (posed for this: over from whatever you were doing the frame before,
     // if anyone could see it)
@@ -1721,14 +1729,24 @@ function Runner({
       rig.root.position.set(x, y, z);
       wheelYaw.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.boarding.facing + Math.PI);
       rig.root.quaternion.slerpQuaternions(wheelYaw, seatTurn, THREE.MathUtils.smoothstep(k, 0.1, 0.9));
-      poseBoarding(rig, anim.current, inCar ? 'kart' : on, k, dt);
+      poseBoarding(rig, anim.current, on, k, dt);
       posed('board', 0.16);
       return;
     }
     if (s.mode === 'ride' && seat.current) {
       // sat on the ride, turned and banked with it
-      seat.current.getWorldPosition(rig.root.position);
-      seat.current.getWorldQuaternion(rig.root.quaternion);
+      if (inCar) {
+        // (an ordinary car's seat is only a place in it: nobody sees you there but the people you're a ghost to)
+        const [sx, sy] = jack.spec!.seat;
+        rig.root.quaternion.setFromEuler(carTurn.set(-s.ride.pitch, s.ride.heading + s.ride.slide + Math.PI, -s.ride.lean));
+        rig.root.position.set(sx, sy, jack.spec!.eye[1] - 0.12).applyQuaternion(rig.root.quaternion);
+        rig.root.position.x += s.ride.x;
+        rig.root.position.y += s.ride.y;
+        rig.root.position.z += s.ride.z;
+      } else {
+        seat.current.getWorldPosition(rig.root.position);
+        seat.current.getWorldQuaternion(rig.root.quaternion);
+      }
       // (into a drift and out of it, the body goes with it)
       drift.current += (s.ride.drift - drift.current) * Math.min(1, dt * 9);
       poseRider(rig, anim.current, on, s.ride.steer, s.ride.lean, Math.abs(s.ride.speed), dt, on === 'skate' || on === 'buggy' ? undefined : { speed: s.ride.speed, bump: s.ride.bump, drift: drift.current, boost: s.ride.boost > 0, airborne: s.ride.airborne });
@@ -1744,7 +1762,7 @@ function Runner({
       }
       if (on === 'skate') noteHead(skateEyes, rig, s.ride);
       // both hands on the grips, wherever your weight's thrown and the bars are turned
-      const grips = seat.current.userData.grips as THREE.Object3D[] | undefined;
+      const grips = inCar ? undefined : (seat.current.userData.grips as THREE.Object3D[] | undefined);
       posed('ride');
       if (grips && grips.length === 2) {
         // (getting on, they come to them)
@@ -1807,6 +1825,8 @@ function Runner({
     const laid = THREE.MathUtils.smoothstep(g.open, 0, 1);
     // up on the jetpack: hung from it, tipped the way you're going (about
     // the hips), the legs trailing
+    let hung = 0;
+    let swung = 0;
     {
       const up = s.mode === 'walk' && s.jet.equipped && s.airborne && !arena.on;
       jetW.current += ((up ? 1 : 0) - jetW.current) * Math.min(1, dt * (up ? 5 : 9));
@@ -1823,7 +1843,9 @@ function Runner({
         if (was.on && dt > 0) stepJetSwing(swing.current, (along - was.along) / dt, (across - was.across) / dt, (s.vy - was.vy) / dt, dt);
         Object.assign(was, { on: true, along, across, vy: s.vy });
         poseJet(rig, w, fwd, side, s.vy, anim.current.time, swing.current);
-        rig.root.rotation.set(w * JET_TIP * fwd, s.facing + Math.PI, -w * 0.28 * side, 'YZX');
+        hung = w * JET_TIP * fwd;
+        swung = -w * 0.28 * side;
+        rig.root.rotation.set(hung, s.facing + Math.PI, swung, 'YZX');
         hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
         rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
       } else if (jetWas.current.on) {
@@ -1836,8 +1858,9 @@ function Runner({
     // about the hips rather than the feet
     poseGlider(rig, laid, g.boost, anim.current.time);
     if (laid > 0.0001) {
-      const tilt = laid * (Math.PI / 2 - 0.1 - g.climb * 0.85);
-      const roll = -laid * THREE.MathUtils.clamp(g.turn * 0.5, -0.95, 0.95);
+      // (from however you hung from the jetpack as they opened: not upright again first)
+      const tilt = hung + laid * (Math.PI / 2 - 0.1 - g.climb * 0.85);
+      const roll = swung - laid * THREE.MathUtils.clamp(g.turn * 0.5, -0.95, 0.95);
       rig.root.rotation.set(tilt, s.facing + Math.PI, roll, 'YZX');
       hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
       rig.root.position.set(s.x, s.y + 0.95 - hipsAt.y, s.z);
@@ -2161,6 +2184,7 @@ type WalkerProps = {
 
 const eyeAt = new THREE.Vector3();
 const eyeWay = new THREE.Quaternion();
+const carTurn = new THREE.Euler(0, 0, 0, 'YXZ');
 const ABOUT = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.PI);
 /**
  * Thrown, in your own eyes: they go where your head goes, and look where it

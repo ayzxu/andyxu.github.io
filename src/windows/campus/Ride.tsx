@@ -17,6 +17,7 @@ import { onSnow, SNOW_MARK } from './snowy';
 import type { PlayerState } from './runner';
 import { sim } from './sim';
 import { jack } from './carjack';
+import { yourself } from './yourself';
 import { skateYaw } from './skate';
 import { bodyTurn, deckPose, newDeck } from './skatePose';
 import { EDGES } from './skatepark';
@@ -80,6 +81,9 @@ export function Ride({
     seat.current = rig.seat;
     // (a sports car's flames and smoke: CarFx.tsx)
     atWheel.rig = s.mode === 'ride' && rig.car ? rig : null;
+    // (and for everyone else's page: yourself.ts)
+    rig.root.userData.body = garage.body;
+    yourself.ride = s.mode === 'ride' && !jack.bike ? rig : null;
     // (parked by the track, it would stand between the sprint and its camera;
     // left on a court or a pitch, it isn't stood in the middle of the game)
     rig.root.visible = !r.gone && rideShown(topple.on, s.mode !== 'ride' || !!jack.bike, r.x, r.z);
@@ -182,7 +186,7 @@ export class RideTrail {
 
   /** One frame: `glow` scales how bright the sparks are; `riding` is
       false for a ride left standing (it lays no rubber) */
-  emit(rig: VehicleRig, r: RideState, body: Spec['body'], dt: number, glow: number, riding: boolean) {
+  emit(rig: Pick<VehicleRig, 'root' | 'rear' | 'exhaust'>, r: RideState, body: Spec['body'], dt: number, glow: number, riding: boolean) {
     const { at, sparks, skids, tracks } = this;
     // rubber: a hard stop from speed, or any drift, on the ground; in snow,
     // a track pressed by every turn of the wheels instead

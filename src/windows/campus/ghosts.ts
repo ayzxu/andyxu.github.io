@@ -26,7 +26,7 @@ export function ghostly(look: number): THREE.MeshStandardMaterial {
   const { glow } = ghostOf(look);
   let m = carried.get(glow);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ color: glow, emissive: glow, emissiveIntensity: 0.9, roughness: 0.6, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide });
+    m = new THREE.MeshStandardMaterial({ color: glow, emissive: glow, emissiveIntensity: 0.9, roughness: 0.6, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide });
     carried.set(glow, m);
   }
   return m;
@@ -35,8 +35,8 @@ export function ghostly(look: number): THREE.MeshStandardMaterial {
 /* --- A light over the ones a long way off --------------------------------------------- */
 
 /** from here they start to be marked, and by here they fully are (m) */
-const LIT_FROM = 25;
-const LIT_BY = 55;
+const LIT_FROM = 14;
+const LIT_BY = 38;
 /** how big it is: this much of the view's height */
 const LIGHT = 0.026;
 

@@ -168,11 +168,11 @@ export const TECH: TechGroup[] = [
       },
       {
         id: 'ghosts',
-        title: 'Ghosts you can talk to',
-        what: 'The other people here now, each a see-through figure in a colour of their own, with what they say over their heads.',
-        how: 'Each is drawn twice: first only how near every part of them is, then their colour over what that leaves, so the campus shows through and their own far arm doesn’t. What’s said is ordinary text on top, kept over the right head, and stacked when a few of you are talking at once.',
+        title: 'Ghosts of everyone else here',
+        what: 'The other people here now, doing just what they’re doing on their own screens: every trick, dunk, crash and car.',
+        how: 'Your page doesn’t say what you’re doing; it says how you came out: every joint of you, in about ninety bytes, a dozen times a second and more as you strike or throw. Theirs draws a smooth line through those by your clock, not by when they arrived, a fifth of a second behind.',
         try: 'Enter, when it says someone else is here.',
-        from: 'Visitors.tsx, chat.ts, ChatPlaces.tsx',
+        from: 'pose.ts, yourself.ts, ghostRide.ts, Visitors.tsx, chat.ts',
       },
       {
         id: 'kick',
