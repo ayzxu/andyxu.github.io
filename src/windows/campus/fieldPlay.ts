@@ -2,7 +2,7 @@
    Gesling's lanes, pickup basketball round a hoop (one shoots, the rest
    jostle for the rebound, whoever gets it dribbles out and shoots), tennis
    rallies, and a soccer kick-about passing a ball round a ring. They're
-   crowd people (crowd.ts), standing about as far as it knows, whose spot
+   crowd people (crowdSim.ts), standing about as far as it knows, whose spot
    this moves every frame: so they react to being bumped, hit or waved at
    just as everyone else does, and the game waits for them. The balls are
    real (ballPhysics.ts), except a rally's, which is flown along its arcs. */
@@ -83,9 +83,9 @@ export type Move =
   | 'soar'
   | Party;
 
-/** What a player's doing, on top of what crowd.ts knows */
+/** What a player's doing, on top of what crowdSim.ts knows */
 export type Play = {
-  /** their speed over the ground now (crowd.ts strides to it) */
+  /** their speed over the ground now (crowdSim.ts strides to it) */
   pace: number;
   move: Move;
   /** seconds into the move */
@@ -143,7 +143,7 @@ export const SWING_OVER = 0.42;
  */
 export function startSwing(w: Person, bx: number, bz: number, lead: number, high = false) {
   const p = w.play!;
-  // (their right: crowd.ts faces along (sin, cos), the right arm on −x)
+  // (their right: crowdSim.ts faces along (sin, cos), the right arm on −x)
   const right = (bx - w.x) * -Math.cos(w.yaw) + (bz - w.z) * Math.sin(w.yaw);
   p.stroke = high ? 'over' : right > -0.12 ? 'fore' : 'back';
   setMove(w, 'swing', Math.max(0, Math.min(SWING_LEAD, lead)));
@@ -154,7 +154,7 @@ export const PLAY_ROOM = 40;
 
 const GRAVITY = 9.81;
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
-/** yaw toward a point: crowd.ts's convention, forward = (sin, cos) */
+/** yaw toward a point: crowdSim.ts's convention, forward = (sin, cos) */
 export const yawTo = (fx: number, fz: number, tx: number, tz: number) => Math.atan2(tx - fx, tz - fz);
 
 export function player(x: number, z: number, face: number): Person {
@@ -299,7 +299,7 @@ type Kickabout = {
 export type Game = Joggers | Hoops | Rally | Kickabout;
 export const games: Game[] = [];
 
-/** Fill the fields: called after crowd.ts's populate, which empties `people` */
+/** Fill the fields: called after crowdSim.ts's populate, which empties `people` */
 export function joinGames() {
   games.length = 0;
   for (let i = balls.length - 1; i >= 0; i--) if (!balls[i].free) balls.splice(i, 1);
@@ -1077,7 +1077,7 @@ function poseOut(out: PoseLike, v: Float32Array, at: number) {
   v[j] = out.lift;
 }
 
-/** A player's move, over whatever crowd.ts posed them doing (Crowd.tsx's
+/** A player's move, over whatever crowdPose.ts posed them doing (its
     poseOf calls this before reactions, which win), faded in from the last
     one over MOVE_BLEND */
 export function sportPose(w: Person, out: PoseLike) {
@@ -1376,7 +1376,7 @@ function movePose(w: Person, p: Play, out: PoseLike, move: Move, mo: ReturnType<
       lawn(lawnF);
       break;
     case 'spike': {
-      // a jump (crowd.ts doesn't fly people, so the lift is the jump): the
+      // a jump (crowdSim.ts doesn't fly people, so the lift is the jump): the
       // legs tucked under on the way up, the arms through the spike, the
       // ball struck SPIKE_HIT in, a landing with the knees giving
       lawnFrame('spike', t - SPIKE_HIT, lawnF);

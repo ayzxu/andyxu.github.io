@@ -361,5 +361,3 @@ export function makeReplay(o: ReplayOpts) {
 
   return { st, record, start, step, stop, repose, drop, frames: () => tape.length };
 }
-
-export type Replay = ReturnType<typeof makeReplay>;

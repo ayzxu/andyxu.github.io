@@ -3,7 +3,7 @@
    stands where the laser found its towers, and its deck runs at the heights
    the laser measured, so the streets the chunks lay over it meet it.
 
-   They're drawn whatever chunks are up (BayFar.tsx): you see them from all
+   They're drawn whatever chunks are up (bayFar.ts): you see them from all
    over the city. In the city's own metres. */
 
 import { beam, block, oblong, top, rope, walls, type Wear } from './bayForms';

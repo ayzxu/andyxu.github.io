@@ -189,11 +189,6 @@ const FACADES: Record<BuildingStyle, Facade> = {
   },
 };
 
-/** The stone a style's cornice, coping and plinth are dressed in */
-export const TRIM: Record<BuildingStyle, string> = Object.fromEntries(
-  Object.entries(FACADES).map(([s, f]) => [s, f.trim]),
-) as Record<BuildingStyle, string>;
-
 export type FacadeMaps = {
   /** the colour picture */
   map: THREE.CanvasTexture;

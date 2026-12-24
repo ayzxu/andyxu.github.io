@@ -417,8 +417,6 @@ const changed = () => {
   listeners.forEach((f) => f());
 };
 
-export const guideStep = () => STEPS[guide.at];
-
 /** Whether the guide's been seen (finished or skipped) on this browser */
 export function guideSeen(): boolean {
   try {

@@ -4,7 +4,7 @@
    A boat's course is a ring of places it goes round (or a line it goes up
    and down), worked out from the clock alone, so it's the same for anyone
    and costs nothing where nobody's looking. How it floats, and heels, is up
-   to BayLife.tsx. City metres throughout. */
+   to bayLife.ts. City metres throughout. */
 
 import * as THREE from 'three';
 import { Parts } from './bayParts';

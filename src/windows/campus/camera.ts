@@ -113,13 +113,6 @@ export function shoulder(zoom: number, fov: number, aspect: number): { in: numbe
   return { in: k, side: k * Math.min(0.58, 0.6 * ZOOM_IN * Math.tan((fov * Math.PI) / 360) * aspect), down: 0.2 * k };
 }
 
-/** How far the near plane's corners are from the camera, per metre of near
-    distance, for a vertical field of view (degrees) and aspect ratio */
-export function nearReach(fov: number, aspect: number): number {
-  const v = Math.tan((fov * Math.PI) / 360);
-  return Math.sqrt(1 + v * v + v * v * aspect * aspect);
-}
-
 export type V3 = { x: number; y: number; z: number };
 
 /** A camera's sides, looking along a yaw (0 north, positive west) and a

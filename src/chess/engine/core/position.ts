@@ -47,7 +47,6 @@ const encode = (from: number, to: number, promo: number, flags: number) =>
 export const colorOf = (p: number) => (p & BLACK_BIT ? BLACK : WHITE);
 export const typeOf = (p: number) => p & 7;
 
-export const sqFile = (sq: number) => sq & 7;
 export const sqRank = (sq: number) => sq >> 4;
 export const sqName = (sq: number) => 'abcdefgh'[sq & 7] + ((sq >> 4) + 1);
 export function parseSq(name: string): number {

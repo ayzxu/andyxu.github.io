@@ -25,7 +25,7 @@ import type { Limb, Pose } from './crowdPose';
 import { CHANNELS, Ch, SPIKE_HIT, lawnFrame, swingLeg } from './lawnMoves';
 import { heldBy, motionClock, palmOf, reach, type Arms } from './npcMotion';
 import { SPRAWL_REACH, makeSprawl, offFeet, sprawl } from './sprawl';
-import { ANKLE, CROUCH, Carry, bob, makeFeet, stepFeet, type Feet, type Stand } from './footwork';
+import { CROUCH, Carry, bob, makeFeet, stepFeet, type Feet, type Stand } from './footwork';
 import { groundAt } from './world';
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -127,9 +127,6 @@ function bodyOf(w: Person): Body {
   if (!b) bodies.set(w, (b = { frame: -10, feet: makeFeet(), carry: new Carry(N), arms: new Carry(8), legs: new Carry(8), move: '', react: Act.None, fly: 9, t: 0, look: { t: 0, tv: 0, n: 0, nv: 0 }, dip: 0, dipV: 0, fall: 0, was: 0, air: false, low: 0, lowV: 0, turned: 0, turnedV: 0, stoop: 0, stoopV: 0, rise: 0, riseV: 0, lx: 0, lz: 0, lvx: 0, lvz: 0, hold: 0 }));
   return b;
 }
-
-/** Where someone's feet are (for the tests, and the grass they kick up) */
-export const feetOf = (w: Person): Feet | undefined => bodies.get(w)?.feet;
 
 const LIMBS = ['legL', 'legR', 'armL', 'armR'] as const;
 function read(o: Pose, v: Float64Array) {
@@ -631,9 +628,7 @@ function footOn(w: Person, o: Pose, l: Limb, i: number, f: Feet, size: number, l
   l.end = mix(end, f.tip[i] - (l.rx + l.bend + o.lean), f.w);
 }
 
-/** Whether a spike's swing has them off the ground, `t` into the move */
-export const inSpike = (t: number) => t > 0 && t < SPIKE_AIR;
-export { SPIKE_HIT, ANKLE };
+export { SPIKE_HIT };
 
 /* --- You ------------------------------------------------------------------------------------------- */
 

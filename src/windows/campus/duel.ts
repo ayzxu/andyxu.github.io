@@ -12,7 +12,6 @@
    has. */
 
 import {
-  GRACE,
   PING,
   PING_EVERY,
   PONG,
@@ -21,7 +20,7 @@ import {
   type Move,
   type Seat,
 } from './duelProtocol';
-import { ONLINE_URL } from './online';
+import { ONLINE_URL, type Socketish } from './online';
 
 export type Heard<T extends Move['t']> = Extract<Move, { t: T }>;
 
@@ -94,15 +93,6 @@ export function forgetMoves(r: Rival) {
 /** 'off' · 'calling' the room · 'waiting' for them · 'on' · 'away': one of you has dropped out, for now · 'left' · 'full': two in there already · 'lost': the room can't be reached */
 export type DuelStatus = 'off' | 'calling' | 'waiting' | 'on' | 'away' | 'left' | 'full' | 'lost';
 
-type Socketish = {
-  readyState: number;
-  send(data: string): void;
-  close(code?: number): void;
-  onopen: ((e: unknown) => void) | null;
-  onmessage: ((e: { data: unknown }) => void) | null;
-  onclose: ((e: unknown) => void) | null;
-  onerror: ((e: unknown) => void) | null;
-};
 export type DuelOptions = {
   /** who you were before a reload */
   me?: string;
@@ -309,6 +299,3 @@ export class DuelLink {
     }
   }
 }
-/** (your place is kept this long; the tries are over well before) */
-export const TRIED_FOR = TRIES.reduce((a, b) => a + b, 0);
-export const KEPT_FOR = GRACE;

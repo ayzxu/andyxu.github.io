@@ -109,9 +109,10 @@ function parseTimeControl(pgn) {
   return { base: Number(m[1]), inc: Number(m[2] ?? 0) };
 }
 
-/** Mirrors isEndgame() in src/chess/engine/evaluate.ts. */
+/** Whether a think goes in the 'endgame' bucket: few pieces left. (In a game,
+    andyBot.ts goes by the humanizer's endgame feature instead.) */
 const NPM_VALUE = { n: 320, b: 330, r: 500, q: 900 };
-const ENDGAME_NPM = 2600; // ENDGAME_MATERIAL(1300) * 2
+const ENDGAME_NPM = 2600; // 1300 a side, pawns aside
 function isEndgame(chess) {
   let total = 0;
   for (const row of chess.board()) {

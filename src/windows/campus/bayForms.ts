@@ -1,6 +1,6 @@
-/* bayForms — shapes for San Francisco's landmarks (bayGrand.ts,
-   bayIcons.ts), written into the same sheets as its houses: walls between
-   two rings, turned columns and domes, beams, tubes, stairs.
+/* bayForms — shapes for San Francisco's landmarks (bayBridges.ts,
+   bayIcons.ts, baySights.ts), written into the same sheets as its houses:
+   walls between two rings, turned columns and domes, beams, tubes, stairs.
 
    Rings run as a building's outline does here: clockwise on a map with
    north up reversed (x east, z south), so a wall's normal faces out. */

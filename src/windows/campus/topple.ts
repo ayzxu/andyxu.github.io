@@ -56,9 +56,6 @@ export const enum P {
   ArmL,
   ForeL,
 }
-/** The pieces on the runner's right, nearer the camera */
-export const NEAR_SIDE = new Set<number>([P.ThighR, P.CalfR, P.FootR, P.ArmR, P.ForeR]);
-
 /** The joints, by name */
 export const enum J {
   Neck,
@@ -181,13 +178,6 @@ JOINTS[J.ShoulderR] = { a: P.Torso, b: P.ArmR, at: POSE.shoulderR, lo: -0.5, hi:
 JOINTS[J.ElbowR] = { a: P.ArmR, b: P.ForeR, at: POSE.elbowR, lo: -0.1, hi: 0.5, torque: 0 };
 JOINTS[J.ShoulderL] = { a: P.Torso, b: P.ArmL, at: POSE.shoulderL, lo: -2, hi: 0, torque: TUNE.shoulderTorque };
 JOINTS[J.ElbowL] = { a: P.ArmL, b: P.ForeL, at: POSE.elbowL, lo: -0.1, hi: 0.5, torque: 0 };
-
-/** Where each piece's near and far ends are (m) */
-export function ends(p: Piece): [number, number, number, number] {
-  const c = Math.cos(p.a) * p.h;
-  const s = Math.sin(p.a) * p.h;
-  return [p.x - c, p.y - s, p.x + c, p.y + s];
-}
 
 /* --- The run ------------------------------------------------------------------- */
 

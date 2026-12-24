@@ -117,7 +117,7 @@ For work on this machine, `public/world-data` is a link (gitignored) to the chec
 
 ## Not yet
 
-A world away from the campus is a place in the campus's own scene: you get there by Go to… or a link, with the same runner, rides, jetpack, photo mode and flyover, but it has no people or traffic. The window is still titled Carnegie Mellon. A viewer with no campus in it at all needs the campus scene to run without `campus.json`.
+A world away from the campus is a place in the campus's own scene: you get there by Go to… or a link, with the same runner, rides, jetpack, photo mode and flyover, and the campus's own people (`cityCrowd.ts`) and traffic (`cityTraffic.ts`) brought along. The window is still titled Carnegie Mellon. A viewer with no campus in it at all needs the campus scene to run without `campus.json`.
 
 ## What each building is
 
