@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Seat } from '../duelProtocol';
 import type { TennisYou } from '../tennisGame';
+import { anything } from './anything';
 import { Hall, lineTo } from './matchRoom';
 import { mulberry } from './seeded';
 
@@ -352,4 +353,28 @@ describe('tennis with somebody else', () => {
     expect(run(900, () => pages.every((p) => p.tennis.phase === 'over')), both(pages).join(' / ')).toBe(true);
     expect(both(pages)[0]).toBe(both(pages)[1]);
   }, 60_000);
+
+  it.each([0, 1])('nothing the other page says can break yours, whatever it is (%i)', async (i) => {
+    const { pages, run } = await stood();
+    const x = pages[i];
+    x.script = null;
+    run(1);
+    const r = mulberry(77 + i);
+    const fine = () => {
+      const b = x.tennis.ball!;
+      const w = x.tennis.opp!;
+      return [b.x, b.y, b.z, x.me.x, x.me.z, w.x, w.z].every((v) => Number.isFinite(v) && Math.abs(v) < 1e5);
+    };
+    expect(x.tennis.on).toBe(true);
+    for (let n = 0; n < 12000 && x.tennis.on; n++) {
+      x.G.hearTennis(anything(r, [1, 2, 3, 4, 4, 5, 6, 7]), r() * 0.5);
+      if (n % 3 === 0) x.frame();
+      if (!fine()) throw new Error(`lost, ${n} messages in`);
+    }
+    for (let n = 0; n < 240; n++) x.frame();
+    expect(fine()).toBe(true);
+    x.together.leave();
+    expect(x.tennis.on).toBe(false);
+    for (let n = 0; n < 60; n++) x.frame();
+  });
 });
