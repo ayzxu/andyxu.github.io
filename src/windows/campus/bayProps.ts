@@ -403,11 +403,56 @@ const SUV: CarPlan = {
   tyre: 0.37,
 };
 
+/** A city bus, nose along +x: glass all round over a skirt, two pairs of doors on its kerb side, where it's going over the windscreen */
+function busShape(): THREE.BufferGeometry {
+  const [W, GLASS, DARK, TRIM] = ['#ffffff', '#1c242b', '#1a1b1c', '#c9cbc9'];
+  const g = [
+    // (narrower at the shoulders than the hips, and drawn in at the nose)
+    boxAt(11.7, 1.14, 2.5, -0.1, 0.93, 0, W),
+    boxAt(11.94, 0.86, 2.3, 0, 0.93, 0, W),
+    boxAt(11.6, 1.06, 2.42, -0.1, 2.03, 0, GLASS),
+    boxAt(11.7, 0.5, 2.48, -0.1, 2.8, 0, W),
+    boxAt(11.9, 0.42, 2.26, 0, 2.78, 0, W),
+    boxAt(11.5, 0.08, 2.2, -0.1, 3.08, 0, TRIM),
+    // what cools it, on the roof
+    boxAt(2.6, 0.2, 1.7, -3.4, 3.2, 0, TRIM),
+    boxAt(1.9, 0.16, 1.6, 1.6, 3.18, 0, TRIM),
+    // the skirt and the bumpers
+    boxAt(11.5, 0.12, 2.36, -0.1, 0.33, 0, DARK),
+    boxAt(0.14, 0.26, 2.44, 5.98, 0.5, 0, DARK),
+    boxAt(0.14, 0.26, 2.44, -5.98, 0.5, 0, DARK),
+    // the windscreen, its wipers' panel, and the board over it
+    boxAt(0.05, 1.26, 2.16, 5.9, 1.98, 0, GLASS),
+    boxAt(0.06, 1.26, 0.05, 5.905, 1.98, 0, DARK),
+    boxAt(0.05, 0.32, 1.9, 5.955, 2.8, 0, DARK),
+    boxAt(0.05, 0.13, 1.3, 5.97, 2.8, 0, '#f5a623'),
+    boxAt(0.05, 0.72, 1.7, -5.92, 2.1, 0, GLASS),
+    boxAt(0.05, 0.42, 1.5, -5.98, 1.12, 0, '#3a3d40'),
+  ];
+  // pillars between the windows
+  for (let x = -5.2; x < 5.4; x += 1.45) g.push(boxAt(0.09, 1.06, 2.45, x, 2.03, 0, W));
+  // the doors, on the right: two leaves, glass nearly to the step
+  for (const x of [4.75, -0.72]) {
+    g.push(boxAt(1.3, 2.2, 0.03, x, 1.5, 1.245, DARK));
+    for (const k of [-0.32, 0.32]) g.push(boxAt(0.54, 1.96, 0.03, x + k, 1.52, 1.256, GLASS), boxAt(0.03, 0.5, 0.03, x + k * 0.35, 1.35, 1.275, TRIM));
+  }
+  for (const s of [1, -1]) {
+    for (const x of [BUS_WHEELS, -BUS_WHEELS]) g.push(paint(new THREE.CircleGeometry(0.66, 16, 0, Math.PI).rotateY(s < 0 ? Math.PI : 0).translate(x, 0.46, s * 1.262), DARK));
+    // its mirrors, out in front on their arms
+    g.push(boxAt(0.3, 0.05, 0.05, 6.02, 2.62, s * 1.16, DARK), boxAt(0.09, 0.42, 0.22, 6.16, 2.4, s * 1.2, DARK));
+  }
+  return join(g);
+}
+/** From a bus's middle to either axle (m) */
+const BUS_WHEELS = 3.6;
+
 /** A car to drive: the same shapes, nose along +z and without the wheels, sized to a car of the traffic's; and where its lamps and wheels go */
 export type Driven = { shape: THREE.BufferGeometry; head: number; tail: number; /** how far apart its lamps are, beside a car's whole width */ lamps: number; wheels: [number, number] };
 export function drivenCars(sizes: { len: number; wid: number; high: number }[]): Driven[] {
   const mid = (b: [number, number, number, number]) => b[1] + (b[2] - b[1]) * 0.52;
   return sizes.map(({ len, high }, i): Driven => {
+    // (a bus is made the size it is)
+    if (i === 4) return { shape: busShape().rotateY(-Math.PI / 2), head: 0.86, tail: 1.02, lamps: 0.98, wheels: [BUS_WHEELS, -BUS_WHEELS] };
     const plan = [SEDAN, HATCH, SUV][i] as CarPlan | undefined;
     const g = (plan ? carShape(plan, false) : vanShape(false)).rotateY(-Math.PI / 2);
     g.computeBoundingBox();

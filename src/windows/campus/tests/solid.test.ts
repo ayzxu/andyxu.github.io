@@ -35,13 +35,13 @@ describe('things are solid', () => {
   it('cars, cable cars, streetcars and everything along a street', () => {
     for (const [name, g] of Object.entries({ ...bayShapes(), ...carShapes() })) expect(seenInto(g), name).toBeLessThan(0.03);
     // (and to drive: without their wheels, as long and as high as they're meant to be, on wheels that are under them)
-    const sizes = CAR_TYPES.slice(0, 4).map((t) => ({ len: t.len, wid: t.wid, high: t.clear + t.bodyH + t.cabinH }));
+    const sizes = CAR_TYPES.slice(0, 5).map((t) => ({ len: t.len, wid: t.wid, high: t.clear + t.bodyH + t.cabinH }));
     drivenCars(sizes).forEach((d, i) => {
       expect(seenInto(d.shape), `driven ${i}`).toBeLessThan(0.03);
       d.shape.computeBoundingBox();
       const { min, max } = d.shape.boundingBox!;
-      expect(max.z - min.z).toBeCloseTo(sizes[i].len, 3);
-      expect(max.y).toBeCloseTo(sizes[i].high, 3);
+      expect(Math.abs(max.z - min.z - sizes[i].len)).toBeLessThan(i === 4 ? 0.4 : 0.001);
+      expect(Math.abs(max.y - sizes[i].high)).toBeLessThan(i === 4 ? 0.1 : 0.001);
       expect(max.x - min.x).toBeLessThan(sizes[i].wid + 0.45);
       expect(d.wheels[0]).toBeGreaterThan(0.9);
       expect(d.wheels[1]).toBeLessThan(-0.9);

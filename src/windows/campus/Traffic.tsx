@@ -219,7 +219,7 @@ function fillTown(x: number, z: number, max: number, unseen: (x: number, z: numb
 const DENTED = 16;
 const DENTS = ['carDent', 'boxDent', 'carBurnt', 'boxBurnt'] as const;
 const LAMPS = ['head', 'tail', 'left', 'right'] as const;
-const WHOLE = ['sedan', 'hatch', 'suv', 'van'] as const;
+const WHOLE = ['sedan', 'hatch', 'suv', 'van', 'bus'] as const;
 
 type Props = { player: React.RefObject<PlayerState>; light: React.RefObject<Lighting>; count: number; modern: boolean };
 
@@ -257,7 +257,7 @@ export function Traffic({ player, light, count, modern }: Props) {
         polygonOffsetUnits: -4,
       }),
     };
-    const driven = drivenCars(CAR_TYPES.slice(0, 4).map((t) => ({ len: t.len, wid: t.wid, high: t.clear + t.bodyH + t.cabinH })));
+    const driven = drivenCars(CAR_TYPES.slice(0, SPORTS).map((t) => ({ len: t.len, wid: t.wid, high: t.clear + t.bodyH + t.cabinH })));
     const geos = {
       car: bodyGeometry(true),
       box: bodyGeometry(false),
@@ -312,12 +312,13 @@ export function Traffic({ player, light, count, modern }: Props) {
       right: make(geos.right, mats.lamp, count, false, true),
       beams: make(geos.beam, mats.beam, count, false, true),
       // what some of them do for a living: a bus's stripe, a cab's sign, the eyes on the roof of one that drives itself
-      // each sort of car, whole (the pieces above are for the ones that have been in a crash, and for the buses)
+      // each sort of car, whole (the pieces above are for the ones that have been in a crash)
       sedan: make(driven[0].shape, mats.gloss, count, true, true),
       hatch: make(driven[1].shape, mats.gloss, count, true, true),
       suv: make(driven[2].shape, mats.gloss, count, true, true),
       van: make(driven[3].shape, mats.gloss, count, true, true),
-      stripes: make(geos.plain, mats.livery, count, false, true),
+      bus: make(driven[4].shape, mats.gloss, count, true, true),
+      stripes: make(geos.plain, mats.livery, count * 2, false, true),
       signs: make(geos.plain, mats.glow, count, false, true),
       domes: make(geos.dome, mats.livery, count, true, true),
     };
@@ -415,7 +416,7 @@ export function Traffic({ player, light, count, modern }: Props) {
       dents: [0, 0, 0, 0],
       burnt: new THREE.Color('#17130f'),
       origin: { x: 0, z: 0 },
-      whole: [0, 0, 0, 0],
+      whole: [0, 0, 0, 0, 0],
     }),
     [],
   );
@@ -563,7 +564,7 @@ export function Traffic({ player, light, count, modern }: Props) {
       const paint = dead ? tmp.burnt : c.type === BUS ? paints.bus : trade === 'taxi' ? paints.cab : trade === 'robot' ? paints.robot : paints.list[c.paint];
       const bodyY = t.clear + t.bodyH / 2;
       const kind = (dead ? 2 : 0) + (t.boxy ? 1 : 0);
-      const own = !crush && !dead && c.type < 4 ? parts.driven[c.type] : null;
+      const own = !crush && !dead && c.type < SPORTS ? parts.driven[c.type] : null;
       if (own) {
         const mesh = M[WHOLE[c.type]];
         const i = nWhole[c.type]++;
@@ -607,8 +608,10 @@ export function Traffic({ player, light, count, modern }: Props) {
       if (trade && !dead) {
         const top = t.clear + t.bodyH + t.cabinH;
         if (trade === 'muni') {
-          put(M.stripes, nStripe, tmp.body, 0, t.clear + t.bodyH * 0.78, 0, t.wid + 0.012, 0.26, t.len - 0.5);
-          M.stripes.setColorAt(nStripe++, paints.muni);
+          for (const [y, h] of [[1.34, 0.2], [0.98, 0.07]]) {
+            put(M.stripes, nStripe, tmp.body, 0, y, 0.1, 2.512, h, 11.71);
+            M.stripes.setColorAt(nStripe++, paints.muni);
+          }
         } else if (trade === 'taxi') {
           put(M.signs, nSign, tmp.body, 0, top + 0.1, cabinZ, 0.62, 0.15, 0.2);
           M.signs.setColorAt(nSign++, tmp.c.setRGB(0.85 + night * 1.3, 0.78 + night * 1.05, 0.5 + night * 0.4));
