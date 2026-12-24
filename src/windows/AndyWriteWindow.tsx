@@ -2,14 +2,8 @@
    with a ruler-era toolbar: classic Mac font menu, point sizes, bold /
    italic / underline, alignment, and Save As… to TXT, HTML, DOCX or PDF. */
 
-import { useEffect, useRef, useState } from 'react';
-import {
-  exportDocx,
-  exportHtml,
-  exportPdf,
-  exportTxt,
-  extractDocument,
-} from '../lib/writeExport';
+import { useRef, useState } from 'react';
+import SaveAsMenu from '../components/SaveAsMenu';
 
 /* Classic Mac font names → web stacks that actually render */
 const FONTS: { name: string; stack: string }[] = [
@@ -21,30 +15,11 @@ const FONTS: { name: string; stack: string }[] = [
 
 const SIZES = [9, 10, 12, 14, 18, 24, 36, 48];
 
-type SaveFormat = 'txt' | 'html' | 'docx' | 'pdf';
-
-const SAVE_FORMATS: { id: SaveFormat; label: string }[] = [
-  { id: 'pdf', label: 'PDF' },
-  { id: 'docx', label: 'Word (.docx)' },
-  { id: 'html', label: 'HTML' },
-  { id: 'txt', label: 'Plain Text' },
-];
-
 export default function AndyWriteWindow() {
   const editorRef = useRef<HTMLDivElement>(null);
   const [docName, setDocName] = useState('Untitled');
   const [font, setFont] = useState(FONTS[0].name);
   const [size, setSize] = useState(12);
-  const [saveOpen, setSaveOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  /* close the Save As menu on any outside click */
-  useEffect(() => {
-    if (!saveOpen) return;
-    const close = () => setSaveOpen(false);
-    window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
-  }, [saveOpen]);
 
   const focusEditor = () => editorRef.current?.focus();
 
@@ -73,23 +48,6 @@ export default function AndyWriteWindow() {
       el.removeAttribute('size');
       (el as HTMLElement).style.fontSize = `${px}px`;
     });
-  };
-
-  const saveAs = async (format: SaveFormat) => {
-    const root = editorRef.current;
-    if (!root || saving) return;
-    setSaveOpen(false);
-    setSaving(true);
-    const name = docName.trim() || 'Untitled';
-    try {
-      const paras = extractDocument(root);
-      if (format === 'txt') exportTxt(paras, name);
-      else if (format === 'html') exportHtml(root.innerHTML, name);
-      else if (format === 'docx') await exportDocx(paras, name);
-      else await exportPdf(paras, name);
-    } finally {
-      setSaving(false);
-    }
   };
 
   return (
@@ -193,34 +151,7 @@ export default function AndyWriteWindow() {
           </button>
         </div>
 
-        <div
-          className="write-save-wrap"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="mac-button"
-            onClick={() => setSaveOpen((o) => !o)}
-            disabled={saving}
-          >
-            {saving ? 'Saving…' : 'Save As…'}
-          </button>
-          {saveOpen && (
-            <div className="write-save-menu" role="menu">
-              {SAVE_FORMATS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className="write-save-item"
-                  role="menuitem"
-                  onClick={() => void saveAs(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <SaveAsMenu pageRef={editorRef} name={docName.trim() || 'Untitled'} />
       </div>
 
       {/* the page */}

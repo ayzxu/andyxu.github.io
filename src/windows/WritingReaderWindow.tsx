@@ -3,24 +3,9 @@
    but the toolbar collapses to the document name and a working Save As… menu
    (the rendered page is real DOM, so writeExport works unchanged). */
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { Writing } from '../data/writings';
-import {
-  exportDocx,
-  exportHtml,
-  exportPdf,
-  exportTxt,
-  extractDocument,
-} from '../lib/writeExport';
-
-type SaveFormat = 'txt' | 'html' | 'docx' | 'pdf';
-
-const SAVE_FORMATS: { id: SaveFormat; label: string }[] = [
-  { id: 'pdf', label: 'PDF' },
-  { id: 'docx', label: 'Word (.docx)' },
-  { id: 'html', label: 'HTML' },
-  { id: 'txt', label: 'Plain Text' },
-];
+import SaveAsMenu from '../components/SaveAsMenu';
 
 type WritingReaderWindowProps = {
   writing: Writing;
@@ -30,32 +15,6 @@ export default function WritingReaderWindow({
   writing,
 }: WritingReaderWindowProps) {
   const pageRef = useRef<HTMLDivElement>(null);
-  const [saveOpen, setSaveOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-
-  /* close the Save As menu on any outside click */
-  useEffect(() => {
-    if (!saveOpen) return;
-    const close = () => setSaveOpen(false);
-    window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
-  }, [saveOpen]);
-
-  const saveAs = async (format: SaveFormat) => {
-    const root = pageRef.current;
-    if (!root || saving) return;
-    setSaveOpen(false);
-    setSaving(true);
-    try {
-      const paras = extractDocument(root);
-      if (format === 'txt') exportTxt(paras, writing.title);
-      else if (format === 'html') exportHtml(root.innerHTML, writing.title);
-      else if (format === 'docx') await exportDocx(paras, writing.title);
-      else await exportPdf(paras, writing.title);
-    } finally {
-      setSaving(false);
-    }
-  };
 
   return (
     <div className="write-content">
@@ -67,34 +26,7 @@ export default function WritingReaderWindow({
 
         <span className="write-readonly-badge">Read Only</span>
 
-        <div
-          className="write-save-wrap"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="mac-button"
-            onClick={() => setSaveOpen((o) => !o)}
-            disabled={saving}
-          >
-            {saving ? 'Saving…' : 'Save As…'}
-          </button>
-          {saveOpen && (
-            <div className="write-save-menu" role="menu">
-              {SAVE_FORMATS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className="write-save-item"
-                  role="menuitem"
-                  onClick={() => void saveAs(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <SaveAsMenu pageRef={pageRef} name={writing.title} />
       </div>
 
       {/* the page */}
