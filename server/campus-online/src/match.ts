@@ -73,7 +73,7 @@ export class Match extends DurableObject {
     return this.ctx.storage.put('duel', this.duel);
   }
 
-  /** The campus's room is about to send people here, to a match with this many places */
+  /** The campus's room is about to send people here, to a match with this many places (unless their game says otherwise) */
   async expect(places: number) {
     if (this.duel.tokens.some(Boolean)) throw new Error('there’s a match on here');
     this.duel = { ...fresh(places), until: Date.now() + EXPECTED };
@@ -87,7 +87,14 @@ export class Match extends DurableObject {
     // (which place they've been given; else the first that's free)
     const given = q.has('as') ? Number(q.get('as')) : -1;
     if (!isToken(token)) return new Response('Bad request\n', { status: 400 });
-    if (!this.duel.tokens.some(Boolean) && !(this.duel.until > Date.now())) return new Response('Not found\n', { status: 404 });
+    const { until } = this.duel;
+    if (!this.duel.tokens.some(Boolean)) {
+      if (!(until > Date.now())) return new Response('Not found\n', { status: 404 });
+      // (how many places there are is the game's to say, whoever's first here: singles is
+      // played in a match for four, so that it's told who's here as any other game is)
+      const n = Number(q.get('n'));
+      if ((n === 2 || n === 3 || n === 4) && n !== this.duel.tokens.length) this.duel = { ...fresh(n), until };
+    }
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
     const d = this.duel;
