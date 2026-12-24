@@ -9,12 +9,22 @@
 
    Visitor → room:  {"p": Pose}                   how I am now
                     {"w": Wear}                   what I'm wearing, and what's on my ride
-   Room → visitor:  {"t":"hi","id","look","peers":[[id, look, Pose|null, Wear|null]…]}
+                    {"a": 0|1}                    nobody's looking at my page (said again
+                                                  every so often till they are), or they are
+   Room → visitor:  {"t":"hi","id","look","peers":[[id, look, Pose|null, Wear|null, 0|1: away]…]}
                     {"t":"join","id","look"}
                     {"t":"p","id","p": Pose}
                     {"t":"w","id","w": Wear}
+                    {"t":"a","id","a": 0|1}
                     {"t":"bye","id"}
                     {"t":"full"}                   no room here, try another
+                    {"t":"old"}                    this page is from before the last change to all this: reload
+
+   A page says which version of this it speaks as it knocks (/room/0?v=2). It
+   may have been open since before the site last changed, and would be let go
+   for making no sense, and be straight back, over and over: there one moment
+   and gone the next, for everyone else. So it's told, and stays away. And
+   nobody's told of anyone till they've said something that makes sense.
 
    And who's got next. Anyone can get in line for a game at one of the
    courts, wherever they are on campus, and everyone's told who's waiting and
@@ -46,6 +56,9 @@ export type Court = (typeof COURTS)[number];
 /** How many a full game is, at each */
 export const PLACES: Record<Court, number> = { penalty: 2, volley: 4, hoops: 4, tennis: 2, spike: 4, chess: 2 };
 
+/** Which version of this a page speaks, and the room: add one whenever what either says changes so that the other's older self couldn't follow */
+export const VERSION = 2;
+
 /** how many share one room; past this, a visitor tries the next room */
 export const ROOM_SIZE = 24;
 /** rooms a visitor tries before giving up */
@@ -59,6 +72,9 @@ export const MAX_MESSAGE = 400;
 /** a visitor not heard from in this many seconds is let go, with this close
     code (the page sends at least once a second while it's in view) */
 export const IDLE_SECONDS = 30;
+/** and while nobody's looking at their page, in this many: it says so every BEAT, or once a minute if the browser's saving power */
+export const AWAY_SECONDS = 150;
+export const BEAT = 20;
 export const IDLE_CLOSE = 4003;
 
 /** What somebody's wearing, and what's on their ride (yourself.ts): which
@@ -96,12 +112,14 @@ export function cleanChat(raw: unknown): string | null {
 }
 
 export type FromRoom =
-  | { t: 'hi'; id: number; look: number; peers: [number, number, string | null, Wear | null][] }
+  | { t: 'hi'; id: number; look: number; peers: [number, number, string | null, Wear | null, boolean][] }
   | { t: 'join'; id: number; look: number }
   | { t: 'p'; id: number; p: string }
   | { t: 'w'; id: number; w: Wear }
+  | { t: 'a'; id: number; a: boolean }
   | { t: 'bye'; id: number }
   | { t: 'full' }
+  | { t: 'old' }
   | { t: 'next'; c: Line[] }
   | { t: 'go'; c: number; code: string; ids: number[] }
   | { t: 'm'; id: number; m: string }
@@ -129,10 +147,10 @@ export function readFromRoom(text: string): FromRoom | null {
   switch (o.t) {
     case 'hi': {
       if (!isId(o.id) || !isLook(o.look) || !Array.isArray(o.peers)) return null;
-      const peers: [number, number, string | null, Wear | null][] = [];
+      const peers: [number, number, string | null, Wear | null, boolean][] = [];
       for (const p of o.peers.slice(0, ROOM_SIZE)) {
         if (!Array.isArray(p) || !isId(p[0]) || !isLook(p[1])) continue;
-        peers.push([p[0], p[1], looksLikePose(p[2]) ? p[2] : null, cleanWear(p[3])]);
+        peers.push([p[0], p[1], looksLikePose(p[2]) ? p[2] : null, cleanWear(p[3]), p[4] === 1]);
       }
       return { t: 'hi', id: o.id, look: o.look, peers };
     }
@@ -144,10 +162,14 @@ export function readFromRoom(text: string): FromRoom | null {
       const w = cleanWear(o.w);
       return isId(o.id) && w ? { t: 'w', id: o.id, w } : null;
     }
+    case 'a':
+      return isId(o.id) && (o.a === 0 || o.a === 1) ? { t: 'a', id: o.id, a: o.a === 1 } : null;
     case 'bye':
       return isId(o.id) ? { t: 'bye', id: o.id } : null;
     case 'full':
       return { t: 'full' };
+    case 'old':
+      return { t: 'old' };
     case 'next': {
       if (!Array.isArray(o.c)) return null;
       const c: Line[] = [];
@@ -167,8 +189,8 @@ export function readFromRoom(text: string): FromRoom | null {
   }
 }
 
-/** What a visitor says: how they are now, what they've got on, about the line for a game, or in the chat */
-export type FromVisitor = { p: string } | { w: Wear } | { n: number } | { g: 1 } | { e: 0 | 1 } | { m: string };
+/** What a visitor says: how they are now, what they've got on, whether they're looking, about the line for a game, or in the chat */
+export type FromVisitor = { p: string } | { w: Wear } | { a: 0 | 1 } | { n: number } | { g: 1 } | { e: 0 | 1 } | { m: string };
 
 /** What a visitor said, checked; or null if it makes no sense */
 export function readFromVisitor(text: string): FromVisitor | null {
@@ -183,6 +205,7 @@ export function readFromVisitor(text: string): FromVisitor | null {
   const o = m as Record<string, unknown>;
   if ('n' in o) return o.n === -1 || isCourt(o.n) ? { n: o.n as number } : null;
   if ('g' in o) return o.g === 1 ? { g: 1 } : null;
+  if ('a' in o) return o.a === 0 || o.a === 1 ? { a: o.a } : null;
   if ('e' in o) return o.e === 0 || o.e === 1 ? { e: o.e } : null;
   if ('m' in o) {
     const m = cleanChat(o.m);

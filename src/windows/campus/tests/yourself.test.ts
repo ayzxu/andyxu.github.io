@@ -8,12 +8,12 @@ import { jack, carSpec } from '../carjack';
 import { DEFAULT_CLOSET } from '../closet';
 import { initialRide } from '../drive';
 import { GhostRide } from '../ghostRide';
-import { CAR, HAS, JOINT_COUNT, newPose, packPose, readPose, RIDE } from '../pose';
+import { apart, CAR, HAS, JOINT_COUNT, newPose, packPose, readPose, RIDE } from '../pose';
 import { buildRunner, initialPlayer, poseBoarding, poseRider, type RunnerAnim } from '../runner';
 import { cleanWear } from '../onlineProtocol';
 import { CAR_TYPES, newCar } from '../trafficSim';
 import { buildVehicle, GARAGE_BODIES, type Body } from '../vehicle';
-import { BODIES, jointsOf, readWear, readYou, wearOf, yourself } from '../yourself';
+import { BODIES, jointsOf, leftStanding, readWear, readYou, wearOf, yourself } from '../yourself';
 
 const anim = (): RunnerAnim => ({ phase: 0, time: 0, air: 0, bank: 0 });
 afterEach(() => {
@@ -87,6 +87,33 @@ describe('you, for everyone else', () => {
     yourself.jumped = false;
     expect(at(8, 10.083)).toBe(false);
     rig.dispose();
+  });
+
+  it('are left stood where you were when nobody’s looking: not in the middle of a stride, nor still going', () => {
+    const stood = newPose();
+    stood.at = 5;
+    stood.body = [0, 0.9, 0];
+    stood.joints.set([0.1, 0, 0, 0.995], 40);
+    const p = newPose();
+    Object.assign(p, { at: 9, x: 4, y: 50, z: 6, flags: HAS.pack | HAS.typing | HAS.thrown });
+    p.q.set([0.2, 0.6, 0.1, 0.768]);
+    p.joints.set([0.6, 0, 0, 0.8], 16);
+    const run = leftStanding(p, true, stood, 10);
+    expect([run.x, run.y, run.z, run.at, run.flags]).toEqual([4, 50, 6, 10, HAS.pack]);
+    expect([...run.joints]).toEqual([...stood.joints]);
+    expect(run.body).toEqual(stood.body);
+    // (bolt upright, facing as they were)
+    expect(run.q[0]).toBe(0);
+    expect(Math.hypot(...run.q)).toBeCloseTo(1, 5);
+    // sat at a board, or flat out: as they are
+    for (let j = 0; j < JOINT_COUNT; j++) expect(apart(leftStanding(p, false, stood, 10).joints, p.joints, j * 4)).toBeLessThan(2e-3);
+    // on a ride: on it still, and it's stopped
+    p.flags = HAS.ride;
+    Object.assign(p.ride, { kind: 4, speed: 30, drift: 1, tier: 2, flags: RIDE.boost | RIDE.airborne });
+    const ride = leftStanding(p, false, stood, 10);
+    expect(ride.flags).toBe(HAS.ride);
+    expect(ride.ride).toMatchObject({ kind: 4, speed: 0, drift: 0, tier: 0, flags: RIDE.airborne });
+    expect(p.ride.speed).toBe(30);
   });
 
   it('have on what you’ve got on', () => {

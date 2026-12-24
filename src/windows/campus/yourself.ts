@@ -14,7 +14,7 @@ import { yourBall } from './contact';
 import { match } from './hoopsGame';
 import { kick } from './kicking';
 import { penaltyNow, penalty } from './penalty';
-import { CAR, HAS, RIDE, type Pose } from './pose';
+import { CAR, copyPose, HAS, newPose, RIDE, type Pose } from './pose';
 import type { PlayerState, Rig } from './runner';
 import { spike } from './spikeballGame';
 import { tennis } from './tennisGame';
@@ -220,4 +220,26 @@ function poseSprinter(rig: Rig) {
   rig.body.position.set(0, 0.95, 0);
   rig.root.position.set(f.x + f.tx * along, groundAt(f.x, f.z) + t.y - Math.sin(t.a) * t.h - rig.hip[0].position.y - 0.95, f.z + f.tz * along);
   rig.root.rotation.set(0, Math.atan2(f.tx, f.tz), 0);
+}
+
+/** On your feet, going somewhere (true) or not (false); null: neither (riding, up in the air, flat on your back) */
+export const onFoot = (s: PlayerState): boolean | null => (s.mode === 'walk' && !s.airborne && !s.thrown && !s.boarding ? Math.hypot(s.vx, s.vz) >= 0.05 : null);
+
+/** You, as you're left when nobody's looking at the page any more: where you
+    were, and on what you were on, but stopped; and if you were in the middle
+    of a stride (`going`), as you were last stood instead (`stood`, if you have been) */
+export function leftStanding(p: Pose, going: boolean, stood: Pose, now: number): Pose {
+  const out = newPose();
+  copyPose(p, out);
+  out.at = now;
+  out.flags &= ~(HAS.typing | HAS.thrown | HAS.jump | HAS.ball);
+  out.thrust = out.boost = 0;
+  Object.assign(out.ride, { speed: 0, drift: 0, tier: 0, boostTier: 0, flags: out.ride.flags & ~(RIDE.boost | RIDE.braking) });
+  if (!going || !stood.at) return out;
+  // (upright, facing the way they were)
+  const y = Math.hypot(out.q[1], out.q[3]) || 1;
+  out.q.set([0, out.q[1] / y, 0, out.q[3] / y]);
+  out.body = [...stood.body];
+  out.joints.set(stood.joints);
+  return out;
 }

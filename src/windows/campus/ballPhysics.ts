@@ -52,6 +52,8 @@ export type Ball = {
   home: [number, number, number];
   /** yours to play with, or a pickup game's */
   free: boolean;
+  /** drawn this far off where it is, for a moment (it's just been heard to be somewhere else) */
+  shift?: [number, number, number];
   /** drawn flattened along (x, y, z) by this much of its width (−: drawn out), as it's struck */
   squash?: { k: number; x: number; y: number; z: number };
 };

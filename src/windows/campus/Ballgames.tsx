@@ -641,7 +641,9 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
       const i = n[b.kind]++;
       if (i >= MAX) continue;
       // (the little spikeball drawn a size up, so it can be followed in flight)
-      tmp.m.compose(tmp.p.set(b.x, b.y, b.z), b.q, tmp.s.setScalar(b.kind === 'spike' ? b.r * SPIKE_SHOWN : b.r));
+      tmp.p.set(b.x, b.y, b.z);
+      if (b.shift) tmp.p.set(b.x + b.shift[0], b.y + b.shift[1], b.z + b.shift[2]);
+      tmp.m.compose(tmp.p, b.q, tmp.s.setScalar(b.kind === 'spike' ? b.r * SPIKE_SHOWN : b.r));
       if (b.squash && Math.abs(b.squash.k) > 0.003) flatten(tmp.m, b.squash);
       m.setMatrixAt(i, tmp.m);
     }

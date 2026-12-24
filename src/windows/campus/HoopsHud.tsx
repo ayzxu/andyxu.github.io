@@ -3,19 +3,20 @@
    your turbo, the jump-shot meter while you're up with it (let go at the
    top), what just happened, the bars and a skip hint while a ball that's
    gone out is followed or a made basket's scene plays, your dunk package
-   (tap to change it) before each check, and at the end who won with a rematch. Reads
+   (tap to change it) before each check, and at the end who won with a rematch.
+   With other people in it (hoopsNet.ts), the last of the shot clock too. Reads
    hoopsGame.ts's match; the meters are drawn every frame without React. */
 
 import { ReplayTag } from './ReplayTag';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { cyclePackage, match, matchVersion, nameOf, subscribeMatch, SWEET, TARGET } from './hoopsGame';
+import { CLOCK_SHOWN, cyclePackage, match, matchVersion, nameOf, subscribeMatch, SWEET, TARGET } from './hoopsGame';
 import { packageOf } from './dunks';
 
 import { CursorFree } from './CursorFree';
 
-type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
+type Props = { touch: boolean; onRematch: () => void; /** with other people: another, when everyone's asked */ onAgain: () => void; asked: boolean; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
-export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
+export function HoopsHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeMatch, matchVersion);
   const meter = useRef<HTMLDivElement>(null);
   const turbo = useRef<HTMLDivElement>(null);
@@ -67,12 +68,15 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
   }, [touch]);
 
   if (!match.on) return null;
-  const { score, names, poss, phase, banner } = match;
+  const { together, score, names, poss, phase, banner } = match;
   const yours = match.holder === 'you';
   const clear = match.clear && phase === 'live' && match.poss === 'us' && (yours || match.holder === match.mate);
   const point = (n: number) => n >= TARGET - 3 && n < TARGET;
   const hot = match.hot ? nameOf(match.hot) : '';
   const cold = [...match.cold];
+  // (nobody can stand there with it, with other people waiting to play)
+  const left = Math.ceil(match.shotClock);
+  const clock = together && phase === 'live' && left <= CLOCK_SHOWN;
   // a scene: a ball gone out followed, or a made basket's scorer up close
   const out = phase === 'out' || (phase === 'scored' && !!match.celebrate?.cut);
   return (
@@ -85,6 +89,11 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
         </div>
         <div className="campus-hoops-mid">
           <small>to {TARGET}</small>
+          {clock && (
+            <small key={left} className="campus-hoops-clock" aria-label={`${left} seconds to shoot`}>
+              :{String(left).padStart(2, '0')}
+            </small>
+          )}
         </div>
         <div className="campus-hoops-team" data-side="them" data-ball={poss === 'them' && phase !== 'over'}>
           <b data-point={point(score.them)}>{score.them}</b>
@@ -146,8 +155,8 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
             {score.us} – {score.them}
           </span>
           <div className="campus-race-buttons">
-            <button type="button" className="mac-button default" onClick={onRematch}>
-              Run it back
+            <button type="button" className="mac-button default" aria-disabled={(together && asked) || undefined} onClick={together ? onAgain : onRematch}>
+              {together && asked ? 'Waiting for the others…' : 'Run it back'}
             </button>
             <button type="button" className="mac-button" onClick={onLeave}>
               Done
@@ -155,7 +164,8 @@ export function HoopsHud({ touch, onRematch, onLeave, onOver }: Props) {
           </div>
         </div>
       )}
-      {out && <p className="campus-hoops-skip" data-touch={touch}>{touch ? 'Tap Shoot, Pass or Dunk to skip' : 'F, Q, E or Space to skip'}</p>}
+      {/* (with other people nobody skips: it's their game too) */}
+      {out && !together && <p className="campus-hoops-skip" data-touch={touch}>{touch ? 'Tap Shoot, Pass or Dunk to skip' : 'F, Q, E or Space to skip'}</p>}
       {!touch && phase !== 'over' && !out && !match.replay && (
         <p className="campus-hoops-keys" aria-hidden>
           {yours

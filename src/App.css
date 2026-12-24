@@ -5797,8 +5797,16 @@ button.chess-move-san.current {
   animation: campus-volley-bump 0.3s ease-out;
 }
 
-.campus-volley-point {
+.campus-volley-point,
+.campus-hoops-clock {
   color: #ff8f7a;
+}
+
+.campus-hoops-clock {
+  font-weight: 800;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  animation: campus-volley-bump 0.3s ease-out;
 }
 
 .campus-volley-grade {
@@ -5828,7 +5836,8 @@ button.chess-move-san.current {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .campus-volley-rally {
+  .campus-volley-rally,
+  .campus-hoops-clock {
     animation: none;
   }
 }
