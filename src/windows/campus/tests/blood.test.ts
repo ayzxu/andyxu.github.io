@@ -1,4 +1,4 @@
-/* The blood setting: on by default and kept, nothing at all with it off, and
+/* The blood setting: off by default and kept, nothing at all with it off, and
    on, it ends up on the ground (or the wall) and doesn't stay there for ever. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,15 +79,15 @@ describe('blood', () => {
     expect(stepBlood(DT)).toBe(false);
   });
 
-  it('is a setting: on unless turned off, and remembered', async () => {
+  it('is a setting: off unless turned on, and remembered', async () => {
     const kept = new Map<string, string>();
     vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
     vi.resetModules();
     let g = await import('../graphics');
-    expect(g.getCampusGraphics().blood).toBe(true);
-    g.setCampusGraphics({ blood: false });
+    expect(g.getCampusGraphics().blood).toBe(false);
+    g.setCampusGraphics({ blood: true });
     vi.resetModules();
     g = await import('../graphics');
-    expect(g.getCampusGraphics().blood).toBe(false);
+    expect(g.getCampusGraphics().blood).toBe(true);
   });
 });

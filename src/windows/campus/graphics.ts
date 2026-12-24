@@ -167,7 +167,7 @@ function defaults(): CampusGraphics {
     fpsCap: 0,
     hdr: false,
     radar: true,
-    blood: true,
+    blood: false,
     replays: true,
     volume: 0.7,
     music: 0.7,
