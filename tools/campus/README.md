@@ -2,6 +2,25 @@
 
 Data tools that build `src/data/campus.json` (`fetch-campus.mjs`, `build-campus.mjs`, the `.py` passes), plus a small harness for checking the 3D campus in headless Chromium.
 
+## People
+
+`people.py` builds the campus's people from MakeHuman's CC0 assets: `public/campus/people.bin.gz` (every outfit's meshes at three levels of detail) and `public/campus/people.webp` (their texture atlas). Its docstring lists what it needs. As its last step it runs `people-pack.mjs`, so it needs Node and the site's `node_modules` too (`npm ci`).
+
+`people-pack.mjs` makes the meshes file smaller without losing anything. The campus's loading screen waits for this file, because the player's own body is in it.
+
+```sh
+node tools/campus/people-pack.mjs                     # pack public/campus/people.bin.gz in place
+node tools/campus/people-pack.mjs --unpack > raw.bin  # the file as people.py wrote it, ungzipped
+```
+
+- **What it codes.** Positions, normals and texture coordinates go through meshoptimizer's vertex codec, and the triangles through its index codec. The same array of every figure is stored side by side. Gzipped, the file goes from 2.0 MB to 1.3 MB.
+- **What it leaves alone.** Joints, weights, parts and the heavier morph are kept as they are, because the codec made them bigger.
+- **Order.** Nothing is reordered: `humans.ts` relies on the order people.py wrote. The index codec can start a triangle at a different corner; two bits per triangle record how to turn it back.
+- **Checks.** Before writing, the packer reads everything back with the decoder the site uses (three's copy of meshoptimizer's). Every array must match people.py's byte for byte.
+- **Digests.** It writes each array's digest to `src/windows/campus/tests/fixtures/people.json`. `peopleFile.test.ts` checks that the site reads the shipped file back to those same arrays.
+- **Old pages.** The packed header keeps people.py's header, but each figure's arrays sit under `packed` instead of `lods`. A page built before packing finds no `lods`, so it keeps its simple figures instead of misreading the file.
+- **Reading it back.** `--unpack` reproduces people.py's file: the same arrays at the same offsets. `people.py --lighter` reads the full figures back this way.
+
 ## Harness
 
 Both scripts drive the real page, so start the dev server first:

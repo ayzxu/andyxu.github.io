@@ -8,6 +8,7 @@
    simple figures. */
 
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { CELLS, noPrints, paintOf, prints, type Kit } from './kits';
 import { fetchPeople } from './peopleFiles';
 
@@ -52,13 +53,21 @@ export type Skeleton = {
 export type HumanModel = { name: string; sex: 'male' | 'female'; skeleton: Skeleton; lods: THREE.BufferGeometry[] };
 export type HumanSet = { models: HumanModel[]; atlas: THREE.Texture };
 
-type Spec = [offset: number, size: number, dtype: 'int8' | 'uint8' | 'int16' | 'uint16'];
+/** A level's arrays, in the file's order */
+const ARRAYS = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight', 'part', 'heavy', 'index'] as const;
+type Numbers = Int8Array | Uint8Array | Int16Array | Uint16Array;
+/** An array in the blob: where, how many numbers and of what; and, packed
+    (tools/campus/people-pack.mjs), how it's coded, in how many bytes */
+type Spec = [offset: number, size: number, dtype: 'int8' | 'uint8' | 'int16' | 'uint16', codec?: 'corners' | 'triangles', bytes?: number];
+type Level = Record<(typeof ARRAYS)[number], Spec> & { count: number; split: number };
 type Header = {
   version: number;
   scale: { position: number; heavy: number };
   atlas: { width: number; height: number; vScale: number };
-  models: { name: string; sex: 'male' | 'female'; skeleton: Skeleton; lods: (Record<string, Spec> & { count: number; split: number })[] }[];
+  /** each level's arrays as people.py writes them (`lods`), or packed */
+  models: { name: string; sex: 'male' | 'female'; skeleton: Skeleton; lods?: Level[]; packed?: Level[] }[];
 };
+export type PeopleArrays = Record<(typeof ARRAYS)[number], Numbers> & { count: number; split: number };
 
 const TYPES = { int8: Int8Array, uint8: Uint8Array, int16: Int16Array, uint16: Uint16Array };
 
@@ -82,17 +91,83 @@ async function gunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
   return new Response(stream).arrayBuffer();
 }
 
-async function load(): Promise<HumanSet> {
-  const [packed, picture] = await fetchPeople();
-  const pictureUrl = URL.createObjectURL(picture);
-  const [buf, atlas] = await Promise.all([
-    gunzip(packed),
-    new THREE.TextureLoader().loadAsync(pictureUrl).finally(() => URL.revokeObjectURL(pictureUrl)),
-  ]);
+/**
+ * The file's header and every level's arrays, exactly as people.py wrote
+ * them, from the file once it's ungzipped. people.py's own file has them as
+ * they are; the one the site loads has the corners and the triangles packed
+ * with meshoptimizer's codecs (a third smaller, with nothing lost, see
+ * tools/campus/people-pack.mjs), and they're decoded here. (A page from
+ * before the packing reads `lods` only, and finds none: it keeps its simple
+ * figures rather than drawing coded bytes as corners.)
+ */
+export async function readPeople(buf: ArrayBuffer): Promise<{ header: Header; levels: PeopleArrays[][] }> {
   const n = new DataView(buf).getUint32(0, true);
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))) as Header;
   const blob = 4 + n;
-  const get = ([offset, size, dtype]: Spec) => new TYPES[dtype](buf, blob + offset, size);
+  if (header.version >= 2) {
+    if (!MeshoptDecoder.supported) throw new Error('no WebAssembly to unpack them with');
+    await MeshoptDecoder.ready;
+  }
+  const levels = header.models.map((m) =>
+    (m.packed ?? m.lods ?? []).map((L) => {
+      const out = { count: L.count, split: L.split } as PeopleArrays;
+      for (const k of ARRAYS) out[k] = unpacked(buf, blob, L[k], L.count);
+      return out;
+    }),
+  );
+  return { header, levels };
+}
+
+/** One array: where it is in the file, or decoded */
+function unpacked(buf: ArrayBuffer, blob: number, [offset, size, dtype, codec, bytes]: Spec, count: number): Numbers {
+  const Type = TYPES[dtype];
+  if (!codec) return new Type(buf, blob + offset, size);
+  const width = Type.BYTES_PER_ELEMENT;
+  const src = new Uint8Array(buf, blob + offset, bytes);
+  const out = new Uint8Array(size * width);
+  if (codec === 'triangles') {
+    MeshoptDecoder.decodeIndexBuffer(out, size, width, src);
+    const index = new Type(out.buffer);
+    // the codec starts some triangles at another corner (the same triangle,
+    // the same way round): two bits each say how far to turn it back
+    const turns = new Uint8Array(buf, blob + offset + bytes!, Math.ceil(size / 12));
+    for (let t = 0, i = 0; i < size; t++, i += 3) {
+      const turn = (turns[t >> 2] >> ((t & 3) * 2)) & 3;
+      if (!turn) continue;
+      const first = index[i];
+      if (turn === 1) {
+        index[i] = index[i + 2];
+        index[i + 2] = index[i + 1];
+        index[i + 1] = first;
+      } else {
+        index[i] = index[i + 1];
+        index[i + 1] = index[i + 2];
+        index[i + 2] = first;
+      }
+    }
+    return index;
+  }
+  // (each corner's numbers were padded out to a multiple of four bytes for the codec)
+  const per = (size * width) / count;
+  const stride = (per + 3) & ~3;
+  if (stride === per) {
+    MeshoptDecoder.decodeVertexBuffer(out, count, stride, src);
+    return new Type(out.buffer);
+  }
+  const padded = new Uint8Array(count * stride);
+  MeshoptDecoder.decodeVertexBuffer(padded, count, stride, src);
+  for (let i = 0, o = 0; i < count * stride; i += stride) for (let k = i; k < i + per; k++) out[o++] = padded[k];
+  return new Type(out.buffer);
+}
+
+async function load(): Promise<HumanSet> {
+  const [file, picture] = await fetchPeople();
+  const pictureUrl = URL.createObjectURL(picture);
+  const [buf, atlas] = await Promise.all([
+    gunzip(file),
+    new THREE.TextureLoader().loadAsync(pictureUrl).finally(() => URL.revokeObjectURL(pictureUrl)),
+  ]);
+  const { header, levels } = await readPeople(buf);
 
   // v counts from the top of the image; brightness is stored as linear ×½
   atlas.flipY = false;
@@ -101,33 +176,33 @@ async function load(): Promise<HumanSet> {
   atlas.anisotropy = 4;
   atlas.needsUpdate = true;
 
-  const models = header.models.map((m) => ({
+  const models = header.models.map((m, mi) => ({
     name: m.name,
     sex: m.sex,
     skeleton: m.skeleton,
-    lods: m.lods.map((L) => {
+    lods: levels[mi].map((L) => {
       const g = new THREE.BufferGeometry();
-      const pos = get(L.position);
+      const pos = L.position;
       const p = new Float32Array(pos.length);
       for (let i = 0; i < p.length; i++) p[i] = (pos[i] / 32767) * header.scale.position;
       g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(get(L.normal), 3, true));
-      g.setAttribute('uv', new THREE.BufferAttribute(get(L.uv), 2, true));
-      g.setAttribute('boneIndex', new THREE.BufferAttribute(get(L.skinIndex), 4));
+      g.setAttribute('normal', new THREE.BufferAttribute(L.normal, 3, true));
+      g.setAttribute('uv', new THREE.BufferAttribute(L.uv, 2, true));
+      g.setAttribute('boneIndex', new THREE.BufferAttribute(L.skinIndex, 4));
       // weights summing to exactly 1, or a figure far from the origin drifts
-      const w8 = get(L.skinWeight);
+      const w8 = L.skinWeight;
       const w = new Float32Array(w8.length);
       for (let i = 0; i < w.length; i += 4) {
         const sum = w8[i] + w8[i + 1] + w8[i + 2] + w8[i + 3] || 1;
         for (let k = 0; k < 4; k++) w[i + k] = w8[i + k] / sum;
       }
       g.setAttribute('boneWeight', new THREE.BufferAttribute(w, 4));
-      g.setAttribute('partId', new THREE.BufferAttribute(get(L.part), 1));
-      const h8 = get(L.heavy);
+      g.setAttribute('partId', new THREE.BufferAttribute(L.part, 1));
+      const h8 = L.heavy;
       const h = new Float32Array(h8.length);
       for (let i = 0; i < h.length; i++) h[i] = (h8[i] / 127) * header.scale.heavy;
       g.setAttribute('heavy', new THREE.BufferAttribute(h, 3));
-      const index = get(L.index);
+      const index = L.index;
       g.setIndex(new THREE.BufferAttribute(index, 1));
       // skin, eyes and shoes (closed, one side), then clothes and hair (both sides)
       g.addGroup(0, L.split, 0);

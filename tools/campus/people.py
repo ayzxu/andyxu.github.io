@@ -27,7 +27,8 @@ one-piece, shoes, hair, eyebrows, eyes) and bakes them for the crowd:
 
 Output: public/campus/people.bin.gz (meshes, skeleton measurements) and
 public/campus/people.webp (the texture atlas). Sources are downloaded to
-tools/campus/cache/makehuman.
+tools/campus/cache/makehuman. The meshes are packed smaller, losing nothing,
+by people-pack.mjs, which needs Node and the site's node_modules (npm ci).
 
     pip install numpy scipy pillow fast-simplification
     python3 tools/campus/people.py             # everything
@@ -39,6 +40,7 @@ import io
 import json
 import os
 import struct
+import subprocess
 import sys
 import urllib.request
 import zipfile
@@ -51,6 +53,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 CACHE = os.path.join(HERE, 'cache', 'makehuman')
 OUT = os.path.join(ROOT, 'public', 'campus')
+PACKER = os.path.join(HERE, 'people-pack.mjs')
 
 RAW = 'https://raw.githubusercontent.com/makehumancommunity/makehuman/master/makehuman/data/'
 PACK = 'https://files.makehumancommunity.org/asset_packs/{0}/{0}_cc0.zip'
@@ -847,13 +850,16 @@ def save(header, models):
     path = os.path.join(OUT, 'people.bin.gz')
     with open(path, 'wb') as out, gzip.GzipFile('', 'wb', 9, out, mtime=0) as f:
         f.write(data)
+    # what the site loads is coded smaller (the same arrays, read back the same)
+    subprocess.run(['node', PACKER, path], check=True)
     print('wrote', os.path.getsize(path) // 1024, 'KB')
 
 
 def relight():
     """Only the lighter versions again, from the full ones already baked (so
     without the sources: nothing nearest you changes)"""
-    raw = gzip.open(os.path.join(OUT, 'people.bin.gz')).read()
+    # (as save() wrote it, before it was packed)
+    raw = subprocess.run(['node', PACKER, '--unpack', os.path.join(OUT, 'people.bin.gz')], stdout=subprocess.PIPE, check=True).stdout
     n = struct.unpack('<I', raw[:4])[0]
     header = json.loads(raw[4:4 + n])
     data = raw[4 + n:]

@@ -1,0 +1,47 @@
+{
+  "male tee-jeans": [
+    {"position":"144015bdc2871b58","normal":"5d7eca8134319c3c","uv":"a0061731dffc153b","skinIndex":"dc6043c8e2f1d9fd","skinWeight":"08f605e780001b85","part":"70f785f13676307e","heavy":"014144b7099ea320","index":"da8edb927aaefc5b"},
+    {"position":"e17e812f514cbafd","normal":"38e44b7c49eeb1bb","uv":"950bb5a51ae1d589","skinIndex":"f6055cc6de9c8794","skinWeight":"9ecbe733a9aa196b","part":"f0e3971b49a58937","heavy":"76eefc187f9c64ac","index":"83359f0e5f4d7e11"},
+    {"position":"6a475fd25280136a","normal":"01d14141a460f0e4","uv":"59234c4845360fe4","skinIndex":"4592f7e5971b0046","skinWeight":"49e7e321f294d25f","part":"b029665cdf3d71b5","heavy":"bf0dbe172cb8c1d2","index":"5640db32a8d68576"}
+  ],
+  "male white-tee": [
+    {"position":"3559700743459ff9","normal":"ef53c65b4fd0685d","uv":"ce6ca059d3c9ae61","skinIndex":"1eef4e529ef65070","skinWeight":"8a55b7055897ce20","part":"d5c6a9a63429093e","heavy":"767a898ecfe41369","index":"ff40fdee03656489"},
+    {"position":"85c223dada406ed5","normal":"b73e03aea8d8a300","uv":"94e00e924bf3148b","skinIndex":"e1505bb055bbb9bc","skinWeight":"9aa6c47d206c0577","part":"2e46a375d7849ffb","heavy":"cf4552fa6db2c402","index":"3c25d24ccda8cfa9"},
+    {"position":"e5e81751c944cb03","normal":"c2d3ae63d3bd6121","uv":"742d9cf6bcd18b1c","skinIndex":"4e341b0323497316","skinWeight":"46bb707c468ec303","part":"3c5cb469bf64d9ce","heavy":"f4c706611b6ede6a","index":"b50a8ba765c62065"}
+  ],
+  "male jacket": [
+    {"position":"f7302086b1aad9e3","normal":"44d610dac00b7186","uv":"7fba1686a316509b","skinIndex":"ec79a33e37111d95","skinWeight":"5c4ead46b30855b1","part":"4da860829f20a91b","heavy":"b23cf1fc87961801","index":"6da5038eaba78b8a"},
+    {"position":"bcfcf9c7fef93ed9","normal":"da28155b5e3996fe","uv":"d83e2db9cc0e7506","skinIndex":"737093714930d12a","skinWeight":"cab35bf3458657fd","part":"3e705a8f552d35d5","heavy":"4c82db3f779e4c94","index":"fa45d1433bf3449a"},
+    {"position":"dd261220cddff457","normal":"dd75f13a4f3379e2","uv":"ff4322b6052e8166","skinIndex":"cd50f936bf5c0135","skinWeight":"179d27eac3ac5dfd","part":"d265767b286ea111","heavy":"6459247c66f5e5e9","index":"a536ca05a06572c0"}
+  ],
+  "male shirt": [
+    {"position":"faa1ec9a3b473d7d","normal":"f55271707a8b5d39","uv":"038607ff49b1f18b","skinIndex":"17aa264911318122","skinWeight":"c4f1eb5c51154bff","part":"0307eabd6012d12a","heavy":"807d27c0ff88efef","index":"692f90cae0923dc3"},
+    {"position":"86a8af5fee334983","normal":"f75e726dd95c054e","uv":"fac997fa569694b0","skinIndex":"3949fb000d2af3c7","skinWeight":"03e9dc532ebde2ae","part":"f0002906e408555d","heavy":"b8f4ccfd5dac3704","index":"78d1fa569b9ad124"},
+    {"position":"70406a762868c3e8","normal":"472314b910679a6e","uv":"e654f71b99ac14a0","skinIndex":"2633194a0a12a6df","skinWeight":"49c9a650f05eaa7d","part":"d709648a73969113","heavy":"1d612d88acec210c","index":"bff37faa83de6cce"}
+  ],
+  "male polo-cargo": [
+    {"position":"3f56b9736e8b1b38","normal":"4e53681c6e05c17e","uv":"c00c940171ce9fc6","skinIndex":"6bea5b41cfd2ee75","skinWeight":"e92a0342547ca16b","part":"46ff60aa928452ff","heavy":"438c9a4d37192191","index":"5e2fc9d44f915ac4"},
+    {"position":"88db42dc30a2569c","normal":"260fd5701627cb81","uv":"b53c6e158a2811e1","skinIndex":"214a00ff91ce485b","skinWeight":"1b579c46723dcf09","part":"2a89e7bbb3f70646","heavy":"eb10d6ba4fb97ed4","index":"b619a2b3a8f0b989"},
+    {"position":"a1ed73409a9b16f1","normal":"b0e77a9ca28c056e","uv":"3b9abdfa33854554","skinIndex":"2115d12800382b73","skinWeight":"e436c86d6616345c","part":"e5b58a21b3244a4a","heavy":"d09095f29063647c","index":"01f458a5c03f41c9"}
+  ],
+  "female tee-jeans": [
+    {"position":"d6cd479bfffa0aaa","normal":"4fc3687fad13922d","uv":"9af5d37f8e0375db","skinIndex":"34ac85ead31e76bd","skinWeight":"a2d517d5f69129b2","part":"a6f2ef331a369e6f","heavy":"66b484fb21597859","index":"af477918cdc06f25"},
+    {"position":"51316ed363b77236","normal":"6fc16ef167b6b290","uv":"651e0431ee9ee998","skinIndex":"bda4c55a03e668d9","skinWeight":"642a67bac30dfddd","part":"bfdef10d41681feb","heavy":"f1487a3667e3fe4d","index":"b5292d5ee325eccb"},
+    {"position":"f9272fd02edd098d","normal":"2d25cd9e0e4b81a6","uv":"34ccbe334ae8c88d","skinIndex":"e72c84b7a44217fd","skinWeight":"172b36f92370b3ff","part":"10015c15e8ea8615","heavy":"2a991dfcad6e5a36","index":"c2947526a9422aeb"}
+  ],
+  "female tee-shorts": [
+    {"position":"c8642618ba9f0638","normal":"237907fe387ef98b","uv":"c2ffe6ab6ee3b567","skinIndex":"1d4909fd9786ed9e","skinWeight":"6effe7864b1fdaf7","part":"f5dc05c481399964","heavy":"f39f6f93a51872ac","index":"e459e53cdba71c1e"},
+    {"position":"748d49e7501148d4","normal":"2f4e67d268d1fdd2","uv":"276634b772b8fb7d","skinIndex":"825c613f79ea6b47","skinWeight":"56aa108f634b4c23","part":"918cee4bc576cb41","heavy":"1def003a464e2bcb","index":"c01b77fdba8c6951"},
+    {"position":"614438798b561258","normal":"0a76652ce457b858","uv":"337ed290c6eadfff","skinIndex":"2c95800596ce0ea1","skinWeight":"e48ef0e74c2ac3a4","part":"11d903ff0384595c","heavy":"d94b93f3ca509fcb","index":"c9a9b610777cb4b1"}
+  ],
+  "female sport": [
+    {"position":"7a5384977a3db2db","normal":"477d8c687be9b635","uv":"221fffafbfd414ca","skinIndex":"a1231168dd0462ee","skinWeight":"5a0a462738baf7f7","part":"c615fb3ff6b55cfa","heavy":"7e8ef5f8e4a59336","index":"4e169213ff660359"},
+    {"position":"12177d43b1774377","normal":"d394edc5f53a6656","uv":"083990d08c79f8fc","skinIndex":"ff13ac7bacf396b5","skinWeight":"cb75d97d6ef2a873","part":"94bb5bf7a767c53e","heavy":"ee7c10a7350c969c","index":"dfa4995615a2dcc0"},
+    {"position":"638f404fa132af9d","normal":"02b6eedad1285c7e","uv":"186c1ef02738a20b","skinIndex":"a8f21abc460ee306","skinWeight":"e45f141f6850b3e2","part":"58b5c0f4aa44f54d","heavy":"98b10e25999a231d","index":"c0839bf3e2ad7019"}
+  ],
+  "female sweater": [
+    {"position":"9a7af5ea8c3d776e","normal":"447f6dcbf3619b4c","uv":"2079ff2a1adb5d7f","skinIndex":"0e9e4955568d757b","skinWeight":"8049b463169258f5","part":"94df7faa5befc625","heavy":"0dcf9d302049529b","index":"3e433ab52d132c08"},
+    {"position":"0e410eda0be6e054","normal":"d120df53208fba82","uv":"9df5649ddc221636","skinIndex":"f91da0861792aa95","skinWeight":"037c96ffb800e765","part":"846d1bd402fd47ca","heavy":"bed6d5b732bbeeee","index":"b286efbaf282c12e"},
+    {"position":"5f512a1bcc3de678","normal":"e1c6fc3bb9083596","uv":"f8b263c4f504692b","skinIndex":"78c819453e0cba06","skinWeight":"596947bebcac82e9","part":"cc5ceb2ca281aca3","heavy":"63e98ea1f47ba926","index":"9ba7813cd3ce93e2"}
+  ]
+}
