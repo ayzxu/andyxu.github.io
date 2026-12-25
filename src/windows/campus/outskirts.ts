@@ -14,7 +14,7 @@
    campus is moved well clear of it: a place of its own, reached by Go to…
    or a link, never by walking. */
 
-import { CORE, addBuildings, addPaths, groundAt, removeBuildings, removePaths, setOuterGround, setSea, type Building, type Rect, type Strip } from './world';
+import { CORE, addBuildings, addPaths, groundAt, removeBuildings, removePaths, setOuterGround, type Building, type Rect, type Strip } from './world';
 import type { Climate } from './graphics';
 import type { V2 } from './bayMesh';
 
@@ -515,8 +515,6 @@ export const outskirtPlaces = () => groups;
 
 let active = false;
 const apply = () => {
-  const bay = active && outskirts.worlds.find((w) => w.def.bay && w.sea !== null);
-  setSea(bay ? (x, z) => (x >= bay.bounds.minX && x <= bay.bounds.maxX && z >= bay.bounds.minZ && z <= bay.bounds.maxZ ? bay.sea! : -Infinity) : null);
   if (active && outskirts.worlds.length)
     setOuterGround(
       faceted(easedInto(rawGround, CORE, groundAt)),

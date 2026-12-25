@@ -13,10 +13,12 @@ import * as THREE from 'three';
 import { flatOut, isCarBody, sportsSpec, type CarBody } from './sportsCars';
 import { buildSportsCar, type CarRig } from './sportsCarRig';
 import { carTurn, type CarKit } from './carDrive';
+import { HULLS, isCraft, type WaterBody } from './craft';
+import { buildCraft, type CraftParts } from './craftRig';
 
-export type Body = 'sport' | 'scooter' | 'kart' | 'skate' | 'buggy' | CarBody;
-/** The bodies the garage offers */
-export type GarageBody = Exclude<Body, 'buggy'>;
+export type Body = 'sport' | 'scooter' | 'kart' | 'skate' | 'buggy' | CarBody | WaterBody;
+/** The bodies the garage offers for dry land (what's for the water is craft.ts's) */
+export type GarageBody = Exclude<Body, 'buggy' | WaterBody>;
 export type Wheels = 'standard' | 'slick' | 'monster' | 'neon';
 export type Paint = 'cmu' | 'tartan' | 'midnight' | 'green' | 'gold' | 'bubblegum' | 'pearl' | 'carbon';
 export type Garage = { body: Body; wheels: Wheels; paint: Paint };
@@ -46,6 +48,10 @@ export type Stats = { speed: number; accel: number; handling: number; drift: num
 export const STAT_LABEL: Record<keyof Stats, string> = { speed: 'Speed', accel: 'Acceleration', handling: 'Handling', drift: 'Drift' };
 
 const BODY_STATS: Record<Exclude<Body, CarBody>, Stats> = {
+  jetski: { speed: 5, accel: 4.5, handling: 4, drift: 3 },
+  foil: { speed: 3, accel: 2.5, handling: 4.5, drift: 2 },
+  surf: { speed: 2.5, accel: 1.5, handling: 5, drift: 3 },
+  canoe: { speed: 0.75, accel: 1, handling: 2.5, drift: 1 },
   sport: { speed: 4.75, accel: 3, handling: 3, drift: 3 },
   scooter: { speed: 2.5, accel: 4.75, handling: 4.5, drift: 3.25 },
   kart: { speed: 3.5, accel: 3.5, handling: 3.5, drift: 4.5 },
@@ -130,6 +136,8 @@ export type Spec = {
   skate?: true;
   /** a sports car: its engine, gearbox, turbo and springs (carDrive.ts) */
   car?: CarKit;
+  /** for the water (craft.ts) */
+  craft?: true;
   /** where the chase camera aims (height) and how much further back it sits,
       for something bigger than a bike */
   view?: { aim: number; back: number };
@@ -140,15 +148,43 @@ export type Spec = {
 export const SKATE_HIPS = 0.83;
 
 const WHEEL_SCALE: Record<Wheels, number> = { standard: 1, slick: 0.96, monster: 1.4, neon: 1 };
-const BASE_R: Record<Exclude<Body, CarBody>, number> = { sport: 0.31, scooter: 0.21, kart: 0.17, skate: 0.036, buggy: 0.12 };
+const BASE_R: Record<Exclude<Body, CarBody | WaterBody>, number> = { sport: 0.31, scooter: 0.21, kart: 0.17, skate: 0.036, buggy: 0.12 };
 /** How far a skateboard's trucks are from its middle, and its deck's thickness */
 const TRUCK = 0.21;
 const PLY = 0.014;
 /** The top of a skateboard's deck over the ground */
 const deckTop = (R: number) => 2 * R + 0.034 + PLY;
 
+/** What's for the water: it floats rather than rolls, but it's a ride */
+const AFLOAT: Record<WaterBody, Pick<Spec, 'seat' | 'eye' | 'steerAngle' | 'view'>> = {
+  jetski: { seat: [0, 0.79, -0.34], eye: [1.42, -0.02], steerAngle: 0.5, view: { aim: 1.25, back: 1.1 } },
+  foil: { seat: [0, 0.94, -0.05], eye: [1.62, 0.05], steerAngle: 0, view: { aim: 1.45, back: 0.7 } },
+  surf: { seat: [0, 0.17, -0.12], eye: [1.5, 0.05], steerAngle: 0, view: { aim: 1.3, back: 1.1 } },
+  canoe: { seat: [0, 0.3, -1.3], eye: [0.98, -0.95], steerAngle: 0, view: { aim: 1.05, back: 1.6 } },
+};
+function craftSpec(body: WaterBody): Spec {
+  const { long, wide, top } = HULLS[body];
+  return {
+    body,
+    maxSpeed: top,
+    accel: 6,
+    turn: 1.5,
+    driftCharge: 0,
+    driftTurn: 1,
+    lean: 1,
+    wheelR: 0.1,
+    wheelbase: long * 0.6,
+    radius: wide * 0.6,
+    footprint: [[long * 0.3, wide / 2], [-long * 0.3, wide / 2]],
+    track: 0,
+    ...AFLOAT[body],
+    craft: true,
+  };
+}
+
 export function specFor(g: Garage): Spec {
   if (isCarBody(g.body)) return sportsSpec(g.body, g.wheels);
+  if (isCraft(g.body)) return craftSpec(g.body);
   const st = statsFor(g);
   const R = BASE_R[g.body] * WHEEL_SCALE[g.wheels];
   const shared = {
@@ -267,6 +303,24 @@ export function loadGarage(): Garage {
   }
 }
 
+const CRAFT_KEY = 'andyos-campus-craft-v1';
+/** What you have for the water */
+export function loadCraft(): WaterBody {
+  try {
+    const c = localStorage.getItem(CRAFT_KEY) ?? '';
+    return isCraft(c) ? c : 'jetski';
+  } catch {
+    return 'jetski';
+  }
+}
+export function saveCraft(c: WaterBody) {
+  try {
+    localStorage.setItem(CRAFT_KEY, c);
+  } catch {
+    /* private mode: for this visit only */
+  }
+}
+
 export function saveGarage(g: Garage) {
   try {
     localStorage.setItem(KEY, JSON.stringify(g));
@@ -342,6 +396,8 @@ export type VehicleRig = {
   tail: THREE.MeshStandardMaterial;
   /** a sports car's springs, doors and lamps (sportsCarRig.ts) */
   car?: CarRig;
+  /** what moves on a craft (craftRig.ts) */
+  craft?: CraftParts;
   dispose(): void;
 };
 
@@ -367,6 +423,7 @@ export function buildVehicle(g: Garage): VehicleRig {
     clearcoat: 1,
     clearcoatRoughness: 0.08,
   });
+  if (isCraft(g.body)) return buildCraft(g.body, paint, spec.seat);
   const dark = new THREE.MeshStandardMaterial({ color: '#1e1f23', roughness: 0.5, metalness: 0.35 });
   const chrome = new THREE.MeshStandardMaterial({ color: '#dde1e6', roughness: 0.16, metalness: 1 });
   const seatMat = new THREE.MeshStandardMaterial({ color: '#2a2421', roughness: 0.78 });

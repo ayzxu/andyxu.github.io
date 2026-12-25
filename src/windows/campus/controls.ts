@@ -57,7 +57,7 @@ export const keyLabel = (code: string) =>
             : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'map' | 'walk' | 'jet' | 'ride' | 'skate' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'map' | 'walk' | 'jet' | 'ride' | 'skate' | 'swim' | 'water' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -111,6 +111,31 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['N'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
       { keys: ['Y'], what: 'Swap to the next ride without getting off (or 1–8 for one of them)' },
       { keys: ['E'], what: 'Get off, or out of a car' },
+    ],
+  },
+  {
+    id: 'swim',
+    title: 'Swimming',
+    rows: [
+      { keys: ['W', 'A', 'S', 'D'], what: 'Swim, the way you’re looking. Walk into any river, lake or bay, or jump in' },
+      { keys: ['Shift'], what: 'Front crawl, flat out' },
+      { keys: ['C'], what: 'Hold to dive. Under the water you go where you look' },
+      { keys: ['Space'], what: 'Up, for air. At a dock or a wall: climb out (or keep swimming at it)' },
+      { keys: ['E'], what: 'Get on what you have for the water: a jet ski, a hydrofoil, a surfboard or a canoe' },
+      { keys: ['Y'], what: 'Swap it for the next one (or 1–4 for one of them). The garage (G) has them too' },
+    ],
+  },
+  {
+    id: 'water',
+    title: 'On the water',
+    rows: [
+      { keys: ['W', 'S'], what: 'Go, and slow down or go back. In the canoe, a stroke at a time' },
+      { keys: ['A', 'D'], what: 'Steer: lean the jet ski, the foil or the board into it' },
+      { keys: ['Shift'], what: 'Flat out' },
+      { keys: ['Space'], what: 'Jet ski: jump, best off a wave. Hydrofoil: pump it up out of the water' },
+      { keys: ['W', 'Space'], what: 'Surfboard, off Ocean Beach: point at the sand and paddle as a wave comes up behind you. It takes you; stand up (Space, or by yourself once you’re moving), then turn along the face, away from the white water' },
+      { keys: ['Y'], what: 'Swap to the next one' },
+      { keys: ['E'], what: 'Get off: into the water, or onto a dock or a beach beside you' },
     ],
   },
   {
@@ -295,6 +320,27 @@ const TOUCH: ControlSection[] = [
       { keys: ['Turbo'], what: 'In a sports car: hold for the turbo. Its meter fills again by itself, and much faster while you drift' },
       { keys: ['Swap'], what: 'The button at the top: another ride, without getting off' },
       { keys: ['Exit'], what: 'Get off, or out of a car' },
+    ],
+  },
+  {
+    id: 'swim',
+    title: 'Swimming',
+    rows: [
+      { keys: ['Stick'], what: 'Swim. Push it to the edge for front crawl' },
+      { keys: ['Up'], what: 'Up, for air. At a dock or a wall: climb out' },
+      { keys: ['Dive'], what: 'Hold to go down. Under the water you go where you look' },
+      { keys: ['Ride'], what: 'Get on what you have for the water. The Swap button and the garage have the rest' },
+    ],
+  },
+  {
+    id: 'water',
+    title: 'On the water',
+    rows: [
+      { keys: ['Stick'], what: 'Up to go, down to slow, sideways to steer' },
+      { keys: ['Fast'], what: 'Flat out' },
+      { keys: ['Hop'], what: 'Jet ski: jump. Hydrofoil: pump it up out of the water' },
+      { keys: ['Stand'], what: 'Surfboard, off Ocean Beach: paddle in front of a wave, and stand up as it takes you. Then turn along the face' },
+      { keys: ['Exit'], what: 'Get off' },
     ],
   },
   {

@@ -1821,20 +1821,18 @@ export function roofAt(x: number, z: number, y = Infinity): number {
   return best;
 }
 
-/** How high the sea stands at a place (−∞ where there's none): San Francisco's (outskirts.ts) */
-let seaOver: ((x: number, z: number) => number) | null = null;
-export const setSea = (at: typeof seaOver) => {
-  seaOver = at;
+/** How high the bed is under the water at a place, or null where it's dry (water.ts) */
+let bedUnder: ((x: number, z: number) => number | null) | null = null;
+export const setSea = (at: typeof bedUnder) => {
+  bedUnder = at;
 };
-/** how much of you is under it when your feet don't reach the bottom (m) */
-const WADE = 1.25;
 
 /** What you'd stand on: the floor (floorAt), or a roof you've landed on */
 export function standAt(x: number, z: number, y = Infinity): { y: number; deck: boolean; roof: boolean } {
   const f = floorAt(x, z, y);
-  // (out of your depth, you're up to your chest in it)
-  const deep = seaOver ? seaOver(x, z) - WADE : -Infinity;
-  if (f.y < deep) f.y = deep;
+  // (in the water it's the bed of it, however shallow the map has it: a pier or a bridge over it is still a floor)
+  const bed = bedUnder && !f.deck ? bedUnder(x, z) : null;
+  if (bed !== null && f.y > bed && f.y < bed + 7.2 && f.y <= groundAt(x, z) + 0.4) f.y = bed;
   const r = roofAt(x, z, y);
   return r > f.y ? { y: r, deck: false, roof: true } : { y: f.y, deck: f.deck, roof: false };
 }

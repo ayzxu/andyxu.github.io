@@ -20,6 +20,7 @@ import { rebound, wayOut, type Rolling } from './rebound';
 import { BLACK, knock, newHarm, showCrash, type Harm } from './harm';
 import { bumpPeople } from './crowdSim';
 import type { Spec } from './vehicle';
+import type { Craft } from './craft';
 import { CAR_BOUNCE, carSlide, carTop, carYaw, initialCar, stepEngine, stepSprings, type CarState } from './carDrive';
 import { driftPays } from './turbo';
 import { ENTER_TIME, carSpot } from './carPark';
@@ -72,6 +73,11 @@ export type RideState = {
   skate: SkateState;
   /** a sports car's engine, turbo and springs (carDrive.ts); none on anything else */
   car?: CarState;
+  /** something for the water: how it lies in it, and what it's doing (craft.ts); none on anything else */
+  craft?: Craft;
+  /** in the water, on wheels: whether it is, and seconds since it was out of its depth (afloat.ts) */
+  soaked?: boolean;
+  sunk?: number;
   /** knocked off its line by another car: sliding (m/s) and turning (rad/s)
       over and above where it's going, till the tyres have it back */
   kx: number;
@@ -248,9 +254,9 @@ export function mount(s: PlayerState, spec: Spec) {
     syncRider(s);
     return;
   }
-  const far = r.gone || !!r.harm?.dead || Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH + (spec.car ? 1 : 0) || Math.abs(r.y - s.y) > 2.5;
+  const far = r.gone || !!r.harm?.dead || !!r.craft || (r.sunk ?? 0) > 1 || Math.hypot(r.x - s.x, r.z - s.z) > BOARD_REACH + (spec.car ? 1 : 0) || Math.abs(r.y - s.y) > 2.5;
   // (sent for, it comes back mended)
-  if (far) Object.assign(r, { gone: false, harm: undefined });
+  if (far) Object.assign(r, { gone: false, harm: undefined, craft: undefined, sunk: 0 });
   s.boarding = startBoarding(s, far);
   if (spec.car) s.boarding.T = ENTER_TIME;
   if (far) {

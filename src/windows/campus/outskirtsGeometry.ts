@@ -71,13 +71,27 @@ export function chunkTerrain(chunk: Chunk): THREE.BufferGeometry | null {
   const index: number[] = [];
   const region = chunk.world.bounds;
   const { sea, cell: QUAD } = chunk.world;
+  // (out in a river its bed drops away, as the sea's does)
+  const { water: level, n } = chunk;
+  // (only where there's nothing but water for a whole quad every way, or the bank beside it would be drawn sinking into it)
+  const wetAll = (x: number, z: number) => {
+    const step = chunk.size / n;
+    for (let j = -QUAD; j < QUAD; j += step)
+      for (let i = -QUAD; i < QUAD; i += step) {
+        const c = Math.min(n - 1, Math.max(0, Math.floor((x + i + step / 2 - chunk.x0) / step)));
+        const r = Math.min(n - 1, Math.max(0, Math.floor((z + j + step / 2 - chunk.z0) / step)));
+        if (chunk.cover[r * n + c] !== COVER.water) return false;
+      }
+    return true;
+  };
+  const under = (x: number, z: number, y: number) => (level !== null && y < level - 0.4 && wetAll(x, z) ? bedAt(y, level) : y);
   const made = new Map<string, number>();
   const vertex = (x: number, z: number, y?: number) => {
     const key = `${x.toFixed(3)},${z.toFixed(3)}`;
     let i = made.get(key);
     if (i !== undefined) return i;
     made.set(key, (i = pos.length / 3));
-    pos.push(x - chunk.x0, y ?? (sea === null ? groundAt(x, z) : bedAt(shoreAt(x, z, QUAD, sea), sea)), z - chunk.z0);
+    pos.push(x - chunk.x0, y ?? (sea === null ? under(x, z, groundAt(x, z)) : bedAt(shoreAt(x, z, QUAD, sea), sea)), z - chunk.z0);
     uv.push((x - chunk.x0) / chunk.size, (z - chunk.z0) / chunk.size);
     // the slope, from the ground a few metres either side (the same
     // across a chunk's edge, so no seam shows in the light)

@@ -35,7 +35,7 @@ export const yourself = {
 };
 
 /** The garage's bodies, by number (they travel as numbers: only ever add to the end); and the sorts of ball */
-export const BODIES: readonly Body[] = ['sport', 'scooter', 'kart', 'skate', 'buggy', 'bessemer', 'tanuki', 'razorbill', 'peregrine'];
+export const BODIES: readonly Body[] = ['sport', 'scooter', 'kart', 'skate', 'buggy', 'bessemer', 'tanuki', 'razorbill', 'peregrine', 'jetski', 'foil', 'surf', 'canoe'];
 export const BALLS: readonly BallKind[] = ['basket', 'soccer', 'tennis', 'volley', 'spike'];
 const FIT_LIST = Object.keys(FITS) as Fit[];
 const WHEEL_LIST: readonly Wheels[] = ['standard', 'slick', 'monster', 'neon'];
