@@ -11,7 +11,7 @@
 
    Light: no images, no three.js, a few hundred bytes of SVG. */
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import { createBoot, ORDER, STAGES, TICKER, stageIndex, type Boot } from './boot';
+import { createBoot, holdOpening, ORDER, STAGES, TICKER, stageIndex, type Boot } from './boot';
 import { BootContext } from './bootContext';
 import './campusLoader.css';
 
@@ -31,6 +31,20 @@ const STARS: [number, number, number, number][] = [
 export function CampusBoot({ children }: { children: ReactNode }) {
   // made while rendering, so it exists before the window inside reports in
   const [boot] = useState(createBoot);
+  // The desktop holds back while this is up (boot.ts), until the world is
+  // in or the window closes first.
+  useLayoutEffect(() => {
+    const release = holdOpening();
+    const check = () => {
+      if (boot.get().stage === 'ready') release();
+    };
+    check();
+    const off = boot.subscribe(check);
+    return () => {
+      off();
+      release();
+    };
+  }, [boot]);
   return (
     <BootContext.Provider value={boot}>
       <div className="campus-boot">

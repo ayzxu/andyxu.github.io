@@ -144,6 +144,41 @@ export function createBoot(now = clock): Boot {
   };
 }
 
+/* --- Whether a campus is opening -------------------------------------------
+   While a loading screen is up (CampusBoot), the desktop behind it holds
+   back what nobody can see yet: its next wallpapers and the other windows'
+   code. On a slow connection they'd share the line with the campus's own
+   files, which are far bigger and wanted now. */
+let openings = 0;
+const openingListeners = new Set<() => void>();
+
+/** Whether any campus's loading screen is up */
+export const isOpening = () => openings > 0;
+
+/** `fn` once the campuses opening now are all in (or closed); call what
+    comes back to cancel. Nothing re-renders for any of this: the desktop
+    only asks when it's about to fetch something. */
+export function afterOpening(fn: () => void): () => void {
+  const once = () => {
+    openingListeners.delete(once);
+    fn();
+  };
+  openingListeners.add(once);
+  return () => openingListeners.delete(once);
+}
+
+/** One more campus opening; call what comes back once it's in (or closed) */
+export function holdOpening(): () => void {
+  openings++;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    openings--;
+    if (!openings) [...openingListeners].forEach((fn) => fn());
+  };
+}
+
 /** For a campus window opened without the loading screen around it */
 const DONE: BootState = { ...startState(0), stage: 'ready' };
 export const NO_BOOT: Boot = {

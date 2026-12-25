@@ -2,7 +2,6 @@
    All playback is best-effort: if the browser blocks or fails to play a clip
    (autoplay policy, unsupported codec), the UI carries on silently. */
 
-import { getViewport, isCompactIcons } from './windowBounds';
 import bassoUrl from '../assets/audio/basso.wav';
 import clickUrl from '../assets/audio/click.mp3';
 import startupDesktopUrl from '../assets/audio/startup-desktop.mp3';
@@ -108,13 +107,13 @@ function preload(url: string): void {
   }
 }
 
-// Warm the startup chime as soon as the app loads, long before power-on: the
-// one this screen will play (App picks the device the same way, once). If
-// that guess is ever wrong, play() fetches the other one cold.
-try {
-  preload(isCompactIcons(getViewport()) ? startupIphoneUrl : startupDesktopUrl);
-} catch {
-  /* no window (tests) — nothing to warm */
+/** Warm the startup chime this device will play: App calls it as a startup
+    film begins (long before power-on, which is seconds into it) and as the
+    machine shuts down (before it can be switched back on). Not on a link to
+    a window, which opens on the desktop with no chime: on a slow line that
+    window wants the bandwidth. */
+export function warmStartupChime(compact: boolean): void {
+  preload(compact ? startupIphoneUrl : startupDesktopUrl);
 }
 // The AndyAI tour clicks right after boot — warm its mouse click too.
 preload(clickUrl);

@@ -40,7 +40,7 @@ import BootScreen from './components/BootScreen';
 import Orbit, { type OrbitHandle } from './components/Orbit';
 import { windowForRoute, type WindowId } from './components/windowConfig';
 import { getViewport, isCompactIcons, isPinchZoomed, type Viewport } from './lib/windowBounds';
-import { playStartupChime } from './lib/sounds';
+import { playStartupChime, warmStartupChime } from './lib/sounds';
 import { replacePath } from './lib/address';
 import { themeKeyDown } from './lib/themeSwitch';
 import {
@@ -193,6 +193,13 @@ export default function App() {
       replacePath('/');
     }
   }, []);
+
+  /* The chime is fetched ahead of the film that plays it, and ahead of
+     power-on as the machine shuts down; a link to a window, which opens on
+     the desktop in silence, doesn't spend the line on it */
+  useEffect(() => {
+    if (phase === 'intro' || phase === 'shutdown') warmStartupChime(compact);
+  }, [phase, compact]);
 
   useLayoutEffect(() => {
     const update = () => {

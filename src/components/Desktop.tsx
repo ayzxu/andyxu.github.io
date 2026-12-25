@@ -66,6 +66,7 @@ import ReadMeWindow from '../windows/ReadMeWindow';
 import { WALLPAPERS } from '../lib/wallpapers';
 import ErrorBoundary, { WindowCrash } from './ErrorBoundary';
 import { CampusBoot } from '../windows/campus/CampusLoader';
+import { afterOpening, isOpening } from '../windows/campus/boot';
 import { getSettings, settingsTitle, useSettings } from '../lib/settings';
 
 /* The campus world brings Three.js with it, so it loads only when opened */
@@ -292,15 +293,27 @@ export default function Desktop({
   /* the photos either side of this one (next to crossfade to) load only once
      the page has settled, and the windows' code with them */
   const [settled, setSettled] = useState(false);
+  const settledNow = useRef(false);
   /* Not while the startup film is still playing: the desktop mounts as the
      film starts, and eighteen chunks arriving and running mid-dive would
-     compete with the camera for the main thread. */
+     compete with the camera for the main thread. Nor while the campus is
+     opening over the desktop: on a slow connection they'd share the line
+     with its own files (boot.ts), so the page settles again once it's in. */
   useEffect(() => {
     if (!live) return;
-    return whenSettled(() => {
-      setSettled(true);
-      warmWindows();
-    });
+    let cancel = () => {};
+    const settle = () => {
+      cancel = whenSettled(() => {
+        if (isOpening()) cancel = afterOpening(settle);
+        else {
+          settledNow.current = true;
+          setSettled(true);
+          warmWindows();
+        }
+      });
+    };
+    settle();
+    return () => cancel();
   }, [live]);
   /* the campus's code (and three.js) starts coming the moment the pointer or
      keyboard reaches its icon or Dock item, a beat before the click; the
@@ -327,10 +340,12 @@ export default function Desktop({
   }, []);
   useEffect(() => {
     if (pinnedBg !== null) return;
-    const t = setInterval(
-      () => setShuffleIndex((i) => (i + 1) % DESKTOP_BACKGROUNDS.length),
-      BG_ROTATE_INTERVAL_MS,
-    );
+    const t = setInterval(() => {
+      // (not before the next photo has been fetched, which waits for a
+      // campus that's opening; nor while one is: a new photo would come down
+      // the line with its files)
+      if (settledNow.current && !isOpening()) setShuffleIndex((i) => (i + 1) % DESKTOP_BACKGROUNDS.length);
+    }, BG_ROTATE_INTERVAL_MS);
     return () => clearInterval(t);
   }, [pinnedBg]);
   const bgIndex = pinnedBg ?? shuffleIndex;
