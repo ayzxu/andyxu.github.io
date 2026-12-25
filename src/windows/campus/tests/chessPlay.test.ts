@@ -339,6 +339,29 @@ describe('the table, frame by frame', () => {
     expect(kingTilt(3, false)).toBeCloseTo(0, 4);
     expect(chessLive.state.check).toBe(true);
   });
+
+  it('a game given up long after the last move: the king goes over then, not all at once', () => {
+    const m = after('e4', 'e5', 'Nf3');
+    publishChess(m.prev, 'black', quiet);
+    step();
+    publishChess(m.next, 'black', quiet);
+    for (let k = 0; k < 60 * 12; k++) step();
+    expect(tippedKing()).toBeNull();
+    const { dirty } = tablePlay;
+    publishChess(m.next, 'black', { ...quiet, over: 'user' });
+    step();
+    expect(tippedKing()).toEqual({ at: squareIndex('e1'), tilt: 0 });
+    let last = 0;
+    for (let k = 0; k < 60 * 3; k++) {
+      step();
+      const { tilt } = tippedKing()!;
+      expect(Math.abs(tilt - last)).toBeLessThan(0.25);
+      last = tilt;
+    }
+    expect(last).toBeCloseTo(Math.PI / 2, 2);
+    // (and drawn all the way down)
+    expect(tablePlay.dirty - dirty).toBeGreaterThan(60);
+  });
 });
 
 describe('the view, sat at the table', () => {

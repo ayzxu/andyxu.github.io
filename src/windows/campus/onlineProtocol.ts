@@ -11,11 +11,13 @@
                     {"w": Wear}                   what I'm wearing, and what's on my ride
                     {"a": 0|1}                    nobody's looking at my page (said again
                                                   every so often till they are), or they are
-   Room → visitor:  {"t":"hi","id","look","peers":[[id, look, Pose|null, Wear|null, 0|1: away]…]}
+                    {"b": Board}                   the chessboard, as we're playing on it
+   Room → visitor:  {"t":"hi","id","look","peers":[[id, look, Pose|null, Wear|null, 0|1: away, Board]…]}
                     {"t":"join","id","look"}
                     {"t":"p","id","p": Pose}
                     {"t":"w","id","w": Wear}
                     {"t":"a","id","a": 0|1}
+                    {"t":"b","id","b": Board}
                     {"t":"bye","id"}
                     {"t":"full"}                   no room here, try another
                     {"t":"old"}                    this page is from before the last change to all this: reload
@@ -34,7 +36,7 @@
 
    Visitor → room:  {"n": court}                  I've got next there (−1: never mind)
                     {"g": 1}                      start with whoever's here
-                    {"e": 0|1}                    our match is over: I lost, or won
+                    {"e": 0|1|-1}                 our match is over: I lost, or won; or we're having another
    Room → visitor:  {"t":"next","c":[[court,[waiting ids],[playing ids]]…]}
                     {"t":"go","c":court,"code","ids":[…]}   off you go
 
@@ -87,6 +89,12 @@ export function cleanWear(raw: unknown): Wear | null {
   return raw.every((v, i) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= WEAR_MOST[i]) ? raw : null;
 }
 
+/** The chess table, while two of you are playing at it, for everyone else to
+    see: where the pieces are and whose move it is, as FEN has them, and
+    whether White's in the first seat (1) or the other. '' when you're done.
+    (A page that draws it reads it for itself: chessPlay.ts, boardOf) */
+export const isBoard = (v: unknown): v is string => v === '' || (typeof v === 'string' && v.length < 80 && /^([pnbrqkPNBRQK1-8]{1,8}\/){7}[pnbrqkPNBRQK1-8]{1,8} [wb] [01]$/.test(v));
+
 /** The most that can be said at once, in characters (an emoji's one) */
 export const CHAT_MOST = 90;
 /** How much can be said: this many straight off, then one every so often (s) */
@@ -112,11 +120,12 @@ export function cleanChat(raw: unknown): string | null {
 }
 
 export type FromRoom =
-  | { t: 'hi'; id: number; look: number; peers: [number, number, string | null, Wear | null, boolean][] }
+  | { t: 'hi'; id: number; look: number; peers: [id: number, look: number, pose: string | null, wear: Wear | null, away: boolean, board: string][] }
   | { t: 'join'; id: number; look: number }
   | { t: 'p'; id: number; p: string }
   | { t: 'w'; id: number; w: Wear }
   | { t: 'a'; id: number; a: boolean }
+  | { t: 'b'; id: number; b: string }
   | { t: 'bye'; id: number }
   | { t: 'full' }
   | { t: 'old' }
@@ -147,10 +156,10 @@ export function readFromRoom(text: string): FromRoom | null {
   switch (o.t) {
     case 'hi': {
       if (!isId(o.id) || !isLook(o.look) || !Array.isArray(o.peers)) return null;
-      const peers: [number, number, string | null, Wear | null, boolean][] = [];
+      const peers: Extract<FromRoom, { t: 'hi' }>['peers'] = [];
       for (const p of o.peers.slice(0, ROOM_SIZE)) {
         if (!Array.isArray(p) || !isId(p[0]) || !isLook(p[1])) continue;
-        peers.push([p[0], p[1], looksLikePose(p[2]) ? p[2] : null, cleanWear(p[3]), p[4] === 1]);
+        peers.push([p[0], p[1], looksLikePose(p[2]) ? p[2] : null, cleanWear(p[3]), p[4] === 1, isBoard(p[5]) ? p[5] : '']);
       }
       return { t: 'hi', id: o.id, look: o.look, peers };
     }
@@ -164,6 +173,8 @@ export function readFromRoom(text: string): FromRoom | null {
     }
     case 'a':
       return isId(o.id) && (o.a === 0 || o.a === 1) ? { t: 'a', id: o.id, a: o.a === 1 } : null;
+    case 'b':
+      return isId(o.id) && isBoard(o.b) ? { t: 'b', id: o.id, b: o.b } : null;
     case 'bye':
       return isId(o.id) ? { t: 'bye', id: o.id } : null;
     case 'full':
@@ -190,7 +201,7 @@ export function readFromRoom(text: string): FromRoom | null {
 }
 
 /** What a visitor says: how they are now, what they've got on, whether they're looking, about the line for a game, or in the chat */
-export type FromVisitor = { p: string } | { w: Wear } | { a: 0 | 1 } | { n: number } | { g: 1 } | { e: 0 | 1 } | { m: string };
+export type FromVisitor = { p: string } | { w: Wear } | { a: 0 | 1 } | { n: number } | { g: 1 } | { e: 0 | 1 | -1 } | { b: string } | { m: string };
 
 /** What a visitor said, checked; or null if it makes no sense */
 export function readFromVisitor(text: string): FromVisitor | null {
@@ -206,7 +217,8 @@ export function readFromVisitor(text: string): FromVisitor | null {
   if ('n' in o) return o.n === -1 || isCourt(o.n) ? { n: o.n as number } : null;
   if ('g' in o) return o.g === 1 ? { g: 1 } : null;
   if ('a' in o) return o.a === 0 || o.a === 1 ? { a: o.a } : null;
-  if ('e' in o) return o.e === 0 || o.e === 1 ? { e: o.e } : null;
+  if ('e' in o) return o.e === 0 || o.e === 1 || o.e === -1 ? { e: o.e } : null;
+  if ('b' in o) return isBoard(o.b) ? { b: o.b } : null;
   if ('m' in o) {
     const m = cleanChat(o.m);
     return m ? { m } : null;

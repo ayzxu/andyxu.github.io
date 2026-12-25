@@ -35,6 +35,8 @@ export type Peer = {
   wear: Wear | null;
   /** nobody's looking at their page: they're stood where they were */
   away: boolean;
+  /** the chessboard, if they're playing on it ('': they're not) */
+  board: string;
 };
 
 /** As much of a WebSocket as is used, here and in duel.ts (a test can stand in for one) */
@@ -63,6 +65,8 @@ export type OnlineOptions = {
   /** the lines for the courts have changed; and you've been given a match to go to (gotNext.ts) */
   onLines?: () => void;
   onGo?: (court: number, code: string, ids: number[]) => void;
+  /** you're in a match, whatever the room has to say about it: cut off from the room and back in it, you're not in line again for the next */
+  busy?: () => boolean;
   /** who's here as you come in; and somebody come, or gone: their looks */
   onPeople?: (what: 'here' | 'came' | 'went', looks: number[]) => void;
   /** somebody's said something (you, too, as it went out); or you've said too much at once */
@@ -102,6 +106,7 @@ export class CampusOnline {
   /** and how we were last frame */
   private readonly before: Pose = newPose();
   private worn: Wear | null = null;
+  private boarded = '';
   /** when we've said it, this last second */
   private readonly lately: number[] = [];
   /** let go for going quiet: back in when there's something to send */
@@ -123,6 +128,7 @@ export class CampusOnline {
       random: Math.random,
       onLines: () => {},
       onGo: () => {},
+      busy: () => false,
       onPeople: () => {},
       onSaid: () => {},
       onHush: () => {},
@@ -170,7 +176,7 @@ export class CampusOnline {
     this.cancelBeat = null;
     this.lastSent = -Infinity;
     this.tell({ a: 0 });
-    if (this.court >= 0 && !this.playing) this.tell({ n: this.court });
+    this.lineUp();
   }
   private sayAway() {
     this.tell({ p: this.stood });
@@ -189,12 +195,16 @@ export class CampusOnline {
     this.cancelBeat?.();
     beat();
   }
+  /** In line where you were: unless you're playing */
+  private lineUp() {
+    if (this.waiting) this.tell({ n: this.court });
+  }
   /** you're in a match, as the room has it; or in line for one */
   private get playing() {
     return this.lines.some((l) => l[2].includes(this.me?.id ?? -1));
   }
   private get waiting() {
-    return this.court >= 0 && !this.playing;
+    return this.court >= 0 && !this.playing && !this.opts.busy();
   }
 
   /** In line for a game at a court (by number; −1: never mind) */
@@ -208,6 +218,10 @@ export class CampusOnline {
   }
   matchOver(won: boolean) {
     this.tell({ e: won ? 1 : 0 });
+  }
+  /** (and on again: another, between the same of you) */
+  matchOn() {
+    this.tell({ e: -1 });
   }
   /** Say something to everyone here; false if there's nobody to say it through */
   say(text: string): boolean {
@@ -227,6 +241,13 @@ export class CampusOnline {
   /** (their clock and ours are told apart by this one: seconds, steadily increasing) */
   get now() {
     return this.opts.now();
+  }
+
+  /** The chessboard, as you're playing on it with somebody: for everyone else ('': you're not) */
+  board(b: string) {
+    if (this.boarded === b) return;
+    this.boarded = b;
+    this.tell({ b });
   }
 
   /** What we've got on: told to everyone here, and to anyone who comes */
@@ -320,20 +341,21 @@ export class CampusOnline {
         this.lastSent = -Infinity;
         // (back in after a drop: in line again, if you were)
         if (this.worn) this.tell({ w: this.worn });
+        if (this.boarded) this.tell({ b: this.boarded });
         if (this.leftAt !== null) this.sayAway();
-        else if (this.court >= 0) this.tell({ n: this.court });
-        for (const [id, look, p, wear, away] of m.peers) {
+        else this.lineUp();
+        for (const [id, look, p, wear, away, board] of m.peers) {
           if (id === m.id) continue;
           const track = new Track();
           if (p) track.hear(p, now);
-          this.peers.set(id, { id, look, track, wear, away });
+          this.peers.set(id, { id, look, track, wear, away, board });
         }
         this.opts.onPeople('here', [...this.peers.values()].map((p) => p.look));
         break;
       case 'join':
         if (this.me && m.id !== this.me.id && this.roomFor(m.id)) {
           if (!this.peers.has(m.id)) this.opts.onPeople('came', [m.look]);
-          this.peers.set(m.id, { id: m.id, look: m.look, track: new Track(), wear: null, away: false });
+          this.peers.set(m.id, { id: m.id, look: m.look, track: new Track(), wear: null, away: false, board: '' });
           // (so they've somewhere to see us, as we are)
           this.lastSent = -Infinity;
         }
@@ -349,6 +371,11 @@ export class CampusOnline {
       case 'a': {
         const p = this.known(m.id);
         if (p) p.away = m.a;
+        break;
+      }
+      case 'b': {
+        const p = this.known(m.id);
+        if (p) p.board = m.b;
         break;
       }
       case 'bye': {
@@ -394,7 +421,7 @@ export class CampusOnline {
   private known(id: number): Peer | null {
     if (id === this.me?.id || !this.roomFor(id)) return null;
     let p = this.peers.get(id);
-    if (!p) this.peers.set(id, (p = { id, look: id % 8, track: new Track(), wear: null, away: false }));
+    if (!p) this.peers.set(id, (p = { id, look: id % 8, track: new Track(), wear: null, away: false, board: '' }));
     return p;
   }
 

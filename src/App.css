@@ -4459,13 +4459,75 @@ button.chess-move-san.current {
   white-space: pre-wrap;
 }
 
-.campus-tablechess-buttons,
-.campus-tablechess-promote {
+.campus-tablechess-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
   pointer-events: auto;
+}
+
+/* (no wider than the grass beside the board) */
+.campus-table .campus-tablechess {
+  max-width: min(310px, calc(100% - 24px));
+}
+
+/* (a question, over the buttons that answer it) */
+.campus-table-acts {
+  display: block;
+}
+
+.campus-table-ask {
+  display: block;
+  margin-top: 6px;
+}
+
+.campus-table-note {
+  font-size: 15px;
+}
+
+/* playing somebody: each of you with your colour and the time you've got left,
+   whoever's to move picked out */
+.campus-chessclock {
+  display: flex;
+  align-items: center;
+  justify-self: stretch;
+  gap: 8px;
+  min-width: 190px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  font-size: 16px;
+}
+
+.campus-chessclock[data-on] {
+  border-color: #000000;
+}
+
+.campus-chessclock > i {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1px solid #000000;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.campus-chessclock > i[data-colour="black"] {
+  background: #000000;
+}
+
+.campus-chessclock > span {
+  flex: 1;
+}
+
+.campus-chessclock > b {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.campus-chessclock > b[data-low="true"] {
+  color: #c62318;
 }
 
 /* on a phone: small, in the corner, out of the board's way (the board says the rest) */
@@ -4482,21 +4544,55 @@ button.chess-move-san.current {
   font-size: 15px;
 }
 
-.is-touch .campus-tablechess-line {
+.is-touch :is(.campus-tablechess-line, .campus-table-note) {
   font-size: 12px;
 }
 
-.is-touch .campus-tablechess-buttons .mac-button {
-  min-height: 0;
-  padding: 3px 9px;
-  font-size: 12px;
+.is-touch .campus-chessclock {
+  min-width: 130px;
+  margin-top: 1px;
+  padding: 0 6px;
+  font-size: 13px;
 }
 
-/* (low in the view, off the board: it's over, and the king's lying there to be looked at) */
-.campus-tablechess-done {
+.is-touch .campus-chessclock > b {
+  font-size: 16px;
+}
+
+/* and what there is to press along the bottom, below the board; or beside it, held sideways */
+.is-touch .campus-hud .campus-table > .campus-race.campus-table-bar {
   top: auto;
-  bottom: 28px;
+  bottom: 26px;
+  left: 50%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 8px 6px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 8px 10px;
   transform: translateX(-50%);
+}
+
+.is-touch .campus-hud .campus-table > .campus-race.campus-table-bar .campus-tablechess-buttons {
+  justify-content: center;
+  margin-top: 0;
+}
+
+.is-touch .campus-hud .campus-table > .campus-race.campus-table-bar .campus-table-ask {
+  margin: 0 0 6px;
+  text-align: center;
+}
+
+@container campus-hud (max-height: 440px) {
+  .is-touch .campus-hud .campus-table > .campus-race.campus-table-bar {
+    bottom: 12px;
+    left: 10px;
+    justify-content: flex-start;
+    max-width: 330px;
+    transform: none;
+  }
 }
 
 .campus-race-where {
@@ -6711,6 +6807,19 @@ button.chess-move-san.current {
 
   .is-touch .campus-hud:has(> .campus-radar) > .campus-feed {
     left: calc(var(--touch-left) + var(--radar) + 10px);
+  }
+}
+
+/* at the chess table there's a bar along the bottom (or sideways, in the corner): over that, and under the board */
+.is-touch .campus-hud:has(> .campus-table) > .campus-feed {
+  bottom: 146px;
+  max-height: 78px;
+}
+
+@container campus-hud (max-height: 440px) {
+  .is-touch .campus-hud:has(> .campus-table) > .campus-feed {
+    bottom: 104px;
+    max-height: 52px;
   }
 }
 

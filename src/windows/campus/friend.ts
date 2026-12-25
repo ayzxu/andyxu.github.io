@@ -7,7 +7,7 @@
 
 import { DuelLink, type Rival } from './duel';
 import { isCode, isToken } from './duelProtocol';
-import { matchOver, neverMind, playedBy } from './gotNext';
+import { matchOn, matchOver, neverMind, playedBy } from './gotNext';
 import { duelAway, duelLeft, endPenalties, penalty, startDuel, subscribePenalty } from './penalty';
 
 /** Whoever's to be got ready for it: off your bike, out of any other game (the window's to do) */
@@ -44,6 +44,8 @@ const was = kept();
 /** how long you've both got to take in how it ended, before whoever's waiting is brought on (s) */
 const TAKE_IT_IN = 7;
 let ending = 0;
+/** the campus's room has been told it's over */
+let told = false;
 let playing = false;
 
 export const friend: DuelLink = new DuelLink(
@@ -75,9 +77,14 @@ subscribePenalty(() => {
   if (penalty.phase !== 'over' || !penalty.winner) {
     window.clearTimeout(ending);
     ending = 0;
+    if (told) matchOn();
+    told = false;
   } else if (!ending) {
     const won = penalty.winner === 'you';
-    ending = window.setTimeout(() => matchOver(won), TAKE_IT_IN * 1000);
+    ending = window.setTimeout(() => {
+      told = true;
+      matchOver(won);
+    }, TAKE_IT_IN * 1000);
   }
 });
 
@@ -95,6 +102,7 @@ function join(code: string, first: boolean) {
 function leaveMatch() {
   window.clearTimeout(ending);
   ending = 0;
+  told = false;
   friend.leave();
   keep(null);
 }

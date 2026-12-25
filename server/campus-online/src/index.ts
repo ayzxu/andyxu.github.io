@@ -60,6 +60,8 @@ type Visitor = {
   w: Wear | null;
   /** nobody's looking at their page: they're stood where they were */
   away: boolean;
+  /** the chessboard they're playing on ('': they're not) */
+  b: string;
   /** the second this rate window began, and messages in it */
   win: number;
   n: number;
@@ -198,9 +200,9 @@ export class Room extends DurableObject<Env> {
     const fewest = Math.min(...worn);
     const free = worn.flatMap((c, i) => (c === fewest ? [i] : []));
     const look = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
-    const me: Visitor = { id, look, met: false, past: false, p: null, w: null, away: false, win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
+    const me: Visitor = { id, look, met: false, past: false, p: null, w: null, away: false, b: '', win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
     server.serializeAttachment(me);
-    server.send(JSON.stringify({ t: 'hi', id, look, peers: here.filter((v) => v.met).map((v) => [v.id, v.look, v.p, v.w, v.away ? 1 : 0]) }));
+    server.send(JSON.stringify({ t: 'hi', id, look, peers: here.filter((v) => v.met).map((v) => [v.id, v.look, v.p, v.w, v.away ? 1 : 0, v.b]) }));
     if (here.some((v) => v.court >= 0)) server.send(this.lines());
     // someone's here: look in now and then for those gone quiet
     if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
@@ -282,6 +284,12 @@ export class Room extends DurableObject<Env> {
       if (me.away !== was) this.tell(JSON.stringify({ t: 'a', id: me.id, a: m.a }), ws);
       return;
     }
+    if ('b' in m) {
+      me.b = m.b;
+      ws.serializeAttachment(me);
+      this.tell(JSON.stringify({ t: 'b', id: me.id, b: m.b }), ws);
+      return;
+    }
     if ('m' in m) {
       // a few in a row, then one every so often
       const left = Math.min(CHAT_BURST, me.talk + (ms - me.talkAt) / 1000 / CHAT_EVERY);
@@ -298,7 +306,7 @@ export class Room extends DurableObject<Env> {
       Object.assign(me, { court: m.n, at: ms, match: '', over: 0 });
     } else if ('e' in m) {
       if (!me.match) return;
-      me.over = m.e ? 2 : 1;
+      me.over = m.e === 1 ? 2 : m.e === 0 ? 1 : 0;
     } else if (me.court < 0 || me.match) return;
     ws.serializeAttachment(me);
     if (me.court >= 0) await this.fill(me.court, 'g' in m);
