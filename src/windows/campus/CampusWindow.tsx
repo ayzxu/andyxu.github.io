@@ -1288,6 +1288,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     s.jet.equipped = false;
     setJetOn(false);
     s.keys.clear();
+    // (from the middle of the bay, even)
+    ashore(s);
     if (s.mode !== 'walk') switchMode('walk');
     else offWheel(s);
     setPanel(null);
