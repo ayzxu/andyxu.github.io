@@ -4,8 +4,8 @@
    you answers with Andy's engine (his repertoire, his mistakes, ~1900).
    This holds the game and says how it stands; the table draws it, the
    pieces carried by hand (ChessTable.tsx, chessPlay.ts). What's on screen
-   here is only a small card: who you're playing and what they said, whose
-   move it is, the last few moves, and the result when it's over. */
+   here is only a small card: whose move it is, what they said, and the
+   result when it's over; with a new game and the rest along the bottom. */
 
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Chess, type Move, type Square } from 'chess.js';
@@ -16,7 +16,7 @@ import { chessLive, publishChess } from '../../lib/chessLive';
 import type { ChessSound } from '../../lib/sounds';
 import { tablePlay } from './chessPlay';
 import type { Waiting } from './gotNext';
-import { lastMoves, PROMOTE, soundFor } from './chessRules';
+import { PROMOTE, soundFor } from './chessRules';
 import { Acts, TableCard } from './TableCard';
 import { useTableBoard } from './useTableBoard';
 
@@ -44,14 +44,13 @@ const settled = () =>
   });
 
 type Props = {
-  touch: boolean;
   onStand: () => void;
   /** the line for a game with somebody else on campus (null: there's nobody to be had, on this copy of the site), whether you're in it, and in or out of it */
   next: Waiting | null;
   waiting: boolean;
   onNext: () => void;
 };
-export default function TableChess({ touch, onStand, next, waiting, onNext }: Props) {
+export default function TableChess({ onStand, next, waiting, onNext }: Props) {
   const game = useRef(new Chess());
   const gameId = useRef(0);
   const { requestMove, thinking } = useAndyBot();
@@ -186,7 +185,6 @@ export default function TableChess({ touch, onStand, next, waiting, onNext }: Pr
   const line = !over && frozen ? FROZEN_LINE : (reaction?.line ?? null);
   const moveCount = Math.ceil(history.length / 2);
   const status = over ? (over.outcome === 'user' ? 'You beat the Regular' : over.outcome === 'andy' ? 'The Regular wins' : 'A draw') : frozen ? 'They’ve lost the thread' : yourMove ? (game.current.inCheck() ? 'Check. Your move' : 'Your move') : 'Thinking…';
-  const moves = lastMoves(history);
 
   const swapped = userColor === 'white' ? 'black' : 'white';
   const button = (label: string, onClick: () => void, first = false) => (
@@ -215,15 +213,12 @@ export default function TableChess({ touch, onStand, next, waiting, onNext }: Pr
     </Acts>
   );
   return (
-    <TableCard touch={touch} label="Chess at the table" where="The Regular · plays like Andy, ~1900" acts={acts}>
+    <TableCard label="Chess with the Regular, who plays like Andy (about 1900)" acts={acts}>
       <span className="campus-tablechess-status" aria-live="polite">
         {status}
       </span>
       {over && <span className="campus-table-note">{over.text} in {moveCount} move{moveCount === 1 ? '' : 's'}.</span>}
       {line && <span className="campus-tablechess-line">“{line}”</span>}
-      {moves && <span className="campus-race-hint campus-tablechess-moves">{moves}</span>}
-      {history.length === 0 && !over && <span className="campus-race-hint">Click a piece on the board, then where it goes.</span>}
-      {waiting && <span className="campus-race-hint">Everyone on campus can see. Play on till somebody joins you.</span>}
     </TableCard>
   );
 }

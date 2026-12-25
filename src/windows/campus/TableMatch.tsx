@@ -1,10 +1,10 @@
 /* TableMatch — chess at the stone table with somebody else on campus
    (chessNet.ts has the game): played on the table itself, as against the
-   Regular (TableChess.tsx). On screen: both clocks, whose move it is, the
-   last few moves, a draw to offer or answer, giving up (asked about first:
+   Regular (TableChess.tsx). On screen: both clocks, whose move it is,
+   a draw to offer or answer, giving up (asked about first:
    it's Esc, too), and how it ended, with another if you both want one. */
 
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { publishChess } from '../../lib/chessLive';
 import { playChessSound } from '../../lib/sounds';
 import { ChatButton } from './ChatLayer';
@@ -28,7 +28,7 @@ import {
   subscribeChessDuel,
   yourMove,
 } from './chessNet';
-import { lastMoves, PROMOTE, soundFor } from './chessRules';
+import { PROMOTE, soundFor } from './chessRules';
 import { nextVersion, subscribeNext } from './gotNext';
 import { Acts, TableCard } from './TableCard';
 import { useTableBoard } from './useTableBoard';
@@ -106,7 +106,7 @@ function useBackIn(gone: number | null) {
   return gone === null ? 0 : Math.max(0, Math.ceil(BACK_IN - (chessWires.now() - gone)));
 }
 
-export default function TableMatch({ touch, onStand, onRegular }: { touch: boolean; onStand: () => void; /** they've gone: play the one who's always here instead */ onRegular: () => void }) {
+export default function TableMatch({ onStand, onRegular }: { onStand: () => void; /** they've gone: play the one who's always here instead */ onRegular: () => void }) {
   useSyncExternalStore(subscribeChessDuel, chessDuelVersion);
   useSyncExternalStore(subscribeNext, nextVersion);
   const { game, name, colour, over, offer, gone, codes } = chessDuel;
@@ -166,7 +166,6 @@ export default function TableMatch({ touch, onStand, onRegular }: { touch: boole
   }, [live]);
 
   const back = useBackIn(live ? gone : null);
-  const moves = useMemo(() => lastMoves(count ? game.history() : []), [game, count]);
   const cutOff = chessCutOff();
   const status = over
     ? ending().title
@@ -188,7 +187,7 @@ export default function TableMatch({ touch, onStand, onRegular }: { touch: boole
       {label}
     </button>
   );
-  const talk = touch && <ChatButton className="mac-button" />;
+  const talk = <ChatButton className="mac-button" />;
   const acts = over ? (
     <Acts>
       {gone !== null ? (
@@ -233,7 +232,7 @@ export default function TableMatch({ touch, onStand, onRegular }: { touch: boole
     </>
   );
   return (
-    <TableCard touch={touch} label={`Chess with ${name}`} where={`Chess · ${EACH / 60} minutes each`} acts={acts}>
+    <TableCard label={`Chess with ${name}, ${EACH / 60} minutes each`} acts={acts}>
       <Clock who={1} name={name} colour={colour === 'white' ? 'black' : 'white'} on={live && !yours} />
       <Clock who={0} name="You" colour={colour} on={live && yours} />
       <span className="campus-tablechess-status" aria-live="polite">
@@ -246,8 +245,6 @@ export default function TableMatch({ touch, onStand, onRegular }: { touch: boole
         </span>
       )}
       {live && !cutOff && gone !== null && <span className="campus-table-note">The game’s yours in {back} s.</span>}
-      {moves && <span className="campus-race-hint campus-tablechess-moves">{moves}</span>}
-      {count < 2 && live && <span className="campus-race-hint">Click a piece on the board, then where it goes.</span>}
     </TableCard>
   );
 }

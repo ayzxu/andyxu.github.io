@@ -903,7 +903,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   });
   // sat at the table, focus may be anywhere (the board, the desktop): any
   // key skips the challenge, and Esc stands you up, wherever it's pressed
-  const standRef = useRef({ standUp, gotNext: () => {} });
+  const standRef = useRef({ standUp, gotNext: () => {}, full: () => {} });
   useEffect(() => {
     if (!seated) return;
     const onKey = (e: KeyboardEvent) => {
@@ -926,6 +926,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         e.preventDefault();
         openChat();
       } else if (e.code === 'KeyN' && !chessDuel.on) standRef.current.gotNext();
+      else if (e.code === FULL_KEY) standRef.current.full();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1351,7 +1352,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     else callNext(courtHere);
     focusView();
   };
-  standRef.current = { standUp, gotNext };
+  standRef.current = { standUp, gotNext, full: () => canFull && toggleFull() };
   const leaveHoops = () => {
     endMatch();
     endTennis();
@@ -2160,9 +2161,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const helpKey = `${muted ? `${keyLabel(MUTE_KEY)} unmute · ` : ''}${keyLabel(CONTROLS_KEY)} controls`;
   const hintParts = seated
     ? // (at the chess table: the mouse is the board's)
-      chessing
-      ? ['Enter talk', chessing === 'over' ? 'Esc stand up' : 'Esc resign']
-      : ['Esc stand up', hasLine('chess') && inLine !== 'chess' ? 'N play a person' : '']
+      // (and what else there is to do has a button)
+      [canFull && !full ? `${keyLabel(FULL_KEY)} full screen` : '']
     : mode === 'fly'
       ? [locked ? 'Move the mouse to turn and climb' : 'Click, then move the mouse to turn and climb', loose, helpKey, esc]
       : mode === 'ride'
@@ -2630,9 +2630,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           <Suspense fallback={<p className="campus-race campus-tablechess">Setting out the pieces…</p>}>
             {chessing ? (
               // (another match: set out afresh)
-              <TableMatch key={chessDuel.match} touch={touch} onStand={leaveChess} onRegular={playRegular} />
+              <TableMatch key={chessDuel.match} onStand={leaveChess} onRegular={playRegular} />
             ) : (
-              <TableChess touch={touch} onStand={standUp} next={nextHere} waiting={inLine === 'chess'} onNext={gotNext} />
+              <TableChess onStand={standUp} next={nextHere} waiting={inLine === 'chess'} onNext={gotNext} />
             )}
           </Suspense>
         )}

@@ -646,27 +646,42 @@ const JOLT: Record<CaptureStyle, number> = { knock: 0.15, slide: 0.35, stomp: 0.
 export const SEAT_FOV = 30;
 /** How much of the table has to be in the view (m): the board and its border top to bottom, and the taken pieces either side of it */
 const SEE_DEEP = 0.8;
+/** and with the two of you as well, from their head to your shoulders, looking this much their side of the middle of the board */
+const SEE_BOTH = 1.5;
+const TOWARD = 0.1;
 /** How far from straight down the view's tipped, from your side (rad) */
 export const SEAT_TIP = 0.4;
 const SEE_WIDE = 0.98;
 
 /**
  * Where the view is from, sat at the table, for a view this shape (width
- * over height): `up` metres over the table top and `back` toward your
- * seat (it's tipped a little from your side), looking at the middle of
- * the board moved `aside` to your left (so the board's right of the
- * middle in a wide view, clear of the card). High enough that the whole
- * board, and what's been taken beside it, is in the view whatever its
- * shape. `punch`: 0 … 1, in on the board.
+ * over height): `up` metres over the table top and `back` toward your seat
+ * (it's tipped a little from your side) from what it's looking at, which is
+ * `ahead` of the middle of the board, toward them. The board's in the
+ * middle of the picture with the two of you either end of it, whatever the
+ * shape: a phone held upright sees that much anyway, and more. `covered`:
+ * how much of the top of the picture there's something over (the title bar).
+ *
+ * `close`: there isn't the height for that (a phone on its side), so it's
+ * the board alone, moved `aside` to your left to be clear of the card.
+ * `punch`: 0 … 1, in on the board.
  */
-export function seatView(aspect: number, punch = 0): { up: number; back: number; aside: number } {
+export function seatView(aspect: number, punch = 0, covered = 0, close = false): { up: number; back: number; aside: number; ahead: number } {
   const t = Math.tan((SEAT_FOV * Math.PI) / 360);
-  const far = Math.max(SEE_DEEP / (2 * t), SEE_WIDE / (2 * t * Math.max(0.3, aspect))) * (1 - 0.14 * punch);
+  const wide = SEE_WIDE / Math.max(0.3, aspect);
+  const deep = close ? SEE_DEEP : SEE_BOTH / (1 - covered);
+  const tall = Math.max(deep, wide) * (1 - 0.14 * punch);
+  const far = tall / (2 * t);
   // (tipped 23° from straight down: enough to tell a bishop from a pawn by its side, not so much your own head's in the way)
   const tip = SEAT_TIP;
   // what's spare either side of the table in a wide view, half of it given to the card's side
-  const spare = 2 * t * far * aspect - SEE_WIDE;
-  return { up: far * Math.cos(tip), back: far * Math.sin(tip), aside: Math.max(0, Math.min(0.34, spare * 0.42)) };
+  const spare = tall * aspect - SEE_WIDE;
+  return {
+    up: far * Math.cos(tip),
+    back: far * Math.sin(tip),
+    aside: close ? Math.max(0, Math.min(0.34, spare * 0.42)) : 0,
+    ahead: close || wide > deep ? 0 : TOWARD + (tall * covered) / 2,
+  };
 }
 
 /* --- The table's state ------------------------------------------------------ */

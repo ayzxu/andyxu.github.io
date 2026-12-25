@@ -20,10 +20,3 @@ export const PROMOTE: { piece: 'q' | 'r' | 'b' | 'n'; label: string }[] = [
   { piece: 'b', label: 'Bishop' },
   { piece: 'n', label: 'Knight' },
 ];
-
-/** The last three moves each, numbered */
-export function lastMoves(history: string[]): string {
-  const rows: string[] = [];
-  for (let i = Math.max(0, Math.floor((history.length - 1) / 2) - 2) * 2; i < history.length; i += 2) rows.push(`${i / 2 + 1}. ${history[i]}${history[i + 1] ? ` ${history[i + 1]}` : ''}`);
-  return rows.join('  ');
-}
