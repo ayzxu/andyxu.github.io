@@ -765,6 +765,19 @@
   font-family: var(--m-font);
 }
 
+:root[data-theme="modern"] .campus-chessclock {
+  border: 0;
+  border-radius: 9px;
+}
+
+:root[data-theme="modern"] .campus-chessclock[data-on] {
+  background: rgba(0, 0, 0, 0.1);
+}
+
+:root[data-theme="modern"] .campus-chessclock > b {
+  font-weight: 650;
+}
+
 :root[data-theme="modern"] :is(.campus-race-time, .campus-race-final) {
   font-family: var(--m-font);
   font-size: 30px;

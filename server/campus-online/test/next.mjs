@@ -29,7 +29,8 @@ async function visit() {
     v.heard.splice(0, heard.length, ...heard.filter((m) => m.t !== 'next'));
     return last?.c.find((l) => l[0] === court)?.slice(1) ?? [[], []];
   };
-  v.id = (await v.next('hi')).id;
+  v.hi = await v.next('hi');
+  v.id = v.hi.id;
   return v;
 }
 
@@ -55,6 +56,15 @@ async function main() {
   a.say({ e: 1 });
   b.say({ e: 0 });
   assert.deepEqual(await e.line(PENALTY), [[], [a.id, b.id]]);
+  // they're having another: nobody's brought on in the middle of it
+  for (const v of [a, b]) v.say({ e: -1 });
+  await sleep(60);
+  c.say({ n: PENALTY });
+  assert.deepEqual(await e.line(PENALTY), [[c.id], [a.id, b.id]]);
+  c.say({ n: -1 });
+  a.say({ e: 1 });
+  b.say({ e: 0 });
+  assert.deepEqual(await e.line(PENALTY), [[], [a.id, b.id]]);
   // someone's got next: the winner stays on, the loser's behind them in line
   c.say({ n: PENALTY });
   const gc = await c.next('go');
@@ -75,6 +85,22 @@ async function main() {
   assert.deepEqual(await a.line(PENALTY), [[], [a.id, c.id]]);
   c.ws.close();
   assert.deepEqual(await a.line(PENALTY), [[], [a.id]]);
+  // two at the chess table: everyone else sees the board, and whoever comes along later; till they're done
+  const board = (n) => `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN${n} b 1`;
+  d.say({ b: board('R') });
+  d.say({ b: board('1') });
+  for (const w of ['R', '1']) assert.deepEqual(await e.next('b'), { t: 'b', id: d.id, b: board(w) });
+  assert.equal(d.heard.some((m) => m.t === 'b'), false);
+  const boards = async () => {
+    const v = await visit();
+    const hi = v.hi.peers.find((p) => p[0] === d.id);
+    v.ws.close();
+    return hi[5];
+  };
+  assert.equal(await boards(), board('1'));
+  d.say({ b: '' });
+  assert.equal((await e.next('b')).b, '');
+  assert.equal(await boards(), '');
   // and nonsense is shown out
   let closed = 0;
   b.ws.onclose = (x) => (closed = x.code);

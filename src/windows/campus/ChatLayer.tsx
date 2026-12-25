@@ -8,13 +8,13 @@ import { ghostOf } from './ghosts';
 import { campusRoom } from './gotNext';
 import { CHAT_MOST } from './onlineProtocol';
 
-/** `others`: whether you want to see what anybody else says (`aloud`: and nothing else on screen's reading it out); `onDone`: the box is away, and the keys are the game's again */
-export function ChatLayer({ others, aloud, touch, onDone }: { others: boolean; aloud: boolean; touch: boolean; onDone: () => void }) {
+/** `others`: whether you want to see what anybody else says (`aloud`: and nothing else on screen's reading it out); `overhead`: whether what's said goes over people's heads (not at the chess table, where they're out of the picture and it'd be over the board: it's down the side); `onDone`: the box is away, and the keys are the game's again */
+export function ChatLayer({ others, aloud, overhead, touch, onDone }: { others: boolean; aloud: boolean; overhead: boolean; touch: boolean; onDone: () => void }) {
   useSyncExternalStore(subscribeChat, chatVersion);
-  const speaking = [...new Set([...chat.said.map((s) => s.id), ...chat.writing])].filter((id) => id !== YOU && others);
+  const speaking = [...new Set([...chat.said.map((s) => s.id), ...chat.writing])].filter((id) => id !== YOU && others && overhead);
   const theirs = chat.said.filter((s) => s.id !== YOU);
   const latest = theirs[theirs.length - 1];
-  const yours = chat.said.filter((s) => s.id === YOU);
+  const yours = overhead ? chat.said.filter((s) => s.id === YOU) : [];
   const nameOf = (id: number) => {
     const { name } = ghostOf(chat.said.find((s) => s.id === id)?.look ?? campusRoom?.peers.get(id)?.look ?? 0);
     return `${name} ghost`;

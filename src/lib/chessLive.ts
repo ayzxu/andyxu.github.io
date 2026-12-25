@@ -33,6 +33,9 @@ export const chessLive = {
   version: 0,
   /** the side the visitor plays (Andy plays the other) */
   userColor: 'white' as 'white' | 'black',
+  /** which of the table's two seats you play from (world.ts, CHESS_SEAT), and whether you're sat in it */
+  side: 1 as 1 | -1,
+  sat: false,
   state: QUIET,
   marks: { selected: null, targets: [] } as ChessMarks,
   /** a square of the table's board was clicked (set by whoever's running a game there) */

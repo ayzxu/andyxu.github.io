@@ -78,6 +78,7 @@ import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure,
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
+import { pondering } from './chessNet';
 import { HumanCrowd, limbsOf, loadHumans, withHair, type HumanSet } from './humans';
 import { FITS, HAIRS, type Baked, type Closet } from './closet';
 import { airSteer, HOP_WINDOW, strafeGain } from './hop';
@@ -1594,6 +1595,7 @@ function Runner({
   const { camera } = useThree();
   // a move of yours at the chess table: the reach out to the board
   const seatMood = useRef(seated());
+  const pondered = useRef(0);
   // the same MakeHuman bodies as the people, once they're here: yours is
   // the outfit the closet picked, under the hair it picked
   const [people, setPeople] = useState<HumanSet | null>(null);
@@ -1719,7 +1721,9 @@ function Runner({
       stepTable(state.clock.elapsedTime, dt, still, landedSound);
       rig.root.position.set(s.seat.x, groundAt(s.seat.x, s.seat.z) + SEAT_HIPS, s.seat.z);
       rig.root.rotation.set(0, s.seat.facing + Math.PI, 0);
-      poseAtTable(rig, anim.current, dt, 'user', 0, seatMood.current);
+      // (your chin on your hand, while somebody waits for you to move)
+      pondered.current += ((pondering() ? 1 : 0) - pondered.current) * Math.min(1, dt * 3);
+      poseAtTable(rig, anim.current, dt, 'user', pondered.current, seatMood.current);
       posed('table', 0.5);
       return;
     }

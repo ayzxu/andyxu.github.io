@@ -19,6 +19,8 @@ import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { WingTrail } from './wingTrail';
 import { clearedAt } from './keepOff';
 import { campusRoom, playingWith } from './gotNext';
+import { chessDuel } from './chessNet';
+import { CHESS_TABLE } from './world';
 import type { Peer } from './online';
 import { arena } from './arena';
 import { SIZE } from './ballPhysics';
@@ -46,6 +48,8 @@ const LOD_MID = 50;
 const DRAW = 600;
 /** over their head, from the neck (m) */
 const OVER = 0.52;
+/** how near the chess table is in the way of whoever's playing on it (m) */
+const ROUND_TABLE = 1.6;
 
 /** What each sort of ball's drawn as: how big, and its colour (the last's a football: kicking.ts) */
 const BALL_LOOK: [number, string][] = [
@@ -205,7 +209,9 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
       const { pose, rig } = v;
       const here = online.play(p.id, pose);
       // (nobody on ground a game's cleared for itself; nor anyone you're playing: they're there already, as its player)
-      const visible = here && !clearedAt(pose.x, pose.z) && !(arena.on && playingWith(p.id));
+      // (and sat at the chess table, nobody's round it but whoever you're playing)
+      const inTheWay = !!s?.seat && !!CHESS_TABLE && !(chessDuel.on && playingWith(p.id)) && Math.hypot(pose.x - CHESS_TABLE.x, pose.z - CHESS_TABLE.z) < ROUND_TABLE;
+      const visible = here && !clearedAt(pose.x, pose.z) && !(arena.on && playingWith(p.id)) && !inTheWay;
       writing(p.id, here && (pose.flags & HAS.typing) !== 0);
       if (crowd) dress(v, p, crowd, map);
       const far = here ? camera.position.distanceTo(at.set(pose.x, pose.y, pose.z)) : Infinity;
@@ -223,9 +229,9 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
         heads.set(p.id, h);
         if (visible && mapBlips.open) mapBlips.others.push({ x: pose.x, z: pose.z });
         // (their light: not over a game you're in)
-        if (visible && !arena.on) placeLight(v.light, h.x, h.y + 0.3, h.z, far, tall);
+        if (visible && !arena.on && !s?.seat) placeLight(v.light, h.x, h.y + 0.3, h.z, far, tall);
         else v.light.visible = false;
-        if (visible && p.away && !arena.on) placeAfk(v.afk, h.x, h.y - 0.1, h.z, far, tall);
+        if (visible && p.away && !arena.on && !s?.seat) placeAfk(v.afk, h.x, h.y - 0.1, h.z, far, tall);
         else v.afk.visible = false;
         if (p.track.threw(pose) && visible) othersThrows.push({ ...pose.thrown });
       } else v.light.visible = v.afk.visible = false;

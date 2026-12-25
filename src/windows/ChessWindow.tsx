@@ -28,7 +28,7 @@ import {
   downloadCard,
   shareOrDownloadCard,
 } from '../lib/chessCard';
-import { publishChess } from '../lib/chessLive';
+import { chessLive, publishChess } from '../lib/chessLive';
 import { isEditable, keyAction, plyLabel, shownPly, stepView, type ReplayAction } from '../chess/replay';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -309,8 +309,10 @@ export default function ChessWindow() {
 
   const [userColor, setUserColor] = useState<UserColor>('white');
   const [fen, setFen] = useState(START_FEN);
-  // the campus's chess table shows this game
-  useEffect(() => publishChess(fen, userColor), [fen, userColor]);
+  // the campus's chess table shows this game (unless you're sat at it, playing another)
+  useEffect(() => {
+    if (!chessLive.sat) publishChess(fen, userColor);
+  }, [fen, userColor]);
   const [history, setHistory] = useState<string[]>([]);
   const [status, setStatus] = useState<Status>({ kind: 'playing' });
   const [selected, setSelected] = useState<Square | null>(null);

@@ -687,6 +687,8 @@ export const tablePlay = {
   /** the position's version last taken in, and the frame last stepped */
   seen: -1,
   frame: -1,
+  /** it's been won, or lost */
+  over: false,
   /** 0 … 1: the view pushed in on the board (something taken, or it's over) */
   punch: 0,
   /** 0 … 1: the view shaken by a piece landing hard (dies away at once) */
@@ -750,6 +752,10 @@ export function stepTable(frame: number, dt: number, still: boolean, sound?: (na
   }
   T.since += dt;
   T.jolt *= Math.exp(-dt * 9);
+  // (given up, or out of time: the king goes over now, not when the last move landed)
+  const ended = chessLive.state.over !== null;
+  if (ended && !T.over && !T.anim && T.since > TOPPLE_AFTER) T.since = 0;
+  T.over = ended;
   // the view comes in on a capture as it lands, and stays in when it's over
   const over = chessLive.state.over !== null && T.since > 0.2 && T.since < 6;
   const taking = !!a && !!a.move.captured && a.t > a.contact - 0.15 && a.t < a.contact + 0.5;

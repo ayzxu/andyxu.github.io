@@ -27,8 +27,9 @@ export class SquadLink extends DuelLink {
   me4: Seat = 0;
   here: boolean[] = [];
   game4 = -1;
-  /** who's asked for another */
+  /** who's asked for another (you, that is); and whether any of the rest have */
   again = new Set<number>();
+  wanted = false;
   /** each one's own time to the room and back (s), as they've said */
   private readonly far: number[] = [0.06, 0.06, 0.06, 0.06];
   private readonly squad: SquadGame;
@@ -43,7 +44,7 @@ export class SquadLink extends DuelLink {
   sit(code: string, seat: Seat) {
     this.here = [];
     this.game4 = -1;
-    this.again.clear();
+    this.forget();
     this.me4 = seat;
     this.place = `&n=${PLACES}&as=${seat}`;
     this.join(code, seat === 0);
@@ -63,6 +64,10 @@ export class SquadLink extends DuelLink {
   trip(seat: Seat): number {
     return seat === this.me4 ? this.rtt : this.far[seat];
   }
+  private forget() {
+    this.again.clear();
+    this.wanted = false;
+  }
   askAgain() {
     this.again.add(this.me4);
     this.send({ t: 'again' });
@@ -75,7 +80,7 @@ export class SquadLink extends DuelLink {
         this.tries = 0;
         this.me4 = m.me;
         this.here = m.here;
-        if (m.game !== this.game4) this.again.clear();
+        if (m.game !== this.game4) this.forget();
         this.game4 = m.game;
         this.set('on');
         this.squad.who(m.here, this.runs, m.game);
@@ -89,6 +94,7 @@ export class SquadLink extends DuelLink {
         return;
       }
       case 'again':
+        this.wanted = true;
         this.squad.changed();
         return;
       case 'full':

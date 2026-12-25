@@ -31,7 +31,14 @@ describe('what the room accepts', () => {
     expect(readFromVisitor('{"n":-1}')).toEqual({ n: -1 });
     expect(readFromVisitor('{"g":1}')).toEqual({ g: 1 });
     expect(readFromVisitor('{"e":0}')).toEqual({ e: 0 });
+    expect(readFromVisitor('{"e":-1}')).toEqual({ e: -1 });
     for (const bad of ['{"n":99}', '{"n":1.5}', '{"n":"1"}', '{"g":2}', '{"e":2}', '{}']) expect(readFromVisitor(bad), bad).toBeNull();
+    // (the chessboard: eight rows of pieces, whose move it is, and who's in which seat; or put away)
+    for (const b of ['', 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b 1', '4k3/8/8/8/8/8/4P3/4K3 w 0']) {
+      expect(readFromVisitor(JSON.stringify({ b }))).toEqual({ b });
+      expect(readFromRoom(JSON.stringify({ t: 'b', id: 3, b }))).toEqual({ t: 'b', id: 3, b });
+    }
+    for (const b of ['hello', '8/8/8/8/8/8/8 w 1', '8/8/8/8/8/8/8/8 x 1', '8/8/8/8/8/8/8/9 w 1', '8/8/8/8/8/8/8/8 w 2', '8/8/8/8/8/8/8/8/8 w 1', 7, null, `${'11111111/'.repeat(8)} w 1`]) expect(readFromVisitor(JSON.stringify({ b })), String(b)).toBeNull();
   });
 
   it('checks what the room says', () => {
@@ -293,6 +300,58 @@ describe('online play', () => {
     online.matchOver(true);
     online.callNext(-1);
     expect(sockets[1].sent.slice(1)).toEqual(['{"e":1}', '{"n":-1}']);
+  });
+
+  it('cut off from the room in the middle of a match, is back without getting in line for the next', () => {
+    let playing = false;
+    const socks: FakeSocket[] = [];
+    const waits: (() => void)[] = [];
+    const online = new CampusOnline({
+      url: 'https://campus.example',
+      open: (u) => (socks.push(new FakeSocket(u)), socks[socks.length - 1]),
+      later: (f) => (waits.push(f), () => {}),
+      random: () => 0,
+      busy: () => playing,
+    });
+    const last = () => socks[socks.length - 1];
+    const hi = () => {
+      last().open();
+      last().say({ t: 'hi', id: 7, look: 2, peers: [] });
+    };
+    online.start();
+    hi();
+    online.callNext(5);
+    online.board('4k3/8/8/8/8/8/4P3/4K3 w 1');
+    playing = true;
+    last().drop();
+    waits.pop()!();
+    hi();
+    // (the board's still there for everyone to see)
+    expect(last().sent).toEqual(['{"b":"4k3/8/8/8/8/8/4P3/4K3 w 1"}']);
+    // nor on coming back to the page
+    online.away(newPose());
+    online.away(null);
+    expect(last().sent.some((m) => m.includes('"n"'))).toBe(false);
+    // it's done with: and so you're back in it, dropped or not
+    playing = false;
+    online.board('');
+    last().drop();
+    waits.pop()!();
+    hi();
+    expect(last().sent).toEqual(['{"n":5}']);
+  });
+
+  it('knows how the chessboard stands, of whoever’s playing on it', () => {
+    const ws = new FakeSocket('');
+    const online = new CampusOnline({ url: 'https://campus.example', open: () => ws, later: () => () => {} });
+    online.start();
+    ws.open();
+    const board = '4k3/8/8/8/8/8/4P3/4K3 w 0';
+    ws.say({ t: 'hi', id: 7, look: 2, peers: [[3, 1, null, null, 0, board], [4, 0, null, null, 0]] });
+    expect([3, 4].map((id) => online.peers.get(id)!.board)).toEqual([board, '']);
+    ws.say({ t: 'b', id: 4, b: board });
+    ws.say({ t: 'b', id: 3, b: '' });
+    expect([3, 4].map((id) => online.peers.get(id)!.board)).toEqual(['', board]);
   });
 
   it('tries the next room when one is full, and rests when all are', () => {

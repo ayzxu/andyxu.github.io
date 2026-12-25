@@ -7,35 +7,29 @@
    here is only a small card: who you're playing and what they said, whose
    move it is, the last few moves, and the result when it's over. */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Chess, type Move, type Square } from 'chess.js';
 import { useAndyBot } from '../../chess/useAndyBot';
 import type { EngineResult } from '../../chess/engine/types';
 import { FROZEN_LINE, reactToAndyMove, reactToUserMove, say, type Reaction } from '../../chess/andyMood';
-import { chessLive, markChess, publishChess } from '../../lib/chessLive';
+import { chessLive, publishChess } from '../../lib/chessLive';
 import type { ChessSound } from '../../lib/sounds';
 import { tablePlay } from './chessPlay';
+import type { Waiting } from './gotNext';
+import { lastMoves, PROMOTE, soundFor } from './chessRules';
+import { Acts, TableCard } from './TableCard';
+import { useTableBoard } from './useTableBoard';
 
 type UserColor = 'white' | 'black';
 type Outcome = 'andy' | 'user' | 'draw';
-
-/** The clip for a move just played (as Andy Chess picks it): `g` already has the move */
-function soundFor(move: Move, g: Chess, byUser: boolean): ChessSound {
-  if (g.isGameOver()) return 'game-end';
-  if (g.inCheck()) return 'move-check';
-  if (move.promotion) return 'promote';
-  if (move.flags.includes('k') || move.flags.includes('q')) return 'castle';
-  if (move.flags.includes('c') || move.flags.includes('e')) return 'capture';
-  return byUser ? 'move-self' : 'move-opponent';
-}
 
 function outcomeOf(g: Chess, userColor: UserColor): Outcome {
   if (!g.isCheckmate()) return 'draw';
   return (g.turn() === 'w' ? 'white' : 'black') === userColor ? 'andy' : 'user';
 }
 
-function resultLine(g: Chess, outcome: Outcome): string {
-  if (g.isCheckmate()) return outcome === 'user' ? 'Checkmate. You win' : 'Checkmate';
+function resultLine(g: Chess): string {
+  if (g.isCheckmate()) return 'Checkmate';
   if (g.isStalemate()) return 'Stalemate';
   if (g.isInsufficientMaterial()) return 'Draw: not enough left to mate';
   if (g.isThreefoldRepetition()) return 'Draw by repetition';
@@ -49,14 +43,15 @@ const settled = () =>
     look();
   });
 
-const PROMOTE: { piece: 'q' | 'r' | 'b' | 'n'; label: string }[] = [
-  { piece: 'q', label: 'Queen' },
-  { piece: 'r', label: 'Rook' },
-  { piece: 'b', label: 'Bishop' },
-  { piece: 'n', label: 'Knight' },
-];
-
-export default function TableChess({ touch, onStand }: { touch: boolean; onStand: () => void }) {
+type Props = {
+  touch: boolean;
+  onStand: () => void;
+  /** the line for a game with somebody else on campus (null: there's nobody to be had, on this copy of the site), whether you're in it, and in or out of it */
+  next: Waiting | null;
+  waiting: boolean;
+  onNext: () => void;
+};
+export default function TableChess({ touch, onStand, next, waiting, onNext }: Props) {
   const game = useRef(new Chess());
   const gameId = useRef(0);
   const { requestMove, thinking } = useAndyBot();
@@ -64,8 +59,6 @@ export default function TableChess({ touch, onStand }: { touch: boolean; onStand
   const [fen, setFen] = useState(() => game.current.fen());
   const [history, setHistory] = useState<string[]>([]);
   const [over, setOver] = useState<{ outcome: Outcome; text: string } | null>(null);
-  const [selected, setSelected] = useState<Square | null>(null);
-  const [promoting, setPromoting] = useState<{ from: Square; to: Square } | null>(null);
   const [reaction, setReaction] = useState<Reaction | null>(null);
   const [frozen, setFrozen] = useState(false);
   /** the clip for the move that made the position (the table plays it as the piece lands) */
@@ -73,6 +66,8 @@ export default function TableChess({ touch, onStand }: { touch: boolean; onStand
   const prevEval = useRef<number | null>(null);
   const book = useRef<'none' | 'in' | 'left'>('none');
   const spoke = useRef(false);
+  /** (put down whatever was picked up: useTableBoard's, below) */
+  const clearRef = useRef(() => {});
 
   const mood = over ? (over.outcome === 'andy' ? 'win' : over.outcome === 'user' ? 'loss' : 'draw') : frozen ? 'frozen' : thinking ? (reaction?.mood === 'sweating' ? 'sweating' : 'thinking') : (reaction?.mood ?? 'idle');
   // the table shows this game
@@ -87,7 +82,7 @@ export default function TableChess({ touch, onStand }: { touch: boolean; onStand
       setHistory(g.history());
       if (g.isGameOver()) {
         const outcome = outcomeOf(g, color);
-        setOver({ outcome, text: resultLine(g, outcome) });
+        setOver({ outcome, text: resultLine(g) });
         setReaction({ mood: 'idle', line: say(outcome === 'andy' ? 'win' : outcome === 'user' ? 'loss' : 'draw') });
       }
     },
@@ -147,8 +142,7 @@ export default function TableChess({ touch, onStand }: { touch: boolean; onStand
       book.current = 'none';
       spoke.current = false;
       setUserColor(color);
-      setSelected(null);
-      setPromoting(null);
+      clearRef.current();
       setFrozen(false);
       setOver(null);
       setFen(game.current.fen());
@@ -174,8 +168,6 @@ export default function TableChess({ touch, onStand }: { touch: boolean; onStand
         return;
       }
       sound.current = soundFor(mv, g, true);
-      setSelected(null);
-      setPromoting(null);
       if (!g.isGameOver()) {
         const next = reactToUserMove(mv, g);
         spoke.current = next.line !== null;
@@ -187,107 +179,51 @@ export default function TableChess({ touch, onStand }: { touch: boolean; onStand
     [askAndy, sync, userColor],
   );
 
-  // a square of the table's board, clicked: pick a piece up, or put it down
-  const pick = useCallback(
-    (name: string) => {
-      const g = game.current;
-      const sq = name as Square;
-      if (over || promoting || (g.turn() === 'w' ? 'white' : 'black') !== userColor) return;
-      const here = g.get(sq);
-      const own = !!here && (here.color === 'w' ? 'white' : 'black') === userColor;
-      if (selected) {
-        const moves = g.moves({ square: selected, verbose: true }).filter((m) => m.to === sq);
-        if (moves.length) {
-          if (moves.some((m) => m.promotion)) setPromoting({ from: selected, to: sq });
-          else play(selected, sq);
-          return;
-        }
-      }
-      setSelected(own && sq !== selected ? sq : null);
-    },
-    [over, promoting, selected, userColor, play],
-  );
-  useEffect(() => {
-    chessLive.pick = pick;
-    return () => {
-      chessLive.pick = null;
-    };
-  }, [pick]);
-  // what's marked on the board: the piece in hand, and where it can go
-  useEffect(() => {
-    const g = game.current;
-    markChess({
-      selected,
-      targets: selected ? g.moves({ square: selected, verbose: true }).map((m) => ({ square: m.to, capture: m.flags.includes('c') || m.flags.includes('e') })) : [],
-    });
-    return () => markChess({ selected: null, targets: [] });
-  }, [selected, fen]);
-
   const yourMove = !over && (game.current.turn() === 'w' ? 'white' : 'black') === userColor;
-  const line = !over && frozen ? FROZEN_LINE : (reaction?.line ?? null);
-  const status = over ? over.text : frozen ? 'They’ve lost the thread' : yourMove ? (game.current.inCheck() ? 'Check. Your move' : 'Your move') : 'Thinking…';
-  // the last three moves each
-  const rows: string[] = [];
-  for (let i = Math.max(0, Math.floor((history.length - 1) / 2) - 2) * 2; i < history.length; i += 2) rows.push(`${i / 2 + 1}. ${history[i]}${history[i + 1] ? ` ${history[i + 1]}` : ''}`);
+  const { promoting, promote, clear } = useTableBoard(game.current, fen, userColor, yourMove, play);
+  clearRef.current = clear;
 
+  const line = !over && frozen ? FROZEN_LINE : (reaction?.line ?? null);
+  const moveCount = Math.ceil(history.length / 2);
+  const status = over ? (over.outcome === 'user' ? 'You beat the Regular' : over.outcome === 'andy' ? 'The Regular wins' : 'A draw') : frozen ? 'They’ve lost the thread' : yourMove ? (game.current.inCheck() ? 'Check. Your move' : 'Your move') : 'Thinking…';
+  const moves = lastMoves(history);
+
+  const swapped = userColor === 'white' ? 'black' : 'white';
+  const button = (label: string, onClick: () => void, first = false) => (
+    <button type="button" className={`mac-button${first ? ' default' : ''}`} onClick={onClick}>
+      {label}
+    </button>
+  );
+  const person = next && (
+    <button type="button" className={`mac-button${next.waiting > 0 && !waiting ? ' default' : ''}`} aria-pressed={waiting} onClick={onNext}>
+      {waiting ? 'In line for a person' : next.waiting > 0 ? 'Play whoever’s waiting' : 'Play a person'}
+    </button>
+  );
+  const acts = promoting ? (
+    <Acts ask="Promote to">{PROMOTE.map((p) => <Fragment key={p.piece}>{button(p.label, () => promote(p.piece), p.piece === 'q')}</Fragment>)}</Acts>
+  ) : (
+    <Acts>
+      {frozen &&
+        !over &&
+        button('Nudge them', () => {
+          setFrozen(false);
+          void askAndy(userColor);
+        })}
+      {button(over ? 'Rematch' : `New game as ${swapped === 'white' ? 'White' : 'Black'}`, () => newGame(swapped), !!over)}
+      {person}
+      {button('Stand up', onStand)}
+    </Acts>
+  );
   return (
-    <>
-      <div className="campus-race campus-tablechess" role="group" aria-label="Chess at the table">
-        <span className="campus-race-where">The Regular · plays like Andy, ~1900</span>
-        <span className="campus-tablechess-status" aria-live="polite">
-          {status}
-        </span>
-        {line && <span className="campus-tablechess-line">“{line}”</span>}
-        {rows.length > 0 && <span className="campus-race-hint campus-tablechess-moves">{rows.join('  ')}</span>}
-        {history.length === 0 && !over && (
-          <span className="campus-race-hint">{touch ? 'Tap a piece on the board, then where it goes.' : 'Click a piece on the board, then where it goes. Esc stands you up.'}</span>
-        )}
-        {promoting && (
-          <span className="campus-tablechess-promote" role="group" aria-label="Promote to">
-            {PROMOTE.map((p) => (
-              <button key={p.piece} type="button" className="mac-button" onClick={() => play(promoting.from, promoting.to, p.piece)}>
-                {p.label}
-              </button>
-            ))}
-          </span>
-        )}
-        <span className="campus-tablechess-buttons">
-          {frozen && !over && (
-            <button
-              type="button"
-              className="mac-button"
-              onClick={() => {
-                setFrozen(false);
-                void askAndy(userColor);
-              }}
-            >
-              Nudge them
-            </button>
-          )}
-          <button type="button" className="mac-button" onClick={() => newGame(userColor === 'white' ? 'black' : 'white')}>
-            New game as {userColor === 'white' ? 'Black' : 'White'}
-          </button>
-          <button type="button" className="mac-button" onClick={onStand}>
-            Stand up
-          </button>
-        </span>
-      </div>
-      {over && (
-        <div className="campus-panel campus-race-done campus-tablechess-done" role="dialog" aria-label="Chess result">
-          <p className="campus-panel-title">{over.outcome === 'user' ? 'You beat the Regular' : over.outcome === 'andy' ? 'The Regular wins' : 'A draw'}</p>
-          <p className="campus-race-note">
-            {over.text} in {Math.ceil(history.length / 2)} moves.
-          </p>
-          <div className="campus-race-buttons">
-            <button type="button" className="mac-button default" onClick={() => newGame(userColor === 'white' ? 'black' : 'white')}>
-              Rematch
-            </button>
-            <button type="button" className="mac-button" onClick={onStand}>
-              Stand up
-            </button>
-          </div>
-        </div>
-      )}
-    </>
+    <TableCard touch={touch} label="Chess at the table" where="The Regular · plays like Andy, ~1900" acts={acts}>
+      <span className="campus-tablechess-status" aria-live="polite">
+        {status}
+      </span>
+      {over && <span className="campus-table-note">{over.text} in {moveCount} move{moveCount === 1 ? '' : 's'}.</span>}
+      {line && <span className="campus-tablechess-line">“{line}”</span>}
+      {moves && <span className="campus-race-hint campus-tablechess-moves">{moves}</span>}
+      {history.length === 0 && !over && <span className="campus-race-hint">Click a piece on the board, then where it goes.</span>}
+      {waiting && <span className="campus-race-hint">Everyone on campus can see. Play on till somebody joins you.</span>}
+    </TableCard>
   );
 }

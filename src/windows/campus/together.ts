@@ -8,7 +8,7 @@
    one of you runs what's nobody's. */
 
 import { getReady } from './friend';
-import { matchOver, neverMind, nextChanged, playedBy } from './gotNext';
+import { matchOn, matchOver, neverMind, nextChanged, playedBy } from './gotNext';
 import { SquadLink } from './squad';
 import type { DuelOptions } from './duel';
 import type { Court } from './onlineProtocol';
@@ -61,6 +61,8 @@ type Options = {
   options?: DuelOptions;
   ready?: () => void;
   over?: (won: boolean) => void;
+  /** it was over, and you're having another */
+  on?: () => void;
   out?: () => void;
   changed?: () => void;
   later?: (f: () => void, s: number) => () => void;
@@ -79,6 +81,7 @@ export function makeTogether(game: TeamGame, o: Options = {}) {
   let which = 0;
   let late: (() => void) | null = null;
   let ending: (() => void) | null = null;
+  let told = false;
   let hurried = false;
 
   const link: SquadLink = new SquadLink(
@@ -99,7 +102,11 @@ export function makeTogether(game: TeamGame, o: Options = {}) {
       hear: (d, by, ago) => {
         if (net) game.hear(d, PLACE[by], ago);
       },
-      lost: () => leave(),
+      // (out of the line with it: the room would have you playing till you said otherwise)
+      lost: () => {
+        leave();
+        o.out?.();
+      },
       changed: () => o.changed?.(),
     },
     o.options,
@@ -132,6 +139,7 @@ export function makeTogether(game: TeamGame, o: Options = {}) {
     late?.();
     ending?.();
     late = ending = null;
+    told = false;
     link.leave();
     if (!net) return;
     net = null;
@@ -149,7 +157,13 @@ export function makeTogether(game: TeamGame, o: Options = {}) {
     if (game.won() === null) {
       ending?.();
       ending = null;
-    } else ending ??= later(() => o.over?.(game.won() === true), TAKE_IT_IN);
+      if (told) o.on?.();
+      told = false;
+    } else
+      ending ??= later(() => {
+        told = true;
+        o.over?.(game.won() === true);
+      }, TAKE_IT_IN);
   });
   return {
     link,
@@ -170,8 +184,8 @@ export function makeTogether(game: TeamGame, o: Options = {}) {
 export type Together = ReturnType<typeof makeTogether>;
 
 /** This court's game is played so */
-export function playTogether(court: Court, game: TeamGame): Together {
-  const t = makeTogether(game, { ready: getReady, over: matchOver, out: neverMind, changed: nextChanged });
-  playedBy(court, { go: (code, seat, people, names) => t.sit(code, seat as Seat, people, names), off: t.leave });
+export function playTogether(court: Court, game: TeamGame, patient = false): Together {
+  const t = makeTogether(game, { ready: getReady, over: matchOver, on: matchOn, out: neverMind, changed: nextChanged });
+  playedBy(court, { go: (code, seat, people, names) => t.sit(code, seat as Seat, people, names), off: t.leave, patient });
   return t;
 }

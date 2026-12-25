@@ -30,7 +30,7 @@ function changed() {
 }
 
 /** Off to a match: its code, which of those in it you are (0: first in line), how many of you there are, and what each is called */
-type Play = { go: (code: string, seat: number, people: number, names: string[]) => void; off: () => void };
+type Play = { go: (code: string, seat: number, people: number, names: string[]) => void; off: () => void; /** it goes on without you watching (chess: it's only your own clock) */ patient?: boolean };
 const games: Partial<Record<Court, Play>> = {};
 /** How a court's game is played between people: gone to (`go`), and come off when the winner stays on without you (`off`) */
 export function playedBy(court: Court, play: Play) {
@@ -61,6 +61,7 @@ export const campusRoom: CampusOnline | null = ONLINE_URL
   ? new CampusOnline({
       url: ONLINE_URL,
       onLines: () => lined(),
+      busy: () => sent,
       onPeople: (what, looks) => people(what, looks),
       onSaid: (id, text) => said(id, text),
       onHush: () => hushed(),
@@ -121,6 +122,8 @@ export function neverMind() {
 }
 export const startNow = () => campusRoom?.startNow();
 export const matchOver = (won: boolean) => campusRoom?.matchOver(won);
+/** (and on again: nobody's to be brought on in the middle of it) */
+export const matchOn = () => campusRoom?.matchOn();
 
 /** Gone to another tab: a page nobody's looking at stops, and everyone you're
     playing with it. So after this long (s) your place is given up */
@@ -132,7 +135,7 @@ if (typeof document !== 'undefined')
     if (!document.hidden || !sent) return;
     away = window.setTimeout(() => {
       const court = yourCourt();
-      if (!sent || !court) return;
+      if (!sent || !court || games[court]?.patient) return;
       games[court]?.off();
       neverMind();
     }, LOOKED_AWAY * 1000);

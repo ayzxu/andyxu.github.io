@@ -35,17 +35,20 @@ their heads.
 - The rooms keep the lines, too: anyone can say they've got next at a court,
   everyone's told who's waiting and who's playing, and when there are enough
   (or two or more would sooner start) the room gives them a match's code.
-  Winner stays on, if anyone's waiting.
+  Winner stays on, if anyone's waiting (and not in the middle of a rematch).
+  While two are at the chess table, one of their pages says how the board
+  stands, for everyone else to see it.
 - `src/match.ts`: a match between two to four people (`/match/ABC234`), one
   Durable Object each. It gives them their places, passes on what each says,
   keeps a shootout's score, holds the place of someone who drops out for 25
   seconds, and starts a rematch when everyone's asked. What's said is in
   `../../src/windows/campus/duelProtocol.ts`; the page's side is `gotNext.ts`
   there, with `duel.ts` for penalties, and `squad.ts` and `together.ts` for
-  the games on a court (`volleyNet.ts`, `hoopsNet.ts`, `tennisNet.ts`, `spikeNet.ts`). It keeps the score and a throwaway token each, till they've gone.
+  the games on a court (`volleyNet.ts`, `hoopsNet.ts`, `tennisNet.ts`, `spikeNet.ts`)
+  and at the chess table (`chessNet.ts`). It keeps the score and a throwaway token each, till they've gone.
 
-What the room keeps: each open connection's random id, look, latest pose and
-outfit, and a salted hash of the network it's on, gone when it closes. Each
+What the room keeps: each open connection's random id, look, latest pose,
+outfit and chessboard, and a salted hash of the network it's on, gone when it closes. Each
 room makes up the salt for itself, tells nobody, and throws it away when it's
 empty, so a hash can't be worked back to an address. No names,
 no addresses, no logs, nothing anyone's said. A connection may send 32

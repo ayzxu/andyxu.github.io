@@ -5,19 +5,24 @@
    piece lifts off its square, goes over the others and comes down on its
    new one; what's taken is knocked off the board to lie beside it; a king
    in check rocks, and a king that's lost goes over (chessPlay.ts says
-   where everything is, chessSeat.ts poses the two of you). */
+   where everything is, chessSeat.ts poses the two of you). With somebody
+   else on campus to play (chessNet.ts) it's them who's sat there, and
+   whoever's at the table the rest of the time has got up to let them; and
+   while others are playing, it's their game you see on it (chessWatch.ts). */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CHESS_SEAT as SEAT, CHESS_TABLE, CHESS_TOP, groundAt } from './world';
-import { chessLive } from '../../lib/chessLive';
+import { chessLive, publishChess } from '../../lib/chessLive';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { buildRunner, fitRig, poseFigure, SEAT_HIPS, type FigureRest, type RunnerAnim } from './runner';
 import { HumanCrowd, loadHumans } from './humans';
 import { PIECE_SCALE, SQUARE, TOP, attackerAt, boardOf, hopAt, shardAt, shardCount, squareAt, squareIndex, squareName, squareUnder, stepTable, tablePlay, takenOf, tiltLift, tippedKing, trayAt, victimAt, xf, type Xf } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
+import { chessDuel } from './chessNet';
+import { theirGame } from './chessWatch';
 import { sim } from './sim';
 
 /** The clip for a move, as the piece lands */
@@ -269,6 +274,14 @@ export function ChessTable({ still = false }: { still?: boolean }) {
   };
 
   useFrame((state, delta) => {
+    // stood by while others play: their game
+    const theirs = chessLive.sat ? null : theirGame();
+    if (theirs) {
+      chessLive.side = 1;
+      publishChess(theirs.fen, theirs.white ? 'white' : 'black');
+    }
+    // (set out from whichever seat's yours)
+    if (group.current && table) group.current.rotation.y = table.yaw + (chessLive.side < 0 ? Math.PI : 0);
     stepTable(state.clock.elapsedTime, sim.paused ? 0 : Math.min(delta, 0.05) * sim.rate, still, landed);
     const T = tablePlay;
     const d = drawn.current;
@@ -391,7 +404,7 @@ export function ChessTable({ still = false }: { still?: boolean }) {
   if (!table) return null;
   return (
     <>
-      <group ref={group} position={[table.x, groundAt(table.x, table.z), table.z]} rotation={[0, table.yaw, 0]}>
+      <group ref={group} position={[table.x, groundAt(table.x, table.z), table.z]}>
         <mesh geometry={built.body} material={built.stone} castShadow receiveShadow />
         <mesh
           geometry={built.top}
@@ -468,8 +481,10 @@ function Opponent({ x, z, facing, still }: { x: number; z: number; facing: numbe
     if (!figure) return;
     const { human, model, rest } = figure;
     human.begin();
-    // only when it could be seen
-    if (state.camera.position.distanceToSquared(rig.root.getWorldPosition(tmpV)) < 160 * 160) {
+    // only when it could be seen, and not while there's somebody else to sit there
+    const up = chessDuel.on || (!chessLive.sat && theirGame() !== null);
+    rig.root.visible = !up;
+    if (!up && state.camera.position.distanceToSquared(rig.root.getWorldPosition(tmpV)) < 160 * 160) {
       rig.root.updateMatrixWorld(true);
       poseFigure(rig, rest, human, 0);
       human.draw(model, 0, 0);

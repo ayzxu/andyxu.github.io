@@ -35,7 +35,8 @@ import { ACTIVITIES, activityFor, type ActivityId } from './activities';
 import { groundDrawn, loadOutskirts, outskirtPlaces, readyAt, subscribeOutskirts, worldNamed, type Place } from './outskirts';
 import { TOUR, TOUR_CHESS } from './tour';
 import type { WindowId } from '../../components/windowConfig';
-import { chessLive } from '../../lib/chessLive';
+import { chessLive, publishChess } from '../../lib/chessLive';
+import { chessDuel, leaveChess, subscribeChessDuel } from './chessNet';
 import { LOOK_LABEL, PHOTO_FOV, forgetSharedView, photo, readSharedView, shareLink, type Look, type SharedView } from './photo';
 import {
   MESSAGE_MAX,
@@ -374,6 +375,8 @@ const farId = (world: string, place: string) => `${FAR}${world}:${place}`;
 const CHESS = '__chess' satisfies ActivityId;
 /** The game at the table, played on the table itself (its own chunk: the engine comes with it) */
 const TableChess = lazy(() => import('./TableChess'));
+/** and with somebody else (no engine wanted) */
+const TableMatch = lazy(() => import('./TableMatch'));
 // (the chess app is loaded while the challenge plays)
 const loadChessApp = () => import('./TableChess');
 
@@ -605,6 +608,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       endVolley();
       endSpike();
       endPenalties();
+      leaveChess();
       quitMatch();
       leaveTopple();
       if (kick.phase !== 'off') leaveKick();
@@ -614,6 +618,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     [],
   );
   const [nearCourt, setNearCourt] = useState<NearCourt>(null);
+  /** where you'd be in line for a game with whoever's here: the court you're by, or the chess table */
+  const courtHere: Court | null = nearCourt ?? (nearChess ? 'chess' : null);
   const hooping = useSyncExternalStore(subscribeMatch, () => match.on);
   const playingTennis = useSyncExternalStore(subscribeTennis, () => tennis.on);
   const toppling = useSyncExternalStore(subscribeTopple, () => topple.on);
@@ -698,29 +704,63 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const [seated, setSeated] = useState(false);
   // and the challenge before the game (not under reduced motion)
   const [intro, setIntro] = useState(false);
-  const playChess = () => {
+  /** `side`: which of its two seats (the far one's the Regular's, when it's them you're playing) */
+  const sitDown = (side: 1 | -1) => {
     const s = player.current;
-    if (!CHESS_TABLE || s.mode !== 'walk' || aboard()) return;
+    if (!CHESS_TABLE) return;
     const { x, z, yaw } = CHESS_TABLE;
-    s.seat = { x: x + Math.sin(yaw) * CHESS_SEAT, z: z + Math.cos(yaw) * CHESS_SEAT, facing: yaw };
+    s.seat = { x: x + Math.sin(yaw) * CHESS_SEAT * side, z: z + Math.cos(yaw) * CHESS_SEAT * side, facing: side > 0 ? yaw : yaw + Math.PI };
+    chessLive.side = side;
+    chessLive.sat = true;
     setPanel(null);
     unlock();
     setSeated(true);
     setIntro(!reducedMotion);
+  };
+  const playChess = () => {
+    if (!CHESS_TABLE || player.current.mode !== 'walk' || aboard()) return;
+    sitDown(1);
     void loadChessApp();
   };
   const standUp = () => {
     const s = player.current;
     if (s.seat && CHESS_TABLE) {
       // a step back from the seat, still facing the table
-      const { x, z, yaw } = CHESS_TABLE;
+      const { facing } = s.seat;
       const back = CHESS_SEAT + 0.8;
-      Object.assign(s, { x: x + Math.sin(yaw) * back, z: z + Math.cos(yaw) * back, facing: yaw, yaw, pitch: -0.2 });
+      Object.assign(s, { x: CHESS_TABLE.x + Math.sin(facing) * back, z: CHESS_TABLE.z + Math.cos(facing) * back, facing, yaw: facing, pitch: -0.2 });
     }
     s.seat = null;
+    chessLive.sat = false;
     setSeated(false);
     setIntro(false);
     focusView();
+  };
+  // sent to the table to play somebody else (chessNet.ts), and up again when that's done with
+  const seatRef = useRef({ sitDown, standUp });
+  seatRef.current = { sitDown, standUp };
+  useEffect(() => {
+    let on = false;
+    return subscribeChessDuel(() => {
+      if (chessDuel.on === on) return;
+      on = chessDuel.on;
+      if (on) {
+        // (set out afresh, your colour your side)
+        publishChess(chessDuel.game.fen(), chessDuel.colour);
+        seatRef.current.sitDown(chessDuel.side);
+      } else {
+        seatRef.current.standUp();
+        if (chessDuel.dropped) setNote('Your connection to the game dropped');
+      }
+    });
+  }, []);
+  /** at it with somebody else: it's on, or it's over */
+  const chessing = useSyncExternalStore(subscribeChessDuel, () => (!chessDuel.on ? null : chessDuel.over ? 'over' : 'on'));
+  /** Whoever you were playing's gone: the Regular, and in line for the next */
+  const playRegular = () => {
+    leaveChess();
+    callNext('chess');
+    playChess();
   };
   const onKickChange = useCallback(() => {
     setKicking(kick.phase);
@@ -863,17 +903,29 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   });
   // sat at the table, focus may be anywhere (the board, the desktop): any
   // key skips the challenge, and Esc stands you up, wherever it's pressed
-  const standRef = useRef(standUp);
-  standRef.current = standUp;
+  const standRef = useRef({ standUp, gotNext: () => {} });
   useEffect(() => {
     if (!seated) return;
     const onKey = (e: KeyboardEvent) => {
       // (the challenge skips itself, fading out: ChessIntro.tsx)
-      if (intro) e.preventDefault();
-      else if (e.key === 'Escape') {
+      if (intro) {
         e.preventDefault();
-        standRef.current();
+        return;
       }
+      if (e.key === 'Escape') {
+        // (playing somebody else, you're asked first: TableMatch.tsx)
+        if (chessDuel.on) return;
+        e.preventDefault();
+        standRef.current.standUp();
+        return;
+      }
+      // something to say, or somebody else to play: unless it's another window on the desktop that has the keys
+      const at = document.activeElement;
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || (at && at !== document.body && !root.current?.contains(at)) || at?.closest('input, textarea, select')) return;
+      if (e.code === 'Slash' || (e.code === 'Enter' && !at?.closest('button'))) {
+        e.preventDefault();
+        openChat();
+      } else if (e.code === 'KeyN' && !chessDuel.on) standRef.current.gotNext();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1236,6 +1288,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     s.jet.equipped = false;
     setJetOn(false);
     s.keys.clear();
+    // (from the middle of the bay, even)
+    ashore(s);
     if (s.mode !== 'walk') switchMode('walk');
     else offWheel(s);
     setPanel(null);
@@ -1275,8 +1329,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (court) callNext(court);
     focusView();
   };
-  /** You could go off to a game somebody's waiting for: not in one, nor halfway round a race */
-  const free = () => !inGame && race === 'off' && !shooting && !toppling && kicking === 'off';
+  /** what's said is in the lines down the side */
+  const chatDownSide = graphics.feed === 'all' || graphics.feed === 'chat';
+  /** You could go off to a game somebody's waiting for: not in one (but for the Regular's), nor halfway round a race */
+  const free = () => !inGame && !chessDuel.on && race === 'off' && !shooting && !toppling && kicking === 'off';
   /** Off to a court somebody's waiting at (feed.ts) */
   const goJoin = (court: Court) => {
     if (!free()) return;
@@ -1286,15 +1342,16 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   };
   /** In line at the court you're by, or out of it; by none, off to wherever somebody's just said they're waiting */
   const gotNext = () => {
-    if (!nearCourt || !hasLine(nearCourt)) {
+    if (!courtHere || !hasLine(courtHere)) {
       const court = graphics.feed === 'all' || graphics.feed === 'games' ? offered() : null;
       if (court) goJoin(court);
       return;
     }
-    if (inLine === nearCourt) neverMind();
-    else callNext(nearCourt);
+    if (inLine === courtHere) neverMind();
+    else callNext(courtHere);
     focusView();
   };
+  standRef.current = { standUp, gotNext };
   const leaveHoops = () => {
     endMatch();
     endTennis();
@@ -1403,6 +1460,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   /** Set down at a viewpoint, on foot or on your ride; the place line calls
       it `called` till you walk off (nothing: whatever's nearest) */
   const arrive = (v: Viewpoint, called: string | null) => {
+    if (seated) standUp();
     if (kick.phase !== 'off') endFieldGoal();
     leaveTopple();
     endFerris();
@@ -2100,8 +2158,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const esc = locked && full ? 'Esc pauses, held leaves full screen' : '';
   // (muted, say so: nothing else on screen does)
   const helpKey = `${muted ? `${keyLabel(MUTE_KEY)} unmute · ` : ''}${keyLabel(CONTROLS_KEY)} controls`;
-  const hintParts =
-    mode === 'fly'
+  const hintParts = seated
+    ? // (at the chess table: the mouse is the board's)
+      chessing
+      ? ['Enter talk', chessing === 'over' ? 'Esc stand up' : 'Esc resign']
+      : ['Esc stand up', hasLine('chess') && inLine !== 'chess' ? 'N play a person' : '']
+    : mode === 'fly'
       ? [locked ? 'Move the mouse to turn and climb' : 'Click, then move the mouse to turn and climb', loose, helpKey, esc]
       : mode === 'ride'
         ? skating
@@ -2121,7 +2183,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}${hasLine(nearCourt) ? ` · N got next` : ''}` : '',
             nearField && kicking === 'off' && race === 'off' && !inGame ? 'K kick a field goal' : '',
             nearTrack && !toppling && race === 'off' && !inGame ? `${keyLabel(TOPPLE_KEY)} run Tartan Topple` : '',
-            nearChess && !inGame ? 'C play chess' : '',
+            nearChess && !inGame ? `C play chess${!nearCourt && hasLine('chess') ? ' · N got next' : ''}` : '',
             loose,
             helpKey,
             esc,
@@ -2266,10 +2328,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </button>
   );
   /** who's waiting at the court you're by */
-  const nextHere = nearCourt && hasLine(nearCourt) ? lineAt(nearCourt) : null;
+  const nextHere = courtHere && hasLine(courtHere) ? lineAt(courtHere) : null;
   const nextButton = mode === 'walk' && race === 'off' && !inGame && nextHere && (
-    <button type="button" className={`mac-button${nextHere.waiting && inLine !== nearCourt ? ' default' : ''}`} aria-pressed={inLine === nearCourt} onClick={gotNext}>
-      {inLine === nearCourt ? 'In line' : 'Got next'}
+    <button type="button" className={`mac-button${nextHere.waiting && inLine !== courtHere ? ' default' : ''}`} aria-pressed={inLine === courtHere} onClick={gotNext}>
+      {inLine === courtHere ? 'In line' : 'Got next'}
       {nextHere.waiting > 0 && ` · ${nextHere.waiting} of ${nextHere.places}`}
       {cap('KeyN')}
     </button>
@@ -2522,11 +2584,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         />
       </Canvas>
 
-      {!shooting && <ChatLayer others={graphics.chat} aloud={takingPenalties || (graphics.feed !== 'all' && graphics.feed !== 'chat')} touch={touch} onDone={focusView} />}
+      {!shooting && <ChatLayer others={graphics.chat} aloud={takingPenalties || !chatDownSide} overhead={!seated || !chatDownSide} touch={touch} onDone={focusView} />}
 
       <div className="campus-hud">
         {/* (a shootout's as it'd be on television: only what's said over people's heads) */}
-        {!shooting && !takingPenalties && graphics.feed !== 'off' && <Feed shows={graphics.feed} others={graphics.chat} free={free()} near={nearCourt} keys={!touch && mode === 'walk'} onGo={goJoin} onJoin={gotNext} />}
+        {!shooting && !takingPenalties && graphics.feed !== 'off' && <Feed shows={graphics.feed} others={graphics.chat} free={free()} near={courtHere} keys={!touch && mode === 'walk'} onGo={goJoin} onJoin={gotNext} />}
         {!shooting && (
           <p className="campus-place" aria-live="polite">
             {mode === 'fly' ? 'Flyover' : place ?? 'Carnegie Mellon University'}
@@ -2557,8 +2619,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {seated && intro && (
           <ChessIntro
             you="You"
-            them="The Regular"
-            themNote="Plays like Andy · ~1900"
+            them={chessing ? chessDuel.name : 'The Regular'}
+            themNote={chessing ? 'Here on campus' : 'Plays like Andy · ~1900'}
             userWhite={chessLive.userColor === 'white'}
             volume={muted ? 0 : graphics.volume}
             onDone={() => setIntro(false)}
@@ -2566,7 +2628,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         )}
         {seated && !intro && (
           <Suspense fallback={<p className="campus-race campus-tablechess">Setting out the pieces…</p>}>
-            <TableChess touch={touch} onStand={standUp} />
+            {chessing ? (
+              // (another match: set out afresh)
+              <TableMatch key={chessDuel.match} touch={touch} onStand={leaveChess} onRegular={playRegular} />
+            ) : (
+              <TableChess touch={touch} onStand={standUp} next={nextHere} waiting={inLine === 'chess'} onNext={gotNext} />
+            )}
           </Suspense>
         )}
 
