@@ -447,21 +447,21 @@ function busShape(): THREE.BufferGeometry {
 const BUS_WHEELS = 3.6;
 
 /** A car to drive: the same shapes, nose along +z and without the wheels, sized to a car of the traffic's; and where its lamps and wheels go */
-export type Driven = { shape: THREE.BufferGeometry; head: number; tail: number; /** how far apart its lamps are, beside a car's whole width */ lamps: number; wheels: [number, number] };
+export type Driven = { shape: THREE.BufferGeometry; head: number; tail: number; /** how far apart its lamps are, beside a car's whole width */ lamps: number; wheels: [number, number]; /** cut up this fine (m), to show a dent (crumple.ts) */ fine: number };
 export function drivenCars(sizes: { len: number; wid: number; high: number }[]): Driven[] {
   const mid = (b: [number, number, number, number]) => b[1] + (b[2] - b[1]) * 0.52;
   return sizes.map(({ len, high }, i): Driven => {
     // (a bus is made the size it is)
-    if (i === 4) return { shape: busShape().rotateY(-Math.PI / 2), head: 0.86, tail: 1.02, lamps: 0.98, wheels: [BUS_WHEELS, -BUS_WHEELS] };
+    if (i === 4) return { shape: busShape().rotateY(-Math.PI / 2), head: 0.86, tail: 1.02, lamps: 0.98, wheels: [BUS_WHEELS, -BUS_WHEELS], fine: 0.62 };
     const plan = [SEDAN, HATCH, SUV][i] as CarPlan | undefined;
     const g = (plan ? carShape(plan, false) : vanShape(false)).rotateY(-Math.PI / 2);
     g.computeBoundingBox();
     const { min, max } = g.boundingBox!;
     const [along, up] = [len / (max.z - min.z), high / max.y];
     g.translate(0, 0, -(max.z + min.z) / 2).scale(1, up, along);
-    if (!plan) return { shape: g, head: 0.94 * up, tail: 0.9 * up, lamps: 0.86, wheels: [(1.72 - (max.z + min.z) / 2) * along, (-1.62 - (max.z + min.z) / 2) * along] };
+    if (!plan) return { shape: g, head: 0.94 * up, tail: 0.9 * up, lamps: 0.86, wheels: [(1.72 - (max.z + min.z) / 2) * along, (-1.62 - (max.z + min.z) / 2) * along], fine: 0.36 };
     const [n, t] = [plan.body[0], plan.body[plan.body.length - 1]];
-    return { shape: g, head: (mid(n) + 0.075) * up, tail: (mid(t) + 0.105) * up, lamps: (n[3] - 0.05) / (plan.body[2][3] + 0.01), wheels: [(plan.wheels[0] - (max.z + min.z) / 2) * along, (plan.wheels[1] - (max.z + min.z) / 2) * along] };
+    return { shape: g, head: (mid(n) + 0.075) * up, tail: (mid(t) + 0.105) * up, lamps: (n[3] - 0.05) / (plan.body[2][3] + 0.01), wheels: [(plan.wheels[0] - (max.z + min.z) / 2) * along, (plan.wheels[1] - (max.z + min.z) / 2) * along], fine: 0.32 };
   });
 }
 

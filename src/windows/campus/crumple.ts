@@ -98,6 +98,67 @@ export function bending<M extends THREE.Material>(m: M): M {
   return m;
 }
 
+/** A shape cut up fine enough to show a dent, by the same grid all over it (every `step` m along, up and
+    across), so that what's set into its skin (its glass, its lamps, a wheel arch) is cut where the skin
+    under it is, and the two bend as one. What isn't its paint (white) is stood a little further out of it. */
+export function cutFine(g: THREE.BufferGeometry, step = 0.32, proud = 0.014): THREE.BufferGeometry {
+  const flat = g.index ? g.toNonIndexed() : g;
+  const [P, N, C] = (['position', 'normal', 'color'] as const).map((k) => flat.getAttribute(k));
+  type Corner = number[]; // x y z, nx ny nz, r g b
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const col: number[] = [];
+  /** the pieces of a polygon between the planes `step` apart along one axis */
+  const slices = (poly: Corner[], axis: number): Corner[][] => {
+    const at = poly.map((c) => c[axis]);
+    const [lo, hi] = [Math.floor(Math.min(...at) / step + 1e-6), Math.ceil(Math.max(...at) / step - 1e-6)];
+    if (hi - lo <= 1) return [poly];
+    const out: Corner[][] = [];
+    let rest = poly;
+    for (let k = lo + 1; k < hi; k++) {
+      const plane = k * step;
+      const [below, above]: Corner[][] = [[], []];
+      rest.forEach((a, i) => {
+        const b = rest[(i + 1) % rest.length];
+        const [da, db] = [a[axis] - plane, b[axis] - plane];
+        if (da <= 0) below.push(a);
+        if (da >= 0) above.push(a);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+          // (worked out from the same end either way about: a neighbour's cut is in the very same place)
+          const [p, q, t] = da < 0 ? [a, b, da / (da - db)] : [b, a, db / (db - da)];
+          const cut = p.map((v, j) => v + (q[j] - v) * t);
+          below.push(cut);
+          above.push(cut);
+        }
+      });
+      if (below.length > 2) out.push(below);
+      rest = above;
+      if (rest.length < 3) break;
+    }
+    if (rest.length > 2) out.push(rest);
+    return out;
+  };
+  for (let i = 0; i < P.count; i += 3) {
+    const paint = [0, 1, 2].every((k) => Math.min(C.getX(i + k), C.getY(i + k), C.getZ(i + k)) > 0.99);
+    const tri = [0, 1, 2].map((k): Corner => [P.getX(i + k), P.getY(i + k), P.getZ(i + k), N.getX(i + k), N.getY(i + k), N.getZ(i + k), C.getX(i + k), C.getY(i + k), C.getZ(i + k)]);
+    for (const a of slices(tri, 2))
+      for (const b of slices(a, 1))
+        for (const c of slices(b, 0))
+          for (let k = 1; k + 1 < c.length; k++)
+            for (const v of [c[0], c[k], c[k + 1]]) {
+              const out = paint ? 0 : proud;
+              pos.push(v[0] + v[3] * out, v[1] + v[4] * out, v[2] + v[5] * out);
+              nor.push(v[3], v[4], v[5]);
+              col.push(v[6], v[7], v[8]);
+            }
+  }
+  const made = new THREE.BufferGeometry();
+  made.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  made.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  made.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return made;
+}
+
 export type Bent = { crush: THREE.InstancedBufferAttribute; seat: THREE.InstancedBufferAttribute; dirty: boolean };
 /** The attributes it reads, on a geometry drawn up to `n` at a time */
 export function bendable(g: THREE.BufferGeometry, n: number): Bent {

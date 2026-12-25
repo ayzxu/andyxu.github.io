@@ -2,10 +2,13 @@
    buildings, for the big map (CampusMap.tsx) and the one in the corner
    (MiniMap.tsx), and what marks you and your ride on both. The shapes are
    paths in metres, made once, so drawing it is only filling them; the cities
-   beyond come from outskirts.ts as they're loaded. */
+   beyond, all of each, come from mapCity.ts. How far in you are decides what's
+   drawn, and it's the same on campus as off it: far out, the ground and the
+   roads that matter; nearer, every road; nearer still, every building. */
 
 import { halls, toWorld, type MapPlace, type MapView } from './campusMap';
-import { COVER, outskirts, type Chunk, type World } from './outskirts';
+import { COVER, outskirts, type Chunk, type RawChunk, type World } from './outskirts';
+import { cityMap, fileOf, rankOf, squaresIn, type Near, type RoadLines } from './mapCity';
 import { AREAS, BUILDINGS, CORE, PITCHES, ROUTE_LINES, TRACK, type Building } from './world';
 import { PARK } from './skatepark';
 
@@ -145,10 +148,33 @@ function shapesIn(piece?: Rect, by?: NonNullable<typeof boxes>): Shapes {
   };
 }
 
-const chunkShapes = new WeakMap<Chunk, Shapes & { names: MapPlace[] }>();
-function shapesOf(c: Chunk) {
-  const had = chunkShapes.get(c);
+const chunkShapes = new WeakMap<object, Shapes & { names: MapPlace[] }>();
+/** What a square of a city has in it: as it's loaded, or as it's filed (`raw`: one you're nowhere near) */
+type Square = Pick<Chunk, 'x0' | 'z0' | 'size' | 'n' | 'cover'> & { lines: { road: boolean; half: number; pts: [number, number][] }[]; buildings: Pick<Building, 'name' | 'ring' | 'holes' | 'style'>[] };
+const loaded = (c: Chunk): Square => ({ x0: c.x0, z0: c.z0, size: c.size, n: c.n, cover: c.cover, buildings: c.buildings, lines: c.strips.map((s) => ({ road: s.road, half: s.half, pts: [[s.ax, s.az], [s.bx, s.bz]] })) });
+export function filed(raw: RawChunk, at: Pick<Near, 'x0' | 'z0' | 'size'>, n: number): Square {
+  const { x0, z0, size } = at;
+  const cover = new Uint8Array(n * n);
+  for (let k = 0, i = 0; k < raw.c.length; k += 2) {
+    cover.fill(raw.c[k], i, i + raw.c[k + 1]);
+    i += raw.c[k + 1];
+  }
+  // (the file holds decimetres from the square's own corner)
+  const ringOf = (flat: number[]) => {
+    const out: [number, number][] = [];
+    for (let k = 0; k + 1 < flat.length; k += 2) out.push([x0 + flat[k] / 10, z0 + flat[k + 1] / 10]);
+    return out;
+  };
+  return {
+    x0, z0, size, n, cover,
+    buildings: (raw.b ?? []).filter((b) => b.p.length > 5).map((b) => ({ name: b.n, ring: ringOf(b.p), holes: (b.q ?? []).map(ringOf), style: 'plain' })),
+    lines: (raw.p ?? []).filter((p) => p.p.length > 3).map((p) => ({ road: p.k === 'road', half: p.w / 2, pts: ringOf(p.p) })),
+  };
+}
+function shapesOf(key: object, make: () => Square) {
+  const had = chunkShapes.get(key);
   if (had) return had;
+  const c = make();
   const grounds = { [COVER.grass]: new Path2D(), [COVER.wood]: new Path2D(), [COVER.water]: new Path2D(), [COVER.parking]: new Path2D() } as Record<number, Path2D>;
   // (what covers the ground is a grid: a run of cells of a kind is one rectangle)
   const cell = c.size / c.n;
@@ -157,14 +183,16 @@ function shapesOf(c: Chunk) {
       const kind = c.cover[r * c.n + k];
       let to = k + 1;
       while (to < c.n && c.cover[r * c.n + to] === kind) to++;
-      grounds[kind]?.rect(c.x0 + k * cell, c.z0 + r * cell, (to - k) * cell, cell);
+      // (a metre over the edge of the square, or there's a hair between it and the next one's)
+      const [l, t] = [k ? 0 : 1, r ? 0 : 1];
+      grounds[kind]?.rect(c.x0 + k * cell - l, c.z0 + r * cell - t, (to - k) * cell + l + (to === c.n ? 1 : 0), cell + t + (r === c.n - 1 ? 1 : 0));
       k = to;
     }
   const walks = byWidth();
   const roads = byWidth();
-  for (const s of c.strips) lineInto((s.road ? roads : walks).at(Math.round(s.half * 2)), [[s.ax, s.az], [s.bx, s.bz]]);
+  for (const s of c.lines) lineInto((s.road ? roads : walks).at(Math.round(s.half * 2)), s.pts);
   const others = new Path2D();
-  for (const b of c.buildings) housesInto(others, b);
+  for (const b of c.buildings) housesInto(others, b as Building);
   const made = {
     fills: [
       [INK.grass, grounds[COVER.grass]],
@@ -176,9 +204,9 @@ function shapesOf(c: Chunk) {
     roads: roads.lines(),
     own: new Path2D(),
     halls: others,
-    names: halls(c.buildings),
+    names: halls(c.buildings as Building[]),
   };
-  chunkShapes.set(c, made);
+  chunkShapes.set(key, made);
   return made;
 }
 
@@ -199,40 +227,69 @@ function pictureOf(w: World, ready: () => void): HTMLImageElement | null {
 
 /* --- Drawing it ------------------------------------------------------------------------- */
 
-function drawShapes(g: CanvasRenderingContext2D, s: Shapes, k: number) {
-  for (const [ink, path] of s.fills) {
-    g.fillStyle = ink;
-    g.fill(path);
+/** From how far in roads are drawn, by how much they matter: where they start to show and where they're there (pixels a metre), and how thin they get (pixels) */
+const SHOWN: [number, number, number][] = [[0, 0, 1.9], [0.035, 0.06, 1.25], [0.085, 0.15, 0.85], [0.2, 0.34, 0.8]];
+/** Closer in than this, a city's drawn building by building */
+export const CLOSE = 0.3;
+
+/** Roads, the ones that matter most last; closer in with an edge to them, so they open into each other where they meet */
+function drawRoads(g: CanvasRenderingContext2D, lines: RoadLines[], k: number) {
+  const alphas = SHOWN.map(([from, there]) => (there ? Math.min(1, Math.max(0, (k - from) / (there - from))) : 1));
+  const seen = lines.map((l) => ({ ...l, alpha: alphas[l.rank] })).filter((l) => l.alpha > 0.02);
+  seen.sort((a, b) => b.rank - a.rank || a.width - b.width);
+  const thin = (l: (typeof seen)[number]) => Math.max(l.width, SHOWN[l.rank][2] / k);
+  // (far out they're too many, and too thin, for round ends to be worth it)
+  [g.lineJoin, g.lineCap] = k < 0.25 ? ['bevel', 'butt'] : ['round', 'round'];
+  if (k > 0.2) {
+    g.strokeStyle = INK.edge;
+    for (const l of seen) {
+      g.globalAlpha = l.alpha * Math.min(1, (k - 0.2) * 6);
+      g.lineWidth = thin(l) + 2 / k;
+      g.stroke(l.path);
+    }
+  }
+  for (const l of seen) {
+    g.globalAlpha = l.alpha * (l.rank === 3 ? 0.75 : 1);
+    g.strokeStyle = l.rank === 0 ? INK.avenue : INK.road;
+    g.lineWidth = thin(l);
+    g.stroke(l.path);
+  }
+  g.globalAlpha = 1;
+  g.lineJoin = g.lineCap = 'round';
+}
+
+const ranked = (s: Shapes): RoadLines[] => s.roads.map((l) => ({ ...l, rank: rankOf(l.width) }));
+
+/** Pieces of ground side by side, each with what's on it: a layer at a time right across them, so nothing's cut off at the edge of one by the next */
+function drawShapes(g: CanvasRenderingContext2D, all: { s: Shapes; land?: { x0: number; z0: number; size: number } }[], roads: RoadLines[], k: number) {
+  g.fillStyle = INK.land;
+  for (const { land } of all) if (land) g.fillRect(land.x0 - 0.5, land.z0 - 0.5, land.size + 1, land.size + 1);
+  for (const { s } of all) {
+    for (const [ink, path] of s.fills) {
+      g.fillStyle = ink;
+      g.fill(path);
+    }
   }
   if (k > 0.3) {
     g.strokeStyle = INK.walk;
     g.globalAlpha = Math.min(1, (k - 0.3) * 3);
-    for (const l of s.walks) {
-      g.lineWidth = Math.max(l.width, 1 / k);
-      g.stroke(l.path);
-    }
+    for (const { s } of all)
+      for (const l of s.walks) {
+        g.lineWidth = Math.max(l.width, 1 / k);
+        g.stroke(l.path);
+      }
     g.globalAlpha = 1;
   }
-  // roads: their edges first, so they open into each other where they meet
-  g.strokeStyle = INK.edge;
-  for (const l of s.roads) {
-    g.lineWidth = Math.max(l.width, 1.4 / k) + 2 / k;
-    g.stroke(l.path);
-  }
-  for (const l of s.roads) {
-    g.strokeStyle = l.width >= 12 ? INK.avenue : INK.road;
-    g.lineWidth = Math.max(l.width, (l.width >= 12 ? 2 : 1.2) / k);
-    g.stroke(l.path);
-  }
+  drawRoads(g, roads, k);
   g.lineWidth = 1 / k;
-  g.fillStyle = INK.hall;
-  g.strokeStyle = INK.hallEdge;
-  g.fill(s.halls, 'evenodd');
-  if (k > 0.4) g.stroke(s.halls);
-  g.fillStyle = INK.own;
-  g.strokeStyle = INK.ownEdge;
-  g.fill(s.own, 'evenodd');
-  if (k > 0.4) g.stroke(s.own);
+  for (const [ink, edge, of] of [[INK.hall, INK.hallEdge, 'halls'], [INK.own, INK.ownEdge, 'own']] as const) {
+    g.fillStyle = ink;
+    g.strokeStyle = edge;
+    for (const { s } of all) {
+      g.fill(s[of], 'evenodd');
+      if (k > 0.4) g.stroke(s[of]);
+    }
+  }
 }
 
 /** The ground as `v` has it, on a canvas `w` by `h`: everything but the names
@@ -250,25 +307,51 @@ export function drawGround(g: CanvasRenderingContext2D, v: MapView, w: number, h
   const view: Rect = { minX: x0, minZ: z0, maxX: x1, maxZ: z1 };
   const seen = (r: Rect) => meets(r, view);
   const names: MapPlace[] = [];
+  /** the cities' roads, whole; and which cities they're the roads of */
+  const roads: RoadLines[] = [];
+  const mapped = new Set<World>();
   for (const o of outskirts.worlds) {
     if (!seen(o.bounds)) continue;
     g.fillStyle = INK.land;
     g.fillRect(o.bounds.minX, o.bounds.minZ, o.bounds.maxX - o.bounds.minX, o.bounds.maxZ - o.bounds.minZ);
-    const img = pictureOf(o, again);
+    const map = cityMap(o, again);
+    if (map && map !== 'none') {
+      const { at, image } = map.picture;
+      if (image) g.drawImage(image, at.minX, at.minZ, at.maxX - at.minX, at.maxZ - at.minZ);
+      for (const q of map.squares) if (seen(q.box)) roads.push(...q.lines);
+      mapped.add(o);
+      if (!piece) names.push(...map.names);
+      continue;
+    }
+    // (while it's coming, and where there's none: from the air)
+    const img = map === 'none' ? pictureOf(o, again) : null;
     const ov = o.overview;
     if (!img || !ov) continue;
     g.globalAlpha = 0.6;
     g.drawImage(img, ov.x0, ov.z0, ov.w * ov.cell, ov.h * ov.cell);
     g.globalAlpha = 1;
   }
-  for (const c of outskirts.chunks.values()) {
-    if (v.k < 0.12 || !seen({ minX: c.x0, minZ: c.z0, maxX: c.x0 + c.size, maxZ: c.z0 + c.size })) continue;
-    g.fillStyle = INK.land;
-    g.fillRect(c.x0, c.z0, c.size, c.size);
-    const s = shapesOf(c);
-    drawShapes(g, s, v.k);
-    names.push(...s.names);
+  // closer in, square by square: the ones that are loaded, and (on the big map) the rest from their files as they come
+  const all: Parameters<typeof drawShapes>[1] = [];
+  if (v.k >= CLOSE || piece) {
+    const draw = (land: { x0: number; z0: number; size: number }, s: Shapes & { names: MapPlace[] }, w: World) => {
+      all.push({ s, land });
+      if (!mapped.has(w)) roads.push(...ranked(s));
+      names.push(...s.names);
+    };
+    if (piece) {
+      for (const c of outskirts.chunks.values()) if (seen({ minX: c.x0, minZ: c.z0, maxX: c.x0 + c.size, maxZ: c.z0 + c.size })) draw(c, shapesOf(c, () => loaded(c)), c.world);
+    } else
+      for (const q of squaresIn(view)) {
+        const c = outskirts.chunks.get(q.key);
+        if (c) draw(c, shapesOf(c, () => loaded(c)), c.world);
+        else {
+          const raw = fileOf(q, again);
+          if (raw) draw(q, shapesOf(raw, () => filed(raw, q, q.world.chunk / q.world.coverCell)), q.world);
+        }
+      }
   }
+  drawShapes(g, all, roads, v.k);
   if (seen(CORE)) {
     g.save();
     g.beginPath();
@@ -276,7 +359,8 @@ export function drawGround(g: CanvasRenderingContext2D, v: MapView, w: number, h
     g.clip();
     g.fillStyle = INK.land;
     g.fill();
-    drawShapes(g, campusShapes(piece), v.k);
+    const own = campusShapes(piece);
+    drawShapes(g, [{ s: own }], ranked(own), v.k);
     g.restore();
   }
   return names;

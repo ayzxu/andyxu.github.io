@@ -18,6 +18,8 @@ import { newRally, stepRally, SWING, type Rally, type Sport } from './bayCourts'
 import { Puppet, STANCES, whoIs, type Stance } from './bayCrew';
 import { Parts } from './bayParts';
 import { SWELL_GLSL, seaAt } from './baySea';
+import { water } from './water';
+import { surfAt, surferAt } from './surf';
 import { HumanCrowd, loadHumans, type HumanSet } from './humans';
 import { sfx } from './sfx';
 import { APART, berthsAt, edges, hullOf, inside, share, type Berth } from './bayBerths';
@@ -621,6 +623,8 @@ export function makeBayLife(world: World, { detail, people }: { detail: boolean;
         roll += -flip * heel * Math.min(1, Math.abs(off) * 2.2);
       }
       if (c.kind === 'skiff') pitch -= 0.06;
+      // (near you, the water knows it's there: its wake's a real one)
+      if (water.real && away < 90 && c.kind !== 'ship') water.floats.push({ x, z, ux: fx, uz: fz, long: long / 2, wide: long * (c.kind === 'ferry' ? 0.12 : 0.15), deep: c.kind === 'ferry' ? 0.8 : c.kind === 'kayak' ? 0.14 : 0.32 });
       if (inView(x, level + big * 0.4, z, big * 1.2 * scale)) {
         m4.compose(a3.set(x - anchor.x, y, z - anchor.z), q.setFromEuler(e3.set(pitch, yaw, roll)), s3.setScalar(scale));
         // (the shape has its sails out to +x: the other tack's its mirror, which only the sails show)
@@ -802,15 +806,20 @@ export function makeBayLife(world: World, { detail, people }: { detail: boolean;
       const ocean = lx < -8000;
       const run = ocean ? 95 : 55;
       const [sx, sz] = ocean ? [1, 0.12] : [0.5, 0.86];
-      const riding = t > 26 && t < 40;
-      const k = t < 26 ? 0 : riding ? smooth(26, 40, t) * 0.96 + 0.02 : 1 - smooth(42, round, t);
-      const [x, z] = [lx + dx + sx * run * k, lz + dz + sz * run * k + (riding ? Math.sin((t - 26) * 0.9) * 5 : 0)];
-      const yaw = Math.atan2(sx, sz) + (riding ? 0.7 * Math.cos((t - 26) * 0.9) : t > 40 ? Math.PI : Math.PI + 0.3);
-      const y = level + seaAt(x, z, time, dx) * uMoves.value + (riding ? 0.35 : 0.02);
+      const there = t > 26 && t < 40;
+      const k = t < 26 ? 0 : there ? smooth(26, 40, t) * 0.96 + 0.02 : 1 - smooth(42, round, t);
+      // (off Ocean Beach it's the waves that come in that they're on: surf.ts)
+      const on = ocean && uMoves.value ? surferAt(i, lz, time) : null;
+      const riding = on ? on.doing === 'ride' : there;
+      const [x, z] = on ? [on.x + dx, on.z + dz] : [lx + dx + sx * run * k, lz + dz + sz * run * k + (riding ? Math.sin((t - 26) * 0.9) * 5 : 0)];
+      const yaw = on ? on.yaw : Math.atan2(sx, sz) + (riding ? 0.7 * Math.cos((t - 26) * 0.9) : t > 40 ? Math.PI : Math.PI + 0.3);
+      const wave = on ? surfAt(x - dx, z - dz, time).y : 0;
+      const y = level + seaAt(x, z, time, dx) * uMoves.value + wave + (on ? 0.05 : riding ? 0.35 : 0.02);
       const [, pitch, tip] = ride(x, z, yaw, 2.3, 0.6, time);
-      lots.board.put(place(x, y, z, yaw, pitch + (riding ? 0.1 : 0), tip + (riding ? 0.22 * Math.cos((t - 26) * 0.9) : 0)));
-      if (riding) wake.put(m4.compose(a3.set(x - anchor.x, level, z - anchor.z), q.setFromEuler(e3.set(0, yaw, 0)), s3.set(3.4, 1, 9)), tint.setRGB(1, 1, 1));
-      const prone = t > 41 || (t > 21 && t < 26);
+      const nose = on ? -Math.atan2(surfAt(x - dx + Math.sin(yaw) * 0.8, z - dz + Math.cos(yaw) * 0.8, time).y - surfAt(x - dx - Math.sin(yaw) * 0.8, z - dz - Math.cos(yaw) * 0.8, time).y, 1.6) : riding ? 0.1 : 0;
+      lots.board.put(place(x, y, z, yaw, pitch + nose, tip + (on && riding ? (i % 2 ? -0.3 : 0.3) : riding ? 0.22 * Math.cos((t - 26) * 0.9) : 0)));
+      if (riding && !on) wake.put(m4.compose(a3.set(x - anchor.x, level, z - anchor.z), q.setFromEuler(e3.set(0, yaw, 0)), s3.set(3.4, 1, 9)), tint.setRGB(1, 1, 1));
+      const prone = on ? on.doing === 'paddle' : t > 41 || (t > 21 && t < 26);
       someone({
         id: 152000 + i, x, y: y + 0.05, z, yaw: yaw + (riding ? 1.35 : 0), sport: true,
         act: (p) => {

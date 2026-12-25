@@ -88,6 +88,11 @@ export type SfxKind =
   | 'bell'
   | 'sealion'
   | 'foghorn'
+  /** something gone into the water (power: how big a splash), a swimmer's
+      stroke or a paddle's, and coming up for air */
+  | 'splash'
+  | 'stroke'
+  | 'gasp'
   /** a field goal off an upright or the crossbar */
   | 'doink'
   /** the jetpack's wings snapping open */

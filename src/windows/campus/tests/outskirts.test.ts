@@ -6,6 +6,7 @@ import { BUILDINGS, CORE, addBuildings, addPaths, buildingGeometry, clearOfBuild
 import { COVER, WORLDS, chunkFromRaw, chunkKeyAt, chunksNear, easedInto, groundDrawn, onChunk, outskirts, resetOutskirts, setWorlds, unloadChunk, worldFromManifest, worldNamed, type Chunk, type World } from '../outskirts';
 import { chunkTerrain, chunkTrees, chunkWater, coverTexture, trussGeometry } from '../outskirtsGeometry';
 import { BOUND } from '../pose';
+import { levelAt } from '../water';
 import { lightingFor, seasonIn } from '../graphics';
 import { readSharedView } from '../photo';
 
@@ -72,6 +73,12 @@ describe('the ground beyond the campus', () => {
           expect(out).toBeGreaterThan(-0.61);
           if (out < 0) continue;
           if (out < 84) near++;
+          // (out in a river its bed's drawn lower than the map has it, with nothing but water over it: never under a bank)
+          const level = levelAt(x, z);
+          if (level !== null) {
+            expect(at((k) => p.getY(k))).toBeLessThan(groundAt(x, z) + 0.01);
+            continue;
+          }
           // (the last four metres have the campus's edge to meet as well)
           expect(Math.abs(at((k) => p.getY(k)) - groundAt(x, z))).toBeLessThan(out > 4 ? 0.01 : 0.25);
         }
@@ -254,6 +261,7 @@ describe('a chunk', () => {
         const [x, z] = [wet.x0 + at.getX(k), wet.z0 + at.getZ(k)];
         const under = x > CORE.minX && x < CORE.maxX && z > CORE.minZ && z < CORE.maxZ;
         if (under) expect(Math.abs(at.getY(k) - groundAt(x, z))).toBeLessThan(0.05);
+        else if (levelAt(x, z) !== null && groundAt(x, z) < wet.water! - 0.4) expect(at.getY(k)).toBeLessThan(groundAt(x, z) + 0.001);
         else expect(at.getY(k)).toBeCloseTo(groundAt(x, z), 3);
       }
     });

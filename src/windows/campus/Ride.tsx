@@ -26,10 +26,11 @@ import { rideShown } from './keepOff';
 import { crumpleRig, uncrumple } from './crumple';
 import { CAR_SIZE } from './sportsCars';
 import { atWheel, lock, settleCar } from './sportsCarRig';
+import { settleCraft } from './craftRig';
 import type { Lighting } from './graphics';
 
 /** How wide each body's back tyres lay rubber (metres) */
-const TYRE = { sport: 0.15, scooter: 0.11, kart: 0.2, skate: 0.05, buggy: 0.07, car: 0.22, bessemer: 0.32, tanuki: 0.3, razorbill: 0.32, peregrine: 0.34 } as const;
+const TYRE = { jetski: 0, foil: 0, surf: 0, canoe: 0, sport: 0.15, scooter: 0.11, kart: 0.2, skate: 0.05, buggy: 0.07, car: 0.22, bessemer: 0.32, tanuki: 0.3, razorbill: 0.32, peregrine: 0.34 } as const;
 
 
 
@@ -142,6 +143,7 @@ export function Ride({
     if (rig.steeringWheel) rig.steeringWheel.rotation.y = rig.steer[0].rotation.y * 2.6;
     for (const w of rig.wheels) w.group.rotation.x = r.rolled / w.r;
     rig.tail.emissiveIntensity = r.braking ? 7 : 1.4;
+    if (rig.craft) settleCraft(rig, r);
     if (rig.car) settleCar(rig, r, s, s.mode === 'ride' && !jack.bike, modern ? (light.current?.night ?? 0) : 0, s.mode === 'ride' || s.showroom, dt);
 
     clock.current += dt;

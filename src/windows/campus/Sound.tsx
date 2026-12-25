@@ -28,6 +28,7 @@ import type { PlayerState } from './runner';
 import { CAR_TONE, CarSound, playCar } from './carSound';
 import { isCarBody } from './sportsCars';
 import { SkateVoice, skateShot } from './skateSound';
+import { WaterVoice, gaspShot, splashShot, strokeShot } from './waterSound';
 
 type SoundProps = {
   player: React.RefObject<PlayerState>;
@@ -146,6 +147,9 @@ function surfaceAt(x: number, y: number, z: number): Surface {
 /** How close each sound is heard at full strength, metres (bigger things carry) */
 const NEAR: Partial<Record<SfxKind, number>> = {
   chime: 12,
+  splash: 9,
+  stroke: 4,
+  gasp: 4,
   step: 3,
   jump: 3,
   land: 3,
@@ -245,6 +249,11 @@ const BODY_TONE: Record<Spec['body'], { base: number; span: number; wave: Oscill
   skate: { base: 30, span: 60, wave: 'sine', sub: 'sine', bright: 0 },
   // a car off the road: lower and rounder, the gears longer
   car: { base: 22, span: 70, wave: 'sawtooth', sub: 'triangle', bright: 0.65 },
+  // a jet ski: a two-stroke howl; and nothing off the others (a foil's whine is its own: waterSound.ts)
+  jetski: { base: 44, span: 128, wave: 'sawtooth', sub: 'square', bright: 0.9 },
+  foil: { base: 30, span: 60, wave: 'sine', sub: 'sine', bright: 0 },
+  surf: { base: 30, span: 60, wave: 'sine', sub: 'sine', bright: 0 },
+  canoe: { base: 30, span: 60, wave: 'sine', sub: 'sine', bright: 0 },
   // a buggy has no engine (this never sounds)
   buggy: { base: 30, span: 60, wave: 'sine', sub: 'sine', bright: 0 },
   // the sports cars
@@ -264,6 +273,8 @@ class Soundscape {
   private engine: Engine;
   private tyres: Tyres;
   private board: SkateVoice;
+  /** (made the first time there's any water about) */
+  private sea: WaterVoice | null = null;
   private fans: CrowdNoise | null = null;
   private jet: { voice: Voice; hiss: BiquadFilterNode; roar: GainNode };
   private wind: { voice: Voice; band: BiquadFilterNode; whistle: BiquadFilterNode; whistleGain: GainNode; gust: number };
@@ -507,7 +518,7 @@ class Soundscape {
     /* getting on and off, and the jetpack */
     const riding = s.mode === 'ride';
     if (this.prev.mode && s.mode !== this.prev.mode) {
-      if (riding && spec.body !== 'buggy' && spec.body !== 'skate') this.starter(s.ride.x, s.ride.y, s.ride.z, spec.body);
+      if (riding && spec.body !== 'buggy' && spec.body !== 'skate' && (!spec.craft || spec.body === 'jetski')) this.starter(s.ride.x, s.ride.y, s.ride.z, spec.body);
     }
     if (this.prev.mode && s.jet.equipped !== this.prev.jet) this.synth.clang(this.synth.place(s.x, s.y + 1.2, s.z, 3), t, 820, 0.05, 0.12);
     if (s.jet.thrust > 0.15 && this.prev.thrust <= 0.15) this.ignite(s.x, s.y + 1, s.z);
@@ -516,7 +527,8 @@ class Soundscape {
     this.prev.thrust = s.jet.thrust;
 
     this.updateEngine(dt, t, s, spec, riding);
-    this.updateTyres(t, s, riding && spec.body !== 'skate');
+    this.updateTyres(t, s, riding && spec.body !== 'skate' && !spec.craft);
+    if (this.sea || s.swim || spec.craft || this.cam.x < -20000) (this.sea ??= new WaterVoice(this.synth)).update(dt, s, spec, this.cam, t);
     const boarding = riding && spec.body === 'skate';
     this.board.update(s.ride, boarding, boarding && !s.ride.skate.board && surfaceAt(s.ride.x, s.ride.y, s.ride.z) === 'grass', t);
 
@@ -596,7 +608,7 @@ class Soundscape {
     const frac = v / spec.maxSpeed;
     const throttle = riding && (s.keys.has('KeyW') || s.keys.has('ArrowUp') || s.joy.y < -0.15) ? 1 : 0;
     let target: number;
-    if (spec.body === 'scooter') target = 0.22 + 0.7 * Math.min(1, frac * 1.6) + 0.08 * throttle;
+    if (spec.body === 'scooter' || spec.body === 'jetski') target = 0.22 + 0.7 * Math.min(1, frac * 1.6) + 0.08 * throttle;
     else {
       let g = 0;
       while (g < GEARS.length - 1 && frac > GEARS[g]) g++;
@@ -618,7 +630,7 @@ class Soundscape {
     e.shift = Math.max(0, e.shift - dt);
     e.rpm += (target - e.rpm) * Math.min(1, dt * (e.shift > 0 ? 18 : 7));
     const load = (throttle || r.boost > 0 ? 1 : 0) * (e.shift > 0 ? 0.25 : 1);
-    const running = riding && spec.body !== 'buggy' && spec.body !== 'skate';
+    const running = riding && spec.body !== 'buggy' && spec.body !== 'skate' && (!spec.craft || spec.body === 'jetski');
     e.on += ((running ? 1 : 0) - e.on) * Math.min(1, dt * (running ? 2.5 : 4));
 
     const f = (tone.base + tone.span * e.rpm) * (1 + (this.synth.rand() - 0.5) * 0.012);
@@ -740,6 +752,15 @@ class Soundscape {
         length = 0.2;
         break;
       }
+      case 'splash':
+        length = splashShot(sy, o, t, k);
+        break;
+      case 'stroke':
+        length = strokeShot(sy, o, t, k);
+        break;
+      case 'gasp':
+        length = gaspShot(sy, o, t, k);
+        break;
       case 'jump':
         sy.burst(o, t, { type: 'bandpass', f: 1800, q: 1, gain: 0.08, decay: 0.05 });
         sy.burst(o, t, { type: 'bandpass', f: 800, f2: 1500, q: 1.2, gain: 0.04, attack: 0.03, decay: 0.12 });

@@ -14,7 +14,7 @@
    campus is moved well clear of it: a place of its own, reached by Go to…
    or a link, never by walking. */
 
-import { CORE, addBuildings, addPaths, groundAt, removeBuildings, removePaths, setOuterGround, setSea, type Building, type Rect, type Strip } from './world';
+import { CORE, addBuildings, addPaths, groundAt, removeBuildings, removePaths, setOuterGround, type Building, type Rect, type Strip } from './world';
 import type { Climate } from './graphics';
 import type { V2 } from './bayMesh';
 
@@ -50,7 +50,7 @@ export const WORLDS: WorldDef[] = [
 /** Where the built worlds are served from: a repo of their own, which
     GitHub Pages serves under this site's address (for work on this machine,
     public/world-data can be a link to a checkout of it) */
-const DATA = `${import.meta.env.BASE_URL}world-data/`;
+export const DATA = `${import.meta.env.BASE_URL}world-data/`;
 
 /** Land cover kinds, as the builder numbers them */
 export const COVER = { built: 0, grass: 1, wood: 2, water: 3, parking: 4, canopy: 5 } as const;
@@ -497,6 +497,9 @@ async function json<T>(world: string, path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** A chunk as it's filed, not made part of the world: for the maps */
+export const rawChunk = (world: string, i: number, j: number) => json<RawChunk>(world, `chunks/${i}_${j}.json`);
+
 const listeners = new Set<() => void>();
 export function subscribeOutskirts(fn: () => void) {
   listeners.add(fn);
@@ -512,8 +515,6 @@ export const outskirtPlaces = () => groups;
 
 let active = false;
 const apply = () => {
-  const bay = active && outskirts.worlds.find((w) => w.def.bay && w.sea !== null);
-  setSea(bay ? (x, z) => (x >= bay.bounds.minX && x <= bay.bounds.maxX && z >= bay.bounds.minZ && z <= bay.bounds.maxZ ? bay.sea! : -Infinity) : null);
   if (active && outskirts.worlds.length)
     setOuterGround(
       faceted(easedInto(rawGround, CORE, groundAt)),

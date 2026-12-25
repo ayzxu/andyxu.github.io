@@ -33,7 +33,7 @@ import { BAY_FULL, bayLeaf, bayTree, buildBay, makeBay, type BayKit, type BaySho
 import { drawn as bayStrips } from './bayStreets';
 import { makeBayFar, standing, type BayFar } from './bayFar';
 import { hazeTurned } from './bayAir';
-import { BEACH_EAST, beachSand, makeSea, type BaySea } from './baySea';
+import { BEACH_EAST, beachSand, makeSea, riverMaterial, type BaySea } from './baySea';
 import { makeBayLife, type BayLife } from './bayLife';
 import { barkColour, createGrass, isConifer, leafColour, patchPathMaterial, SNOW, snowPatch, type GrassField } from './materials';
 import { CORE } from './world';
@@ -309,6 +309,15 @@ export function Outskirts({
       city: makeCityLook(aniso, modern, detail),
     };
   }, [modern, aniso, detail, season, waterTime]);
+  /** what the rivers and lakes are drawn with (none: the plain sheet's) */
+  const river = useRef<{ setting: WaterSetting | null; look: THREE.Material | null }>({ setting: null, look: null });
+  useEffect(
+    () => () => {
+      river.current.look?.dispose();
+      river.current = { setting: null, look: null };
+    },
+    [],
+  );
   // San Francisco's own walls, windows and street furniture: made when it's first come to
   const bay = useRef<BayKit | null>(null);
   // …and what's drawn of it past its chunks, with its sea and its fog, while you're there
@@ -604,7 +613,11 @@ export function Outskirts({
         add(land, ground, false);
         // (the bay's own sheet of water lies over its chunks: baySea.ts)
         const { sea } = chunk.world;
-        if (!(modern && isBay && sea !== null && chunk.water !== null && Math.abs(chunk.water - sea) < 0.5)) add(chunkWater(chunk), materials.water, false, false);
+        if (!(modern && isBay && sea !== null && chunk.water !== null && Math.abs(chunk.water - sea) < 0.5)) {
+          const sheet = chunkWater(chunk);
+          add(sheet, river.current.look ?? materials.water, false, false);
+          if (sheet) for (const o of group.children) if ((o as THREE.Mesh).geometry === sheet) o.userData.river = true;
+        }
       },
       () => {
         if (!chunk.strips.length) return;
@@ -970,6 +983,15 @@ export function Outskirts({
     }
     LAND.uDusk.value = hazeTurned.on ? 0 : Math.min(1, (light.current?.night ?? 0) / 0.18);
     if (!still) waterTime.value = sim.time;
+    // (the rivers and lakes have the same water as the bay, whatever the setting is now)
+    if (modern && river.current.setting !== water) {
+      const was = river.current.look;
+      river.current = { setting: water, look: water === 'simple' ? null : riverMaterial(water) };
+      root.current?.traverse((o) => {
+        if (o.userData.river) (o as THREE.Mesh).material = river.current.look ?? materials.water;
+      });
+      was?.dispose();
+    }
   });
 
   return (
