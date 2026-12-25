@@ -229,7 +229,7 @@ export function spray(x: number, y: number, z: number, vx: number, vy: number, v
   for (; n > 0; n--) {
     if (n < 1 && Math.random() > n) break;
     const f = 0.7 + 0.6 * Math.random();
-    s.emit(x + jig() * wide * 2, y, z + jig() * wide * 2, vx * f + jig() * 1.4, vy * f + jig() * 0.5, vz * f + jig() * 1.4, size * (0.8 + 1.5 * Math.random()), 0.85, 0.35 + Math.max(0, vy) * 0.2, any(), y - 0.12);
+    s.emit(x + jig() * wide * 2, y, z + jig() * wide * 2, vx * f + jig() * 1.4, vy * f + jig() * 0.5, vz * f + jig() * 1.4, size * (0.75 + 1.3 * Math.random()), 0.72, 0.35 + Math.max(0, vy) * 0.2, any(), y - 0.12);
   }
   if (Math.random() < 0.3 * much) s.emit(x, y + 0.15, z, vx * 0.55, vy * 0.5, vz * 0.55, size * 4 + 0.5, 0.3, 0.9, MIST, y - 1);
 }

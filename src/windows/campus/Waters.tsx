@@ -188,7 +188,7 @@ export function Waters({ player, setting, modern, still, light }: { player: Reac
     if (l) {
       const day = 1 - l.night;
       // (as bright as snow with the sun on it: it's all edges)
-      spray.light.value.copy(l.lightColor).lerp(WHITE, 0.75).multiplyScalar(0.07 + 1.75 * day * Math.min(1, 0.3 + l.lightIntensity * 0.2));
+      spray.light.value.copy(l.lightColor).lerp(WHITE, 0.55).multiplyScalar(0.06 + 1.2 * day * Math.min(1, 0.25 + l.lightIntensity * 0.2));
     }
     spray.scale.value = (size.height * gl.getPixelRatio()) / (2 * Math.tan(((camera as THREE.PerspectiveCamera).fov * Math.PI) / 360));
     under.update(camera as THREE.PerspectiveCamera, scene, l, modern, water.time);
