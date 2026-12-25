@@ -159,20 +159,83 @@ export function playTourClick(): void {
 let uiCtx: AudioContext | null = null;
 let noiseBuf: AudioBuffer | null = null;
 
+/* A running context keeps the browser's audio thread and the sound device
+   awake even while it plays nothing, for the rest of the visit. So a few
+   seconds after the last sound it is put to sleep, and woken for the next.
+   Only a context that has been running is put to sleep: the browser has
+   unlocked it by then, so it can be woken from a timer as well as a click. */
+const SLEEP_AFTER_MS = 5000;
+/* Waking takes about 10 ms. A wake that takes much longer (iOS has
+   interrupted the audio, or the browser holds the context back) would play
+   the sound late, out of step with what it marks, so that sound is cut off,
+   as it would be dropped on a context that isn't running. */
+const WAKE_GIVE_UP_MS = 250;
+let sleepTimer = 0;
+/** Suspended by us, so the next sound wakes it; set before suspend() settles,
+    while `state` may still read 'running'. */
+let asleep = false;
+/** Wakes asked for and not yet settled; a sound asked for meanwhile wakes it too */
+let waking = 0;
+
+function sleepLater(ctx: AudioContext): void {
+  window.clearTimeout(sleepTimer);
+  sleepTimer = window.setTimeout(() => {
+    if (ctx.state !== 'running' || waking > 0) return;
+    asleep = true;
+    void ctx.suspend().catch(() => {});
+  }, SLEEP_AFTER_MS);
+}
+
+function createUiContext(): AudioContext {
+  const ctx = new AudioContext();
+  // Whenever it starts running (unlocked by the first gesture, or back from
+  // an iOS interruption) it starts counting down to sleep.
+  ctx.addEventListener('statechange', () => {
+    if (ctx.state === 'running' && !asleep) sleepLater(ctx);
+  });
+  return ctx;
+}
+
 /** Run `fn` with a live, unlocked AudioContext; a no-op when muted, when the
-    volume is zero, or before the browser lets audio play. */
+    volume is zero, or before the browser lets audio play. `fn` connects its
+    sound to `out`. */
 function withAudio(
-  fn: (ctx: AudioContext, t: number, level: number) => void,
+  fn: (ctx: AudioContext, t: number, level: number, out: AudioNode) => void,
 ): void {
   if (muted || masterVolume <= 0) return;
   try {
-    uiCtx = uiCtx ?? new AudioContext();
+    uiCtx = uiCtx ?? createUiContext();
     const ctx = uiCtx;
+    if (asleep || waking > 0) {
+      // Put to sleep by us: wake it. The sound is scheduled now, on the
+      // stopped clock, so it starts the moment the device is back, however
+      // busy the page is with whatever the click set off. Each sound asks to
+      // wake, as a click may get through where a timer was held back.
+      asleep = false;
+      window.clearTimeout(sleepTimer);
+      const out = ctx.createGain();
+      out.connect(ctx.destination);
+      fn(ctx, ctx.currentTime, masterVolume, out);
+      const giveUp = window.setTimeout(() => out.disconnect(), WAKE_GIVE_UP_MS);
+      waking += 1;
+      void ctx
+        .resume()
+        .finally(() => {
+          waking -= 1;
+        })
+        .then(() => {
+          window.clearTimeout(giveUp);
+          if (ctx.state === 'running') sleepLater(ctx);
+        })
+        .catch(() => {});
+      return;
+    }
     if (ctx.state !== 'running') {
       void ctx.resume().catch(() => {}); // unlocks after the first gesture
       return;
     }
-    fn(ctx, ctx.currentTime, masterVolume);
+    sleepLater(ctx);
+    fn(ctx, ctx.currentTime, masterVolume, ctx.destination);
   } catch {
     /* no audio support — stay silent */
   }
@@ -192,7 +255,7 @@ function noise(ctx: AudioContext): AudioBuffer {
 /** Quiet tick as a window opens or closes — a touch brighter on open, lower
     on close. Deliberately soft: it fires on every window. */
 export function playWindowClick(open: boolean): void {
-  withAudio((ctx, t, level) => {
+  withAudio((ctx, t, level, out) => {
     const src = ctx.createBufferSource();
     src.buffer = noise(ctx);
     const bp = ctx.createBiquadFilter();
@@ -202,7 +265,7 @@ export function playWindowClick(open: boolean): void {
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.16 * level, t);
     gain.gain.exponentialRampToValueAtTime(0.0004, t + 0.03);
-    src.connect(bp).connect(gain).connect(ctx.destination);
+    src.connect(bp).connect(gain).connect(out);
     src.start(t);
     src.stop(t + 0.035);
   });
@@ -211,7 +274,7 @@ export function playWindowClick(open: boolean): void {
 /** A soft slide as a Puzzle tile skids into the gap — noise through a
     bandpass whose pitch sweeps down, like something sliding to a stop. */
 export function playTileSlide(): void {
-  withAudio((ctx, t, level) => {
+  withAudio((ctx, t, level, out) => {
     const src = ctx.createBufferSource();
     src.buffer = noise(ctx);
     const bp = ctx.createBiquadFilter();
@@ -223,7 +286,7 @@ export function playTileSlide(): void {
     gain.gain.setValueAtTime(0.0001, t);
     gain.gain.exponentialRampToValueAtTime(0.14 * level, t + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0004, t + 0.1);
-    src.connect(bp).connect(gain).connect(ctx.destination);
+    src.connect(bp).connect(gain).connect(out);
     src.start(t);
     src.stop(t + 0.11);
   });
