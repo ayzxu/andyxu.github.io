@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getSettings, subscribeSettings } from '../lib/settings';
+import { setScreensaverUp } from '../lib/screensaverState';
 const SPEED = 80; // px per second
 
 const WAKE_EVENTS: (keyof WindowEventMap)[] = [
@@ -55,6 +56,21 @@ export default function Screensaver() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
+
+  /* --- what's under it ----------------------------------------------------- */
+  // Nothing under the saver is seen while it's up, so the 3D windows stop
+  // drawing meanwhile (lib/screensaverState). Not while something's in full
+  // screen, though: the saver isn't part of that, so it covers nothing, and
+  // what's in full screen is still being looked at.
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const onFull = () => setFull(!!document.fullscreenElement);
+    onFull();
+    document.addEventListener('fullscreenchange', onFull);
+    return () => document.removeEventListener('fullscreenchange', onFull);
+  }, []);
+  useEffect(() => setScreensaverUp(active && !full), [active, full]);
+  useEffect(() => () => setScreensaverUp(false), []);
 
   if (!active) return null;
   return <BouncingMac />;

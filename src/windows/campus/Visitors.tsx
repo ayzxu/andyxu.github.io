@@ -40,6 +40,7 @@ import type { Garage } from './vehicle';
 import { BODIES, jointsOf, leftStanding, onFoot, readWear, readYou, wearOf, yourself } from './yourself';
 import type { HudEls } from './CampusScene';
 import { ROOM_SIZE } from './onlineProtocol';
+import { isScreensaverUp, subscribeScreensaver } from '../../lib/screensaverState';
 
 /** Figures further than this are drawn lighter, and further still lighter again */
 const LOD_NEAR = 18;
@@ -93,12 +94,12 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
   const mine = useMemo(() => newPose(), []);
   const stood = useMemo(() => newPose(), []);
   // in the room while the campus is open. With the page out of sight (another
-  // tab, or a window right over it) nothing's drawn, but you haven't gone
-  // anywhere: you're left stood there, till you're back
+  // tab, or a window right over it, or the screensaver) nothing's drawn, but
+  // you haven't gone anywhere: you're left stood there, till you're back
   useEffect(() => {
     if (!online) return;
     const sync = () => {
-      if (!document.hidden) {
+      if (!document.hidden && !isScreensaverUp()) {
         online.start();
         online.away(null);
       } else if (mine.at) online.away(leftStanding(mine, !!player.current && !!onFoot(player.current), stood, online.now));
@@ -107,8 +108,10 @@ export function Visitors({ player, hud, closet, garage, modern }: { player: Reac
     };
     sync();
     document.addEventListener('visibilitychange', sync);
+    const unsubscribe = subscribeScreensaver(sync);
     return () => {
       document.removeEventListener('visibilitychange', sync);
+      unsubscribe();
       online.stop();
     };
   }, [online, player, mine, stood]);

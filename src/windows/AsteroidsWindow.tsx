@@ -42,6 +42,7 @@ import {
   rotationMatrix,
   type Camera,
 } from '../lib/ditherGL';
+import { isScreensaverUp, subscribeScreensaver } from '../lib/screensaverState';
 
 type FetchState =
   | { status: 'loading' }
@@ -802,6 +803,14 @@ export default function AsteroidsWindow() {
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
+    // Under the screensaver nothing's seen, so nothing's drawn till it goes
+    // (and the clock picks up from then, not from before it came)
+    const unsubscribeSaver = subscribeScreensaver(() => {
+      cancelAnimationFrame(raf);
+      if (isScreensaverUp()) return;
+      last = performance.now();
+      raf = requestAnimationFrame(frame);
+    });
 
     /* Pointer interaction: drag rotates, click selects, wheel/pinch zooms. */
     const bodyAt = (clientX: number, clientY: number): string | null => {
@@ -915,6 +924,7 @@ export default function AsteroidsWindow() {
 
     return () => {
       cancelAnimationFrame(raf);
+      unsubscribeSaver();
       ro.disconnect();
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);

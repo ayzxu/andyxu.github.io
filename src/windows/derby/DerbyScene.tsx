@@ -27,6 +27,7 @@ import { along, DRIFT_TIERS } from '../campus/drive';
 import { CHESS_SEAT, CHESS_TABLE, clearOfBuildings, floorAt, groundAt } from '../campus/world';
 import { sim } from '../campus/sim';
 import { sfxQueue } from '../campus/sfx';
+import { FrameCap } from '../campus/FrameCap';
 import { Karts } from './Karts';
 import { TrackDressing } from './TrackDressing';
 import { DerbyAudio } from './DerbySound';
@@ -111,6 +112,8 @@ export default function DerbyScene({ race, theme, graphics, still, volume, hud, 
       <ChaseCam race={race} fov={graphics.fov} effects={still ? 0 : graphics.fovEffects} />
       <HudFeed race={race} hud={hud} modern={modern} />
       <SoundRig race={race} audio={audio} volume={volume} />
+      {/* (no cap here: only the frames nobody sees, under the screensaver, let go) */}
+      <FrameCap cap={0} />
       {modern ? <ModernEffects quality={quality} light={light} finish={finish} /> : <OneBitEffects finish={finish} />}
     </>
   );

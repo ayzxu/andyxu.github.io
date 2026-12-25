@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Canvas } from '@react-three/fiber';
 import { useSettings } from '../../lib/settings';
 import { getSfxVolume, isSfxMuted, subscribeSfx } from '../../lib/sounds';
+import { isScreensaverUp, subscribeScreensaver } from '../../lib/screensaverState';
 import { QUALITY, useCampusGraphics } from '../campus/graphics';
 import { cars } from '../campus/trafficSim';
 import { people } from '../campus/crowdSim';
@@ -206,12 +207,18 @@ export default function DerbyWindow() {
     feed();
     if (race.phase === 'racing' || race.phase === 'countdown') race.setPaused(true);
   };
+  // and so does its going out of sight: another tab, or the screensaver over
+  // it (where nothing's drawn, so the race couldn't go on anyway)
   useEffect(() => {
     const away = () => {
-      if (document.hidden && (race.phase === 'racing' || race.phase === 'countdown')) race.setPaused(true);
+      if ((document.hidden || isScreensaverUp()) && (race.phase === 'racing' || race.phase === 'countdown')) race.setPaused(true);
     };
     document.addEventListener('visibilitychange', away);
-    return () => document.removeEventListener('visibilitychange', away);
+    const unsubscribe = subscribeScreensaver(away);
+    return () => {
+      document.removeEventListener('visibilitychange', away);
+      unsubscribe();
+    };
   }, [race]);
 
   /* --- What the race says ------------------------------------------------------------ */
