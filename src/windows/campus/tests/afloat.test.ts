@@ -240,6 +240,26 @@ describe('on the water', () => {
     expect(best).toBeLessThan(HULLS.surf.top * 1.2);
   });
 
+  it('comes through a frame with no time in it (a pause), and a very long one, with everything still a number', () => {
+    const [x, z] = bay();
+    for (const body of WATER_BODIES) {
+      const r = afloatOn(x, z);
+      const all = () => [r.x, r.y, r.z, r.vy, r.speed, r.heading, r.yawRate, r.pitch, r.lean, ...Object.values(r.craft!).map(Number)];
+      stepCraft(r, spec(body), go, 0);
+      run(1, (dt) => stepCraft(r, spec(body), { ...go, steer: 0.5 }, dt));
+      const was = all();
+      stepCraft(r, spec(body), go, 0);
+      expect(all()).toEqual(was);
+      for (let i = 0; i < 30; i++) stepCraft(r, spec(body), { ...go, hop: i % 7 === 0 }, 0.05);
+      for (const v of all()) expect(Number.isNaN(v), body).toBe(false);
+    }
+    const s = { ...initialPlayer(), x, z, y: surfaceAt(x, z)! - AFLOAT, vx: 0, vz: 0, vy: 0 };
+    startSwim(s);
+    const still: SwimInput = { x: 1, z: 0, along: 1, pitch: 0, hard: true, up: false, down: false };
+    for (const dt of [0, 0.016, 0, 0.05, 0.05]) stepSwim(s, still, dt);
+    for (const v of [s.x, s.y, s.z, s.vx, s.vy, s.vz, s.speed, s.facing, s.turnRate, s.swim!.phase]) expect(Number.isFinite(v)).toBe(true);
+  });
+
   it('is launched from the water or the bank, got back onto where it floats, and got off over the side', () => {
     const [x, z] = bay();
     const s = { ...initialPlayer(), x, z, y: surfaceAt(x, z)! - AFLOAT };

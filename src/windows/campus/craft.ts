@@ -86,6 +86,8 @@ const smooth = (a: number, b: number, v: number) => {
 export function stepCraft(r: RideState, spec: Spec, input: CraftInput | null, dt: number) {
   const body = spec.body as WaterBody;
   const c = (r.craft ??= initialCraft());
+  // (the world held still: so's this)
+  if (!(dt > 0)) return;
   const hull = HULLS[body];
   const q = input ?? IDLE;
   r.bump = Math.max(0, r.bump - dt * 2.6);

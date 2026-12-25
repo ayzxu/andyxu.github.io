@@ -431,10 +431,12 @@ function setPos(p: PannerNode, x: number, y: number, z: number, t: number, jump:
 
 /** Turn a voice's gain toward a level, smoothly */
 export function level(v: { out: GainNode } | GainNode, gain: number, t: number, ease = 0.05) {
+  // (a number that isn't one would throw, and take the view down with it)
+  if (!Number.isFinite(gain)) return;
   const g = 'out' in v ? v.out.gain : v.gain;
   g.setTargetAtTime(gain, t, ease);
 }
 
 export function param(p: AudioParam, value: number, t: number, ease = 0.05) {
-  p.setTargetAtTime(value, t, ease);
+  if (Number.isFinite(value)) p.setTargetAtTime(value, t, ease);
 }

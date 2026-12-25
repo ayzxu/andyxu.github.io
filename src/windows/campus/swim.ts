@@ -98,6 +98,7 @@ function ledge(x: number, z: number, top: number, ux: number, uz: number): [numb
 /** One frame of it. False once you're out: on your feet, or up on the bank */
 export function stepSwim(s: PlayerState, q: SwimInput, dt: number): boolean {
   const w = s.swim!;
+  if (!(dt > 0)) return true;
   w.t += dt;
   if (w.climb) {
     const c = w.climb;
