@@ -8,7 +8,7 @@
    Nothing on campus that the race doesn't need comes along: no traffic
    (the roads are closed), no crowd, no grass, no snow. */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Theme } from '../../lib/settings';
@@ -112,8 +112,90 @@ export default function DerbyScene({ race, theme, graphics, still, volume, hud, 
       <HudFeed race={race} hud={hud} modern={modern} />
       <SoundRig race={race} audio={audio} volume={volume} />
       {modern ? <ModernEffects quality={quality} light={light} finish={finish} /> : <OneBitEffects finish={finish} />}
+      {/* (last, so whatever the others do when something changes is done before it asks for a frame) */}
+      <PauseHold race={race} theme={theme} graphics={graphics} still={still} assist={assist} />
     </>
   );
+}
+
+/* --- Paused: the picture held ------------------------------------------------------ */
+
+/** How long the picture is drawn for once paused, or once its look changes
+    while paused, before it's held: the camera eases to a stop and the light
+    to where it's going well inside it. Counted in the frames drawn, as
+    everything that eases is (a pause while the tab's hidden settles when
+    it's back) */
+const SETTLE = 3;
+
+/** Paused, nothing moves, so drawing the same picture every frame is all
+    cost (a whole frame's work, sixty times a second, for as long as the
+    panel's up). Once it has settled the canvas stops drawing (R3F's 'demand'
+    loop, idle until asked), and starts again on resume. A new size, a new
+    theme or graphics, the assist switched in the pause panel, or coming back
+    to the tab draws it again, and settles it again. (Anything else that asks
+    for a frame, such as the desktop behind changing its picture and the
+    window drawn again with it, gets the one frame it asks for, of a picture
+    that's already settled.) */
+function PauseHold({ race, theme, graphics, still, assist }: { race: DerbyRace; theme: Theme; graphics: CampusGraphics; still: boolean; assist: boolean }) {
+  const paused = useSyncExternalStore(race.subscribe, () => race.paused);
+  const get = useThree((s) => s.get);
+  // (a resize redraws the canvas by itself, but the effects resize their
+  // targets after it: so it's settled again, below)
+  const size = useThree((s) => s.size);
+  const dpr = useThree((s) => s.viewport.dpr);
+  /** the scene's clock, which starts again from 0 whenever the frameloop
+      changes: put back, as the Carnival's bulbs are timed by it */
+  const clock = useRef(0);
+  /** held while paused, and how much longer to draw before it is */
+  const hold = useRef({ on: false, left: 0 });
+  const again = useCallback(() => {
+    const h = hold.current;
+    if (!h.on) return;
+    h.left = SETTLE;
+    get().invalidate();
+  }, [get]);
+
+  useFrame((s, delta) => {
+    clock.current = s.clock.elapsedTime;
+    const h = hold.current;
+    if (!h.on || h.left <= 0) return;
+    h.left -= Math.min(delta, 0.05);
+    if (h.left > 0) s.invalidate();
+  }, -1000);
+
+  useLayoutEffect(() => {
+    if (!paused) return;
+    const s = get();
+    const h = hold.current;
+    h.on = true;
+    h.left = SETTLE;
+    s.setFrameloop('demand');
+    s.clock.elapsedTime = clock.current;
+    s.invalidate();
+    return () => {
+      h.on = false;
+      s.setFrameloop('always');
+      s.clock.elapsedTime = clock.current;
+    };
+  }, [paused, get]);
+
+  // a new look for the scene while paused is drawn, and settles in
+  useEffect(() => again(), [again, size, dpr, theme, graphics, still, assist]);
+
+  // back to the tab, or the picture lost and found again (a GPU reset)
+  useEffect(() => {
+    const canvas = get().gl.domElement;
+    const back = () => {
+      if (!document.hidden) again();
+    };
+    document.addEventListener('visibilitychange', back);
+    canvas.addEventListener('webglcontextrestored', back);
+    return () => {
+      document.removeEventListener('visibilitychange', back);
+      canvas.removeEventListener('webglcontextrestored', back);
+    };
+  }, [get, again]);
+  return null;
 }
 
 /* --- The race, stepped ------------------------------------------------------------- */
