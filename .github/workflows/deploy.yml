@@ -26,12 +26,12 @@ jobs:
       pages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
           cache: 'npm'
@@ -39,7 +39,7 @@ jobs:
       # Validates the repo's Pages configuration up front — fails fast with a
       # clear error if Pages isn't set to deploy from GitHub Actions.
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       # Refresh Andy's top 10 from Spotify into public/data/top-tracks.json.
       # Uses OAuth secrets (the client secret stays server-side, never shipped
@@ -77,7 +77,7 @@ jobs:
           VITE_CAMPUS_ONLINE_URL: ${{ vars.CAMPUS_ONLINE_URL }}
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: ./dist
 
@@ -93,7 +93,7 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
 
 # Queue rather than cancel, so a scheduled refresh can't cancel a push's
 # deploy halfway through (the same setting as GitHub's Pages starter workflow).

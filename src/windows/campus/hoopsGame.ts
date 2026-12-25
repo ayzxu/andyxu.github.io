@@ -58,6 +58,7 @@ import { armsAt, bodyAt, byRim, CONTACT, dunkFlight, DUNKS, FEET, LIFT, nextPack
 import { crossOver, placeHeldBall } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
+import { isSeat, within } from './duelProtocol';
 import type { Net } from './together';
 import { makeReplay, noReplays } from './replay';
 import { applyBlend, ease, fovToHold, makeBlend, safeFraming, startBlend } from './courtCam';
@@ -620,6 +621,16 @@ function velOf(w: Who, you: YouInput): [number, number] {
 const SAY = { at: 1, act: 2, truth: 3 };
 const ACT = { shot: 1, pass: 2, grab: 3, strip: 4, swat: 5, hit: 6, shove: 7, drop: 8, clear: 9, stepped: 10, call: 11, ankles: 12, toss: 13, basket: 14, whistle: 15 };
 const PHASES: Phase[] = ['intro', 'check', 'live', 'out', 'scored', 'over'];
+/** How many numbers there are to each of those, at the least. One that's cut
+    short isn't gone by: what's missing would be no number at all, and that
+    gets into everything */
+const LONG: Record<number, number> = { [ACT.shot]: 13, [ACT.pass]: 12, [ACT.strip]: 11, [ACT.swat]: 7, [ACT.hit]: 13, [ACT.shove]: 8, [ACT.drop]: 10, [ACT.ankles]: 8, [ACT.basket]: 6, [ACT.whistle]: 6 };
+const BASKET_LONG = 15;
+const TRUTH_LONG = 27;
+/** as far from the hoop as anything's said to be (m), as fast as the ball's said to go, and as hard as you're shoved (m/s) */
+const FAR = 60;
+const FAST = 60;
+const HARD = 15;
 const FLIGHTS = ['', 'shot', 'pass', 'loose'] as const;
 const WHYS = ['Out of bounds', 'Gone out', 'Held ball', 'Shot clock'];
 const STYLES = Object.keys(DUNKS) as DunkId[];
@@ -674,9 +685,9 @@ function putBall(d: number[], i: number, ago: number) {
   const b = match.ball!;
   const h = match.hoop!;
   const [wx, wy, wz] = [b.x + (b.shift?.[0] ?? 0), b.y + (b.shift?.[1] ?? 0), b.z + (b.shift?.[2] ?? 0)];
-  let [x, y, z] = [h.x + d[i], h.y + d[i + 1], h.z + d[i + 2]];
-  const [vx, , vz] = [d[i + 3], 0, d[i + 5]];
-  let vy = d[i + 4];
+  let [x, y, z] = [h.x + within(d[i], FAR), h.y + within(d[i + 1], FAR), h.z + within(d[i + 2], FAR)];
+  const [vx, vz] = [within(d[i + 3], FAST), within(d[i + 5], FAST)];
+  let vy = within(d[i + 4], FAST);
   // (not through the floor, nor by the rim, where which way it goes is a matter of millimetres)
   const t = Math.min(0.25, ago);
   const ny = y + vy * t - 4.905 * t * t;
@@ -924,19 +935,20 @@ export function hearHoops(d: number[], by: number, ago: number) {
       const h = match.hoop!;
       for (let k = 1; k + 9 < d.length; k += 10) {
         const g = d[k];
-        if (!(g >= 0 && g < 4) || !elsewhere(whoAt(g))) continue;
+        if (!isSeat(g) || !elsewhere(whoAt(g))) continue;
         const was = NT.got[g];
-        const hop = Math.min(4, d[k + 3]);
+        const hop = Math.min(4, Math.max(0, d[k + 3]));
+        const [x, z] = [within(d[k + 1], FAR), within(d[k + 2], FAR)];
         const n = Math.abs(d[k + 9]);
         const since = was ? was.age - Math.min(0.2, ago) : 0;
         NT.got[g] = {
-          x: d[k + 1],
-          z: d[k + 2],
+          x,
+          z,
           hop,
           vh: was && since > 0.02 ? clamp((hop - was.hop) / Math.max(TELL, since), -9, 9) : 0,
           yaw: d[k + 4],
-          vx: d[k + 5],
-          vz: d[k + 6],
+          vx: within(d[k + 5], FAST),
+          vz: within(d[k + 6], FAST),
           move: MOVES[d[k + 7]] ?? 'none',
           t: d[k + 8] + Math.min(0.2, ago),
           style: STYLES[n - 1] ?? 'power',
@@ -946,19 +958,20 @@ export function hearHoops(d: number[], by: number, ago: number) {
         // (the first that's heard of them: they're there)
         if (!was) {
           const w = whoAt(g) as Person;
-          w.home[0] = w.x = w.rx = h.x + d[k + 1];
-          w.home[1] = w.z = w.rz = h.z + d[k + 2];
+          w.home[0] = w.x = w.rx = h.x + x;
+          w.home[1] = w.z = w.rz = h.z + z;
           w.ox = w.oz = 0;
         }
       }
       return;
     }
     case SAY.act:
+      if (!isSeat(d[3]) || d.length < (LONG[d[2]] ?? 4)) return;
       NT.heard[by] = d[1];
       heardAct(d, by === net.host, ago);
       return;
     case SAY.truth:
-      if (!net.runs && by === net.host) believe(d, ago);
+      if (!net.runs && by === net.host && d.length >= TRUTH_LONG) believe(d, ago);
   }
 }
 
@@ -974,7 +987,6 @@ function giveUp() {
 /** Something somebody's done: `boss` if it's from whoever has the last word */
 function heardAct(d: number[], boss: boolean, ago: number) {
   const [, , kind, g] = d;
-  if (!(g >= 0 && g < 4)) return;
   const w = whoAt(g);
   const b = match.ball!;
   const you = NT.you;
@@ -1067,7 +1079,7 @@ function heardAct(d: number[], boss: boolean, ago: number) {
     }
     case ACT.shove: {
       const at = whoAt(d[4] & 3);
-      const [vx, vz] = [d[5], d[6]];
+      const [vx, vz] = [within(d[5], HARD), within(d[6], HARD)];
       const rode = !!d[7];
       if (at === 'you') shovedBy(w, vx, vz, rode);
       else if (!human(at)) {
@@ -1081,10 +1093,11 @@ function heardAct(d: number[], boss: boolean, ago: number) {
     }
     case ACT.ankles: {
       const at = whoAt(d[4] & 3);
+      const [vx, vz] = [within(d[5], HARD), within(d[6], HARD)];
       if (at !== 'you') {
-        if (!human(at)) knockPerson(at, d[5], d[6], !!d[7]);
+        if (!human(at)) knockPerson(at, vx, vz, !!d[7]);
       } else if (!arena.flight && you.up < 0.1) {
-        match.shoved = { vx: d[5] * 1.3, vz: d[6] * 1.3 };
+        match.shoved = { vx: vx * 1.3, vz: vz * 1.3 };
         setPose('stagger');
         say(`${nameOf(w)} shook you`, 'bad');
       }
@@ -1118,7 +1131,7 @@ function heardAct(d: number[], boss: boolean, ago: number) {
       toss(you);
       return;
     case ACT.basket: {
-      if (!boss || net!.runs) return;
+      if (!boss || net!.runs || (d[4] >= 0 && d.length < BASKET_LONG)) return;
       giveUp();
       const side = sideAt(d[5]);
       if (d[4] < 0) {
@@ -1185,7 +1198,7 @@ function believe(d: number[], ago: number) {
   const [ph, t, poss, holder, bits, kind, ft, sa, sb, won, hot, hotLeft, cold, checks, clock, tossing] = d.slice(5);
   const b = match.ball!;
   const phase = PHASES[ph] ?? match.phase;
-  const has = holder >= 0 && holder < 4 ? whoAt(holder) : null;
+  const has = isSeat(holder) ? whoAt(holder) : null;
   const mine = knownSide('us') === 0;
   const score = { us: mine ? sa : sb, them: mine ? sb : sa };
   const news = score.us !== match.score.us || score.them !== match.score.them || match.poss !== sideAt(poss) || match.clear !== !!(bits & 1);
@@ -1209,7 +1222,7 @@ function believe(d: number[], ago: number) {
   }
   match.poss = sideAt(poss);
   match.clear = !!(bits & 1);
-  const hotOne = hot < 0 ? null : whoAt(hot);
+  const hotOne = isSeat(hot) ? whoAt(hot) : null;
   if (hotOne !== match.hot) match.hot = hotOne;
   match.hotLeft = hotLeft;
   for (let g = 0; g < 4; g++) {

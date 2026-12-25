@@ -5,22 +5,10 @@
    be a valid FEN. Anything that fails falls back to the defaults. */
 
 import { validateFen } from 'chess.js';
+import { httpsOn } from './safeLink';
 
 const CHESS_COM_HOSTS = new Set(['chess.com', 'www.chess.com']);
 const API_HOST = 'api.chess.com';
-
-/** An https address on one of these hosts, or null. */
-function httpsOn(value: unknown, hosts: Set<string>): URL | null {
-  if (typeof value !== 'string' || value.length > 500) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || !hosts.has(url.hostname)) return null;
-    if (url.username || url.password || url.port) return null;
-    return url;
-  } catch {
-    return null;
-  }
-}
 
 /** A link to a game page on chess.com, safe to put in an href. */
 export function gameUrl(value: unknown): string | null {

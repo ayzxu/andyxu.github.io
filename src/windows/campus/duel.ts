@@ -121,6 +121,8 @@ export class DuelLink {
   protected tries = 0;
   private stops: (() => void)[] = [];
   private pinged = -1;
+  /** (the first time it's been timed, that's what it is; after that, evened out) */
+  private timed = false;
   /** there and back to the room (s) */
   protected rtt = 0.06;
   /** who you are to the room, this visit */
@@ -216,7 +218,8 @@ export class DuelLink {
     ws.onmessage = (e) => {
       if (this.ws !== ws || typeof e.data !== 'string') return;
       if (e.data === PONG) {
-        if (this.pinged >= 0) this.rtt += (Math.min(1.5, this.o.now() - this.pinged) - this.rtt) * 0.5;
+        if (this.pinged >= 0) this.rtt += (Math.min(1.5, this.o.now() - this.pinged) - this.rtt) * (this.timed ? 0.5 : 1);
+        this.timed = true;
         this.pinged = -1;
         return;
       }

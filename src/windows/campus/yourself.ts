@@ -11,17 +11,17 @@ import type { Ball, BallKind } from './ballPhysics';
 import { FITS, type Closet, type Fit } from './closet';
 import { jack } from './carjack';
 import { yourBall } from './contact';
-import { match } from './hoopsGame';
+import { hoopsInside, match } from './hoopsGame';
 import { kick } from './kicking';
 import { penaltyNow, penalty } from './penalty';
 import { CAR, copyPose, HAS, newPose, RIDE, type Pose } from './pose';
 import type { PlayerState, Rig } from './runner';
 import { spike } from './spikeballGame';
-import { tennis } from './tennisGame';
+import { tennis, tennisInside } from './tennisGame';
 import { P } from './topple';
 import { LANE_PATH, laneAt, topple, type Frame } from './toppleGame';
 import { PAINTS, type Body, type Garage, type Paint, type VehicleRig, type Wheels } from './vehicle';
-import { volley } from './volleyGame';
+import { volley, volleyInside } from './volleyGame';
 import { groundAt } from './world';
 
 export const yourself = {
@@ -60,11 +60,13 @@ export const readWear = (w: readonly number[]) => ({
 /** The rig's joints, in the order pose.ts packs them */
 export const jointsOf = (r: Rig): THREE.Object3D[] => [r.body, r.pelvis, r.spine, r.neck, r.hip[0], r.hip[1], r.knee[0], r.knee[1], r.ankle[0], r.ankle[1], r.shoulder[0], r.shoulder[1], r.elbow[0], r.elbow[1]];
 
+/** (a game with other people in it has the one ball, however many of you have it on your screens: it's shown by whoever's running it) */
+const toShow = (n: { runs: boolean } | null) => !n || n.runs;
 /** The ball in play, if you're playing: the game's, or the one in your hands */
 function ballOf(): Ball | null {
-  if (match.on) return match.ball;
-  if (tennis.on) return tennis.ball;
-  if (volley.on) return volley.ball;
+  if (match.on) return toShow(hoopsInside.net()) ? match.ball : null;
+  if (tennis.on) return toShow(tennisInside.net()) ? tennis.ball : null;
+  if (volley.on) return toShow(volleyInside.net()) ? volley.ball : null;
   if (spike.on) return spike.ball;
   if (penalty.on) return penaltyNow().real;
   return yourBall.ball;

@@ -1,14 +1,34 @@
 // End-to-end check of a match room (two people's penalties), against `wrangler dev`:
 //   npx wrangler dev --port 8787 --var ALLOWED_ORIGINS:http://localhost:5173
-//   node test/match.mjs         (GRACE=1 also waits for a dropped player's place to be given up, ~30 s)
+//   node test/match.mjs         (GRACE=1 also waits for a dropped player's place to be given up, and for a match nobody came to, ~1 min)
 import assert from 'node:assert/strict';
 
 const BASE = process.env.BASE ?? 'ws://localhost:8787';
 const ORIGIN = process.env.ORIGIN ?? 'http://localhost:5173';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-// (a new one each run: a room of last time's may still be about)
-const newCode = () => Array.from({ length: 6 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
+const madeUp = () => Array.from({ length: 6 }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join('');
+const [PENALTY, VOLLEY, TENNIS] = [0, 1, 3];
+/** A match's code, had as anyone has one: two get in line for a game, and the room sends them to it */
+async function newCode(court = PENALTY) {
+  const line = await Promise.all(
+    [1, 2].map(async () => {
+      const ws = new WebSocket(`${BASE}/room/0`, { headers: { Origin: ORIGIN, 'CF-Connecting-IP': `10.8.${Math.floor(people / 250)}.${++people % 250}` } });
+      const go = new Promise((ok) => (ws.onmessage = (e) => JSON.parse(e.data).t === 'go' && ok(JSON.parse(e.data).code)));
+      await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)));
+      ws.send(JSON.stringify({ n: court }));
+      return { ws, go };
+    }),
+  );
+  if (court === VOLLEY) {
+    await sleep(100);
+    line[0].ws.send(JSON.stringify({ g: 1 }));
+  }
+  const code = await Promise.race([line[0].go, sleep(3000).then(() => assert.fail('never sent to a match'))]);
+  for (const { ws } of line) ws.close();
+  await sleep(50);
+  return code;
+}
 let people = 0;
 const token = () => `tester-${process.pid}-${++people}`;
 
@@ -37,11 +57,13 @@ function join(code, me = token(), origin = ORIGIN, more = '') {
 async function main() {
   // only a proper code, a proper token, and from a page that's allowed
   for (const bad of ['abc234', 'ABC', 'ABCDE0', 'ABCDEFG']) await assert.rejects(join(bad).ready, bad);
-  await assert.rejects(join(newCode(), 'x').ready, 'a token too short');
-  await assert.rejects(join(newCode(), token(), 'https://evil.example').ready);
+  const code = await newCode();
+  await assert.rejects(join(code, 'x').ready, 'a token too short');
+  await assert.rejects(join(code, token(), 'https://evil.example').ready);
+  // and only one the campus's room gave out
+  for (let i = 0; i < 5; i++) await assert.rejects(join(madeUp()).ready, 'a code nobody was given');
 
   // the first one in waits; the second, and they're both told
-  const code = newCode();
   const a = join(code);
   await a.ready;
   assert.deepEqual(await a.next('duel'), { t: 'duel', me: 0, here: [true, false], game: 0, kicks: ['', ''] });
@@ -92,7 +114,7 @@ async function main() {
   assert.equal((await b2.next('res')).v, 'post');
 
   // rubbish: let go of
-  const d = join(newCode());
+  const d = join(await newCode());
   await d.ready;
   await d.next('duel');
   d.say('{"t":"nonsense"}');
@@ -107,7 +129,7 @@ async function main() {
   assert.deepEqual(await e.next('duel'), { t: 'duel', me: 1, here: [true, true], game: 0, kicks: ['', ''] });
 
   // four of them, each in the place they've been given
-  const four = newCode();
+  const four = await newCode(VOLLEY);
   const seats = [];
   for (const as of [2, 0, 3]) {
     const p = join(four, token(), ORIGIN, `&n=4&as=${as}`);
@@ -142,11 +164,33 @@ async function main() {
   seats[2].ws.close();
   taken.ws.close();
 
+  // two at tennis, whose page has it as a match for four: whoever's left is told who's here, not just that someone's gone
+  const singles = await newCode(TENNIS);
+  const [near, far] = [0, 1].map((as) => join(singles, token(), ORIGIN, `&n=4&as=${as}`));
+  await Promise.all([near.ready, far.ready]);
+  await sleep(100);
+  assert.deepEqual(near.heard.filter((m) => m.t === 'duel').at(-1).here, [true, true, false, false]);
+  near.heard.length = 0;
+  far.say({ t: 'bye' });
+  assert.deepEqual((await near.next('duel')).here, [true, false, false, false]);
+  near.ws.close();
+  // (and an odd number of places is no number at all)
+  const odder = join(await newCode(TENNIS), token(), ORIGIN, '&n=2.5');
+  await odder.ready;
+  assert.equal((await odder.next('duel')).here.length, 2);
+  odder.ws.close();
+
   if (process.env.GRACE) {
     a.heard.length = 0;
     e.ws.close(3000);
     await a.next('away');
     await a.next('left', 40_000);
+    // nobody came: it's not kept for them for ever; nor once they've all gone
+    const missed = await newCode();
+    a.say({ t: 'bye' });
+    await sleep(32_000);
+    await assert.rejects(join(missed).ready, 'too late for it');
+    await assert.rejects(join(code).ready, 'over, and everyone gone');
   }
   for (const p of [a, c, e]) p.ws.close();
   await sleep(150);

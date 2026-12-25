@@ -4,6 +4,8 @@
    yields null so the Music window can fall back to its built-in list and never
    render a broken row. */
 
+import { httpsOn } from './safeLink';
+
 export type TopTrack = {
   title: string;
   artist: string;
@@ -30,6 +32,8 @@ export const FALLBACK_TRACKS: TopTrack[] = [
   { title: 'Delilah (pull me out of this)', artist: 'Fred again.., Delilah Montagu', album: 'Actual Life 3', time: '4:10' },
 ];
 
+const SPOTIFY_HOSTS = new Set(['open.spotify.com']);
+
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** Coerce one raw record into a TopTrack, or null if it isn't usable. */
@@ -43,7 +47,7 @@ function toTrack(raw: unknown): TopTrack | null {
     artist: str(r.artist),
     album: str(r.album),
     time: str(r.time) || '0:00',
-    url: str(r.url) || undefined,
+    url: httpsOn(r.url, SPOTIFY_HOSTS)?.toString(),
   };
 }
 

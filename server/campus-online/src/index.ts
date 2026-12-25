@@ -6,8 +6,9 @@
    hibernate between messages, so an empty or quiet room costs nothing.
 
    What's kept: nothing beyond each open socket's id, look, latest pose and
-   outfit, and a salted hash of its address (to let only so many in from one
-   address), gone when it closes. No addresses, no logs, and nothing that's said: it's
+   outfit, and a salted hash of the network it's on (to let only so many in
+   from one), gone when it closes; and the salt, which each room makes up for
+   itself and throws away when it's empty. No addresses, no logs, and nothing that's said: it's
    passed on (tidy.ts) and forgotten. What's accepted: what's in
    onlineProtocol.ts, checked and clamped, at a capped rate; anything else
    closes the socket, as does going quiet for IDLE_SECONDS (AWAY_SECONDS, if
@@ -40,7 +41,7 @@ export { Match } from './match';
 
 export interface Env {
   ROOMS: DurableObjectNamespace<Room>;
-  /** two people's penalty shootouts (match.ts), one for each invitation */
+  /** the matches people are sent to (match.ts), one for each code a room gives out */
   MATCHES: DurableObjectNamespace<Match>;
   /** comma-separated pages allowed to connect */
   ALLOWED_ORIGINS: string;
@@ -66,7 +67,7 @@ type Visitor = {
   strikes: number;
   /** when last heard from, ms */
   last: number;
-  /** a salted hash of their address, or '' when not known */
+  /** a salted hash of the network they're on, or '' when not known */
   ip: string;
   /** the court they're in line for, or playing at (−1: neither), and since when (ms: first come, first on) */
   court: number;
@@ -90,16 +91,27 @@ const CROWDED = 4004;
 const OLD = 4005;
 const UNSUPPORTED = 1003;
 const TOO_BIG = 1009;
-/** sockets let in from one address, per room (a house, or a hall of residence, has only the one between them: too few, and friends are put in different rooms) */
+/** sockets let in from one network, per room (a house, or a hall of residence, has only the one between them: too few, and friends are put in different rooms) */
 const PER_IP = 8;
-/** the header the Worker passes each visitor's address hash in */
+/** and pages from before the last change (`past`), per room: they're not counted among the people in it */
+const PAST_MOST = ROOM_SIZE;
+/** the header the Worker passes each visitor's network in, and those that would give the address itself */
 const IP_HEADER = 'X-Campus-Visitor';
+const ADDRESSES = ['CF-Connecting-IP', 'CF-Connecting-IPv6', 'CF-Pseudo-IPv4', 'True-Client-IP', 'X-Real-IP', 'X-Forwarded-For'];
 const IDLE_MS = IDLE_SECONDS * 1000;
 
-/** A salted hash of an address, so the room never holds the address itself */
-async function hashIp(ip: string): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`campus-online:${ip}`));
-  return [...new Uint8Array(d, 0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+/** The network an address is on: for IPv4, the address, which a house has one
+    of. With IPv6 a house has millions to choose from, all alike in their
+    first 56 bits (or more of them), so it's those */
+function networkOf(ip: string): string {
+  const v4 = /^(?:::ffff:)?(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (v4) return v4[1];
+  const [head, tail] = ip.split('::').map((s) => (s ? s.split(':') : []));
+  const all = tail ? [...head, ...Array<string>(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  const [a, b, c, d] = all.map((g) => parseInt(g, 16) || 0);
+  return `${[a, b, c, d & 0xff00].map((g) => g.toString(16)).join(':')}::/56`;
 }
 
 /** How a page said where it was, before poses (version 1): a line of numbers */
@@ -125,23 +137,41 @@ export default {
     const origin = request.headers.get('Origin') ?? '';
     const allowed = env.ALLOWED_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
     if (!allowed.includes(origin)) return new Response('Forbidden\n', { status: 403 });
-    if (code) return env.MATCHES.get(env.MATCHES.idFromName(code)).fetch(request);
-    const room = env.ROOMS.get(env.ROOMS.idFromName(`campus-${n}`));
-    // the room hears a hash of the visitor's address, never the address
-    const headers = new Headers(request.headers);
-    headers.delete(IP_HEADER);
+    // (the visitor's address goes no further than this)
     const ip = request.headers.get('CF-Connecting-IP');
-    if (ip) headers.set(IP_HEADER, await hashIp(ip));
-    return room.fetch(new Request(request, { headers }));
+    const headers = new Headers(request.headers);
+    for (const h of [IP_HEADER, ...ADDRESSES]) headers.delete(h);
+    if (code) return env.MATCHES.get(env.MATCHES.idFromName(code)).fetch(new Request(request, { headers }));
+    // the room's told which network they're on, which it hashes
+    if (ip) headers.set(IP_HEADER, networkOf(ip));
+    return env.ROOMS.get(env.ROOMS.idFromName(`campus-${n}`)).fetch(new Request(request, { headers }));
   },
 } satisfies ExportedHandler<Env>;
 
 export class Room extends DurableObject<Env> {
+  /** what networks are hashed with ('': not made up yet, or not read back) */
+  private salt = '';
+
+  /** A network's hash, salted with something only this room knows, and only
+      till it's empty: so it can't be worked back to an address by trying them all */
+  private async hashOf(network: string): Promise<string> {
+    this.salt ||= (await this.ctx.storage.get<string>('salt')) ?? '';
+    if (!this.salt) {
+      this.salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+      await this.ctx.storage.put('salt', this.salt);
+    }
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${this.salt}:${network}`));
+    return hex(new Uint8Array(d, 0, 12));
+  }
+
   async fetch(request: Request): Promise<Response> {
+    const network = request.headers.get(IP_HEADER);
+    const ip = network ? await this.hashOf(network) : '';
+    // (nothing's waited for from here till they're in, so that nobody else can be let in between the counting and that)
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
-    const here = this.visitors();
-    const ip = request.headers.get(IP_HEADER) ?? '';
+    const all = this.sockets();
+    const here = all.filter((v) => !v.past);
     this.ctx.acceptWebSocket(server);
     // a page from before the last change to what's said (or, for the minute
     // between the two being put up, from after it: that one tries again)
@@ -151,14 +181,14 @@ export class Room extends DurableObject<Env> {
       server.close(v < VERSION ? OLD : FULL, 'another version');
       return new Response(null, { status: 101, webSocket: client });
     }
-    // a full room, or already a few here from this address: try another room
-    const crowded = ip !== '' && here.filter((v) => v.ip === ip).length >= PER_IP;
+    // a full room, or already a few here from this network (whatever sort of page they're on): try another room
+    const crowded = ip !== '' && all.filter((v) => v.ip === ip).length >= PER_IP;
     if (here.length >= ROOM_SIZE || crowded) {
       server.send(JSON.stringify({ t: 'full' }));
       server.close(crowded ? CROWDED : FULL, 'full');
       return new Response(null, { status: 101, webSocket: client });
     }
-    const ids = new Set(here.map((v) => v.id));
+    const ids = new Set(all.map((v) => v.id));
     let id: number;
     do id = 1 + (crypto.getRandomValues(new Uint32Array(1))[0] % 999_999_999);
     while (ids.has(id));
@@ -187,7 +217,9 @@ export class Room extends DurableObject<Env> {
       if (now - v.last > (v.away ? AWAY_SECONDS * 1000 : IDLE_MS) || ws.readyState !== 1) this.kick(ws, IDLE_CLOSE, 'idle');
       else left++;
     }
-    if (left) await this.ctx.storage.setAlarm(now + IDLE_MS);
+    if (left) return this.ctx.storage.setAlarm(now + IDLE_MS);
+    this.salt = '';
+    await this.ctx.storage.delete('salt');
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
@@ -218,6 +250,10 @@ export class Room extends DurableObject<Env> {
       if (me.met || !wasOurs(message)) return this.kick(ws, UNSUPPORTED, 'not something we say');
       // (let go, it'd be straight back, and again, for as long as it's open.
       // So it stays, in what's an empty room as far as it can tell)
+      if (this.sockets().filter((v) => v.past).length >= PAST_MOST) {
+        ws.send(JSON.stringify({ t: 'full' }));
+        return this.kick(ws, FULL, 'full');
+      }
       me.past = true;
       ws.serializeAttachment(me);
       ws.send(JSON.stringify({ t: 'hi', id: me.id, look: me.look, peers: [] }));
@@ -265,7 +301,7 @@ export class Room extends DurableObject<Env> {
       me.over = m.e ? 2 : 1;
     } else if (me.court < 0 || me.match) return;
     ws.serializeAttachment(me);
-    if (me.court >= 0) this.fill(me.court, 'g' in m);
+    if (me.court >= 0) await this.fill(me.court, 'g' in m);
     this.announce();
   }
 
@@ -283,7 +319,7 @@ export class Room extends DurableObject<Env> {
 
   /** Get a game going there, if there are enough for one (`now`: with two or
       more, the computer making up the numbers) */
-  private fill(court: number, now = false) {
+  private async fill(court: number, now = false) {
     const all = this.at(court);
     // someone's waiting: whoever's finished comes off. Winners stay on, first in line; losers go to the back of it
     if (all.some(([, v]) => !v.match))
@@ -295,16 +331,44 @@ export class Room extends DurableObject<Env> {
         }
     const places = PLACES[COURTS[court]];
     let line = this.at(court).filter(([, v]) => !v.match);
+    const sent: Promise<void>[] = [];
     while (line.length >= places || (now && line.length >= 2)) {
       const on = line.slice(0, places);
       line = line.slice(places);
       now = false;
       const code = Array.from(crypto.getRandomValues(new Uint8Array(CODE_LENGTH)), (b) => CODE_LETTERS[b % CODE_LETTERS.length]).join('');
-      const go = JSON.stringify({ t: 'go', c: court, code, ids: on.map(([, v]) => v.id) });
       for (const [ws, v] of on) {
         Object.assign(v, { match: code, over: 0 });
         ws.serializeAttachment(v);
-        ws.send(go);
+      }
+      sent.push(this.send(court, code, on));
+    }
+    await Promise.all(sent);
+  }
+
+  /** Have a match ready for them, and send them to it (it lets nobody in by a code it's not been told of) */
+  private async send(court: number, code: string, on: [WebSocket, Visitor][]) {
+    let ready = true;
+    try {
+      await this.env.MATCHES.get(this.env.MATCHES.idFromName(code)).expect(PLACES[COURTS[court]]);
+    } catch {
+      ready = false;
+    }
+    const go = JSON.stringify({ t: 'go', c: court, code, ids: on.map(([, v]) => v.id) });
+    for (const [ws] of on) {
+      // (they may have gone, or thought better of it, in the meantime)
+      const v = ws.deserializeAttachment() as Visitor | null;
+      if (v?.match !== code) continue;
+      if (ready) {
+        try {
+          ws.send(go);
+        } catch {
+          /* closing */
+        }
+      } else {
+        // no match to be had: they're still in line, for the next
+        v.match = '';
+        ws.serializeAttachment(v);
       }
     }
   }
@@ -355,12 +419,13 @@ export class Room extends DurableObject<Env> {
     if (me.court >= 0) this.announce();
   }
 
-  /** Everyone in the room (not the sockets on their way out) */
-  private visitors(): Visitor[] {
+  /** Every page connected (not those on their way out): those from before the
+      last change too, who aren't people in the room, but count towards what one network may have */
+  private sockets(): Visitor[] {
     const out: Visitor[] = [];
     for (const ws of this.ctx.getWebSockets()) {
       const v = ws.deserializeAttachment() as Visitor | null;
-      if (v && !v.past && ws.readyState === 1) out.push(v);
+      if (v && ws.readyState === 1) out.push(v);
     }
     return out;
   }

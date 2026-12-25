@@ -48,6 +48,7 @@ import { groundAt } from './world';
 import { pitchLocal, pitchWorld } from './pitches';
 import { inPatch, lawnCourts, VOLLEY, volleyNetAt, type LawnCourt } from './lawn';
 import { balls, flyBall, gripBall, makeBall, quirk, rollBall, spinAlong, stillBall, turnBall, type Ball } from './ballPhysics';
+import { isSeat, within } from './duelProtocol';
 import { SPIKE_AIR, SPIKE_HIT } from './lawnBody';
 import { openTo, smooth01, turnBody, type Turning } from './volleyBits';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
@@ -696,6 +697,15 @@ const MOVES: Move[] = ['ready', 'none', 'bump', 'set', 'spike', 'block', 'dive',
 /** your poses that aren't called what anyone else's are */
 const AS_MOVE: Partial<Record<ArenaPose, Move>> = { serve: 'floater', toss: 'bagToss' };
 const WHYS = ['In!', 'Ace!', 'Kill!', 'Put away!', 'Down!', 'Stuff block!', 'Tipped in', 'Into the net', 'Serve into the net', 'Dropped', 'Serve out', 'Out', 'Under the net', 'Out: outside the pole', 'Double touch', 'Four touches'];
+/** How many numbers there are to each of those, at the least (a toss that's
+    only been let drop is two). One that's cut short isn't gone by: what's
+    missing would be no number at all, and that gets into everything */
+const LONG: Record<number, number> = { [SAY.touch]: 15, [SAY.toss]: 2, [SAY.point]: 7, [SAY.serve]: 3 };
+const TOSS_LONG = 7;
+/** as far from the middle of the court as anything's said to be (m), and as fast as the ball's said to go (m/s) */
+const FAR = 60;
+const FAST = 60;
+const isSide = (v: number) => v === 0 || v === 1;
 /** how often everyone's told where the ones you run are (s) */
 const TELL = 1 / 15;
 
@@ -840,24 +850,25 @@ function tellThem(dt: number, you: LawnYou) {
 /** What another of you has said, `ago` seconds since */
 export function hearVolley(d: number[], ago: number) {
   const f = S.f;
-  if (!net || !f || S.slots.length < 4) return;
+  if (!net || !f || S.slots.length < 4 || d.length < (LONG[d[0]] ?? 1)) return;
   const e = court.end;
   net.lag += (Math.min(0.3, ago) - net.lag) * 0.1;
   switch (d[0]) {
     case SAY.at:
       for (let k = 1; k + 8 < d.length; k += 9) {
+        if (!isSeat(d[k])) continue;
         const i = known(d[k]);
         if (!elsewhere(i)) continue;
-        N.got[i] = { u: d[k + 1] * e, v: d[k + 2] * e, yaw: d[k + 3], hop: d[k + 4], move: MOVES[d[k + 5]] ?? 'ready', t: d[k + 6], vu: d[k + 7] * e, vv: d[k + 8] * e, age: Math.min(0.2, ago) };
+        N.got[i] = { u: within(d[k + 1], FAR) * e, v: within(d[k + 2], FAR) * e, yaw: d[k + 3], hop: within(d[k + 4], 4), move: MOVES[d[k + 5]] ?? 'ready', t: d[k + 6], vu: within(d[k + 7], FAST) * e, vv: within(d[k + 8], FAST) * e, age: Math.min(0.2, ago) };
       }
       return;
     case SAY.toss:
-      if (volley.phase !== 'serve' || !elsewhere(S.server)) return;
+      if (volley.phase !== 'serve' || !elsewhere(S.server) || (d[1] >= 0 && d.length < TOSS_LONG)) return;
       if (d[1] < 0) S.toss = null;
       else {
         const b = volley.ball!;
-        const [x1, z1] = toWorld(d[4] * e, d[5] * e);
-        S.toss = { y: court.y + d[2], vh: d[3], t: 0, high: d[1] ? { x0: b.x, z0: b.z, x1, z1, T: d[6] } : null };
+        const [x1, z1] = toWorld(within(d[4], FAR) * e, within(d[5], FAR) * e);
+        S.toss = { y: court.y + within(d[2], FAR), vh: within(d[3], FAST), t: 0, high: d[1] ? { x0: b.x, z0: b.z, x1, z1, T: Math.max(0.1, Math.min(5, d[6])) } : null };
         spinAlong(b, x1 - b.x, z1 - b.z, SPIN_TOSS);
         blendBall();
       }
@@ -867,7 +878,7 @@ export function hearVolley(d: number[], ago: number) {
       heardTouch(d, ago);
       return;
     case SAY.point: {
-      if (net.runs) return;
+      if (net.runs || !isSide(d[1]) || !isSeat(d[5]) || !(d[6] < 0 || isSide(d[6]))) return;
       if (volley.phase !== 'rally') volley.phase = 'rally';
       N.dead = null;
       f.live = false;
@@ -881,7 +892,7 @@ export function hearVolley(d: number[], ago: number) {
       return;
     }
     case SAY.serve:
-      if (net.runs || volley.phase === 'over') return;
+      if (net.runs || volley.phase === 'over' || !isSeat(d[1])) return;
       S.server = known(d[1]);
       S.serveTeam = S.slots[S.server].team;
       S.leap = !!d[2];
@@ -897,6 +908,7 @@ function heardTouch(d: number[], ago: number) {
   const f = S.f!;
   const e = court.end;
   const [, n, g] = d;
+  if (!isSeat(g)) return;
   const i = known(g);
   const kind = TOUCHES[d[3]];
   if (!kind || !elsewhere(i) || volley.phase === 'point' || volley.phase === 'over') return;
@@ -918,7 +930,7 @@ function heardTouch(d: number[], ago: number) {
   }
   touchBy(i, kind);
   const was = [f.vu, f.vv, f.vh];
-  Object.assign(f, { u: d[4] * e, v: d[5] * e, h: d[6], vu: d[7] * e, vv: d[8] * e, vh: d[9], dip: d[10], slam: !!d[11], wob: d[12], speed: d[13], live: !!d[14], t: 0, netted: false, kind, by: i });
+  Object.assign(f, { u: within(d[4], FAR) * e, v: within(d[5], FAR) * e, h: within(d[6], FAR), vu: within(d[7], FAST) * e, vv: within(d[8], FAST) * e, vh: within(d[9], FAST), dip: Math.max(0, within(d[10], FAST)), slam: !!d[11], wob: within(d[12], FAST), speed: within(d[13], FAST), live: !!d[14], t: 0, netted: false, kind, by: i });
   f.gen++;
   S.spun = false;
   const [wx, wz] = velXZ(f.vu - was[0], f.vv - was[1]);

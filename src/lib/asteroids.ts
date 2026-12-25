@@ -3,12 +3,14 @@
    closest first. Defaults to NASA's DEMO_KEY (rate-limited, no signup); set
    VITE_NASA_API_KEY to use a personal key with higher limits. */
 
+import { httpsOn } from './safeLink';
+
 export type NearEarthObject = {
   id: string;
   /** Designation with the surrounding parens stripped, e.g. "2020 AB" */
   name: string;
-  /** Link to the object's page on NASA/JPL Small-Body Database */
-  nasaJplUrl: string;
+  /** Link to the object's page on NASA/JPL Small-Body Database (null if what the feed gave wasn't one) */
+  nasaJplUrl: string | null;
   hazardous: boolean;
   /** Average estimated diameter in metres */
   diameterM: number;
@@ -59,6 +61,14 @@ export class NeoError extends Error {
     this.name = 'NeoError';
     this.code = code;
   }
+}
+
+const JPL_HOSTS = new Set(['ssd.jpl.nasa.gov']);
+/** A link to an object's page at JPL, safe to put in an href, or null. (The
+    feed has given them as http, which JPL sends on to https.) */
+export function jplUrl(value: unknown): string | null {
+  const https = typeof value === 'string' ? value.replace(/^http:\/\//i, 'https://') : value;
+  return httpsOn(https, JPL_HOSTS)?.toString() ?? null;
 }
 
 /** Local date as YYYY-MM-DD for the NeoWs feed date parameters. */
@@ -114,7 +124,7 @@ export async function fetchNeoFeed(): Promise<NearEarthObject[]> {
     objects.push({
       id: neo.id,
       name: neo.name.replace(/^\(|\)$/g, '').trim(),
-      nasaJplUrl: neo.nasa_jpl_url,
+      nasaJplUrl: jplUrl(neo.nasa_jpl_url),
       hazardous: neo.is_potentially_hazardous_asteroid,
       diameterM: (dia.estimated_diameter_min + dia.estimated_diameter_max) / 2,
       missKm: Number(approach.miss_distance.kilometers),
