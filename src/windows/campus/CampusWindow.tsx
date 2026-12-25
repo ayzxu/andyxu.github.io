@@ -64,7 +64,10 @@ import { NextPanel } from './NextPanel';
 import { ChatButton, ChatLayer } from './ChatLayer';
 import { chat, onMet, openChat } from './chat';
 import { onSent, pickUp, quitMatch } from './friend';
-import { COURT_LABEL, callNext, hasLine, lineAt, neverMind, nextVersion, onCalled, subscribeNext, yourCourt } from './gotNext';
+import { callNext, hasLine, lineAt, neverMind, nextVersion, subscribeNext, yourCourt } from './gotNext';
+import { offered } from './feed';
+import { Feed } from './Feed';
+import type { Court } from './onlineProtocol';
 import { endVolley, rematchVolley, startVolley, subscribeVolley, volley, volleyNear } from './volleyGame';
 import { VolleyHud } from './VolleyHud';
 import { hoopsAgain, hoopsAsked } from './hoopsNet';
@@ -113,6 +116,7 @@ import {
   type TimeOfDay,
   type View,
   type WaterSetting,
+  type FeedSetting,
 } from './graphics';
 import { ZOOM_IN, ZOOM_OUT } from './camera';
 import { FPS_CAP_LABEL, type FpsCap } from './frameCap';
@@ -321,6 +325,7 @@ function Hdr({ on, modern }: { on: boolean; modern: boolean }) {
 /** Esc held this long leaves full screen (ms; a tap pauses) */
 const ESC_HOLD_MS = 450;
 
+const FEED_LABEL: Record<FeedSetting, string> = { all: 'All', chat: 'Chat', games: 'Games', off: 'Off' };
 const VIEW_LABEL: Record<View, string> = { behind: 'Behind', eyes: 'First person' };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -1184,15 +1189,6 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       onSent(null);
     };
   }, [boot]);
-  // somebody's waiting for a game: said once, to anyone who isn't in one
-  const calledRef = useRef<(court: Parameters<typeof lineAt>[0]) => void>(() => {});
-  calledRef.current = (court) => {
-    if (!inGame && race === 'off' && !shooting) setNote(`Someone’s got next at ${COURT_LABEL[court]}. Go and join them`);
-  };
-  useEffect(() => {
-    onCalled((court) => calledRef.current(court));
-    return () => onCalled(null);
-  }, []);
   /** Somebody else is on campus, the first time there is: how to talk to them */
   const metRef = useRef(() => {});
   metRef.current = () => {
@@ -1209,9 +1205,22 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     if (court) callNext(court);
     focusView();
   };
-  /** In line at the court you're by, or out of it */
+  /** You could go off to a game somebody's waiting for: not in one, nor halfway round a race */
+  const free = () => !inGame && race === 'off' && !shooting && !toppling && kicking === 'off';
+  /** Off to a court somebody's waiting at (feed.ts) */
+  const goJoin = (court: Court) => {
+    if (!free()) return;
+    if (tourAt !== null) endTour();
+    goTo(`__${court}`);
+    backToView();
+  };
+  /** In line at the court you're by, or out of it; by none, off to wherever somebody's just said they're waiting */
   const gotNext = () => {
-    if (!nearCourt || !hasLine(nearCourt)) return;
+    if (!nearCourt || !hasLine(nearCourt)) {
+      const court = graphics.feed === 'all' || graphics.feed === 'games' ? offered() : null;
+      if (court) goJoin(court);
+      return;
+    }
     if (inLine === nearCourt) neverMind();
     else callNext(nearCourt);
     focusView();
@@ -2393,9 +2402,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         />
       </Canvas>
 
-      {!shooting && <ChatLayer others={graphics.chat} touch={touch} onDone={focusView} />}
+      {!shooting && <ChatLayer others={graphics.chat} aloud={takingPenalties || (graphics.feed !== 'all' && graphics.feed !== 'chat')} touch={touch} onDone={focusView} />}
 
       <div className="campus-hud">
+        {/* (a shootout's as it'd be on television: only what's said over people's heads) */}
+        {!shooting && !takingPenalties && graphics.feed !== 'off' && <Feed shows={graphics.feed} others={graphics.chat} free={free()} near={nearCourt} keys={!touch && mode === 'walk'} onGo={goJoin} onJoin={gotNext} />}
         {!shooting && (
           <p className="campus-place" aria-live="polite">
             {mode === 'fly' ? 'Flyover' : place ?? 'Carnegie Mellon University'}
@@ -2800,6 +2811,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                           <Toggle label="San Francisco fog" checked={graphics.seaFog} onChange={(seaFog) => setCampusGraphics({ seaFog })} />
                           <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
                           <Toggle label="Chat from other people" checked={graphics.chat} onChange={(chat) => setCampusGraphics({ chat })} />
+                          <Segmented<FeedSetting> label="Chat and announcements" value={graphics.feed} options={FEED_LABEL} onChange={(feed) => setCampusGraphics({ feed })} />
                           <Toggle label="Highlight replays" checked={graphics.replays} onChange={(replays) => setCampusGraphics({ replays })} />
                           <Hdr on={graphics.hdr} modern={modern} />
                           <Segmented<`${FpsCap}`>

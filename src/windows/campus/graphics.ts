@@ -25,6 +25,10 @@ export type Anisotropy = 1 | 2 | 4 | 8 | 16;
 export type WaterSetting = 'simple' | 'waves' | 'reflections';
 export const WATER_LABEL: Record<WaterSetting, string> = { simple: 'Simple', waves: 'Waves', reflections: 'Reflections' };
 
+/** What goes down the side of the view: everything, what people say, who's waiting for a game, or nothing */
+export const FEED_SETTINGS = ['all', 'chat', 'games', 'off'] as const;
+export type FeedSetting = (typeof FEED_SETTINGS)[number];
+
 export type CampusGraphics = {
   quality: Quality;
   time: TimeOfDay;
@@ -66,6 +70,8 @@ export type CampusGraphics = {
   replays: boolean;
   /** what other people on the campus say, over their heads */
   chat: boolean;
+  /** which of it, and of what's going on, goes down the side of the view (feed.ts) */
+  feed: FeedSetting;
   /** 0 silent … 1 full */
   volume: number;
   /** the buskers' music, against the rest: 0 off … 1 full */
@@ -175,6 +181,7 @@ function defaults(): CampusGraphics {
     radar: true,
     blood: false,
     chat: true,
+    feed: 'all',
     replays: true,
     volume: 0.7,
     music: 0.7,
@@ -213,6 +220,7 @@ function load(): CampusGraphics {
       radar: bool(saved.radar, base.radar),
       blood: saved.version === VERSION ? bool(saved.blood, base.blood) : base.blood,
       chat: bool(saved.chat, base.chat),
+      feed: FEED_SETTINGS.find((f) => f === saved.feed) ?? base.feed,
       replays: bool(saved.replays, base.replays),
       volume: clampTo(saved.volume, 0, 1, base.volume),
       music: clampTo(saved.music, 0, 1, base.music),
@@ -245,6 +253,7 @@ export function resetViewSettings() {
     radar: d.radar,
     blood: d.blood,
     chat: d.chat,
+    feed: d.feed,
     replays: d.replays,
   });
 }
