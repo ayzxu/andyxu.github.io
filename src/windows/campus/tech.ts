@@ -161,10 +161,10 @@ export const TECH: TechGroup[] = [
       {
         id: 'friend',
         title: 'Got next: playing whoever’s on campus',
-        what: 'Basketball, volleyball, tennis and penalties with the other people walking about, the computer in any empty place.',
-        how: 'Your page says what your own player does; everyone else’s has it happen a moment later. A ball’s flight can be worked out exactly, so it’s the same on every page. Whose rebound was it? One page settles it. A penalty, or a tennis shot, is slowed in the air by just as long as the answer to it takes to come back.',
+        what: 'Basketball, volleyball, tennis, spikeball and penalties with the other people walking about, the computer in any empty place.',
+        how: 'Your page says what your own player does; everyone else’s has it happen a moment later. A ball’s flight can be worked out exactly, so it’s the same on every page. Whose rebound was it? One page settles it. A ball on its way to somebody is slowed in the air by just as long as the answer to it takes to come back.',
         try: 'N by any of their courts, and wait for someone.',
-        from: 'gotNext.ts, together.ts, hoopsNet.ts, volleyNet.ts, tennisNet.ts, duel.ts',
+        from: 'gotNext.ts, together.ts, hoopsNet.ts, volleyNet.ts, tennisNet.ts, spikeNet.ts, duel.ts',
       },
       {
         id: 'ghosts',

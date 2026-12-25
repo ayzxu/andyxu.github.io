@@ -69,6 +69,7 @@ import { endVolley, rematchVolley, startVolley, subscribeVolley, volley, volleyN
 import { VolleyHud } from './VolleyHud';
 import { hoopsAgain, hoopsAsked } from './hoopsNet';
 import { tennisAgain, tennisAsked } from './tennisNet';
+import { spikeAgain, spikeAsked } from './spikeNet';
 import { volleyAgain, volleyAsked } from './volleyNet';
 import type { NearCourt } from './Ballgames';
 import { formatTime, leaveTrial, sectionAt, startTrial, trial, type Phase } from './trialState';
@@ -3118,7 +3119,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {hooping && !shooting && <HoopsHud touch={touch} onRematch={again(rematch)} onAgain={hoopsAgain} asked={hoopsAsked()} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingTennis && !shooting && <TennisHud touch={touch} onRematch={again(rematchTennis)} onAgain={tennisAgain} asked={tennisAsked()} onLeave={leaveHoops} onOver={freeCursor} />}
         {playingVolley && !shooting && <VolleyHud touch={touch} onRematch={again(rematchVolley)} onAgain={volleyAgain} asked={volleyAsked()} onLeave={leaveHoops} onOver={freeCursor} />}
-        {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onLeave={leaveHoops} onOver={freeCursor} />}
+        {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onAgain={spikeAgain} asked={spikeAsked()} onLeave={leaveHoops} onOver={freeCursor} />}
         {takingPenalties && !shooting && <PenaltyHud touch={touch} onPress={pressPenalty} onLift={liftPenalty} onRematch={again(rematchPenalties)} onComputer={again(playComputer)} onNext={backInLine} onLeave={leaveHoops} onOver={freeCursor} />}
 
         {mode === 'walk' && jetOn && !panel && !shooting && (
