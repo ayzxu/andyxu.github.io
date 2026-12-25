@@ -59,6 +59,10 @@ export class SquadLink extends DuelLink {
     // (with it, how long it takes from here to the room and back: ms)
     this.send({ t: 'g', d: [Math.round(this.rtt * 1000), ...d] });
   }
+  /** How long it takes from a place's page to the room and back (s) */
+  trip(seat: Seat): number {
+    return seat === this.me4 ? this.rtt : this.far[seat];
+  }
   askAgain() {
     this.again.add(this.me4);
     this.send({ t: 'again' });

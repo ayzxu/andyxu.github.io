@@ -50,11 +50,18 @@ export function onChat(f: typeof said, tooMuch: typeof hushed) {
   hushed = tooMuch;
 }
 
+/** Who's here, come and gone (feed.ts), by their looks */
+let people: (what: 'here' | 'came' | 'went', looks: number[]) => void = () => {};
+export function onPeople(f: typeof people) {
+  people = f;
+}
+
 /** The room everyone on campus is in (none: this copy of the site hasn't one) */
 export const campusRoom: CampusOnline | null = ONLINE_URL
   ? new CampusOnline({
       url: ONLINE_URL,
       onLines: () => lined(),
+      onPeople: (what, looks) => people(what, looks),
       onSaid: (id, text) => said(id, text),
       onHush: () => hushed(),
       onGo: (c, code, ids) => {
@@ -115,13 +122,6 @@ export function neverMind() {
 export const startNow = () => campusRoom?.startNow();
 export const matchOver = (won: boolean) => campusRoom?.matchOver(won);
 
-/** Somebody's just called next at an empty court: where, for the window to say so (not you, nor while you're in line yourself) */
-let called: ((court: Court) => void) | null = null;
-export function onCalled(f: ((court: Court) => void) | null) {
-  called = f;
-}
-let quiet = new Set<Court>(COURTS);
-
 /** Gone to another tab: a page nobody's looking at stops, and everyone you're
     playing with it. So after this long (s) your place is given up */
 const LOOKED_AWAY = 8;
@@ -145,8 +145,5 @@ function lined() {
     sent = false;
     games[court]?.off();
   }
-  const now = lines().filter((l) => l.waiting);
-  for (const l of now) if (quiet.has(l.court) && l.ahead < 0 && !court) called?.(l.court);
-  quiet = new Set(COURTS.filter((c) => !now.some((l) => l.court === c)));
   changed();
 }

@@ -25,6 +25,8 @@ export type Net = {
   runs: boolean;
   /** as long as it takes to hear from them, about (s) */
   lag: number;
+  /** and how long it takes from the page that plays for a place to the room, and back (s) */
+  trip: (place: number) => number;
   /** what they're called, by place ('': nobody, so the computer) */
   names: string[];
   /** the same on every page of this match, for what has to be */
@@ -120,7 +122,7 @@ export function makeTogether(game: TeamGame, o: Options = {}) {
     o.ready?.();
     which = n;
     const seed = [...link.code].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 9973, 7);
-    const made: Net = { who: [], me: 0, host: 0, runs: false, lag: 0.08, names: [], seed, say: (d) => link.tell(d) };
+    const made: Net = { who: [], me: 0, host: 0, runs: false, lag: 0.08, trip: (place) => link.trip(link.here[PLACE.indexOf(place)] ? (PLACE.indexOf(place) as Seat) : link.runs), names: [], seed, say: (d) => link.tell(d) };
     tell(made);
     game.start(made, n);
     if (game.on()) net = made;

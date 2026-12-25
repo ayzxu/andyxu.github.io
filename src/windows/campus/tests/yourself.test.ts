@@ -123,7 +123,7 @@ describe('you, for everyone else', () => {
     const c = PITCHES.find((p) => p.kind === 'tennis')!;
     const p = newPose();
     const sent = (me: number, host: number) => {
-      startTennisNet(c, { who: me ? ['them', 'cpu', 'you', 'cpu'] : ['you', 'cpu', 'them', 'cpu'], me, host, runs: me === host, lag: 0.05, names: ['', '', '', ''], seed: 1, say: () => {} }, 0);
+      startTennisNet(c, { who: me ? ['them', 'cpu', 'you', 'cpu'] : ['you', 'cpu', 'them', 'cpu'], me, host, runs: me === host, lag: 0.05, trip: () => 0.05, names: ['', '', '', ''], seed: 1, say: () => {} }, 0);
       rig.root.position.set(tennis.ball!.x, tennis.ball!.y, tennis.ball!.z);
       readYou(initialPlayer(), 4, p);
       endTennis();

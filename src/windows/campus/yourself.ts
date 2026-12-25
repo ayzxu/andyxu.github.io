@@ -16,7 +16,7 @@ import { kick } from './kicking';
 import { penaltyNow, penalty } from './penalty';
 import { CAR, copyPose, HAS, newPose, RIDE, type Pose } from './pose';
 import type { PlayerState, Rig } from './runner';
-import { spike } from './spikeballGame';
+import { spike, spikeTesting } from './spikeballGame';
 import { tennis, tennisInside } from './tennisGame';
 import { P } from './topple';
 import { LANE_PATH, laneAt, topple, type Frame } from './toppleGame';
@@ -67,7 +67,7 @@ function ballOf(): Ball | null {
   if (match.on) return toShow(hoopsInside.net()) ? match.ball : null;
   if (tennis.on) return toShow(tennisInside.net()) ? tennis.ball : null;
   if (volley.on) return toShow(volleyInside.net()) ? volley.ball : null;
-  if (spike.on) return spike.ball;
+  if (spike.on) return toShow(spikeTesting.net()) ? spike.ball : null;
   if (penalty.on) return penaltyNow().real;
   return yourBall.ball;
 }

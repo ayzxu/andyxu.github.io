@@ -8,8 +8,8 @@ import { ghostOf } from './ghosts';
 import { campusRoom } from './gotNext';
 import { CHAT_MOST } from './onlineProtocol';
 
-/** `others`: whether you want to see what anybody else says; `onDone`: the box is away, and the keys are the game's again */
-export function ChatLayer({ others, touch, onDone }: { others: boolean; touch: boolean; onDone: () => void }) {
+/** `others`: whether you want to see what anybody else says (`aloud`: and nothing else on screen's reading it out); `onDone`: the box is away, and the keys are the game's again */
+export function ChatLayer({ others, aloud, touch, onDone }: { others: boolean; aloud: boolean; touch: boolean; onDone: () => void }) {
   useSyncExternalStore(subscribeChat, chatVersion);
   const speaking = [...new Set([...chat.said.map((s) => s.id), ...chat.writing])].filter((id) => id !== YOU && others);
   const theirs = chat.said.filter((s) => s.id !== YOU);
@@ -22,7 +22,7 @@ export function ChatLayer({ others, touch, onDone }: { others: boolean; touch: b
   return (
     <div className="campus-chat">
       <p className="campus-chat-heard" role="log" aria-live="polite">
-        {others && latest && `${nameOf(latest.id)}: ${latest.text}`}
+        {others && aloud && latest && `${nameOf(latest.id)}: ${latest.text}`}
       </p>
       {speaking.map((id) => {
         const look = chat.said.find((s) => s.id === id)?.look ?? campusRoom?.peers.get(id)?.look ?? 0;
