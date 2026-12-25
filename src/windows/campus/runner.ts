@@ -22,6 +22,7 @@ import { groundAt, isFree } from './world';
 import { initialRide, type Boarding, type RideState } from './drive';
 import type { Spec } from './vehicle';
 import { isCarBody } from './sportsCars';
+import type { Swim } from './swim';
 import { carSpot } from './carPark';
 import { LOB_RELEASE, PASS_RELEASE } from './arena';
 import { thrownBody, type Thrown } from './thrown';
@@ -110,6 +111,8 @@ export type PlayerState = {
   dressing: boolean;
   /** thrown off the ride in a crash (thrown.ts): tumbling, down, or getting up; null on your feet */
   thrown: Thrown | null;
+  /** out of your depth in the water (swim.ts); null on dry land, or wading */
+  swim: Swim | null;
 };
 
 /** Hamerschlag Hall, at the far end of the Mall */
@@ -163,6 +166,7 @@ export function initialPlayer(): PlayerState {
     showroom: false,
     dressing: false,
     thrown: null,
+    swim: null,
   };
 }
 
@@ -1083,6 +1087,11 @@ const RIDER: Record<Spec['body'], RiderPose> = {
   // stood on the skateboard, knees bent, feet apart, arms out a little
   // (side-on to the way it goes: Ride.tsx turns the seat)
   skate: { spine: 0.14, hip: -0.5, splay: 0.24, knee: 0.95, ankle: -0.45, shoulder: 0.1, armSplay: 0.32, elbow: -0.5, neck: -0.05 },
+  // astride the jet ski; the rest on the water have poses of their own over these (craftRig.ts)
+  jetski: { spine: 0.32, hip: -1.32, splay: 0.42, knee: 1.55, ankle: -0.15, shoulder: -1.15, armSplay: 0.22, elbow: -0.45, neck: -0.28 },
+  canoe: { spine: 0.1, hip: -1.3, splay: 0.2, knee: 1.15, ankle: 0.1, shoulder: -0.8, armSplay: 0.25, elbow: -0.6, neck: -0.05 },
+  foil: { spine: 0.2, hip: -0.55, splay: 0.3, knee: 0.95, ankle: -0.42, shoulder: -0.2, armSplay: 0.9, elbow: -0.4, neck: -0.08 },
+  surf: { spine: 0.2, hip: -0.55, splay: 0.3, knee: 0.95, ankle: -0.42, shoulder: -0.2, armSplay: 0.9, elbow: -0.4, neck: -0.08 },
   // lying inside the buggy, out of sight
   buggy: { spine: 0, hip: 0, splay: 0.05, knee: 0, ankle: 0, shoulder: -3, armSplay: 0.1, elbow: 0, neck: 0 },
   // laid back in a sports car's bucket seat, legs out to the pedals (its

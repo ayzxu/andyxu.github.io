@@ -40,7 +40,13 @@ The built files are too big for this repo (a city is tens of megabytes). They li
    node --max-old-space-size=8192 tools/world/build-world.mjs example
    ```
 
-4. Refresh the few chunks the tests keep in this repo, if a world they use changed:
+4. Draw its map, for the map window (M): all of it, small. This reads the built chunks and writes `map.png` and `map.json` beside the manifest; without them the map shows the city from the air. Run it again whenever the world's built again.
+
+   ```sh
+   node tools/world/build-map.mjs ../world-data/example
+   ```
+
+5. Refresh the few chunks the tests keep in this repo, if a world they use changed:
 
    ```sh
    node tools/world/make-fixtures.mjs [<data dir> [<id>]]

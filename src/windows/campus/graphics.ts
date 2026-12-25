@@ -12,7 +12,7 @@ import { useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import { FPS_CAPS, type FpsCap } from './frameCap';
 
-export type Quality = 'balanced' | 'high' | 'ultra';
+export type Quality = 'balanced' | 'high' | 'ultra' | 'uber';
 export type TimeOfDay = 'morning' | 'afternoon' | 'golden' | 'night';
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 /** 'today' follows the calendar: snow from December to February */
@@ -21,9 +21,9 @@ export type View = 'behind' | 'eyes';
 
 export type Anisotropy = 1 | 2 | 4 | 8 | 16;
 
-/** The bay and the ocean: flat, with waves on it, or mirroring what's beside it too (baySea.ts) */
-export type WaterSetting = 'simple' | 'waves' | 'reflections';
-export const WATER_LABEL: Record<WaterSetting, string> = { simple: 'Simple', waves: 'Waves', reflections: 'Reflections' };
+/** The water: flat, with waves on it, mirroring what's beside it too, or answering whatever's in it as well (baySea.ts, ripples.ts) */
+export type WaterSetting = 'simple' | 'waves' | 'reflections' | 'physics';
+export const WATER_LABEL: Record<WaterSetting, string> = { simple: 'Simple', waves: 'Waves', reflections: 'Reflections', physics: 'Physics' };
 
 /** What goes down the side of the view: everything, what people say, who's waiting for a game, or nothing */
 export const FEED_SETTINGS = ['all', 'chat', 'games', 'off'] as const;
@@ -101,9 +101,15 @@ export const QUALITY: Record<Quality, QualitySpec> = {
   balanced: { dpr: [1, 1], ao: 0, msaa: 2, grass: 30000, shadow: 2048, shadowSpan: 90, crowd: 140, traffic: 30, figures: 10 },
   high: { dpr: [1, 1.5], ao: 0.5, msaa: 4, grass: 80000, shadow: 2048, shadowSpan: 110, crowd: 220, traffic: 44, figures: 16 },
   ultra: { dpr: [1, 2], ao: 1, msaa: 4, grass: 160000, shadow: 4096, shadowSpan: 150, crowd: 320, traffic: 64, figures: 24 },
+  // everything there is, and the water's own physics with it (`forQuality`)
+  uber: { dpr: [1, 2], ao: 1, msaa: 8, grass: 240000, shadow: 8192, shadowSpan: 220, crowd: 420, traffic: 84, figures: 36 },
 };
 
-export const QUALITY_LABEL: Record<Quality, string> = { balanced: 'Balanced', high: 'High', ultra: 'Ultra' };
+export const QUALITY_LABEL: Record<Quality, string> = { balanced: 'Balanced', high: 'High', ultra: 'Ultra', uber: 'Uber' };
+
+/** What else a quality sets when it's picked: Uber comes with the water's physics, and leaving it lets them go (they can be turned on by themselves) */
+export const forQuality = (quality: Quality, was: Pick<CampusGraphics, 'quality' | 'water'>): Partial<CampusGraphics> =>
+  quality === 'uber' ? { quality, water: 'physics' } : was.quality === 'uber' && was.water === 'physics' ? { quality, water: quality === 'ultra' ? 'reflections' : 'waves' } : { quality };
 export const TIME_LABEL: Record<TimeOfDay, string> = {
   morning: 'Morning',
   afternoon: 'Afternoon',

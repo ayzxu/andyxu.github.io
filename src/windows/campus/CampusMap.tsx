@@ -76,7 +76,10 @@ function drawMap(g: CanvasRenderingContext2D, v: MapView, w: number, h: number, 
     g.fillText(p.pin, x, y + 1);
   }
   const pinned = new Set(put.map((p) => p.place));
+  // (a park that's a place to go, one with its name on the city's map, and a school's own building: said once)
+  const said = new Set<string>();
   for (const p of places) {
+    if (said.has(p.n)) continue;
     if (v.k < (p.pin ? p.from * 1.5 : p.from) || (p.pin && !pinned.has(p))) continue;
     const [x, y] = toScreen(v, w, h, p.x, p.z);
     if (!inView(x, y)) continue;
@@ -90,6 +93,7 @@ function drawMap(g: CanvasRenderingContext2D, v: MapView, w: number, h: number, 
     const top = p.pin ? y + 17 : y - tall / 2;
     const box: Put['box'] = [x - wide / 2, top, x + wide / 2, top + tall];
     if (!taken.take(box, 3)) continue;
+    said.add(p.n);
     put.push({ box: [box[0] - 4, box[1] - 4, box[2] + 4, box[3] + 4], place: p });
     lines.forEach((t, i) => say(t, x, top + (i + 0.5) * size * 1.12, size, p.kind === 'green' ? INK.green : INK.name));
   }

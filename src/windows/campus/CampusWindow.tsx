@@ -83,6 +83,8 @@ import {
   BODY_LABEL,
   GARAGE_BODIES,
   nextBody,
+  loadCraft,
+  saveCraft,
   PAINTS,
   STAT_LABEL,
   WHEEL_LABEL,
@@ -105,6 +107,7 @@ import {
   SEASON_LABEL,
   TIME_LABEL,
   WATER_LABEL,
+  forQuality,
   getCampusGraphics,
   resetViewSettings,
   seasonFor,
@@ -122,6 +125,9 @@ import {
 import { ZOOM_IN, ZOOM_OUT } from './camera';
 import { FPS_CAP_LABEL, type FpsCap } from './frameCap';
 import { useHdrCan, type HdrCan } from './hdr';
+import { WATER_BODIES, WATER_LABEL_OF, initialCraft, nextCraft, type WaterBody } from './craft';
+import { launch, leaveCraft } from './afloat';
+import type { Wetness } from './CampusScene';
 import { CONTROLS_KEY, CURSOR_KEY, FULL_KEY, keyLabel, MAP_KEY, MOVE_KEYS, MUTE_KEY, PHOTO_KEYS, SKATE_KEYS, SWAP_KEY, TOPPLE_KEY, type SectionId } from './controls';
 import { CampusMap, type Picked } from './CampusMap.tsx';
 import { MiniMap } from './MiniMap';
@@ -178,6 +184,19 @@ const LOCKED_LOOK = 0.6;
 const garageRow = (cars: boolean) => Object.fromEntries(Object.entries(BODY_LABEL).filter(([b]) => isCarBody(b) === cars)) as Record<GarageBody, string>;
 const RIDE_LABEL = garageRow(false);
 const CAR_LABEL = garageRow(true);
+/** What each does on the water, a line under it; and its keys */
+const CRAFT_BLURB: Record<WaterBody, string> = {
+  jetski: 'Fast, loud and it jumps: off a wave, or with Space.',
+  foil: 'Get it going and it lifts clear of the water, on a wing under it. Lean it round the turns.',
+  surf: 'Paddle for a wave at Ocean Beach. As it takes you, you’re up: ride along the face, ahead of the white water.',
+  canoe: 'A paddle, a stroke at a time. Quiet.',
+};
+const CRAFT_HINT: Record<WaterBody, string[]> = {
+  jetski: ['Shift flat out', 'Space jump'],
+  foil: ['Shift faster', 'Space pump it up'],
+  surf: ['W paddle for a wave', 'Space stand up', 'A D along it'],
+  canoe: ['W paddle', 'A D turn', 'Shift harder'],
+};
 
 /** How each paint shows in the garage's swatches */
 const SWATCH: Record<Paint, string> = {
@@ -628,7 +647,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       return next;
     });
   const [panel, setPanel] = useState<Panel>(null);
-  const [garage, setGarage] = useState<Garage>(loadGarage);
+  const [owned, setGarage] = useState<Garage>(loadGarage);
+  /** what you have for the water, and whether it's that you're on (or it's floating where you left it) rather than what's in the garage */
+  const [craft, setCraft] = useState<WaterBody>(loadCraft);
+  const [afloat, setAfloat] = useState(false);
+  const garage = useMemo<Garage>(() => (afloat ? { ...owned, body: craft } : owned), [owned, craft, afloat]);
+  /** by the water, in it, or on it */
+  const [wet, setWet] = useState<Wetness>('dry');
+  const onWater = useCallback((where: Wetness) => setWet(where), []);
   const [closet, setCloset] = useState<Closet>(loadCloset);
   const [muted, setMuted] = useState(false);
   /** the row of rides shows for a moment after a swap by key: which swap it was */
@@ -741,7 +767,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     setKickSeen(kick.version);
   }, []);
 
-  useEffect(() => saveGarage(garage), [garage]);
+  useEffect(() => saveGarage(owned), [owned]);
+  useEffect(() => saveCraft(craft), [craft]);
   useEffect(() => saveCloset(closet), [closet]);
 
   /* --- Opening on a shared view; photo mode's state lives outside React ---- */
@@ -952,6 +979,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       or the button); otherwise stood beside it at once */
   const getOff = (s: PlayerState, jump = false) => {
     if (jack.car) leaveCar(s, jump);
+    else if (afloat) leaveCraft(s, specFor(garage));
     else dismount(s, jump, specFor(garage));
     setInCar(false);
   };
@@ -985,20 +1013,55 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       setMode('ride');
     } else if (s.mode === 'walk') {
       if (nearPark) getOnBoard();
+      // (in the water, or by it with something for it picked out)
+      else if (s.swim || (afloat && wet === 'near')) launchCraft();
       else {
-        mount(s, specFor(garage));
+        setAfloat(false);
+        mount(s, specFor(owned));
         setMode('ride');
       }
     }
     focusView();
   };
+  /** Onto the water: the one that's floating by you, or a new one beside you */
+  const launchCraft = (body: WaterBody = craft) => {
+    const s = player.current;
+    if (s.mode !== 'walk' || s.seat || s.thrown || race !== 'off') return;
+    if (body !== craft || !afloat) s.ride.craft = undefined;
+    if (!launch(s)) return;
+    setCraft(body);
+    setAfloat(true);
+    setMode('ride');
+    setPanel(null);
+    focusView();
+  };
+  /** Another one under you, going as it was; in the water beside you if you're swimming */
+  const swapCraft = (body: WaterBody) => {
+    const s = player.current;
+    if (!canSwap || s.boarding || s.thrown) return;
+    if (s.mode === 'ride' && s.ride.craft) s.ride.craft = { ...initialCraft(), vx: s.ride.craft.vx, vz: s.ride.craft.vz };
+    setCraft(body);
+    setSwapped((n) => n + 1);
+    if (panel === 'swap') setPanel(null);
+    if (s.mode === 'walk' && s.swim) launchCraft(body);
+    focusView();
+  };
+  /** To the nearest good water for it, to put it in: a surfboard wants waves */
+  const toWater = () => {
+    const s = player.current;
+    const bay = s.x < -20000 || craft === 'surf';
+    pendingLaunch.current = true;
+    goTo(farId(bay ? 'sanfrancisco' : 'pittsburgh', craft === 'surf' ? 'Ocean Beach' : bay ? 'Crissy Field' : 'Monongahela riverbank'));
+  };
+  const pendingLaunch = useRef(false);
   /** In the skate park it's a skateboard, whatever's in your garage */
   const getOnBoard = () => {
     const s = player.current;
     if (s.mode !== 'walk' || s.seat || s.thrown || race !== 'off') return;
-    const board = { ...garage, body: 'skate' as const };
-    if (garage.body !== 'skate') {
-      lent.current = garage.body as GarageBody;
+    const board = { ...owned, body: 'skate' as const };
+    setAfloat(false);
+    if (owned.body !== 'skate') {
+      lent.current = owned.body as GarageBody;
       setGarage(board);
     }
     mount(s, specFor(board));
@@ -1059,8 +1122,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       getOff(s, true);
       setMode('walk');
     } else if (s.mode === 'walk') {
-      mount(s, specFor(garage));
-      setMode('ride');
+      if (s.swim || (afloat && wet === 'near')) launchCraft();
+      else {
+        setAfloat(false);
+        mount(s, specFor(owned));
+        setMode('ride');
+      }
     }
     focusView();
   };
@@ -1081,9 +1148,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       scooter did, so it's moved to where there is some */
   const chooseRide = (body: GarageBody) => {
     const s = player.current;
-    const next = { ...garage, body };
+    const next = { ...owned, body };
     const spec = specFor(next);
     const r = s.ride;
+    // (what was for the water stays in it)
+    if (r.craft) Object.assign(r, parkBeside(s.x, s.z, s.facing, spec), { craft: undefined });
+    setAfloat(false);
     if (spec.car && !jack.car && !fits(r.x, r.z, r.y, r.heading, spec)) {
       const spot = carSpot(s.x, s.z, s.y, s.facing, spec);
       if (spot) Object.assign(r, { ...spot, y: floorAt(spot.x, spot.z).y, speed: 0, slide: 0, pitch: 0, lean: 0 });
@@ -1097,8 +1167,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const swapTo = (body: GarageBody, on = false) => {
     const s = player.current;
     // (nor in the air, or halfway onto the last one)
-    if (!canSwap || s.boarding || s.thrown || s.seat || (s.mode === 'ride' && s.ride.airborne)) return;
-    const next = { ...garage, body };
+    if (!canSwap || s.boarding || s.thrown || s.seat || s.swim || (s.mode === 'ride' && (s.ride.airborne || s.ride.craft))) return;
+    const next = { ...owned, body };
     if (body !== garage.body) {
       if (skateRun.phase === 'ready' || skateRun.phase === 'on') endRun(skateRun);
       // (chosen, so it's yours to keep after the skate park)
@@ -1313,6 +1383,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const radar =
     graphics.radar && !shooting && !seated && mode !== 'fly' && !inGame && kicking === 'off' && !toppling && panel !== 'map' && !isSheetTab(panel) && !(touch && (panel === 'swap' || panel === 'menu'));
   const skating = mode === 'ride' && garage.body === 'skate' && !inCar && race === 'off';
+  const swimming = mode === 'walk' && wet === 'in';
+  const boating = mode === 'ride' && afloat && !inCar && race === 'off';
+  /** what's for the water's what there is to pick from */
+  const onTheWater = swimming || boating;
 
   /* --- The buggy race ---------------------------------------------------------- */
   const startRace = () => {
@@ -1330,6 +1404,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     s.jet.equipped = false;
     setJetOn(false);
     if (jack.car) getOff(s);
+    ashore(s);
+    setAfloat(false);
     startTrial(s);
     setMode('ride');
     setPanel(null);
@@ -1342,9 +1418,19 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     focusView();
   };
 
+  /** Out of the water, wherever you're being put instead: what you were on stays afloat behind you */
+  const ashore = (s: PlayerState) => {
+    s.swim = null;
+    if (s.mode !== 'ride' || !s.ride.craft) return;
+    s.mode = 'walk';
+    s.boarding = null;
+    setMode('walk');
+  };
+
   const switchMode = (next: Mode) => {
     const s = player.current;
     offWheel(s);
+    ashore(s);
     if (s.mode === 'ride') getOff(s);
     s.mode = next;
     setMode(next);
@@ -1384,6 +1470,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     const s = player.current;
     // (a car you took stays on its road: you go on foot)
     if (jack.car) getOff(s);
+    // (and what you were on in the water stays in it)
+    ashore(s);
     // (wings folded: you land there on foot)
     foldWings(s.glide);
     const riding = s.mode === 'ride';
@@ -1493,6 +1581,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   useEffect(() => {
     if (busy) endGuide();
   }, [busy]);
+  // (taken to the water: into it, as soon as it's there)
+  const launchRef = useRef(launchCraft);
+  launchRef.current = launchCraft;
+  useEffect(() => {
+    if ((wet !== 'near' && wet !== 'in') || !pendingLaunch.current) return;
+    pendingLaunch.current = false;
+    launchRef.current();
+  }, [wet]);
   const showGuide = () => {
     const s = player.current;
     if (busy || s.seat) return;
@@ -1815,8 +1911,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     // 1 to 8: straight onto that ride
     const nth = /^Digit([1-9])$/.exec(e.code);
     if (nth) {
+      if (e.repeat) return;
+      // (on the water, what's for the water)
+      if (onTheWater) {
+        const next = WATER_BODIES[Number(nth[1]) - 1];
+        if (next) swapCraft(next);
+        return;
+      }
       const body = GARAGE_BODIES[Number(nth[1]) - 1];
-      if (body && !e.repeat) swapTo(body, true);
+      if (body) swapTo(body, true);
       return;
     }
     switch (e.code) {
@@ -1827,7 +1930,9 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         if (!e.repeat && nearTrack && mode === 'walk' && race === 'off' && !inGame) startSprint();
         return;
       case 'KeyC':
-        if (!e.repeat && nearChess && mode === 'walk') playChess();
+        // (held, in the water: down)
+        if (s.swim) s.keys.add('KeyC');
+        else if (!e.repeat && nearChess && mode === 'walk') playChess();
         return;
       case 'KeyB':
         if (!e.repeat && (match.on || tennis.on || volley.on || spike.on || penalty.on)) leaveHoops();
@@ -1885,7 +1990,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         if (!e.repeat) openMap();
         return;
       case SWAP_KEY:
-        if (!e.repeat) swapTo(nextBody(garage.body));
+        if (!e.repeat && onTheWater) swapCraft(nextCraft(craft));
+        else if (!e.repeat) swapTo(nextBody(garage.body));
         return;
       case 'KeyR':
         if (race !== 'off' && !e.repeat) startRace();
@@ -2060,11 +2166,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       : mode === 'ride'
         ? skating
           ? [locked ? '' : 'Click to look around', 'Space ollie', 'Q kickflip', 'F grab', 'T Christ air', 'Z backflip', nearPark ? 'B score run' : '', 'E get off', loose, helpKey]
+          : boating
+          ? [locked ? '' : 'Click to look around', ...CRAFT_HINT[craft], 'Y swap', 'E get off', loose, helpKey]
           : [locked ? '' : 'Click to look around', sporty ? 'N turbo' : '', 'Shift drift', `E ${inCar ? 'get out' : 'get off'}`, loose, helpKey, esc]
         : onFerris
           ? [locked ? '' : 'Click to look around', wheelPhase === 'call' ? 'E walk away' : 'E get off', 'V view', loose, helpKey, esc]
           : [
             locked ? '' : 'Click to look around',
+            swimming ? `Shift crawl · C dive · Space up, and out at a dock · E get on a ${WATER_LABEL_OF[craft].toLowerCase()}` : '',
+            wet === 'near' && afloat && race === 'off' && !inGame && !nearCar ? `E launch the ${WATER_LABEL_OF[craft].toLowerCase()}` : '',
             nearCar && race === 'off' && !inGame ? 'E take the car' : nearWheel && race === 'off' && !inGame && !toppling ? 'E ride the Ferris wheel' : '',
             nearPark && !nearCar && race === 'off' && !inGame ? 'E get on a skateboard' : '',
             jetOn && !inGame ? 'Shift in the air to glide' : '',
@@ -2106,6 +2216,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     ? 'wheel'
                   : skating
                 ? 'skate'
+                : swimming
+                ? 'swim'
+                : boating
+                ? 'water'
                 : mode === 'ride'
                 ? 'ride'
                 : jetOn && !touch
@@ -2167,6 +2281,11 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         ))}
       </select>
     </label>
+  );
+  const launchButton = wet === 'near' && mode === 'walk' && race === 'off' && !inGame && (
+    <button type="button" className="mac-button" onClick={() => launchCraft()}>
+      {touch ? WATER_LABEL_OF[craft] : `Launch a ${WATER_LABEL_OF[craft].toLowerCase()}`}
+    </button>
   );
   const boardButton = nearPark && race === 'off' && !inGame && (mode === 'walk' || skating) && (
     <button type="button" className="mac-button" onClick={mode === 'walk' ? getOnBoard : toggleRun}>
@@ -2364,7 +2483,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </>
   );
   // (these stay out of the menu)
-  const here = (touch ? [boardButton, paintButton, !onFerris && wheelButton, !inGame && gameButton, nextButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton] : [paintButton, takeCarButton, wheelButton, boardButton, gameButton, nextButton, chessButton, kickButton, toppleButton, race !== 'off' && raceButton, mode === 'fly' && flyButton])
+  const here = (touch ? [boardButton, launchButton, paintButton, !onFerris && wheelButton, !inGame && gameButton, nextButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton] : [launchButton, paintButton, takeCarButton, wheelButton, boardButton, gameButton, nextButton, chessButton, kickButton, toppleButton, race !== 'off' && raceButton, mode === 'fly' && flyButton])
     .filter(Boolean)
     .map((b, i) => <Fragment key={i}>{b}</Fragment>);
   const helpButton = (
@@ -2456,6 +2575,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
           onNearCar={onNearCar}
           onNearWheel={onNearWheel}
           onNearPark={onNearPark}
+          onWater={onWater}
           onThrown={onThrown}
           onNearCourt={onNearCourt}
           touch={touch}
@@ -2729,17 +2849,27 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                 <p className="campus-panel-title">Garage</p>
                 <Segmented<GarageBody> label="Ride" value={garage.body as GarageBody} options={RIDE_LABEL} onChange={(body) => chooseRide(body)} />
                 <Segmented<GarageBody> label="Sports cars" value={garage.body as GarageBody} options={CAR_LABEL} onChange={(body) => chooseRide(body)} />
+                <Segmented<WaterBody>
+                  label="For the water"
+                  value={(afloat ? craft : '') as WaterBody}
+                  options={WATER_LABEL_OF}
+                  onChange={(body) => {
+                    if (mode === 'ride' && !boating) return;
+                    if (boating) return swapCraft(body);
+                    player.current.ride.craft = undefined;
+                    setCraft(body);
+                    setAfloat(true);
+                  }}
+                />
+                {afloat && <p className="campus-garage-note">{CRAFT_BLURB[craft]}</p>}
                 {isCarBody(garage.body) && (
                   <p className="campus-garage-note">
                     {CAR_BLURB[garage.body]} {Math.round(specFor(garage).maxSpeed * 3.6)} km/h, {Math.round((specFor(garage).maxSpeed + specFor(garage).car!.turbo.top) * 3.6)} with the turbo on.
                   </p>
                 )}
-                <Segmented<Wheels>
-                  label="Wheels"
-                  value={garage.wheels}
-                  options={WHEEL_LABEL}
-                  onChange={(wheels) => setGarage((g) => ({ ...g, wheels }))}
-                />
+                {!afloat && (
+                  <Segmented<Wheels> label="Wheels" value={garage.wheels} options={WHEEL_LABEL} onChange={(wheels) => setGarage((g) => ({ ...g, wheels }))} />
+                )}
                 <fieldset className="campus-setting">
                   <legend>Paint · {PAINTS[garage.paint].label}</legend>
                   <div className="campus-swatches" role="radiogroup" aria-label="Paint">
@@ -2752,7 +2882,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     ))}
                   </div>
                 </fieldset>
-                <dl className="campus-stats">
+                <dl className="campus-stats" hidden={afloat}>
                   {(Object.keys(STAT_LABEL) as (keyof Stats)[]).map((k) => (
                     <div key={k}>
                       <dt>{STAT_LABEL[k]}</dt>
@@ -2768,11 +2898,12 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                   className="mac-button default"
                   onClick={() => {
                     setPanel(null);
-                    if (mode === 'walk') toggleRide();
+                    if (mode === 'walk' && afloat && wet === 'dry') toWater();
+                    else if (mode === 'walk') toggleRide();
                     else focusView();
                   }}
                 >
-                  {mode === 'ride' ? 'Done' : 'Ride it'}
+                  {mode === 'ride' ? 'Done' : afloat && wet === 'dry' ? 'Take it to the water' : afloat ? 'Launch it' : 'Ride it'}
                 </button>
               </div>
             )}
@@ -2782,7 +2913,23 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {!shooting && canSwap && (panel === 'swap' || (swapped > 0 && !panel && !touch)) && (
           // (after a swap by key it shows which; under your thumbs it's only there to be picked from)
           <div className="campus-swap" id="campus-swap" role="group" aria-label="Swap ride">
-            {GARAGE_BODIES.map((b, i) => (
+            {onTheWater &&
+              WATER_BODIES.map((b, i) => (
+                <button
+                  key={b}
+                  type="button"
+                  className="mac-button"
+                  aria-pressed={craft === b}
+                  onClick={() => {
+                    swapCraft(b);
+                    backToView();
+                  }}
+                >
+                  {!touch && <kbd aria-hidden>{i + 1}</kbd>}
+                  {WATER_LABEL_OF[b]}
+                </button>
+              ))}
+            {!onTheWater && GARAGE_BODIES.map((b, i) => (
               <button
                 key={b}
                 type="button"
@@ -2851,7 +2998,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                             label="Quality"
                             value={graphics.quality}
                             options={QUALITY_LABEL}
-                            onChange={(quality) => setCampusGraphics({ quality })}
+                            onChange={(quality) => setCampusGraphics(forQuality(quality, graphics))}
                           />
                           <Segmented<TimeOfDay> label="Time of day" value={graphics.time} options={TIME_LABEL} onChange={(time) => setCampusGraphics({ time })} />
                           <Segmented<SeasonSetting> label="Season" value={graphics.season} options={SEASON_LABEL} onChange={(season) => setCampusGraphics({ season })} />
@@ -2872,7 +3019,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                             onChange={(a) => setCampusGraphics({ aniso: Number(a) as Anisotropy })}
                           />
                           <Toggle label="Clouds" checked={graphics.clouds} onChange={(clouds) => setCampusGraphics({ clouds })} />
-                          <Segmented<WaterSetting> label="Bay water" value={graphics.water} options={WATER_LABEL} onChange={(water) => setCampusGraphics({ water })} />
+                          <Segmented<WaterSetting> label="Water" value={graphics.water} options={WATER_LABEL} onChange={(water) => setCampusGraphics({ water })} />
                           <Toggle label="San Francisco fog" checked={graphics.seaFog} onChange={(seaFog) => setCampusGraphics({ seaFog })} />
                           <Toggle label="Blood" checked={graphics.blood} onChange={(blood) => setCampusGraphics({ blood })} />
                           <Toggle label="Chat from other people" checked={graphics.chat} onChange={(chat) => setCampusGraphics({ chat })} />
@@ -3307,6 +3454,30 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     </button>
                     <button type="button" className="mac-button" aria-label="Get off" onClick={toggleOwnRide}>
                       Exit
+                    </button>
+                  </>
+                ) : boating ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('Space')}>
+                      {craft === 'surf' ? 'Stand' : 'Hop'}
+                    </button>
+                    <button type="button" className="mac-button" aria-label="Get off" onClick={toggleOwnRide}>
+                      Exit
+                    </button>
+                    <button type="button" className="mac-button campus-pad-turbo" {...holdKey('ShiftLeft')}>
+                      Fast
+                    </button>
+                  </>
+                ) : swimming ? (
+                  <>
+                    <button type="button" className="mac-button campus-pad-main" {...holdKey('Space')}>
+                      Up
+                    </button>
+                    <button type="button" className="mac-button" aria-label="Dive" {...holdKey('Dive')}>
+                      Dive
+                    </button>
+                    <button type="button" className="mac-button" aria-label={`Get on a ${WATER_LABEL_OF[craft].toLowerCase()}`} onClick={toggleOwnRide}>
+                      Ride
                     </button>
                   </>
                 ) : mode === 'ride' ? (

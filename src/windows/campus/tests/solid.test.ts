@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as boats from '../bayBoats';
 import { HEADROOM, awningTo, newSheets, raise } from '../bayCity';
 import { carShapes } from '../bayCars';
+import { cutFine } from '../crumple';
 import { bayIcons } from '../bayIcons';
 import { seaLion, things } from '../bayLife';
 import { lid, type V2 } from '../bayMesh';
@@ -46,6 +47,29 @@ describe('things are solid', () => {
       expect(d.wheels[0]).toBeGreaterThan(0.9);
       expect(d.wheels[1]).toBeLessThan(-0.9);
       expect(d.head).toBeLessThan(d.tail + 0.2);
+      // cut up fine, to be dented: the very same car, still with no way in, and no piece of it so big it can't bend
+      const fine = cutFine(d.shape, d.fine);
+      expect(seenInto(fine), `driven ${i}, cut fine`).toBeLessThan(0.03);
+      fine.computeBoundingBox();
+      for (const k of ['min', 'max'] as const) expect(fine.boundingBox![k].distanceTo(d.shape.boundingBox![k])).toBeLessThan(0.03);
+      const area = (g: THREE.BufferGeometry, paint: boolean) => {
+        const [at, col] = [g.getAttribute('position'), g.getAttribute('color')];
+        const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+        let sum = 0;
+        for (let t = 0; t < at.count; t += 3) {
+          if (Math.min(col.getX(t), col.getY(t), col.getZ(t)) > 0.99 !== paint) continue;
+          sum += b.fromBufferAttribute(at, t + 1).sub(a.fromBufferAttribute(at, t)).cross(c.fromBufferAttribute(at, t + 2).sub(a)).length() / 2;
+        }
+        return sum;
+      };
+      // (as much paint as it had, and as much glass and black)
+      expect(area(fine, true) / area(d.shape, true)).toBeCloseTo(1, 3);
+      expect(area(fine, false) / area(d.shape, false)).toBeCloseTo(1, 1);
+      const at = fine.getAttribute('position');
+      let longest = 0;
+      for (let t = 0; t < at.count; t += 3) for (const [p, q] of [[0, 1], [1, 2], [2, 0]]) longest = Math.max(longest, Math.hypot(at.getX(t + p) - at.getX(t + q), at.getY(t + p) - at.getY(t + q), at.getZ(t + p) - at.getZ(t + q)));
+      expect(longest).toBeLessThan(d.fine * 1.8);
+      expect(at.count / 3).toBeLessThan(9000);
     });
   });
 

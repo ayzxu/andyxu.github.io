@@ -282,7 +282,7 @@ describe('on the water', () => {
   });
 
   it('has a setting of its own', () => {
-    expect(Object.keys(WATER_LABEL)).toEqual(['simple', 'waves', 'reflections']);
+    expect(Object.keys(WATER_LABEL)).toEqual(['simple', 'waves', 'reflections', 'physics']);
     expect(WATER_LABEL[getCampusGraphics().water]).toBeTruthy();
     expect(getCampusGraphics().seaFog).toBe(true);
   });
