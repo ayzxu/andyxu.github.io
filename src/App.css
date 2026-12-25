@@ -2692,6 +2692,11 @@ button.chess-move-san.current {
   background-color: #ffffff;
   background-image: repeating-conic-gradient(#000000 0% 25%, #ffffff 0% 50%);
   background-size: 4px 4px;
+}
+
+/* The dither marches only while MacImg sees the image on screen; an unloaded
+   lazy image scrolled out of sight keeps the still fill and costs nothing. */
+.img-loading[data-in-view] {
   animation: img-loading-march 0.6s steps(2) infinite;
 }
 
@@ -2705,7 +2710,7 @@ button.chess-move-san.current {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .img-loading {
+  .img-loading[data-in-view] {
     animation: none;
   }
 }
