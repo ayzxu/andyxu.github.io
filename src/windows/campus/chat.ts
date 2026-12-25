@@ -2,13 +2,14 @@
 
    What you say goes to the room (online.ts), which passes it on to everyone
    in it, you as well: it's up over your head once it's gone out, as they
-   all have it. It's there for as long as it takes to read, and isn't kept,
-   here or there.
+   all have it. It's there for as long as it takes to read, and then
+   only down the side (feed.ts), where the last few lines are till you've gone.
 
    Where everyone's heads are is the scene's to say (Visitors.tsx, for them;
    ChatPlaces.tsx, for you, and for where on the screen that is); the words
    themselves are ChatLayer.tsx's. */
 
+import { lineSaid } from './feed';
 import { campusRoom, onChat } from './gotNext';
 import { cleanChat } from './onlineProtocol';
 
@@ -58,6 +59,7 @@ let count = 0;
 function put(id: number, look: number, text: string) {
   const one: Said = { n: ++count, id, look, text };
   const mine = chat.said.filter((s) => s.id === id);
+  lineSaid(id === YOU ? null : look, text);
   chat.said = [...chat.said.filter((s) => s.id !== id || mine.indexOf(s) > mine.length - STACK), one];
   chat.writing.delete(id);
   setTimeout(() => {

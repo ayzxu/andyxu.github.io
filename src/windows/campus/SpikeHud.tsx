@@ -16,17 +16,17 @@ import { TouchHint } from './TouchHint';
 
 import { CursorFree } from './CursorFree';
 
-type Props = { touch: boolean; onRematch: () => void; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
+type Props = { touch: boolean; onRematch: () => void; /** with other people: another, when everyone's asked */ onAgain: () => void; asked: boolean; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
 /** One side at game point: ahead, at 10 or more (or one off the cap), and a point from winning */
 function gamePoint(a: number, b: number): boolean {
   return (a >= SPIKE_TO - 1 && a - b >= 1) || a === 14;
 }
 
-export function SpikeHud({ touch, onRematch, onLeave, onOver }: Props) {
+export function SpikeHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: Props) {
   useSyncExternalStore(subscribeSpike, spikeVersion);
   if (!spike.on) return null;
-  const { score, banner, phase, serving, touches, side, mate, them, winner, second, timing } = spike;
+  const { together, score, banner, phase, serving, touches, side, mate, them, winner, second, timing } = spike;
   const usServe = serving !== 'them';
   const over = phase === 'over';
   // the middle: three dots for the touches in a rally (filled as they're
@@ -89,8 +89,8 @@ export function SpikeHud({ touch, onRematch, onLeave, onOver }: Props) {
             {score.us} – {score.them}
           </span>
           <div className="campus-race-buttons">
-            <button type="button" className="mac-button default" onClick={onRematch}>
-              Rematch
+            <button type="button" className="mac-button default" aria-disabled={(together && asked) || undefined} onClick={together ? onAgain : onRematch}>
+              {together && asked ? 'Waiting for the others…' : 'Rematch'}
             </button>
             <button type="button" className="mac-button" onClick={onLeave}>
               Done

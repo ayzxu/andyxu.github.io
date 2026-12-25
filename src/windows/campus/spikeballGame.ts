@@ -75,7 +75,10 @@
    you've wandered right off is your spot handed to Ballgames as placeYou,
    a jump the camera cuts with. The camera, your speeds and your arms go
    out through arena.ts; joining, the camera starts behind you as you came
-   and swings round to the net. */
+   and swings round to the net.
+
+   With other people on campus in it (spikeNet.ts), each of you plays your
+   own part on your own page, and is one of the four on everyone else's. */
 
 import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
@@ -87,6 +90,8 @@ import { claimArea, releaseArea } from './keepOff';
 import { sfx } from './sfx';
 import { followThrough, inPalm, strikeWeight, struck, touch as reachFor, type TouchKind } from './contact';
 import { lawnCourts, SPIKE, type LawnCourt } from './lawn';
+import { isSeat, within } from './duelProtocol';
+import type { Net } from './together';
 
 /** You, as the lawn games see you */
 export type LawnYou = {
@@ -264,6 +269,8 @@ export const spike = {
   side: 'them' as 'us' | 'them',
   banner: null as { id: number; text: string; tone: Tone } | null,
   winner: null as 'us' | 'them' | null,
+  /** with other people in it (spikeNet.ts) */
+  together: false,
   mate: '',
   them: '',
   placeYou: null as { x: number; z: number } | null,
@@ -417,9 +424,11 @@ function say(text: string, tone: Tone = 'info') {
 const isYou = (k: number) => spike.on && k === 0;
 const whoOf = (k: number): Who => (teamOf(k) === 1 ? 'them' : k === 0 && spike.on ? 'you' : 'mate');
 
+/** and which way from the net that is (with other people, everyone's in the same places on every page) */
+const spotOf = (k: number) => (net ? g.base + BASE[known(k)] : g.base + BASE[k] + g.turn);
 /** Where slot k stands to start a point, r metres out */
 function home(k: number, r: number): [number, number] {
-  const a = g.base + BASE[k] + g.turn;
+  const a = spotOf(k);
   return [g.cx + Math.cos(a) * r, g.cz + Math.sin(a) * r];
 }
 /** Where slot k is now */
@@ -572,6 +581,14 @@ export function endSpike() {
   spike.on = false;
   releaseArea('spike');
   leaveArena();
+  if (net) {
+    net = null;
+    spike.together = false;
+    g.names = computers;
+    for (const w of g.npc) w.look.pack = -1;
+    if (spike.ball) spike.ball.shift = undefined;
+    g.toss = null;
+  }
   spike.banner = null;
   spike.cue = null;
   spike.placeYou = null;
@@ -589,7 +606,7 @@ export function endSpike() {
 }
 
 export function rematchSpike() {
-  if (!spike.on) return;
+  if (!spike.on || net) return;
   newMatch(2);
   enterServe();
   say('New game', 'info');
@@ -599,7 +616,9 @@ function newMatch(server: number) {
   g.score = [0, 0];
   g.winner = -1;
   g.server = server;
-  g.next = server === 2 ? [0, 3] : [2, 1];
+  // (each side's next to serve: the server's partner, and whoever's across from the server)
+  g.next[teamOf(server)] = server ^ 1;
+  g.next[1 - teamOf(server)] = server ^ 2;
   g.faults = 0;
   spike.winner = null;
   syncScore();
@@ -629,6 +648,10 @@ function enterServe(place = true) {
   g.pending = null;
   spike.cue = null;
   spike.second = g.faults > 0;
+  if (net) {
+    Object.assign(N, { n: 0, dead: null, owed: 0 });
+    if (net.runs) sayState(false);
+  }
   takeBack();
   if (spike.on && place) {
     // a long way off (you wandered off across the lawn), you're put there and the camera cuts
@@ -653,6 +676,8 @@ const FAR = 7;
 function takeBack() {
   const b = spike.ball;
   if (g.hand || !b) return;
+  // (with other people, nobody's sent to fetch it: it's dropped, if it was in a hand)
+  if (net) g.fly ??= { x: b.x, y: b.y, z: b.z, vx: 0, vy: 0, vz: 0, spin: 0 };
   if (g.fly) {
     g.hand = { stage: 'loose', k: -1, t: 0, T: 0, x0: b.x, y0: b.y, z0: b.z, h: 0, to: -1 };
     return;
@@ -727,6 +752,13 @@ function stepHand(dt: number) {
   h.t += dt;
   b.held = 'script';
   if (h.stage === 'loose') {
+    // (with other people: it rolls a moment, and it's sent back from there)
+    if (net) {
+      if (h.t < ROLLS) return;
+      g.fly = null;
+      tossTo(h, b);
+      return;
+    }
     // (its own flight moves it: stepBall) a beat to watch it go, then someone jogs over
     if (h.k < 0) {
       if (h.t < 0.45) return;
@@ -1167,7 +1199,7 @@ function stepSpin(dt: number) {
 
 /** What the ball touching something means: a sound, and, in a rally, the rules */
 function hit(c: Exclude<Contact, null>, f: Fly) {
-  const live = spike.phase === 'rally';
+  const live = spike.phase === 'rally' && !(net && N.dead);
   if (c === 'net' || c === 'pocket') {
     if (lastIn > 0.6) sfx('netPop', f.x, f.y, f.z, clamp(lastIn / 8, 0.3, 1.4));
     if (!live) return;
@@ -1186,7 +1218,7 @@ function hit(c: Exclude<Contact, null>, f: Fly) {
       syncScore();
       changed();
       // (who's to get it was worked out as it was hit)
-      if (!g.plan || teamOf(g.plan.k) !== g.side) replan();
+      if (!net && (!g.plan || teamOf(g.plan.k) !== g.side)) replan();
     } else lose(g.shotBy, 'On the net twice');
     return;
   }
@@ -1218,9 +1250,12 @@ type Touch = { stretch: number; q: number; aimX: number; aimY: number; jump: boo
  */
 function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
   const f = g.fly;
-  if (!f || spike.phase !== 'rally') return false;
+  if (!f || spike.phase !== 'rally' || (net && N.dead)) return false;
   const team = teamOf(k);
   if (team !== g.side || (g.netHits === 0 && g.toNet)) return false;
+  // (with other people, one that'd break the rules just isn't a touch: two pages can't be calling the same rally)
+  if (net && (g.last === k || g.touches >= 3)) return false;
+  const due = net && g.plan ? known(g.plan.k) : -1;
   if (g.last === k) {
     lose(team, 'Touched it twice');
     return true;
@@ -1276,7 +1311,9 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     az /= ad;
     const r = kind === 'set' ? 1.0 : 0.95;
     const err = isYou(k) ? 0.08 + 0.3 * o.stretch + 1.6 * (1 - o.q) ** 1.3 + (o.auto ? 0.25 : 0) : (0.12 + 0.15 * o.stretch) * (1 - 0.3 * o.q);
-    launchPop(P, g.cx + ax * r, g.cz + az * r, 1.1, kind === 'set' ? 2.35 : 2.55, err);
+    const wild = isYou(k) ? beaten(o.q) : 0;
+    if (wild > 0) shank(P, k, wild);
+    else launchPop(P, g.cx + ax * r, g.cz + az * r, 1.1, kind === 'set' ? 2.35 : 2.55, err);
     spinOff(hb < 1.0 ? 'bump' : 'set');
     g.popQ = isYou(k) ? o.q : -1;
     g.toNet = false;
@@ -1295,21 +1332,56 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
     g.poseT = 0;
     g.face = Math.atan2(-(g.cx - g.you.x), -(g.cz - g.you.z));
     g.faceT = 0.45;
-  } else {
-    const w = g.npc[k];
-    struck(w, armsFor(kind, hb), P.x, P.y, P.z, R, -1);
-    // (a dig at full stretch plays out, back up onto the feet: the touch doesn't cut it off)
-    if (!(w.play!.move === 'dive' && w.play!.t < 0.6)) setMove(w, move);
-    // (the spike's clock is set at the strike, so the arm's whipping through now;
-    // and the fade's with it, or sportPose takes the jump for a skip and pops them up into it)
-    if (move === 'spike' && w.play!.move === 'spike') w.play!.t = w.play!.fadeAt = SPIKE_HIT;
-    w.play!.face = yawTo(w.x, w.z, g.cx, g.cz);
-  }
+  } else npcArms(k, kind, P);
   g.plan = null;
   syncScore();
   replan();
+  if (net) sayTouch(k, kind, due, kind === 'smash' ? g.smashQ : g.popQ);
   changed();
   return true;
+}
+
+/** One of them's arms on through a touch they've just made at P */
+function npcArms(k: number, kind: 'pop' | 'set' | 'smash', P: { x: number; y: number; z: number }) {
+  const w = g.npc[k];
+  const hb = P.y - feetOf(k);
+  const move: Move = kind === 'smash' ? (hb > 1.9 ? 'spike' : 'slap') : hb < 1.0 ? 'bump' : 'set';
+  // (a dig at full stretch plays out, back up onto the feet: the touch doesn't cut it off)
+  if (w.play!.move === 'dive' && w.play!.t < 0.6) struck(w, armsFor(kind, hb), P.x, P.y, P.z, R, -1);
+  else theirArms(k, move, armsFor(kind, hb), P, R);
+  // (the spike's clock is set at the strike, so the arm's whipping through now;
+  // and the fade's with it, or sportPose takes the jump for a skip and pops them up into it)
+  if (move === 'spike' && w.play!.move === 'spike') w.play!.t = w.play!.fadeAt = SPIKE_HIT;
+  w.play!.face = yawTo(w.x, w.z, g.cx, g.cz);
+}
+function theirArms(k: number, move: Move, with_: TouchKind, P: { x: number; y: number; z: number }, r: number) {
+  const w = g.npc[k];
+  struck(w, with_, P.x, P.y, P.z, r, -1);
+  setMove(w, move);
+}
+
+/* Against people. The computer's players miss some of what's hit at them (their
+   `get`, replan); you're run to everything, so between people nobody ever
+   would, and a rally'd go on for good. So it's in the timing: a ball somebody's
+   smashed well has to be dug well, or it comes off you any old way. And
+   there's less and less room in that as a rally goes on. */
+
+/** what a dig needs (0 … 1, as timed) of a smash that's just been got onto
+    the net, how much more of one struck well, and of each touch there's been */
+const DIG = { least: 0.33, smash: 0.4, rally: 0.012 };
+/** How badly your dig, this well struck, has been beaten by what you're digging (0: it hasn't been … 1) */
+function beaten(q: number): number {
+  if (!net || g.touches !== 1 || g.smashBy < 0 || !human(g.smashBy) || teamOf(g.smashBy) === 0) return 0;
+  const need = DIG.least + DIG.smash * Math.max(0, g.smashQ) + DIG.rally * N.n;
+  return clamp((need - q) / 0.35, 0, 1);
+}
+/** Off you any old way: low, and away from the net, for your partner to chase if they can */
+function shank(P: { x: number; y: number; z: number }, k: number, wild: number) {
+  const [x, z] = posOf(k);
+  const a = Math.atan2(z - g.cz, x - g.cx) + rand(-1.1, 1.1);
+  const far = 1.6 + 3 * wild + rand(0, 0.8);
+  launchPop(P, x + Math.cos(a) * far, z + Math.sin(a) * far, 0.5, 2 - 0.8 * wild, 0.2);
+  say('Shanked it', 'bad');
 }
 
 /** A smash (or a serve) from P down onto the net, about `speed` m/s when
@@ -1456,10 +1528,10 @@ function replan() {
   let best: { k: number; i: number; m: number; s: number; run: number } | null = null;
   for (const k of ks) {
     if (k === g.last || k < 0) continue;
-    const you = isYou(k);
+    const you = human(k);
     const [x, z] = posOf(k);
     // (a beat to read it; longer if they're down on the grass after a dive; and getting up to speed)
-    const mate = k === 1 && spike.on;
+    const mate = helps(k);
     // (you: a person's beat to see it, and your stride to get going)
     const react = you ? 0.25 : (mate ? 0.18 : rand(0.2, 0.36)) + Math.max(0, g.dive[k]);
     const speed = you ? RUN : mate ? MATE_RUN : NPC_RUN;
@@ -1493,7 +1565,7 @@ function replan() {
     return;
   }
   const { k, i, m, run } = best;
-  const you = isYou(k);
+  const you = human(k);
   // will they get it: a pop from their partner nearly always; off the net
   // it depends on the time they've got, and on how far they had to go for
   // it (a ball put into the gap between them means a dive, and dives fail;
@@ -1501,13 +1573,13 @@ function replan() {
   let p: number;
   // (your pop, mistimed, goes up anyhow: your mate gets to it less often)
   if (g.netHits === 0 && !coming) p = m > -0.1 ? (g.popQ >= 0 && g.popQ < 0.55 ? 0.7 : 0.985) : 0.3;
-  else if (k === 1 && spike.on) p = clamp(AI.mateDig[0] + AI.mateDig[1] * m, 0.1, 0.97);
+  else if (helps(k)) p = clamp(AI.mateDig[0] + AI.mateDig[1] * m, 0.1, 0.97);
   else {
     p = clamp(AI.dig[0] + AI.dig[1] * m - AI.dig[2] * Math.max(0, run - 0.6), 0.1, 0.97);
     // your smash: mistimed, it's a gift (slow and easy to read, they're on it); timed right,
     // much harder to get to than its speed alone makes it
     const q = g.smashQ;
-    if (q >= 0 && teamOf(k) === 1) p = q < 0.55 ? Math.max(p, 0.96) : q > 0.95 ? p * 0.7 : p;
+    if (q >= 0 && teamOf(k) !== teamOf(g.smashBy)) p = q < 0.55 ? Math.max(p, 0.96) : q > 0.95 ? p * 0.7 : p;
   }
   const get = you || Math.random() < p;
   const t = (i + 1) * FRAME;
@@ -1530,26 +1602,470 @@ function replan() {
   if (spike.on) spike.cue = { x: PX[i], z: PZ[i], y: groundAt(PX[i], PZ[i]), t, T: t, who: whoOf(k) };
 }
 
+/* --- With other people (spikeNet.ts) ---------------------------------------------------------------- */
+
+/* Each page says what its own player does to the ball (and one of them what
+   the computer's players do), and what's been planned to come of it: who's
+   to play it next, and where. The rest have it happen by the same code.
+
+   A ball here is with the next of you in half a second, so what it's worth
+   taking trouble over is the time it takes to hear. Everybody sees a ball
+   in the time of whoever's to play it next. On their own page it's never
+   held up. On anyone else's it's held up on its way, by as much as it takes
+   for word of their touch to come: so that it's with them, everywhere, as
+   word comes of their touch, and never has to be fetched back from the
+   grass. How much that is comes out simply (`holdFor`).
+
+   And it's for them to say what's become of it, if nobody plays it (or, if
+   it was never going to get to anybody, for whoever hit it last): but not
+   till anyone else who might have saved it has been heard from. */
+
+let net: Net | null = null;
+/** A slot, here (you're 0, your partner 1, and across from you 2), as
+    everyone has it, and back: it's the same sum both ways */
+const known = (k: number) => k ^ net!.me;
+const knownTeam = (t: number) => t ^ (net!.me >> 1);
+/** A person: you, or somebody else */
+const human = (k: number) => isYou(k) || (!!net && net.who[known(k)] === 'them');
+/** Moved by another page */
+const elsewhere = (k: number) => !!net && k !== 0 && (net.who[known(k)] === 'them' || !net.runs);
+/** One of the computer's, with a person beside them: they set them up, and are good at it */
+const helps = (k: number) => (net ? !human(k) && human(k ^ 1) : spike.on && k === 1);
+/** Whose page plays for a slot (by place) */
+const pageOf = (k: number) => (human(k) ? known(k) : net!.host);
+/** and whose is to say what becomes of the ball */
+const judge = () => (g.plan ? pageOf(g.plan.k) : g.last >= 0 ? pageOf(g.last) : net!.host);
+
+/** What's said, first number in each: where the ones you move are; a touch,
+    and what's to come of it; the ball tossed up to serve; a point; a first
+    serve missed; and how it all stands */
+const SAY = { at: 1, touch: 2, toss: 3, point: 4, fault: 5, state: 6 };
+const KINDS = ['serve', 'pop', 'set', 'smash'] as const;
+const MOVES: Move[] = ['none', 'ready', 'bump', 'set', 'slap', 'spike', 'dive', 'underhand', 'catch', 'pickup', 'cheer'];
+const WHYS = ['Rolled off the net', 'On the net twice', 'Off the rim', 'Under the net', 'Ace!', 'Put away!', 'Too good', 'Nobody home', 'Unreturnable', 'Missed the net', 'Dropped it', 'Double fault'];
+/** how often everyone's told where the ones you move are (s) */
+const TELL = 1 / 15;
+/** a ball's held up by no more than this much of its speed, over no less than this long (s) */
+const HELD_UP = 0.45;
+const HELD_OVER = 0.25;
+/** between points: how long the ball's left to roll before it's sent back to the server (s) */
+const ROLLS = 0.8;
+/** nothing's further off than this (m), nor faster (m/s), whatever's said */
+const FAR_OFF = 40;
+const FASTEST = 30;
+
+type Got = { x: number; z: number; yaw: number; hop: number; move: Move; t: number; vx: number; vz: number; age: number };
+const N = {
+  /** where the ones moved elsewhere were last heard to be, by slot */
+  got: [null, null, null, null] as (Got | null)[],
+  told: 0,
+  /** what each of them was last told to be doing: a new move's told of at once, so the arms are on their way before the ball is */
+  moves: ['', '', '', ''] as string[],
+  /** which match it is between you; rallies played in it; and touches this rally */
+  game: 0,
+  played: 0,
+  n: 0,
+  /** who the last touch was meant for (−1: nobody), and who made it: two of you can't both have */
+  due: -1,
+  /** how much longer the ball's to be held up (s), and what of its speed it has meanwhile */
+  owed: 0,
+  pace: 1,
+  /** it's come down, as it looks from here: who's lost it, how, and how long till that's called, if it's for this page to */
+  dead: null as { team: number; why: string } | null,
+  call: 0,
+  /** who was where, when last we looked */
+  who: '',
+};
+const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+const tell = (...d: number[]) => net!.say(d.map(r4));
+
+/** Into a game with others: `game`, which it is between you */
+export function startSpikeNet(n: Net, game: number) {
+  if (!g.court || g.npc.length < 4) return;
+  if (spike.on) endSpike();
+  // (in at your own place, from just outside it)
+  const a = g.base + BASE[n.me];
+  const [x, z] = [g.cx + Math.cos(a) * HOME_R, g.cz + Math.sin(a) * HOME_R];
+  startSpike(x, z);
+  computers = [...g.names];
+  net = n;
+  g.turn = 0;
+  spike.together = true;
+  spike.placeYou = { x, z };
+  g.camA = a;
+  placeCamera(0, { x, z, y: g.you.y, up: 0 });
+  arena.cut = true;
+  N.got.fill(null);
+  N.who = whoNow();
+  called();
+  spikeMatch(game);
+  say(`Spikeball · first to ${SPIKE_TO}`, 'info');
+}
+/** Another, between the same of you: you take turns to serve first */
+export function spikeMatch(game: number) {
+  if (!net) return;
+  Object.assign(N, { told: 0, game, played: 0, dead: null, owed: 0 });
+  newMatch(known(game % 2 ? 0 : 2));
+  // (the last one's ball is dropped where it is, and sent to whoever's to serve)
+  g.hand = null;
+  enterServe();
+  say('New game', 'info');
+}
+const whoNow = () => `${net!.who.join()} ${net!.host}`;
+/** (what the computer's players are called, by slot, when it's only them) */
+let computers: string[] = [];
+/** What everyone's called, and a bag on the back of anyone who's a person, as you have */
+function called() {
+  for (let k = 0; k < 4; k++) {
+    const p = known(k);
+    g.names[k] = net!.names[p] || NAMES[(net!.seed + p * 5) % NAMES.length];
+    if (k) g.npc[k].look.pack = human(k) ? 0 : -1;
+  }
+  spike.mate = g.names[1];
+  spike.them = `${g.names[2]} & ${g.names[3]}`;
+}
+/** Somebody's come or gone: the computer has their place, or they have it back */
+export function spikeWho() {
+  if (!net || !spike.on || whoNow() === N.who) return;
+  const was = N.who.split(' ')[0].split(',');
+  const came = net.who.some((w, p) => w === 'them' && was[p] === 'cpu');
+  N.who = whoNow();
+  called();
+  for (let k = 1; k < 4; k++) if (!elsewhere(k)) N.got[k] = null;
+  if (net.runs) {
+    // (they can't be in the middle of a rally they've not seen: it's played again)
+    if (came) enterServe();
+    sayState(came);
+  }
+  changed();
+}
+
+/* How it stands, as everyone has it: rallies played, the score, whose serve
+   it is and who's next to for each side, who's won, and a first serve missed */
+function standing(): number[] {
+  const [a, b] = [knownTeam(0), knownTeam(1)];
+  return [N.played, g.score[a], g.score[b], known(g.server), known(g.next[a]), known(g.next[b]), g.winner < 0 ? -1 : knownTeam(g.winner), g.faults];
+}
+const isTeam = (v: number) => v === 0 || v === 1;
+const isScore = (v: number) => Number.isInteger(v) && v >= 0 && v <= CAP;
+/** (false, and nothing's changed, if it makes no sense) */
+function stands(d: number[]): boolean {
+  const [played, p0, p1, server, n0, n1, winner, faults] = d;
+  if (d.length < 8 || !Number.isInteger(played) || played < 0 || !isScore(p0) || !isScore(p1) || !isSeat(server) || !(n0 === 0 || n0 === 1) || !(n1 === 2 || n1 === 3) || !(winner === -1 || isTeam(winner)) || !isTeam(faults)) return false;
+  N.played = played;
+  const [a, b] = [knownTeam(0), knownTeam(1)];
+  g.score[a] = p0;
+  g.score[b] = p1;
+  g.server = known(server);
+  g.next[a] = known(n0);
+  g.next[b] = known(n1);
+  g.winner = winner < 0 ? -1 : knownTeam(winner);
+  g.faults = faults;
+  g.again = faults > 0;
+  return true;
+}
+const sayState = (again: boolean) => tell(SAY.state, N.game, again ? 1 : 0, ...standing());
+
+/* Telling them ------------------------------------------------------------------------------------- */
+
+/** How long a ball `by` one slot has hit, for another (−1: nobody), is held
+    up on this page (s). Word goes from a page to the room and on from there
+    to another. So whoever hit it waits for that to get there and the answer
+    to get back; and anyone else, who heard of the hit as late as they'll hear
+    of the answer, only for as long as it takes the next of you to have it
+    and say so: there and back to the room, for them. */
+function holdFor(by: number, next: number): number {
+  const n = net!;
+  if (next < 0) return 0;
+  const [from, to] = [pageOf(by), pageOf(next)];
+  if (from === to || to === n.me) return 0;
+  // (your own's a frame in hand by then: see tennisGame.ts)
+  return from === n.me ? Math.max(0, n.trip(from) + n.trip(to) - 0.015) : n.trip(to);
+}
+function holdUp(by: number) {
+  const p = g.plan;
+  N.owed = p ? holdFor(by, p.k) : 0;
+  const T = Math.max(HELD_OVER, p?.t ?? 1);
+  N.pace = Math.max(HELD_UP, T / (T + N.owed));
+}
+/** How much of a frame the ball in the air gets */
+function flightTime(dt: number): number {
+  if (!net || N.owed <= 0) return dt;
+  const less = Math.min(N.owed, dt * (1 - N.pace));
+  N.owed -= less;
+  return dt - less;
+}
+
+/** A touch made here (`due`: who it was meant for): what it's done to the ball, and what's planned to come of it */
+function sayTouch(k: number, kind: (typeof KINDS)[number], due: number, q: number) {
+  const f = g.fly!;
+  const p = g.plan;
+  N.n++;
+  N.due = due;
+  N.dead = null;
+  tell(
+    SAY.touch, N.n, known(k), KINDS.indexOf(kind), f.x - g.cx, f.y - g.gy, f.z - g.cz, f.vx, f.vy, f.vz, f.spin, g.touches, q,
+    ...(p ? [known(p.k), p.x - g.cx, p.z - g.cz, p.h, p.t, p.get ? 1 : 0, p.react, p.ox, p.oz, p.roll] : [-1]),
+  );
+  holdUp(k);
+}
+
+/** (your poses that aren't called what anyone else's are) */
+const asMove = (pose: ArenaPose): Move => (pose === 'toss' ? 'underhand' : MOVES.includes(pose as Move) ? (pose as Move) : 'none');
+
+const moveOf = (k: number): Move => (isYou(k) ? asMove(arena.pose) : g.npc[k].play!.move);
+/** the moves that play a ball */
+const ARMS: Move[] = ['bump', 'set', 'slap', 'spike', 'dive'];
+
+function tellThem(dt: number, you: LawnYou) {
+  // (down, and it's for this page to say so: once anyone who might have got to it has been heard from)
+  if (N.dead && judge() === net!.me && (N.call -= dt) <= 0) {
+    const { team, why } = N.dead;
+    N.dead = null;
+    lost(team, why);
+  }
+  N.told -= dt;
+  let news = N.told <= 0;
+  for (let k = 0; k < 4 && !news; k++) news = !elsewhere(k) && ARMS.includes(moveOf(k)) && moveOf(k) !== N.moves[k];
+  if (!news) return;
+  N.told = TELL;
+  const d: number[] = [SAY.at];
+  for (let k = 0; k < 4; k++) {
+    if (elsewhere(k)) continue;
+    N.moves[k] = moveOf(k);
+    if (isYou(k)) {
+      const move = moveOf(k);
+      d.push(known(k), you.x - g.cx, you.z - g.cz, you.facing + Math.PI, you.up, MOVES.indexOf(move), move === 'spike' ? arena.poseT + SPIKE_HIT : arena.poseT, you.vx, you.vz);
+    } else {
+      const w = g.npc[k];
+      const p = w.play!;
+      d.push(known(k), w.x - g.cx, w.z - g.cz, w.yaw, w.hop, Math.max(0, MOVES.indexOf(p.move)), p.t, g.vx[k], g.vz[k]);
+    }
+  }
+  tell(...d);
+}
+
+/** How long to give anyone who might yet have saved it: they've seen it later than here, and it takes as long again to say so (s) */
+function patience(): number {
+  // (on its way to the net, it was nobody's)
+  if (g.toNet && g.netHits === 0) return 0;
+  let most = 0;
+  for (const k of g.netHits === 0 ? [g.last ^ 1] : [g.side * 2, g.side * 2 + 1])
+    if (k !== g.last && human(k) && pageOf(k) !== net!.me) most = Math.max(most, net!.trip(net!.me) + net!.trip(pageOf(k)) + 0.03);
+  return Math.min(0.8, most);
+}
+
+/* Hearing them ---------------------------------------------------------------------------------------- */
+
+/** What another of you has said (`by`: whose page, by place) */
+export function hearSpike(d: number[], by: number) {
+  if (!net || !spike.on || !g.fly && !spike.ball) return;
+  switch (d[0]) {
+    case SAY.at:
+      for (let i = 1; i + 8 < d.length; i += 9) {
+        if (!isSeat(d[i])) continue;
+        const k = known(d[i]);
+        if (!elsewhere(k) || pageOf(k) !== by) continue;
+        N.got[k] = { x: within(d[i + 1], FAR_OFF), z: within(d[i + 2], FAR_OFF), yaw: d[i + 3], hop: Math.max(0, within(d[i + 4], 3)), move: MOVES[d[i + 5]] ?? 'none', t: within(d[i + 6], 9), vx: within(d[i + 7], 12), vz: within(d[i + 8], 12), age: 0 };
+      }
+      return;
+    case SAY.touch:
+      heardTouch(d, by);
+      return;
+    case SAY.toss: {
+      if (!isSeat(d[1]) || !elsewhere(known(d[1])) || pageOf(known(d[1])) !== by || spike.phase === 'rally' || spike.phase === 'over') return;
+      // (a hair ahead of here, coming to the point)
+      if (spike.phase !== 'serve') enterServe();
+      toServe(known(d[1]));
+      g.toss = { h: 0.95, vh: 3.4, t: 0 };
+      const w = g.npc[g.server];
+      spinAlong(spike.ball!, Math.sin(w.yaw), Math.cos(w.yaw), SPIN_TOSS);
+      setMove(w, 'underhand');
+      return;
+    }
+    case SAY.point: {
+      const [team, why] = [d[1], WHYS[d[2]]];
+      // (one we've had already: called twice, or in how it all stood)
+      if (!isTeam(team) || !why || !(d[3] > N.played) || spike.phase === 'over') return;
+      N.dead = null;
+      pointTo(knownTeam(team), why, d.slice(3));
+      return;
+    }
+    case SAY.fault:
+      if (spike.phase !== 'rally' || d[1] !== N.played || !WHYS[d[2]]) return;
+      N.dead = null;
+      secondServe(WHYS[d[2]]);
+      return;
+    case SAY.state: {
+      if (by !== net.host || d[1] !== N.game) return;
+      const server = g.server;
+      const again = d[2] === 1;
+      if (!again && spike.phase === 'rally') return;
+      if (!stands(d.slice(3))) return;
+      if (g.winner >= 0 && spike.phase === 'serve') spike.phase = 'point';
+      else if (again || (spike.phase === 'serve' && server !== g.server)) enterServe();
+      syncScore();
+      changed();
+    }
+  }
+}
+
+/** Slot k has it to serve, whatever it was doing */
+function toServe(k: number) {
+  g.server = k;
+  g.side = teamOf(k);
+  g.hand = null;
+  g.fly = null;
+  syncScore();
+}
+
+/** Somebody else's touch: the ball goes off as they sent it, now, from where it was */
+function heardTouch(d: number[], by: number) {
+  const [, n, place] = d;
+  const kind = KINDS[d[3]];
+  if (!isSeat(place) || !kind || d.length < 14 || !Number.isInteger(n)) return;
+  const k = known(place);
+  if (!elsewhere(k) || pageOf(k) !== by || spike.phase === 'over') return;
+  if (kind === 'serve') {
+    if (spike.phase === 'rally') return;
+    if (spike.phase !== 'serve') enterServe();
+    toServe(k);
+    N.n = 0;
+  } else {
+    if (spike.phase !== 'rally' || n < N.n) return;
+    // two of you at the same touch: it's whoever's it was meant to be, or the first of you, as it is on every page
+    if (n === N.n) {
+      const had = known(Math.max(0, g.last));
+      if (!(place === N.due || (had !== N.due && place < had))) return;
+    } else N.due = g.plan ? known(g.plan.k) : -1;
+  }
+  const b = spike.ball!;
+  const was = [b.x + (b.shift?.[0] ?? 0), b.y + (b.shift?.[1] ?? 0), b.z + (b.shift?.[2] ?? 0)];
+  const at = (i: number) => within(d[i], FAR_OFF);
+  const v = (i: number) => within(d[i], FASTEST);
+  const f: Fly = { x: g.cx + at(4), y: Math.max(g.gy - 5, g.gy + at(5)), z: g.cz + at(6), vx: v(7), vy: v(8), vz: v(9), spin: within(d[10], 3) };
+  g.fly = f;
+  Object.assign(b, { x: f.x, y: f.y, z: f.z, held: 'script' });
+  const off = [was[0] - f.x, was[1] - f.y, was[2] - f.z];
+  b.shift = Math.hypot(...off) < 4 ? [off[0], off[1], off[2]] : undefined;
+  Object.assign(N, { n, dead: null });
+  const q = d[12];
+  const team = teamOf(k);
+  Object.assign(g, { side: team, touches: clamp(Math.round(d[11]) || 1, 1, 3), last: k, netHits: 0, toNet: kind === 'serve' || kind === 'smash', toss: null, tossAt: null });
+  spikeStats.touches++;
+  const P = { x: f.x, y: f.y, z: f.z };
+  if (kind === 'serve') {
+    spike.phase = 'rally';
+    g.t = 0;
+    g.serveLive = true;
+    g.smashBy = -1;
+    theirArms(k, 'slap', 'palm', P, R * SHOWN);
+    sfx('slap', P.x, P.y, P.z, 1.1);
+    spinOff('serve');
+  } else {
+    if (team !== teamOf(g.server)) g.serveLive = false;
+    if (kind === 'smash') {
+      g.smashBy = k;
+      g.smashQ = q;
+      spinOff('smash');
+      sfx('slap', P.x, P.y, P.z, clamp(Math.hypot(f.vx, f.vy, f.vz) / 7, 0.6, 1.5));
+    } else {
+      g.popQ = q;
+      spinOff(f.y - feetOf(k) < 1.0 ? 'bump' : 'set');
+      sfx('slap', P.x, P.y, P.z, 0.45);
+    }
+    npcArms(k, kind, P);
+  }
+  // (and they go on with it from here, till there's word of what they did next)
+  const o = N.got[k];
+  const did = g.npc[k].play!;
+  if (o) Object.assign(o, { move: did.move, t: did.t });
+  g.plan = heardPlan(d, 13);
+  const p = g.plan;
+  spike.cue = p ? { x: p.x, z: p.z, y: groundAt(p.x, p.z), t: p.t, T: p.t, who: whoOf(p.k) } : null;
+  holdUp(k);
+  syncScore();
+  changed();
+}
+function heardPlan(d: number[], i: number): Plan | null {
+  if (!isSeat(d[i]) || d.length < i + 10) return null;
+  const k = known(d[i]);
+  const t = clamp(d[i + 4], 0, 6);
+  return { k, x: g.cx + within(d[i + 1], 15), z: g.cz + within(d[i + 2], 15), h: clamp(d[i + 3], 0.1, 3), t, T: t, get: d[i + 5] === 1 || human(k), react: human(k) ? 0 : clamp(d[i + 6], 0, 2), ox: within(d[i + 7], 2), oz: within(d[i + 8], 2), lunged: false, roll: clamp(d[i + 9], 0, 1) };
+}
+
+/** One moved elsewhere, a frame on: where they were last heard to be, doing what they were */
+function stepElsewhere(k: number, dt: number) {
+  const w = g.npc[k];
+  const o = N.got[k];
+  if (!o || w.react !== Act.None || w.fall > 0) return;
+  const p = w.play!;
+  o.age += dt;
+  o.t += dt;
+  const on = Math.min(o.age, 0.25);
+  const dx = g.cx + o.x + o.vx * on - w.home[0];
+  const dz = g.cz + o.z + o.vz * on - w.home[1];
+  const far = Math.hypot(dx, dz);
+  // (a long way off, they've been put there for the next point: run there, not slid)
+  const go = far > 2.5 ? Math.min(1, (11 * dt) / far) : 1 - Math.exp(-14 * dt);
+  w.home[0] += dx * go;
+  w.home[1] += dz * go;
+  g.vx[k] = o.vx;
+  g.vz[k] = o.vz;
+  p.tx = w.home[0];
+  p.tz = w.home[1];
+  p.pace += ((far > 2.5 ? 7 : Math.hypot(o.vx, o.vz)) - p.pace) * Math.min(1, dt * 12);
+  p.face = w.home[2] = o.yaw;
+  if (p.move !== o.move) {
+    setMove(w, o.move, Math.max(0, -o.t));
+    if (o.t > 0) p.t = p.fadeAt = o.t;
+  } else if (Math.abs(p.t - o.t) > 0.2) p.t = o.t;
+  w.vy = 0;
+  w.hop = Math.max(0, w.hop + ((o.age < 0.4 ? o.hop : 0) - w.hop) * (1 - Math.exp(-22 * dt)));
+  if (w.hop < 0.01) w.hop = 0;
+  followThrough(w, dt);
+  // the arms brought to a ball that's theirs, as it comes
+  const f = g.fly;
+  if (spike.phase !== 'rally' || !f || g.plan?.k !== k || !ARMS.includes(p.move)) return;
+  const soon = Math.min(g.plan.t, Math.max(0, Math.hypot(f.x - w.x, f.z - w.z) - 0.4) / Math.max(2, Math.hypot(f.vx, f.vy, f.vz)));
+  if (soon < 0.3) reachFor(w, p.move === 'bump' || p.move === 'dive' ? 'forearms' : p.move === 'set' ? 'fingers' : 'palm', f.x, f.y, f.z, R, -1, strikeWeight(-soon));
+}
+
 /* --- Points, the game --------------------------------------------------------------------------- */
 
 /** Side `team` loses the rally (or, serving, misses a serve) */
 function lose(team: number, why: string) {
   if (spike.phase !== 'rally') return;
+  if (net) {
+    // (that's how it looks from here; it's for one of you to call: tellThem)
+    if (!N.dead) Object.assign(N, { dead: { team, why }, call: patience() });
+    return;
+  }
+  lost(team, why);
+}
+function lost(team: number, why: string) {
   spikeStats.faults[why] = (spikeStats.faults[why] ?? 0) + 1;
   if (g.serveLive && team === teamOf(g.server)) {
     g.serveLive = false;
     if (g.faults === 0) {
-      g.faults = 1;
-      g.again = true;
-      endRally();
-      g.t = 0.6;
-      if (spike.on) sfx('whistle', g.cx, g.gy + 1.5, g.cz, 0.6);
-      say(`${why} · second serve`, 'info');
+      if (net) tell(SAY.fault, N.played, Math.max(0, WHYS.indexOf(why)));
+      secondServe(why);
       return;
     }
     why = why === 'Missed the net' || why === 'Off the rim' || why === 'Rolled off the net' ? 'Double fault' : why;
   }
   pointTo(1 - team, why);
+}
+
+/** The first serve missed: another go */
+function secondServe(why: string) {
+  g.serveLive = false;
+  g.faults = 1;
+  g.again = true;
+  endRally();
+  g.t = 0.6;
+  if (spike.on) sfx('whistle', g.cx, g.gy + 1.5, g.cz, 0.6);
+  say(`${why} · second serve`, 'info');
 }
 
 /** (for the tests' log: who lost it, on which touch, and whose ball it was meant to be) */
@@ -1566,7 +2082,8 @@ function endRally() {
   takeBack();
 }
 
-function pointTo(team: number, why: string) {
+/** (`told`: how that leaves things, if it's another of you who says so) */
+function pointTo(team: number, why: string, told?: number[]) {
   g.serveLive = false;
   g.faults = 0;
   g.again = false;
@@ -1581,6 +2098,11 @@ function pointTo(team: number, why: string) {
   const s = g.score[team];
   const o = g.score[1 - team];
   if ((s >= SPIKE_TO && s - o >= 2) || s >= CAP) g.winner = team;
+  if (net) {
+    N.played++;
+    if (told) stands(told);
+    else tell(SAY.point, knownTeam(team), Math.max(0, WHYS.indexOf(why)), ...standing());
+  }
   endRally();
   syncScore();
   if (spike.on) {
@@ -1647,13 +2169,23 @@ export function stepSpike(dt: number, you: LawnYou) {
     g.lunge = Math.max(0, g.lunge - dt);
   }
 
+  if (net) {
+    for (let k = 1; k < 4; k++) if (elsewhere(k)) stepElsewhere(k, dt);
+    // (put right, a little at a time, where word of it had it somewhere else)
+    const b = spike.ball;
+    if (b?.shift) {
+      const e = Math.exp(-15 * dt);
+      b.shift = Math.hypot(...b.shift) < 0.01 ? undefined : [b.shift[0] * e, b.shift[1] * e, b.shift[2] * e];
+    }
+  }
+  const flown = spike.phase === 'rally' ? flightTime(dt) : dt;
   switch (spike.phase) {
     case 'serve':
       stepServe(dt, you);
       break;
     case 'rally':
-      stepBall(dt);
-      if (g.plan) g.plan.t -= dt;
+      stepBall(flown);
+      if (g.plan) g.plan.t -= flown;
       if (spike.phase !== 'rally') break;
       if (spike.on) stepYou(you, dt);
       if (spike.on) anticipate(you);
@@ -1684,7 +2216,7 @@ export function stepSpike(dt: number, you: LawnYou) {
       toSpots(dt, 1.5);
       for (const k of [0, 1, 2, 3]) {
         const w = g.npc[k];
-        if (isYou(k) || teamOf(k) !== g.winner || !free(w) || w.play!.move === 'cheer') continue;
+        if (isYou(k) || elsewhere(k) || teamOf(k) !== g.winner || !free(w) || w.play!.move === 'cheer') continue;
         if (Math.random() < dt * 0.6) {
           setMove(w, 'cheer');
           w.vy = 2.4;
@@ -1720,6 +2252,7 @@ export function stepSpike(dt: number, you: LawnYou) {
     yourArms(dt);
     placeCamera(dt, you);
     hints(you);
+    if (net) tellThem(dt, you);
   }
 }
 
@@ -1727,7 +2260,7 @@ export function stepSpike(dt: number, you: LawnYou) {
 function stepWatcher(dt: number) {
   const w = g.npc[0];
   const p = w.play!;
-  const a = g.base + BASE[0] + g.turn + 1.25;
+  const a = spotOf(0) + 1.25;
   // (from the far side, the way round the net, not through it)
   walk(0, g.cx + Math.cos(a) * (SPIKE.room + 2), g.cz + Math.sin(a) * (SPIKE.room + 2), 2.5, dt, true);
   if (p.move !== 'cheer' && p.move !== 'ready' && p.pace < 0.3) setMove(w, 'ready');
@@ -1744,6 +2277,7 @@ function toSpots(dt: number, speed: number) {
 
 /** Slot k (not you) heads for (tx, tz), round the net, never into it */
 function walk(k: number, tx: number, tz: number, speed: number, dt: number, faceNet = false) {
+  if (elsewhere(k)) return;
   const w = g.npc[k];
   const p = w.play!;
   [tx, tz] = roundNet(w.x, w.z, tx, tz);
@@ -1914,6 +2448,7 @@ function stepServe(dt: number, you: LawnYou) {
         g.toss = { h: 0.95, vh: 3.4, t: 0 };
         g.tossAt = [you.x, you.z];
         spinAlong(b, -Math.sin(arena.yaw), -Math.cos(arena.yaw), SPIN_TOSS);
+        if (net) tell(SAY.toss, known(k));
         setPose('toss');
         g.poseT = 0;
       }
@@ -1960,14 +2495,12 @@ function stepServe(dt: number, you: LawnYou) {
     reachFor(w, 'hold', b.x, b.y, b.z, R * SHOWN, -1);
     const ready = Math.hypot(w.x - hx, w.z - hz) < 0.3 && w.play!.pace < 0.4;
     // (and you about where you should be, or it's been long enough)
-    let youReady = !spike.on || g.t > 3.5;
-    if (!youReady) {
-      const [mx, mz] = home(0, startR(0));
-      youReady = Math.hypot(g.you.x - mx, g.you.z - mz) < 1.2;
-    }
-    if ((ready && youReady && g.t > (g.again ? 0.6 : 0.9)) || g.t > 6) {
+    const theirs = elsewhere(k);
+    const youReady = !spike.on || g.t > 3.5 || ALL.every((j) => !human(j) || atHome(j));
+    if (!theirs && ((ready && youReady && g.t > (g.again ? 0.6 : 0.9)) || g.t > 6)) {
       g.toss = { h: 0.95, vh: 3.4, t: 0 };
       spinAlong(b, Math.sin(w.yaw), Math.cos(w.yaw), SPIN_TOSS);
+      if (net) tell(SAY.toss, known(k));
       setMove(w, 'underhand');
     }
     return;
@@ -1987,7 +2520,23 @@ function stepServe(dt: number, you: LawnYou) {
   // off the hand as it goes up, then the palm down on it as it falls
   if (toss.t < 0.12) reachFor(w, 'hold', b.x, b.y, b.z, R * SHOWN, -1, 1 - toss.t / 0.12);
   else reachFor(w, 'palm', b.x, b.y, b.z, R * SHOWN, -1, strikeWeight(-Math.max(0, (toss.vh + 1.4) / G)));
+  if (elsewhere(k)) {
+    // (when it's hit's theirs to say; or let drop, back in their hand)
+    if (toss.h < 0.95 && toss.vh < 0) {
+      g.toss = null;
+      setMove(w, 'ready');
+    }
+    return;
+  }
   if (toss.vh < -1.4) serve(k, rand(0.55, 1), rand(-0.6, 0.6), rand(-0.5, 0.6));
+}
+
+const ALL = [0, 1, 2, 3];
+/** About where they should be to start a point */
+function atHome(k: number): boolean {
+  const [x, z] = posOf(k);
+  const [hx, hz] = home(k, startR(k));
+  return Math.hypot(x - hx, z - hz) < 1.2;
 }
 
 /** Slot k slaps the serve down onto the net toward the one opposite */
@@ -2008,6 +2557,7 @@ function serve(k: number, q: number, aimX: number, aimY: number) {
   g.netHits = 0;
   g.toNet = true;
   g.serveLive = true;
+  if (net) g.smashBy = -1;
   spikeStats.touches++;
   sfx('slap', P.x, P.y, P.z, 0.8 + q * 0.5);
   if (isYou(k)) {
@@ -2020,6 +2570,7 @@ function serve(k: number, q: number, aimX: number, aimY: number) {
   }
   syncScore();
   replan();
+  if (net) sayTouch(k, 'serve', known(k), -1);
   changed();
 }
 
@@ -2045,7 +2596,7 @@ function inReach(you: LawnYou, f: Fly): { d: number; hb: number } | null {
     pressed. Pressing nothing, a first touch that comes right to you is played for you, softly. */
 function stepYou(you: LawnYou, dt: number) {
   const f = g.fly;
-  if (!f || g.side !== 0 || (g.netHits === 0 && g.toNet)) return;
+  if (!f || g.side !== 0 || (g.netHits === 0 && g.toNet) || (net && N.dead)) return;
   const r = inReach(you, f);
   if (!r) {
     // just out of reach, low and about to land, the button pressed: a dive at it
@@ -2401,7 +2952,7 @@ function stepPeople(dt: number) {
     walk(a + 1, sb[0], sb[1], 4.5, dt);
   }
   for (let k = 0; k < 4; k++) {
-    if (isYou(k)) continue;
+    if (isYou(k) || elsewhere(k)) continue;
     const w = g.npc[k];
     followThrough(w, dt);
     if (plan && plan.k === k) {
@@ -2411,7 +2962,7 @@ function stepPeople(dt: number) {
       if (plan.react > 0) {
         plan.react -= dt;
         walk(k, w.x + (tx - w.x) * 0.05, w.z + (tz - w.z) * 0.05, 1.5, dt);
-      } else walk(k, tx, tz, k === 1 && spike.on ? MATE_RUN : NPC_RUN, dt);
+      } else walk(k, tx, tz, helps(k) ? MATE_RUN : NPC_RUN, dt);
       const hb = f.y - w.y;
       const d = Math.hypot(f.x - w.x, f.z - w.z);
       const diving = g.dive[k] > 0;
@@ -2469,10 +3020,10 @@ function stepPeople(dt: number) {
     }
     walk(k, sx, sz, 4, dt);
     // your mate: a ball of yours about to land, with you nowhere near, saved
-    if (spike.on && k === 1 && plan?.k === 0 && g.side === 0 && !coming && g.last !== 1 && g.touches < 3 && f.vy < 0 && free(w)) {
+    if (helps(k) && plan?.k === (k ^ 1) && g.side === teamOf(k) && !coming && g.last !== k && g.touches < 3 && f.vy < 0 && free(w)) {
       const hb = f.y - w.y;
       const d = Math.hypot(f.x - w.x, f.z - w.z);
-      if (d < NPC_REACH && hb > 0.1 && hb < 0.8 && Math.hypot(f.x - g.you.x, f.z - g.you.z) > 1.6) npcTouch(k, d);
+      if (d < NPC_REACH && hb > 0.1 && hb < 0.8 && Math.hypot(f.x - mx, f.z - mz) > 1.6) npcTouch(k, d);
     }
   }
 }
@@ -2513,7 +3064,7 @@ function npcKind(k: number, x: number, z: number, hb: number, roll: number): 'po
   const nearNet = Math.hypot(x - g.cx, z - g.cz) < 0.9 && hb > 0.7 && hb < 1.6;
   if (g.touches >= 2) return 'smash';
   // (your mate: sets you up, yours being the next touch, and smashes the third)
-  if (spike.on && k === 1) return 'set';
+  if (helps(k)) return 'set';
   if (g.touches === 0) return nearNet && roll < 0.6 ? 'smash' : 'pop';
   return roll < (nearNet ? 0.8 : 0.5) ? 'smash' : 'pop';
 }
@@ -2539,6 +3090,10 @@ function npcTouch(k: number, d: number) {
     be in a rally (slot 0 is you while you play, 1 your mate, 2 and 3 the two across). Nothing in
     the game uses it. */
 export const spikeTesting = {
+  net: () => net,
+  known: (k: number) => known(k),
+  owed: () => N.owed,
+  dead: () => N.dead,
   state: () => g,
   touch: (k: number, kind: 'pop' | 'set' | 'smash') => touch(k, kind, { stretch: 0, q: 1, aimX: 0, aimY: 0, jump: false, auto: false }),
 };

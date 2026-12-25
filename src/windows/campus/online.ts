@@ -63,6 +63,8 @@ export type OnlineOptions = {
   /** the lines for the courts have changed; and you've been given a match to go to (gotNext.ts) */
   onLines?: () => void;
   onGo?: (court: number, code: string, ids: number[]) => void;
+  /** who's here as you come in; and somebody come, or gone: their looks */
+  onPeople?: (what: 'here' | 'came' | 'went', looks: number[]) => void;
   /** somebody's said something (you, too, as it went out); or you've said too much at once */
   onSaid?: (id: number, text: string) => void;
   onHush?: () => void;
@@ -121,6 +123,7 @@ export class CampusOnline {
       random: Math.random,
       onLines: () => {},
       onGo: () => {},
+      onPeople: () => {},
       onSaid: () => {},
       onHush: () => {},
       ...options,
@@ -325,9 +328,11 @@ export class CampusOnline {
           if (p) track.hear(p, now);
           this.peers.set(id, { id, look, track, wear, away });
         }
+        this.opts.onPeople('here', [...this.peers.values()].map((p) => p.look));
         break;
       case 'join':
         if (this.me && m.id !== this.me.id && this.roomFor(m.id)) {
+          if (!this.peers.has(m.id)) this.opts.onPeople('came', [m.look]);
           this.peers.set(m.id, { id: m.id, look: m.look, track: new Track(), wear: null, away: false });
           // (so they've somewhere to see us, as we are)
           this.lastSent = -Infinity;
@@ -346,9 +351,12 @@ export class CampusOnline {
         if (p) p.away = m.a;
         break;
       }
-      case 'bye':
+      case 'bye': {
+        const p = this.peers.get(m.id);
         this.peers.delete(m.id);
+        if (p) this.opts.onPeople('went', [p.look]);
         break;
+      }
       case 'next':
         this.lines = m.c;
         this.opts.onLines();
