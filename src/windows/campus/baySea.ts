@@ -556,12 +556,18 @@ export function makeSea(world: World, setting: WaterSetting): BaySea {
     const plane = new THREE.Plane();
     const clip = new THREE.Vector4();
     const q = new THREE.Vector4();
+    // (drawn once for each moment, and each place it's seen from: with the world stopped, you can still look round it)
     let last = -1;
+    const seen = new THREE.Matrix4();
+    const lens = new THREE.Matrix4();
     let busy = false;
     mesh.onBeforeRender = (gl, scene, camera) => {
       const cam = camera as THREE.PerspectiveCamera;
-      if (busy || !cam.isPerspectiveCamera || cam.position.y < level + 0.3 || last === uTime.value) return;
+      if (busy || !cam.isPerspectiveCamera || cam.position.y < level + 0.3) return;
+      if (last === uTime.value && seen.equals(cam.matrixWorld) && lens.equals(cam.projectionMatrix)) return;
       last = uTime.value;
+      seen.copy(cam.matrixWorld);
+      lens.copy(cam.projectionMatrix);
       busy = true;
       gl.getDrawingBufferSize(size);
       const [w, h] = [Math.max(64, Math.min(1024, Math.round(size.x / 2))), Math.max(64, Math.min(1024, Math.round(size.y / 2)))];

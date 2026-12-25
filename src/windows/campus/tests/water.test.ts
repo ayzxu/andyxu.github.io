@@ -146,6 +146,14 @@ describe('the surf at Ocean Beach', () => {
     expect(both).toBeGreaterThan(10);
   });
 
+  it('has no crease where one wave gives way to the next', () => {
+    for (let z = 900; z < 1200; z += 11)
+      for (let off = 40; off < 300; off += 0.25) {
+        const [a, b] = [at(off, z, 21), at(off + 0.25, z, 21)];
+        if (Math.abs(a.ahead) > 31) expect(Math.abs(a.y - b.y)).toBeLessThan(0.004);
+      }
+  });
+
   it('is ridden: whoever is out there goes along the open face, and is never put anywhere at once', () => {
     let [rode, clean, total] = [0, 0, 0];
     for (const i of [0, 1, 2, 3]) {

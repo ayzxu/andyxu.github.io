@@ -68,7 +68,8 @@ export function surfAt(x: number, z: number, t: number): Surf {
   const width = ahead > 0 ? 9 - 5.9 * steep - 0.7 * broken : 14 - 5 * steep;
   const e = 1 / Math.cosh(ahead / width);
   // (and a trough before it)
-  const y = height * (e * e - 0.13 * Math.exp(-(((ahead - 2.4 * width) / (1.5 * width)) ** 2)));
+  // (all of it over by half way to the next one, or there'd be a crease where they meet)
+  const y = height * (e * e - 0.13 * Math.exp(-(((ahead - 2.4 * width) / (1.5 * width)) ** 2))) * (1 - smooth(22, 32, Math.abs(ahead)));
   return { y, broken, ahead, height };
 }
 
@@ -141,5 +142,5 @@ export const SURF_GLSL = `
     float width = ahead > 0.0 ? 9.0 - 5.9 * steep - 0.7 * broken : 14.0 - 5.0 * steep;
     float e = 1.0 / cosh(clamp(ahead / width, -20.0, 20.0));
     float dip = (ahead - 2.4 * width) / (1.5 * width);
-    return vec4(height * (e * e - 0.13 * exp(-dip * dip)), broken, ahead, height);
+    return vec4(height * (e * e - 0.13 * exp(-dip * dip)) * (1.0 - smoothstep(22.0, 32.0, abs(ahead))), broken, ahead, height);
   }`;
