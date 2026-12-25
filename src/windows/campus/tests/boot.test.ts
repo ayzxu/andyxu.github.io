@@ -12,7 +12,10 @@ import {
   PEOPLE_WAIT,
   STAGES,
   TICKER,
+  afterOpening,
   createBoot,
+  holdOpening,
+  isOpening,
   startState,
   stepBoot,
   type BootState,
@@ -107,6 +110,35 @@ describe('the store', () => {
   it('outside a loading screen does nothing, and reads as done', () => {
     expect(NO_BOOT.get().stage).toBe('ready');
     expect(NO_BOOT.get()).toBe(NO_BOOT.get());
+  });
+});
+
+describe('an opening, for the desktop behind it', () => {
+  it('holds while any loading screen is up, and goes on once each is done (once each)', () => {
+    let went = 0;
+    expect(isOpening()).toBe(false);
+    const a = holdOpening();
+    const b = holdOpening();
+    afterOpening(() => went++);
+    expect(isOpening()).toBe(true);
+    a();
+    a();
+    expect(isOpening()).toBe(true);
+    expect(went).toBe(0);
+    b();
+    expect(isOpening()).toBe(false);
+    expect(went).toBe(1);
+    // only the once
+    holdOpening()();
+    expect(went).toBe(1);
+  });
+
+  it('can be called off', () => {
+    let went = 0;
+    const release = holdOpening();
+    afterOpening(() => went++)();
+    release();
+    expect(went).toBe(0);
   });
 });
 
