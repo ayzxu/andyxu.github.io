@@ -365,29 +365,53 @@ describe('the table, frame by frame', () => {
 });
 
 describe('the view, sat at the table', () => {
-  it('is from overhead, your side at the bottom, with the whole board and what is beside it in it: wide window or a phone held upright', () => {
-    const t = Math.tan((SEAT_FOV * Math.PI) / 360);
+  const t = Math.tan((SEAT_FOV * Math.PI) / 360);
+  /** Where a spot over the table comes in the picture (−1 … 1, right and up), so far toward them and so high over the table top */
+  const seen = (v: ReturnType<typeof seatView>, aspect: number, toward: number, high: number, right = 0) => {
+    // (from `back` behind what's looked at and `up` over it, looking down at it)
+    const d = Math.hypot(v.up, v.back);
+    const z = toward - v.ahead;
+    const depth = (v.up * (v.up - high) + v.back * (v.back + z)) / d;
+    return { x: (right - v.aside) / (depth * t * aspect), y: (v.back * (high - v.up) + v.up * (z + v.back)) / d / (depth * t) };
+  };
+
+  it('is from overhead, your side at the bottom, the board in the middle with all that is beside it, whatever the shape of the window', () => {
     for (const aspect of [0.46, 0.56, 1, 1.5, 2.2]) {
-      const v = seatView(aspect);
-      const far = Math.hypot(v.up, v.back);
-      // overhead: tipped from your side by no more than 25°, so your own head (0.7 m out, half a metre up) isn't over the near rank
-      const tip = Math.atan2(v.back, v.up);
-      expect(tip).toBeGreaterThan(0.3);
-      expect(tip).toBeLessThan(0.44);
-      expect(0.31 + 0.5 * Math.tan(tip)).toBeLessThan(0.6);
-      // the board (0.62 m with its border) fits top to bottom, the taken pieces (to ±0.43 m) side to side, with the board moved aside
-      expect(2 * t * far, `aspect ${aspect}`).toBeGreaterThanOrEqual(0.62 * (256 / 224) * 0.98);
-      expect(t * far * aspect - v.aside, `aspect ${aspect}`).toBeGreaterThanOrEqual(0.43);
-      // and it fills at least half of the view's shorter side
-      expect(0.544 / (2 * t * far * Math.min(1, aspect)), `aspect ${aspect}`).toBeGreaterThan(0.5);
-      // over the heads of the two sat at it (theirs are half a metre over the table)
-      expect(v.up).toBeGreaterThan(1.2);
+      // (a phone held upright has room to spare, title bar and all)
+      for (const covered of aspect < 1 ? [0] : [0, 0.07]) {
+        const v = seatView(aspect, 0, covered);
+        const what = `aspect ${aspect}, ${covered} covered`;
+        // tipped from your side by no more than 25°, so your own head (0.7 m out, half a metre up) isn't over the near rank
+        const tip = Math.atan2(v.back, v.up);
+        expect(tip).toBeGreaterThan(0.3);
+        expect(tip).toBeLessThan(0.44);
+        expect(0.31 + 0.5 * Math.tan(tip)).toBeLessThan(0.6);
+        expect(v.up).toBeGreaterThan(1.2);
+        // the board's corners (0.62 m with its border), and the taken pieces (to 0.43 m) either side
+        expect(v.aside).toBe(0);
+        for (const end of [-0.31, 0.31]) expect(Math.abs(seen(v, aspect, end, 0).y), what).toBeLessThan(0.72);
+        for (const end of [-0.31, 0.31]) expect(seen(v, aspect, end, 0, 0.43).x, what).toBeLessThan(1);
+        // in the middle, near enough, of what can be seen of the picture
+        const middle = (seen(v, aspect, 0.31, 0).y + seen(v, aspect, -0.31, 0).y) / 2;
+        expect(Math.abs(middle + covered), what).toBeLessThan(0.16);
+        // and the two of you at either end of it: their head (0.6 m out, half a metre up) and shoulders, and yours
+        expect(seen(v, aspect, 0.62, 0.5).y, what).toBeLessThan(1 - 2 * covered);
+        expect(seen(v, aspect, -0.62, 0.5).y, what).toBeGreaterThan(-1);
+      }
     }
     // in on the board when something's taken
     expect(seatView(1.5, 1).up).toBeLessThan(seatView(1.5, 0).up * 0.9);
-    // a wide view has the board right of the middle; a tall one has it in the middle
-    expect(seatView(2.2).aside).toBeGreaterThan(0.1);
-    expect(seatView(0.5).aside).toBe(0);
+  });
+
+  it('is of the board alone on a phone held sideways: as big as it goes, and to the right of the card', () => {
+    for (const aspect of [1.9, 2.2, 2.5]) {
+      const v = seatView(aspect, 0, 0, true);
+      expect(v.aside).toBeGreaterThan(0.1);
+      expect(seen(v, aspect, 0.31, 0).y).toBeLessThan(1);
+      expect(seen(v, aspect, -0.31, 0).y).toBeGreaterThan(-1);
+      expect(seen(v, aspect, 0, 0, 0.43).x).toBeLessThan(1);
+      expect(seen(v, aspect, 0.31, 0).y - seen(v, aspect, -0.31, 0).y).toBeGreaterThan(1.3);
+    }
   });
 });
 

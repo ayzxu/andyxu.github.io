@@ -77,6 +77,8 @@ type Visitor = {
   /** the match they've been given ('': still waiting), and how it went (0: it's on, 1: lost, 2: won) */
   match: string;
   over: 0 | 1 | 2;
+  /** and since when it's been over, by their account (ms) */
+  overAt: number;
   /** how much more they can say straight off, and as of when (ms) */
   talk: number;
   talkAt: number;
@@ -101,6 +103,8 @@ const PAST_MOST = ROOM_SIZE;
 const IP_HEADER = 'X-Campus-Visitor';
 const ADDRESSES = ['CF-Connecting-IP', 'CF-Connecting-IPv6', 'CF-Pseudo-IPv4', 'True-Client-IP', 'X-Real-IP', 'X-Forwarded-For'];
 const IDLE_MS = IDLE_SECONDS * 1000;
+/** a match is over once everyone in it's said so (who stays on is only known then), or this long after the first of them has (ms: a page may be asleep) */
+const ALL_SAID = 10_000;
 
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 
@@ -200,7 +204,7 @@ export class Room extends DurableObject<Env> {
     const fewest = Math.min(...worn);
     const free = worn.flatMap((c, i) => (c === fewest ? [i] : []));
     const look = free[crypto.getRandomValues(new Uint32Array(1))[0] % free.length];
-    const me: Visitor = { id, look, met: false, past: false, p: null, w: null, away: false, b: '', win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, talk: CHAT_BURST, talkAt: 0 };
+    const me: Visitor = { id, look, met: false, past: false, p: null, w: null, away: false, b: '', win: 0, n: 0, strikes: 0, last: Date.now(), ip, court: -1, at: 0, match: '', over: 0, overAt: 0, talk: CHAT_BURST, talkAt: 0 };
     server.serializeAttachment(me);
     server.send(JSON.stringify({ t: 'hi', id, look, peers: here.filter((v) => v.met).map((v) => [v.id, v.look, v.p, v.w, v.away ? 1 : 0, v.b]) }));
     if (here.some((v) => v.court >= 0)) server.send(this.lines());
@@ -219,6 +223,8 @@ export class Room extends DurableObject<Env> {
       if (now - v.last > (v.away ? AWAY_SECONDS * 1000 : IDLE_MS) || ws.readyState !== 1) this.kick(ws, IDLE_CLOSE, 'idle');
       else left++;
     }
+    // (and whoever's been waiting on somebody to say their match is over has waited long enough)
+    for (let court = 0; court < COURTS.length; court++) await this.next(court);
     if (left) return this.ctx.storage.setAlarm(now + IDLE_MS);
     this.salt = '';
     await this.ctx.storage.delete('salt');
@@ -300,16 +306,19 @@ export class Room extends DurableObject<Env> {
       else this.everyone(JSON.stringify({ t: 'm', id: me.id, m: tidy(m.m) }));
       return;
     }
+    const was = me.court;
     if ('n' in m) {
       // (in line already: they keep their place in it)
       if (m.n === me.court && !me.match) return;
       Object.assign(me, { court: m.n, at: ms, match: '', over: 0 });
     } else if ('e' in m) {
       if (!me.match) return;
-      me.over = m.e === 1 ? 2 : m.e === 0 ? 1 : 0;
+      Object.assign(me, { over: m.e === 1 ? 2 : m.e === 0 ? 1 : 0, overAt: ms });
     } else if (me.court < 0 || me.match) return;
     ws.serializeAttachment(me);
     if (me.court >= 0) await this.fill(me.court, 'g' in m);
+    // (gone from a match the rest had finished: they're only waiting on each other now)
+    if (was >= 0 && was !== me.court) await this.fill(was);
     this.announce();
   }
 
@@ -329,14 +338,15 @@ export class Room extends DurableObject<Env> {
       more, the computer making up the numbers) */
   private async fill(court: number, now = false) {
     const all = this.at(court);
-    // someone's waiting: whoever's finished comes off. Winners stay on, first in line; losers go to the back of it
-    if (all.some(([, v]) => !v.match))
-      for (const [ws, v] of all)
-        if (v.match && v.over) {
-          // (after whoever's just come, who's come this very moment)
-          Object.assign(v, { match: '', at: v.over === 2 ? 0 : Date.now() + 1, over: 0 });
-          ws.serializeAttachment(v);
-        }
+    // someone's waiting: whoever's finished comes off, once they've all said how it went. Winners stay on, first in line; losers go to the back of it
+    if (all.some(([, v]) => !v.match)) {
+      const over = all.filter(([, v]) => v.match && v.over && (Date.now() - v.overAt > ALL_SAID || all.every(([, o]) => o.match !== v.match || o.over)));
+      for (const [ws, v] of over) {
+        // (after whoever's just come, who's come this very moment)
+        Object.assign(v, { match: '', at: v.over === 2 ? 0 : Date.now() + 1, over: 0 });
+        ws.serializeAttachment(v);
+      }
+    }
     const places = PLACES[COURTS[court]];
     let line = this.at(court).filter(([, v]) => !v.match);
     const sent: Promise<void>[] = [];
@@ -352,6 +362,14 @@ export class Room extends DurableObject<Env> {
       sent.push(this.send(court, code, on));
     }
     await Promise.all(sent);
+  }
+
+  /** Somebody's gone, or some time has: if that's what the next game there was waiting for, on with it */
+  private async next(court: number) {
+    const all = this.at(court);
+    if (!all.some(([, v]) => !v.match) || !all.some(([, v]) => v.over)) return;
+    await this.fill(court);
+    this.announce();
   }
 
   /** Have a match ready for them, and send them to it (it lets nobody in by a code it's not been told of) */
@@ -424,7 +442,9 @@ export class Room extends DurableObject<Env> {
     if (!me) return;
     ws.serializeAttachment(null);
     if (me.met) this.tell(JSON.stringify({ t: 'bye', id: me.id }), ws);
-    if (me.court >= 0) this.announce();
+    if (me.court < 0) return;
+    this.announce();
+    this.ctx.waitUntil(this.next(me.court));
   }
 
   /** Every page connected (not those on their way out): those from before the

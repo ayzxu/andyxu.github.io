@@ -2746,9 +2746,8 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       runTopple(s, cam, dt);
       kick = 0;
     } else if (s.mode === 'walk' && s.seat) {
-      // sat at the chess table: still, the camera off past your shoulder so
-      // both players and the board are in view, the board to the left of
-      // the game's panel
+      // sat at the chess table: still, the camera overhead, with the board in
+      // the middle and the two of you either end of it
       const t = s.seat;
       Object.assign(s, { x: t.x, z: t.z, vx: 0, vz: 0, vy: 0, speed: 0, airborne: false, facing: t.facing, yaw: t.facing, turnRate: 0 });
       s.y = floorAt(t.x, t.z).y;
@@ -2767,10 +2766,10 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         // leant in over the board is small and behind the hand it's
         // following; and in a little when something's taken or it's over
         const cam = camera as THREE.PerspectiveCamera;
-        const v = seatView(cam.aspect, tablePlay.punch);
-        // (the board a little right of the middle in a wide view, clear of the card in the corner: you sit at +u, your left is (−uz, ux))
-        const lx = cx - uz * v.aside;
-        const lz = cz + ux * v.aside;
+        const v = seatView(cam.aspect, tablePlay.punch, arena.covered, COARSE && size.height < 440);
+        // (you sit at +u, your left is (−uz, ux))
+        const lx = cx - uz * v.aside - ux * v.ahead;
+        const lz = cz + ux * v.aside - uz * v.ahead;
         seatCam.set(lx + ux * v.back, gy + CHESS_TOP_Y + v.up, lz + uz * v.back);
         camera.position.copy(seatCam);
         // (and shaken, a moment, by a piece landing hard)

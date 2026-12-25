@@ -111,7 +111,64 @@ async function main() {
   await sleep(100);
   console.log('next e2e: all good');
 }
-main().catch((x) => {
+/** Who's on next, with somebody waiting already when a game ends */
+async function stays() {
+  const [a, b, c, d, e] = [await visit(), await visit(), await visit(), await visit(), await visit()];
+  const CHESS = 5;
+  const sent = async (...on) => {
+    const gos = [];
+    for (const v of on) gos.push(await v.next('go'));
+    assert.deepEqual(gos[0].ids, on.map((v) => v.id));
+    assert.equal(new Set(gos.map((g) => g.code)).size, 1);
+  };
+  for (const v of [a, b, c]) {
+    v.say({ n: CHESS });
+    await sleep(40);
+  }
+  await sent(a, b);
+  // the loser's first to say it's over: nobody's sent on till the winner has, and then it's the winner
+  b.say({ e: 0 });
+  assert.deepEqual(await d.line(CHESS), [[c.id], [a.id, b.id]]);
+  a.say({ e: 1 });
+  await sent(a, c);
+  assert.deepEqual(await d.line(CHESS), [[b.id], [a.id, c.id]]);
+  // the other way about
+  a.say({ e: 1 });
+  assert.deepEqual(await d.line(CHESS), [[b.id], [a.id, c.id]]);
+  c.say({ e: 0 });
+  await sent(a, b);
+  // a draw's nobody's: whoever's waiting, and one of the two
+  a.say({ e: 0 });
+  b.say({ e: 0 });
+  assert.equal((await c.next('go')).ids[0], c.id);
+  await sleep(100);
+  const on = [a, b].find((v) => v.heard.some((m) => m.t === 'go'));
+  const off = on === a ? b : a;
+  await on.next('go');
+  // the winner's gone off somewhere: there's nobody left to hear from
+  on.say({ e: 0 });
+  await sleep(60);
+  c.say({ n: -1 });
+  await sent(off, on);
+  // or has shut the page
+  d.say({ n: CHESS });
+  on.say({ e: 0 });
+  await sleep(60);
+  off.ws.close();
+  await sent(d, on);
+  // or is still there, and never says (a page that's asleep): they're waited for, but not for ever
+  e.say({ n: CHESS });
+  d.say({ e: 1 });
+  await sleep(9000);
+  assert.equal(e.heard.some((m) => m.t === 'go'), false);
+  await sleep(1300);
+  c.say({ n: CHESS });
+  await sent(d, e);
+  for (const v of [a, b, c, d, e]) v.ws.close();
+  await sleep(100);
+  console.log('winner stays on: all good');
+}
+main().then(stays).catch((x) => {
   console.error(x);
   process.exit(1);
 });

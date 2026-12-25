@@ -56,8 +56,8 @@ export function ChatPlaces({ player, touch }: { player: React.RefObject<PlayerSt
           p.k = 1;
           p.edge = false;
         }
-        // (at the chess table: along the bottom, clear of the board, and of what's in the corners)
-        if (s.seat) Object.assign(p, { x: size.width * (size.width > size.height ? 0.4 : 0.5), y: size.height - 12, k: 1, edge: false });
+        // (at the chess table: over your head, between the board and what's along the bottom)
+        if (s.seat) Object.assign(p, { x: size.width / 2, y: size.height - 20 - (document.querySelector<HTMLElement>('.campus-table-bar')?.offsetHeight ?? 0), k: 1, edge: false });
         // (a phone's keyboard comes up over the bottom half)
         if (writing && touch) p.y = Math.min(p.y, Math.max(130, size.height * 0.36));
         if (writing) p.k = 1;
