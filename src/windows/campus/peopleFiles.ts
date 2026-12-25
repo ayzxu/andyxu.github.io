@@ -1,6 +1,6 @@
 /* peopleFiles — the two files the campus's people are made from, fetched once.
 
-   They are 2.7 MB between them and the player's own body is in there, so the
+   They are 2 MB between them and the player's own body is in there, so the
    desktop starts them coming alongside the campus's code (see Desktop.tsx)
    instead of after it has arrived and drawn its first frame. Kept apart from
    humans.ts so asking for them doesn't pull in three.js.
