@@ -8,7 +8,7 @@
      little ahead (`whenToMeet`), so your hands and the step you take to it
      can be there for it, on time, instead of after it;
    - it gives. The ball sinks into the hands as far as it was going, and is
-     pushed out the way it's sent (`SoftBall`): it never changes its mind
+     pushed out the way it's sent (softBall.ts): it never changes its mind
      from one frame to the next. A set's cushioned, a pass a little, a spike
      hardly at all;
    - and the hands go with it, for as long as it's on them (`onBall`,
@@ -18,8 +18,8 @@
    when, and how it looks. Plain numbers, nothing allocated a frame. */
 
 import { ease } from './contact';
+import type { GiveOf } from './softBall';
 
-const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 /* --- The ball, giving ------------------------------------------------------------------------------- */
 
@@ -33,136 +33,7 @@ export const GIVE = {
   serve: [60, 0.05],
   spike: [70, 0.06],
   block: [70, 0.05],
-} as const;
-
-/** One pair of hands to another (picked up, tossed, dropped): how quickly it's all theirs (per second), and the most of its speed it's carried on at (m/s) */
-const OVER = 17;
-const FLUNG = 9;
-/** and the fastest it crosses to them (m/s) */
-const FASTEST = 24;
-
-/**
- * Where the ball's drawn: where it is, and as far off that as it still has
- * to go from how it was going before (a critically damped spring, so it's
- * neither jerked nor bounced about).
- */
-export class SoftBall {
-  /** how far off (m), and how fast that's changing */
-  private readonly o = [0, 0, 0];
-  private readonly v = [0, 0, 0];
-  private quick = OVER;
-  /** where it was drawn, and how fast that was going */
-  private readonly was = [0, 0, 0];
-  private readonly going = [0, 0, 0];
-  /** and where it was, whoever's it is */
-  private readonly own = [0, 0, 0];
-  private live = false;
-  private handed = false;
-  /** (and how fast that's going isn't known till the frame after) */
-  private meeting = false;
-  private still = false;
-  /** (and it's a moment before whoever it's going to has it: how long since it was said, s) */
-  private since = 9;
-
-  /** Nothing drawn yet: it starts where it is */
-  reset() {
-    this.live = this.handed = this.meeting = this.still = false;
-    this.o.fill(0);
-    this.v.fill(0);
-    this.going.fill(0);
-  }
-
-  /** It's somebody else's from this frame, wherever that puts it: eased over, still going as it was */
-  hand() {
-    this.handed = true;
-    this.still = false;
-    this.since = 0;
-  }
-
-  /** It's struck, where it is: `d` how much its speed's just been changed by (m/s, old less new) */
-  struck(dx: number, dy: number, dz: number, [quick, most]: readonly [number, number]) {
-    if (!this.live) return;
-    this.meeting = false;
-    this.v[0] += dx;
-    this.v[1] += dy;
-    this.v[2] += dz;
-    // (sent off at v, a spring this quick's furthest out at v / (e × quick))
-    this.quick = Math.max(quick, Math.hypot(this.v[0], this.v[1], this.v[2]) / (Math.E * most));
-    // (and this frame's the moment itself: it's right there, in the hands)
-    this.still = true;
-  }
-
-  /** The ball where it is, `b`, moved to where it's drawn */
-  draw(b: { x: number; y: number; z: number }, dt: number) {
-    const { o, v, was, going, own } = this;
-    now[0] = b.x;
-    now[1] = b.y;
-    now[2] = b.z;
-    this.since += dt;
-    if (this.live && !this.handed && this.since < 0.12 && Math.hypot(now[0] - own[0], now[1] - own[1], now[2] - own[2]) > 0.08 + 12 * dt) this.handed = true;
-    if (this.meeting && !this.handed && dt > 0) {
-      // (still going as it was, against how it's being taken)
-      this.meeting = false;
-      for (let i = 0; i < 3; i++) v[i] = clamp(going[i] - (now[i] - own[i]) / dt, -FLUNG, FLUNG);
-    }
-    if (!this.live) {
-      this.live = true;
-      this.handed = this.still = false;
-      going.fill(0);
-    } else if (this.handed) {
-      this.handed = false;
-      this.meeting = true;
-      for (let i = 0; i < 3; i++) {
-        o[i] = was[i] + going[i] * dt - now[i];
-        v[i] = 0;
-      }
-      // (a long way off, it's thrown, not shot: a spring from rest is quickest at the way there is to go × quick / e)
-      this.quick = Math.min(OVER, (FASTEST * Math.E) / Math.max(1e-3, this.off));
-    } else if (this.still) this.still = false;
-    else if (dt > 0) {
-      const e = Math.exp(-this.quick * dt);
-      for (let i = 0; i < 3; i++) {
-        const j = v[i] + this.quick * o[i];
-        o[i] = (o[i] + j * dt) * e;
-        v[i] = (v[i] - j * this.quick * dt) * e;
-      }
-    }
-    own[0] = now[0];
-    own[1] = now[1];
-    own[2] = now[2];
-    b.x += o[0];
-    b.y += o[1];
-    b.z += o[2];
-    if (dt > 0) {
-      going[0] = (b.x - was[0]) / dt;
-      going[1] = (b.y - was[1]) / dt;
-      going[2] = (b.z - was[2]) / dt;
-    }
-    was[0] = b.x;
-    was[1] = b.y;
-    was[2] = b.z;
-  }
-
-  /** Where it is turns out to be somewhere else, this same frame: `b`, moved to where it's drawn */
-  settle(b: { x: number; y: number; z: number }) {
-    this.own[0] = b.x;
-    this.own[1] = b.y;
-    this.own[2] = b.z;
-    b.x += this.o[0];
-    b.y += this.o[1];
-    b.z += this.o[2];
-    this.was[0] = b.x;
-    this.was[1] = b.y;
-    this.was[2] = b.z;
-  }
-
-  /** How far off where it is it's drawn (m) */
-  get off(): number {
-    return Math.hypot(this.o[0], this.o[1], this.o[2]);
-  }
-}
-
-const now = [0, 0, 0];
+} satisfies Record<string, GiveOf>;
 
 /* --- Being there on time ------------------------------------------------------------------------------ */
 
@@ -183,6 +54,34 @@ export function arrive(x: number, v: number, to: number, left: number, dt: numbe
   const s3 = s2 * s;
   out[0] = (2 * s3 - 3 * s2 + 1) * x + (s3 - 2 * s2 + s) * left * v + (3 * s2 - 2 * s3) * to;
   out[1] = ((6 * s2 - 6 * s) / left) * (x - to) + (3 * s2 - 4 * s + 1) * v;
+}
+
+/**
+ * One frame of a step, `by` (x, z), kept to what legs can do: no faster than
+ * `most` (m/s) however late it's asked for, and no quicker off the mark or
+ * to a stop than `acc` (m/s²). `was`: how fast the last one went (x, z), and
+ * then how fast this one does. Left to `arrive`, somebody with a thirtieth of
+ * a second to go a metre goes a metre in a thirtieth of a second.
+ */
+export function legsOnly(by: number[], was: number[], most: number, acc: number, dt: number) {
+  let vx = by[0] / dt;
+  let vz = by[1] / dt;
+  const v = Math.hypot(vx, vz);
+  if (v > most) {
+    vx *= most / v;
+    vz *= most / v;
+  }
+  const ax = vx - was[0];
+  const az = vz - was[1];
+  const a = Math.hypot(ax, az);
+  if (a > acc * dt) {
+    vx = was[0] + (ax / a) * acc * dt;
+    vz = was[1] + (az / a) * acc * dt;
+  }
+  was[0] = vx;
+  was[1] = vz;
+  by[0] = vx * dt;
+  by[1] = vz * dt;
 }
 
 /* --- Your hands on it ------------------------------------------------------------------------------- */
@@ -218,6 +117,8 @@ export type Off = { dist: number; rel: number; ok: boolean };
 /** The least time between a press and the touch (s): your arms are out already, they've only to go through it */
 export const SOONEST = 0.035;
 const LOOK = 1 / 120;
+/** how fast you step to it, setting off and pulling up and all (m/s) */
+const STEP = 3;
 
 /**
  * How long from now (s) to play a ball you've pressed for: as near as it
@@ -225,16 +126,17 @@ const LOOK = 1 / 120;
  * the hands want it, but not before they can be there (`need` seconds) and
  * not later than `most`. A ball that only gets further away is played as soon
  * as you can get to it: `soonest`. (`clock`: the ball's own. It's looked at at
- * the same moments of it each frame, so the answer doesn't flicker.)
+ * the same moments of it each frame, so the answer doesn't flicker. `had`: how
+ * much of a step to it you've taken already, m: the rest of it takes time too.)
  */
-export function whenToMeet(at: (t: number, out: Off) => void, meet: number, room: number, need: number, most: number, soonest = SOONEST, clock = 0): number {
+export function whenToMeet(at: (t: number, out: Off) => void, meet: number, room: number, need: number, most: number, soonest = SOONEST, clock = 0, had = 9): number {
   let best = soonest;
   let bs = Infinity;
   const first = Math.ceil((clock + soonest) / LOOK - 1e-6) * LOOK - clock;
   for (let t = soonest, k = 0; t <= Math.max(soonest, most) + 1e-9; t = Math.max(t, first + LOOK * k++)) {
     at(t, seen);
     if (!seen.ok) continue;
-    const s = Math.abs(seen.rel - meet) + 1.1 * Math.max(0, seen.dist - room - 0.1) + 0.5 * Math.max(0, room - 0.2 - seen.dist) + 14 * Math.max(0, need - t) + 0.2 * t;
+    const s = Math.abs(seen.rel - meet) + 1.1 * Math.max(0, seen.dist - room - 0.1) + 0.5 * Math.max(0, room - 0.2 - seen.dist) + 14 * Math.max(0, need - t) + 2.5 * Math.max(0, seen.dist - room - had - STEP * t) + 0.2 * t;
     if (s < bs) {
       bs = s;
       best = t;
