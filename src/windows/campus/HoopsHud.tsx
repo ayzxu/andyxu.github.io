@@ -13,6 +13,7 @@ import { CLOCK_SHOWN, cyclePackage, match, matchVersion, nameOf, subscribeMatch,
 import { packageOf } from './dunks';
 
 import { CursorFree } from './CursorFree';
+import { HardTag, HardToggle, HardWon } from './HardToggle';
 
 type Props = { touch: boolean; onRematch: () => void; /** with other people: another, when everyone's asked */ onAgain: () => void; asked: boolean; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
@@ -89,6 +90,7 @@ export function HoopsHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: 
         </div>
         <div className="campus-hoops-mid">
           <small>to {TARGET}</small>
+          <HardTag on={match.hard} />
           {clock && (
             <small key={left} className="campus-hoops-clock" aria-label={`${left} seconds to shoot`}>
               :{String(left).padStart(2, '0')}
@@ -154,6 +156,7 @@ export function HoopsHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: 
           <span className="campus-hoops-final-score">
             {score.us} – {score.them}
           </span>
+          <HardWon beat={match.beat} />
           <div className="campus-race-buttons">
             <button type="button" className="mac-button default" aria-disabled={(together && asked) || undefined} onClick={together ? onAgain : onRematch}>
               {together && asked ? 'Waiting for the others…' : 'Run it back'}
@@ -162,6 +165,7 @@ export function HoopsHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: 
               Done
             </button>
           </div>
+          {!together && <HardToggle game="hoops" />}
         </div>
       )}
       {/* (with other people nobody skips: it's their game too) */}

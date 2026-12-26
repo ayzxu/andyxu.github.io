@@ -13,7 +13,8 @@ import { animateRunner, buildRunner, fitRig, poseArena, poseFigure, poseGlider, 
 import { buildVehicle, type Garage } from './vehicle';
 import { HumanCrowd, loadHumans } from './humans';
 import { groundAt, standAt } from './world';
-import { CHEER, DEMO_LENGTH, demoAt, guide, STEPS, stepGuide, type GhostPose } from './guide';
+import { poseBlow } from './brawlPose';
+import { CHEER, DEMO_LENGTH, demoAt, guide, stepGuide, stepAt, type GhostPose } from './guide';
 
 /* --- The ghost's look: a glowing edge, nearly clear in the middle --------------- */
 
@@ -265,7 +266,7 @@ export function Guide({ player, garage, touch, modern }: { player: React.RefObje
       stepGuide(s, s.y - under, dt);
     }
     const showing = guide.on && !guide.paused && !!s;
-    const step = STEPS[guide.at];
+    const step = stepAt(guide.at);
 
     /* --- the ghost --- */
     const spot = guide.ghost;
@@ -313,6 +314,11 @@ export function Guide({ player, garage, touch, modern }: { player: React.RefObje
         ghost.body.position.z = 0;
         animateRunner(ghost, ghostAnim.current, pose.speed, pose.airborne, 0, dt, (x, z) => (pose.airborne ? floor(x, z) : y));
         poseThrow(ghost, pose.throwT);
+        ghost.fist[0] = ghost.fist[1] = 0;
+        if (pose.blow) {
+          const turned = poseBlow(ghost, pose.blow.blow, pose.blow.t, 0, false);
+          ghost.root.rotation.set(turned.tip, facing + Math.PI + turned.turn, turned.roll, 'YXZ');
+        }
         poseGlider(ghost, pose.open, 0, ghostAnim.current.time);
         if (pose.open > 0.001) {
           // laid out flat along the flight, turned about the hips

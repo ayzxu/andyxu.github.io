@@ -136,9 +136,10 @@ const at = (a: number[], q: number) => [...a].sort((x, y) => x - y)[Math.min(a.l
 
 describe('the ball and the hands', () => {
   for (const [fps, seeds, secs] of [
-    [60, [1, 2, 3, 4], 60],
+    // (enough of them that it's how it is, and not how three spikes went)
+    [60, [1, 2, 3, 4, 11, 12, 13, 14], 60],
     [30, [5, 6], 60],
-    [144, [7, 8], 45],
+    [144, [7, 8, 9, 10], 45],
   ] as const) {
     it(`at ${fps} frames a second: on it, every touch`, () => {
       const all = seeds.map((seed) => play(seed, secs, fps));

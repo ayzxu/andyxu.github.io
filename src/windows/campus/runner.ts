@@ -214,6 +214,8 @@ export type Rig = {
   hands: THREE.Object3D[];
   /** how far each wrist's snapped over (+) or laid back (−), rad: this frame's, from the pose */
   wrist: [number, number];
+  /** how far each hand's closed: 0 as it hangs … 1 a fist (this frame's, from the pose) */
+  fist: [number, number];
   pack: THREE.Object3D[];
   /** the straps over the shoulders, the backpack's or the jetpack's */
   straps: THREE.Object3D[];
@@ -669,6 +671,7 @@ export function buildRunner(): Rig {
     racket,
     hands,
     wrist: [0, 0],
+    fist: [0, 0],
     pack: [bagMesh, flapMesh],
     straps,
     figure,
@@ -2204,7 +2207,8 @@ export function poseThrow(rig: Rig, t: number) {
   sh.x = mix(sh.x, mix(-2.95, -0.7, u), w);
   sh.z = mix(sh.z, -0.28, w);
   el.x = mix(el.x, mix(-1.85, -0.2, u), w);
-  rig.spine.rotation.y += mix(0.38, -0.32, u) * w;
+  // (the shoulder goes back with the arm, and comes through with it)
+  rig.spine.rotation.y += mix(-0.38, 0.32, u) * w;
   rig.spine.rotation.x += mix(-0.08, 0.14, u) * w;
 }
 
@@ -2275,6 +2279,7 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
 }
 
 const wristAt = new THREE.Matrix4();
+const fistOf = new THREE.Vector3();
 
 /** Pose the figure in `row` of a crowd from the rig as it stands (once
     rig.root's matrices are up to date) */
@@ -2290,7 +2295,10 @@ export function poseFigure(rig: Rig, rest: FigureRest, human: HumanCrowd, row: n
     put(Joint.ForeL + i, rig.elbow[i], rest.elbow[i]);
     // the hands go with the forearms, but for the wrist
     const at = rest.elbow[i];
-    wristAt.makeRotationX(-rig.wrist[i]).setPosition(0, -rest.fore, 0).premultiply(rig.elbow[i].matrixWorld);
+    wristAt.makeRotationX(-rig.wrist[i]);
+    // (closed: the fingers are all one piece with the palm, so a fist's a shorter, thicker hand)
+    if (rig.fist[i] > 0) wristAt.scale(fistOf.set(1 + 0.22 * rig.fist[i], 1 - 0.42 * rig.fist[i], 1 + 0.3 * rig.fist[i]));
+    wristAt.setPosition(0, -rest.fore, 0).premultiply(rig.elbow[i].matrixWorld);
     human.joint(row, Joint.HandL + i, wristAt, at.x, at.y - rest.fore, at.z);
   }
 }

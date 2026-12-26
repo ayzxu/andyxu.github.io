@@ -57,8 +57,10 @@ export const makeSprawl = (): Sprawl => ({ tip: 0, hips: 0.85, bend: 0, armX: 0,
 const out = new Float64Array(STRIDE - 1);
 
 /** The dive, `t` seconds from its touch */
-export function sprawl(t: number, s: Sprawl): Sprawl {
-  lawnCurve(K, STRIDE, t, out);
+export const sprawl = (t: number, s: Sprawl) => from(K, t, s);
+
+function from(keys: number[], t: number, s: Sprawl): Sprawl {
+  lawnCurve(keys, STRIDE, t, out);
   s.tip = out[0];
   s.hips = out[1];
   s.bend = out[2];
@@ -73,6 +75,31 @@ export function sprawl(t: number, s: Sprawl): Sprawl {
   s.push = Math.min(1, Math.max(0, out[11]));
   return s;
 }
+
+/* Knocked onto your back (somebody's hammered one down at your feet and it's come
+   up past your nose): the same drawings as a dive, but over backwards. The arms
+   go up, the feet come off the grass and up after them, flat out for a moment, then
+   sat up, and up onto the feet. */
+// prettier-ignore
+const BACK = [
+  // t      tip   hips  bend   armX   armZ  elbow   leg   kneeL kneeR toe   flat  push
+   0.00,  -0.06, 0.82, 0.10,  -0.80, 0.40, -0.90, -0.10, 0.40, 0.40, 0.00, 0.00, 0,
+   0.10,  -0.42, 0.80, 0.20,  -1.60, 0.90, -0.55, -0.35, 0.55, 0.40, 0.10, 0.60, 0,
+   0.27,  -1.12, 0.38, 0.30,  -1.85, 1.15, -0.40, -0.85, 0.60, 0.25, 0.35, 1.00, 0,
+   0.40,  -1.48, 0.17, 0.04,  -1.30, 1.30, -0.30, -0.80, 0.70, 0.45, 0.35, 1.00, 0,
+   0.62,  -1.52, 0.13,-0.02,  -0.30, 1.25, -0.30, -0.38, 0.50, 0.58, 0.15, 1.00, 0,
+   1.05,  -1.52, 0.13, 0.02,  -0.25, 1.15, -0.45, -0.40, 0.52, 0.60, 0.15, 1.00, 0,
+   1.30,  -0.98, 0.18, 0.75,   0.35, 0.40, -0.35, -1.02, 1.05, 1.12, 0.45, 1.00, 0,
+   1.55,  -0.22, 0.40, 0.80,  -0.55, 0.35, -0.60, -1.72, 2.05, 2.00, 0.00, 0.90, 0,
+   1.78,   0.12, 0.66, 0.50,  -0.80, 0.26, -0.90, -0.90, 1.30, 1.20, 0.00, 0.20, 0,
+   2.05,   0.04, 0.84, 0.24,  -0.62, 0.24, -1.05, -0.20, 0.35, 0.35, 0.00, 0.00, 0,
+];
+/** Up off your back again, this long after (s) */
+export const FLOORED = 2;
+
+/** Knocked onto your back, `t` seconds ago */
+export const floored = (t: number, s: Sprawl) => from(BACK, t, s);
+export const floorless = (t: number) => t > 0.04 && t < 1.6;
 
 /** Whether the legs are carried (not stood on), `t` into it */
 export const offFeet = (t: number) => t > -0.24 && t < SPRAWL_UP;

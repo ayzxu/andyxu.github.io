@@ -24,7 +24,7 @@ import { ROOM, applyTouch, footTo, holdIn, notePalms, fromBody, reachRig, toBody
 import type { Limb, Pose } from './crowdPose';
 import { CHANNELS, Ch, SPIKE_HIT, lawnFrame, swingLeg } from './lawnMoves';
 import { heldBy, motionClock, palmOf, reach, type Arms } from './npcMotion';
-import { SPRAWL_REACH, makeSprawl, offFeet, sprawl } from './sprawl';
+import { SPRAWL_REACH, floored, floorless, makeSprawl, offFeet, sprawl } from './sprawl';
 import { CROUCH, Carry, bob, makeFeet, stepFeet, type Feet, type Stand } from './footwork';
 import { groundAt } from './world';
 
@@ -671,8 +671,8 @@ type RigLegs = {
   hands: THREE.Object3D[];
 };
 
-export type YourBody = { /** how far round your hips are from your chest (rad, + to the left), how fast that's changing, and whether they're turned to where you're going (or, back-pedalling, away from it) */ open: number; openV: number; fore: boolean; /** how far your hips are behind your feet's middle (m), last frame; how high you were, how fast that's changing, and whether you were off the ground */ back: number; high: number; rise: number; up: boolean; feet: Feet; legs: Carry; look: Look; low: number; lowV: number; /** how high the pose has your hips, eased (m over your feet), and how fast that's changing */ hips: number; hipsV: number; turned: number; turnedV: number; lean: number; roll: number; on: boolean; /** how much of a dive you're in (0 … 1), and where it had got to */ down: number; downT: number };
-export const makeYourBody = (): YourBody => ({ open: 0, openV: 0, fore: true, back: 0, high: 0, rise: 0, up: false, feet: makeFeet(), legs: new Carry(8), look: { t: 0, tv: 0, n: 0, nv: 0 }, low: 0, lowV: 0, hips: 0, hipsV: 0, turned: 0, turnedV: 0, lean: 0, roll: 0, on: false, down: 0, downT: 0 });
+export type YourBody = { /** how far round your hips are from your chest (rad, + to the left), how fast that's changing, and whether they're turned to where you're going (or, back-pedalling, away from it) */ open: number; openV: number; fore: boolean; /** how far your hips are behind your feet's middle (m), last frame; how high you were, how fast that's changing, and whether you were off the ground */ back: number; high: number; rise: number; up: boolean; feet: Feet; legs: Carry; look: Look; low: number; lowV: number; /** how high the pose has your hips, eased (m over your feet), and how fast that's changing */ hips: number; hipsV: number; turned: number; turnedV: number; lean: number; roll: number; on: boolean; /** how much of a dive you're in (0 … 1), and where it had got to; and whether it's onto your back */ down: number; downT: number; onBack: boolean };
+export const makeYourBody = (): YourBody => ({ open: 0, openV: 0, fore: true, back: 0, high: 0, rise: 0, up: false, feet: makeFeet(), legs: new Carry(8), look: { t: 0, tv: 0, n: 0, nv: 0 }, low: 0, lowV: 0, hips: 0, hipsV: 0, turned: 0, turnedV: 0, lean: 0, roll: 0, on: false, down: 0, downT: 0, onBack: false });
 
 /** Off the court: your legs are the scene's again */
 export function offSteps(rig: RigLegs, y: YourBody) {
@@ -725,9 +725,10 @@ const leg = { rx: 0, rz: 0, bend: 0, end: 0 };
  * `diving` how far into a dive you are (s from its touch), or null; and
  * `hitting` the same of a spike; `stoop` how much further down for a low
  * ball, or (less than 0) up for a high one (m); `square` how much of the way
- * round to the ball your shoulders are, to pass it (0 … 1).
+ * round to the ball your shoulders are, to pass it (0 … 1); `back`: not a
+ * dive but over the other way, onto your back.
  */
-export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, facing: number, airborne: boolean, crouch: number, eyes: readonly number[] | null, diving: number | null, hitting: number | null, dt: number, floor: (x: number, z: number) => number, stoop = 0, square = 0) {
+export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, facing: number, airborne: boolean, crouch: number, eyes: readonly number[] | null, diving: number | null, hitting: number | null, dt: number, floor: (x: number, z: number) => number, stoop = 0, square = 0, back = false) {
   const f = y.feet;
   const fresh = !y.on;
   if (fresh) {
@@ -753,7 +754,7 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   stand.yaw = yaw + y.open;
   stand.size = 1;
   stand.half = HALF + 0.085 * crouch;
-  stand.air = airborne || (diving !== null && offFeet(diving));
+  stand.air = airborne || (diving !== null && (back ? floorless(diving) : offFeet(diving)));
   yourLegs.thigh = -rig.knee[0].position.y;
   yourLegs.shin = -rig.ankle[0].position.y;
   stand.hipX = x - sin * y.back;
@@ -781,13 +782,16 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   rig.body.position.y = mix(y.hips + bob(f, 1) * f.w, f.hips - yourLegs.hy, f.run * f.w);
 
   // a dive: the whole body over about the hips, out flat, and up again
-  if (diving !== null) y.downT = diving;
+  if (diving !== null) {
+    y.downT = diving;
+    y.onBack = back;
+  }
   y.down = clamp(y.down + (diving !== null ? dt / 0.13 : -dt / 0.22), 0, 1);
   const over = smooth(0, 1, y.down);
   const hipAt = rig.hip[0].position.y;
   dive.flat = dive.push = 0;
   if (over > 0) {
-    sprawl(y.downT, dive);
+    (y.onBack ? floored : sprawl)(y.downT, dive);
     const tip = dive.tip * over;
     rig.body.rotation.x = tip;
     rig.body.position.y = mix(rig.body.position.y, dive.hips - hipAt * Math.cos(tip), over);

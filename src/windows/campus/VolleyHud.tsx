@@ -10,6 +10,7 @@ import { subscribeVolley, volley, volleyVersion } from './volleyGame';
 import { TouchHint } from './TouchHint';
 
 import { CursorFree } from './CursorFree';
+import { HardTag, HardToggle, HardWon } from './HardToggle';
 import { ReplayTag } from './ReplayTag';
 
 type Props = { touch: boolean; onRematch: () => void; /** with other people: another, when everyone's asked */ onAgain: () => void; asked: boolean; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
@@ -44,6 +45,7 @@ export function VolleyHud({ touch, onRematch, onAgain, asked, onLeave, onOver }:
         </div>
         <div className="campus-hoops-mid">
           <small>{phase === 'over' ? `to ${to}` : serveLine}</small>
+          {phase !== 'rally' && <HardTag on={volley.hard} />}
           {phase === 'rally' && (
             <small aria-label={`${touches} of 3 touches used`} style={{ letterSpacing: '0.2em' }}>
               {[0, 1, 2].map((i) => (i < touches ? '●' : '○')).join('')}
@@ -89,6 +91,7 @@ export function VolleyHud({ touch, onRematch, onAgain, asked, onLeave, onOver }:
               ))}
             </ul>
           )}
+          <HardWon beat={volley.beat} />
           <div className="campus-race-buttons">
             <button type="button" className="mac-button default" aria-disabled={(together && asked) || undefined} onClick={together ? onAgain : onRematch}>
               {together && asked ? 'Waiting for the others…' : 'Rematch'}
@@ -97,6 +100,7 @@ export function VolleyHud({ touch, onRematch, onAgain, asked, onLeave, onOver }:
               Done
             </button>
           </div>
+          {!together && <HardToggle game="volley" />}
         </div>
       )}
       {phase !== 'over' &&

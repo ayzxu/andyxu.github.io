@@ -1603,6 +1603,22 @@
   opacity: 0.85;
 }
 
+:root[data-theme="modern"] .campus-hard > b {
+  border-radius: 5px;
+}
+
+/* (hard mode, on) */
+:root[data-theme="modern"] .campus-content .campus-hard[aria-pressed="true"],
+:root[data-theme="modern"] .mac-button.campus-hard[aria-pressed="true"] {
+  background: #c41230;
+  color: #ffffff;
+}
+
+:root[data-theme="modern"] .campus-hard-tag,
+:root[data-theme="modern"] .campus-hard-won {
+  border-radius: 5px;
+}
+
 :root[data-theme="modern"] .campus-swap .mac-button[aria-pressed="true"] {
   background: var(--lg-glass-shine-soft), var(--lg-prominent);
   color: var(--m-on-accent);

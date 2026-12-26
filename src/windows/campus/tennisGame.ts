@@ -36,6 +36,7 @@ import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { balls, flyBall, gripFlat, makeBall, quirk, rollBall, spinAlong, stillBall, turnBall, type Ball } from './ballPhysics';
 import { SWING_LEAD as NPC_SWING, SWING_OVER, benched, cheerBench, free, player, setMove, startSwing, steer, unbench, yawTo } from './fieldPlay';
 import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
+import { beatHard, isHard } from './hardMode';
 import { claimArea, releaseArea } from './keepOff';
 import { rackets, strikeWeight, touch, untouch } from './contact';
 import { sfx } from './sfx';
@@ -209,6 +210,9 @@ type Tennis = {
   lastShot: Shot | null;
   banner: { text: string; tone: 'good' | 'bad' | 'info' | 'big'; id: number } | null;
   winner: Side | null;
+  /** whoever's across the net knows what they're doing (hardMode.ts), and that's you having beaten them (for the first time?) */
+  hard: boolean;
+  beat: 'first' | 'again' | null;
   /** with somebody else at the other end (tennisNet.ts) */
   together: boolean;
   version: number;
@@ -240,6 +244,8 @@ export const tennis: Tennis = {
   lastShot: null,
   banner: null,
   winner: null,
+  hard: false,
+  beat: null,
   together: false,
   version: 0,
 };
@@ -353,10 +359,17 @@ export function startTennis(c: Pitch, x: number, z: number) {
   const [fx, fz] = toWorld(1, 0);
   const [bx, bz] = toWorld(-1, 0);
   arena.yaw = Math.atan2(-(fx - bx), -(fz - bz));
+  asked();
   enter('intro');
   const [yu, yv] = toLocal(x, z);
   placeCamera(yu, yv, 0);
   say(`Tennis · first to ${GAMES} games`, 'big');
+}
+
+/** How good they are, as you've asked for it */
+function asked() {
+  tennis.hard = isHard('tennis');
+  tennis.beat = null;
 }
 
 export function endTennis() {
@@ -389,6 +402,7 @@ export function endTennis() {
 export function rematchTennis() {
   if (!tennis.on || net) return;
   Object.assign(tennis, { points: { you: 0, them: 0 }, games: { you: 0, them: 0 }, power: { you: 0, them: 0 }, server: 'you', winner: null, faults: 0 });
+  asked();
   enter('serve');
   say('New match', 'big');
 }
@@ -509,6 +523,7 @@ export function stepTennis(dt: number, you: TennisYou) {
         if (tennis.winner) {
           tennis.phase = 'over';
           tennis.t = 0;
+          if (tennis.hard && tennis.winner === 'you') tennis.beat = beatHard('tennis') ? 'first' : 'again';
           sfx('buzzer', you.x, you.y + 2, you.z);
           sfx('cheer', you.x, you.y + 2, you.z, 1.4);
           cheerBench(court.c!, 1);
@@ -841,7 +856,9 @@ function stepServe(dt: number, you: TennisYou) {
     else touch(w, 'racket', b.x, b.y, b.z, b.r, -1, strikeWeight(-until));
     if (toss.vh < 0 && toss.h <= SERVE_CONTACT) {
       struck(b);
-      serve('them', rand(0.55, 1), rand(-1, 1), rand(-0.5, 1));
+      // (hard mode: at the line or right down the middle, as often as not away from where you're stood)
+      if (tennis.hard) serve('them', tennis.faults ? rand(0.7, 0.9) : rand(0.84, 1), (Math.random() < 0.5 ? -1 : 1) * rand(0.6, 1), rand(0.1, 1));
+      else serve('them', rand(0.55, 1), rand(-1, 1), rand(-0.5, 1));
     }
   }
 }
@@ -1470,13 +1487,14 @@ function hit(by: Side, shot: Shot, charge: number, stretch: number, aimX: number
   let [tu, tv] = shotTarget(shot, aimX, aimY, dir);
   // (put back for you, not swung at: a bit softer)
   let speed = pace[shot] * boost * (heavy ? 0.45 : 1) * (1 - stretch * 0.3) * (soft ? 0.8 : 1);
-  let spin = spins[shot] * (1 + charge * 0.5);
+  // (a drop's backspin is all it can have already: any more and it'd be held up in the air, and never come down on their side)
+  let spin = spins[shot] * (1 + (shot === 'drop' ? 0 : charge * 0.5));
   if (heavy) {
     // only just got it back: a floater
     tu = 6;
     spin = 0.2;
   }
-  const err = shotSpread(shot, charge, stretch, heavy);
+  const err = shotSpread(shot, charge, stretch, heavy) * (by === 'them' && tennis.hard ? PRO.stray : 1);
   tu = dir * clamp(tu + rand(-err, err), 1.2, court.L + 1.5);
   tv = clamp(tv + rand(-err, err), -HALF_W - 1.2, HALF_W + 1.2);
   if (shot === 'smash') speed = 30;
@@ -1534,10 +1552,65 @@ function readBall(f: Flight): { u: number; v: number; h: number; t: number } | n
   return best;
 }
 
+/* Hard mode (hardMode.ts): where you are and which way you're going says what they
+   hit, and where. They run no faster than you do; what they give you is what
+   a player does: a stretch to reach for, a lob over them when they've come in, and the
+   shot behind them when they've started back. */
+const PRO = {
+  /** how fast after a ball, and back from one (m/s; you run at 7) */
+  run: 7.4,
+  back: 6.4,
+  /** how much of anyone's miss theirs keep; and how often a comet puts them on the floor */
+  stray: 0.72,
+  flat: 0.35,
+  /** how often, with you running, they put it back where you've come from */
+  behind: 0.3,
+} as const;
+/** which way you were across the court last frame, and how fast you're going (m/s) */
+let seenAt = 0;
+let youGo = 0;
+
+/** What they hit, with `spare` seconds to set themselves */
+function proShot(yu: number, yv: number, spare: number, from: number): Shot {
+  const wide = Math.abs(yv) > 1.7;
+  // (only just there: up and deep, to get back)
+  if (spare < 0.02) return Math.random() < 0.6 ? 'lob' : 'slice';
+  if (tennis.power.them >= 1 && (wide || yu < -court.L - 1)) return 'comet';
+  // you've come in: over you, or by you
+  if (yu > -6.5) return Math.random() < 0.45 ? 'lob' : 'flat';
+  // you're a long way back, and they've come in to it: just over the net
+  if (yu < -court.L - 0.2 && from < 7.5 && Math.random() < 0.55) return 'drop';
+  if (wide && spare > 0.25) return Math.random() < 0.6 ? 'flat' : 'topspin';
+  return Math.random() < 0.75 ? 'topspin' : 'slice';
+}
+
+/** and where: the side you aren't (or the side you've just left), and deep */
+function proAim(shot: Shot, yv: number, stretch: number): [number, number] {
+  const going = Math.abs(youGo) > 2.6;
+  const at = yv + youGo * 0.4;
+  // (across: + is to your left, as they hit it)
+  let to = Math.abs(at) < 0.5 ? (Math.random() < 0.5 ? 1 : -1) : Math.sign(at);
+  if (going && Math.random() < PRO.behind) to = Math.sign(youGo);
+  const reach = stretch > 0.6 ? 0.45 : rand(0.72, 1);
+  if (shot === 'drop') return [to * reach, rand(-0.6, 0.2)];
+  if (shot === 'lob') return [to * 0.6, rand(0, 0.5)];
+  return [to * reach, rand(0.1, 0.95)];
+}
+
 function stepOpp(dt: number, yu: number, yv: number) {
   const w = tennis.opp!;
   const f = tennis.flight!;
   const [wu, wv] = toLocal(w.x, w.z);
+  // (how fast you're going across, for them to hit behind you)
+  const across = dt > 0 ? (yv - seenAt) / dt : 0;
+  if (Math.abs(across) < 12) youGo += (across - youGo) * Math.min(1, dt * 9);
+  seenAt = yv;
+  if (tennis.hard && f.by === 'them') {
+    // (back where they can get to either side of what you could do from there, and in a step if you're scrambling)
+    const deep = Math.abs(yv) > 3.4 || yu < -court.L - 2.5 ? -0.6 : 0.4;
+    oppTo(court.L + deep, clamp(yv * 0.12, -0.8, 0.8), PRO.back, dt);
+    return;
+  }
   if (f.by === 'them') {
     // back to the middle of the baseline, a step toward where you'd go
     oppTo(court.L + 0.4, clamp(yv * 0.3, -2, 2), 5.5, dt);
@@ -1558,10 +1631,14 @@ function stepOpp(dt: number, yu: number, yv: number) {
     const run = Math.hypot(r.u - wu, r.v - wv) / 7;
     const spare = r.t - run;
     tennis.plan = { u: r.u + 0.35, v: r.v + 0.45, at: r.t, shot, charge: clamp(spare * 0.9, 0, 1) };
+    if (tennis.hard) {
+      tennis.plan.charge = clamp(0.2 + spare * 1.2, 0, 1);
+      if (shot !== 'smash') tennis.plan.shot = proShot(yu, yv, spare, r.u);
+    }
   }
   const plan = tennis.plan;
   plan.at -= dt;
-  oppTo(plan.u, plan.v, 7.2, dt);
+  oppTo(plan.u, plan.v, tennis.hard ? PRO.run : 7.2, dt);
   if (plan.at < NPC_SWING && w.play!.move !== 'swing') {
     // (where it's coming to: they've planned to stand a step behind and beside it)
     const [bx, bz] = toWorld(plan.u - 0.35, plan.v - 0.45);
@@ -1576,8 +1653,9 @@ function stepOpp(dt: number, yu: number, yv: number) {
     if (!free(w)) return;
     const stretch = clamp((d - 0.6) / (REACH - 0.6), 0, 1);
     // aimed away from you
-    const aimX = clamp(-yv / 3 + rand(-0.6, 0.6), -1, 1) * -1;
-    const aimY = rand(-0.6, 0.9);
+    let aimX = clamp(-yv / 3 + rand(-0.6, 0.6), -1, 1) * -1;
+    let aimY = rand(-0.6, 0.9);
+    if (tennis.hard) [aimX, aimY] = proAim(plan.shot, yv, stretch);
     // (the strike is the swing's nought: one met sooner than planned is swung at now)
     if (w.play!.move !== 'swing') startSwing(w, tennis.ball!.x, tennis.ball!.z, 0, f.h > 2.2);
     else if (w.play!.t < -0.03) w.play!.t = -0.03;
@@ -1612,7 +1690,7 @@ function stepOpp(dt: number, yu: number, yv: number) {
     }
   }
   // a comet coming: if they get it, it puts them down
-  if (f.shot === 'comet' && d < REACH && f.by === 'you' && Math.random() < 0.5 && free(w)) {
+  if (f.shot === 'comet' && d < REACH && f.by === 'you' && Math.random() < (tennis.hard ? PRO.flat : 0.5) && free(w)) {
     const [bx, bz] = toWorld(1, 0);
     const [ax, az] = toWorld(0, 0);
     knockPerson(w, (bx - ax) * 7, (bz - az) * 7, false);
@@ -1693,6 +1771,7 @@ export function startTennisNet(c: Pitch, n: Others, game: number) {
   startTennis(c, ...pitchWorld(c, n.me < 2 ? -off : off, 0));
   net = n;
   tennis.together = true;
+  tennis.hard = false;
   computer = tennis.name;
   called();
   fresh(game);

@@ -30,6 +30,7 @@ import { ABOUT, canAppear, stepTown, town, townSpot, tramNear } from './cityCrow
 import { walkSign } from './cityRoads';
 import { carComing } from './cityTraffic';
 import { sim } from './sim';
+import { snowOut } from './snowy';
 
 export const SKINS = ['#f3d6c1', '#eac0a0', '#d9a57f', '#c08a62', '#9b6744', '#77492f', '#55331f'];
 export const HAIRS = ['#17120e', '#2b1d15', '#47301f', '#6a4a2c', '#a47a48', '#d3b27c', '#8c8c8c', '#7c321e'];
@@ -148,6 +149,8 @@ export type Person = {
   aloft?: Aloft;
   /** hit hard enough to go down, this frame: how fast by what (falls.ts lets go of them) */
   struck?: Struck | null;
+  /** rocked by a punch, while they're staggering from it: which way their head went, how hard (0 … 1), and from which way as they're stood */
+  rocked?: { side: 1 | -1; hard: number; front: number } | null;
   /** a ragdoll, while they're one, and till they're up from it */
   limp?: Limp | null;
   /** out in a city: the path they're on is one of its (cityWalks.ts), not the campus's */
@@ -163,7 +166,7 @@ export type Person = {
   dog?: Dog;
 };
 /** What knocked someone over, going (vx, vz) m/s: what you're riding, you, a car, or being pulled out of a car's door */
-export type Struck = { vx: number; vz: number; by: 'ride' | 'you' | 'car' | 'door' };
+export type Struck = { vx: number; vz: number; by: 'ride' | 'you' | 'car' | 'door' | 'kick'; /** kicked: how fast up, too */ up?: number };
 
 /** Everyone on campus now (Crowd.tsx fills this and steps it) */
 export const people: Person[] = [];
@@ -437,17 +440,34 @@ function advance(net: Network, w: Person, dist: number) {
 }
 
 /** Whether someone is down (or going down, or getting up) and can't do anything else */
-const floored = (w: Person) => w.react === Act.Knocked || w.react === Act.Down || w.react === Act.GetUp;
+export const floored = (w: Person) => w.react === Act.Knocked || w.react === Act.Down || w.react === Act.GetUp;
 
 /** A snowball hit someone, going (vx, vz): they flinch, then react */
 export function hitPerson(w: Person, vx: number, vz: number) {
   if (floored(w)) return;
   w.vx += vx * 0.08;
   w.vz += vz * 0.08;
+  w.rocked = null;
   w.react = Act.Stagger;
   w.reactT = 0;
   w.spinRate = 0;
   w.thrown = false;
+  w.pause = 0;
+}
+
+/** Punched, going back at (vx, vz) for it: their head goes with it, to one `side`, and the rest of them after (brawl.ts) */
+export function punchPerson(w: Person, vx: number, vz: number, side: 1 | -1, hard: number) {
+  if (floored(w)) return;
+  w.vx = vx;
+  w.vz = vz;
+  // (hit from in front they rock back, from behind forward)
+  const front = Math.sin(w.yaw) * vx + Math.cos(w.yaw) * vz;
+  w.rocked = { side, hard, front: vx || vz ? (front < 0 ? 1 : -1) : (w.rocked?.front ?? 1) };
+  w.react = Act.Stagger;
+  w.reactT = 0;
+  w.spinRate = 0;
+  // (they've nothing to throw)
+  w.thrown = true;
   w.pause = 0;
 }
 
@@ -459,7 +479,7 @@ const HARDEST = 32;
     them, if they're to be a ragdoll for it (near enough to you, and if
     there's room for another: falls.ts); without it, or past that, they go
     over in one piece */
-export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, sound = true, by?: Struck['by']) {
+export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, sound = true, by?: Struck['by'], up = 0) {
   let speed = Math.hypot(vx, vz) || 1;
   // (however fast a car's going, nobody's thrown further than across the street)
   if (speed > HARDEST) {
@@ -472,18 +492,19 @@ export function knockPerson(w: Person, vx: number, vz: number, hard: boolean, so
     // carried off at most of the speed, up into the air, turning
     w.vx += vx * 0.75;
     w.vz += vz * 0.75;
-    w.vy = Math.min(5, 1.6 + speed * 0.14);
+    w.vy = up || Math.min(5, 1.6 + speed * 0.14);
     w.hop = Math.max(w.hop, 0.05);
     w.spinRate = (Math.random() < 0.5 ? -1 : 1) * (2 + speed * 0.25);
     // hit from in front, they go over backwards; from behind, face first
     w.fallBack = Math.sin(w.yaw) * vx + Math.cos(w.yaw) * vz > 0 ? -1 : 1;
     w.react = Act.Knocked;
-    w.struck = by ? { vx, vz, by } : null;
+    w.struck = by ? { vx, vz, by, up } : null;
     w.thrown = true; // no snowball from this one: they'll run or shake a fist
   } else {
     // shoved along, stumbling
     w.vx += vx * 0.6;
     w.vz += vz * 0.6;
+    w.rocked = null;
     w.react = Act.Stagger;
     w.spinRate = 0;
     w.thrown = w.thrown || Math.random() < 0.5;
@@ -619,6 +640,14 @@ function ranInto(w: Person, speed: number, hard: boolean) {
     yelledAt.set(w, clock);
     sfx('yell', w.x, y + 0.4, w.z, power, { word: yellFor(hard, Math.random()), voice: voiceOf(w) });
   }
+}
+
+/** Hit, and saying so (in turn with everyone else who's yelling) */
+export function cryOut(w: Person, speed: number) {
+  if (clock - lastYell < YELL_GAP || clock - (yelledAt.get(w) ?? -Infinity) < (speed > 6 ? 0.5 : YELL_AGAIN)) return;
+  lastYell = clock;
+  yelledAt.set(w, clock);
+  sfx('yell', w.x, w.y + 1.6, w.z, Math.min(2, speed / 7), { word: speed > 6 ? yellFor(true, Math.random()) : 'ow', voice: voiceOf(w) });
 }
 
 const WAVE_NEAR = 7;
@@ -768,7 +797,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
             // (those standing about in a group hold their ground)
             const roll = Math.random();
             const flee = w.kind === 'walk' && roll < 0.32;
-            w.react = flee ? Act.Flee : roll < 0.62 || w.thrown ? Act.Shake : Act.Throw;
+            // (with no snow about there's nothing to throw)
+            w.react = flee ? Act.Flee : roll < 0.62 || w.thrown || !snowOut() ? Act.Shake : Act.Throw;
             w.reactT = 0;
             w.thrown = false;
             if (flee) {

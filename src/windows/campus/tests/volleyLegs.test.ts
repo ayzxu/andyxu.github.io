@@ -1,7 +1,7 @@
 /* The legs on the volleyball court, yours and everyone's: a person's, running
    and shuffling and turning back the other way. They once went about in a
    squat, the thighs flat, the knees up round the ribs and the feet going
-   like a spider's. And your best spike: down short, and straight up. */
+   like a spider's. And your best spike: down short, and up and away the way it was going. */
 
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
@@ -489,20 +489,27 @@ describe('a spike timed just right', () => {
       stepVolley(DT, down);
     }
     const [u, v] = [f.u, f.v];
+    const way = [f.vu, f.vv];
+    let up = 0;
+    let on = 0;
     let top = 0;
     let drift = 0;
     for (let k = 0; k < 75; k++) {
       still();
       stepVolley(DT, down);
+      if (!up && f.vh > 0) {
+        up = -steep();
+        on = (f.vu * way[0] + f.vv * way[1]) / (Math.hypot(f.vu, f.vv) * Math.hypot(way[0], way[1]));
+      }
       top = Math.max(top, f.h);
       drift = Math.max(drift, Math.hypot(f.u - u, f.v - v));
     }
     endVolley();
     restoreRandom();
-    return { slam, u, v, t, top, drift, off0, off1 };
+    return { slam, u, v, t, top, drift, off0, off1, up, on };
   }
 
-  it('comes down short, just the other side of the net, and goes straight up', () => {
+  it('comes down short, just the other side of the net, and comes up off the grass the way it was going', () => {
     for (let seed = 1; seed <= 8; seed++) {
       const r = spike(seed, 0, 0.8 + 0.05 * (seed % 5), [0, -1, 1, 0.5][seed % 4], [1, 0, -1][seed % 3]);
       if (seed === 1) console.log(`a perfect one: ${r.u.toFixed(1)} m past the net in ${r.t.toFixed(2)} s, ${r.top.toFixed(1)} m up, ${r.drift.toFixed(1)} m from where it hit`);
@@ -515,9 +522,12 @@ describe('a spike timed just right', () => {
       // (a straight line down from your hand: not flat out of it and then a hook)
       expect(r.off0).toBeGreaterThan(35);
       expect(Math.abs(r.off1 - r.off0)).toBeLessThan(5);
-      expect(r.top).toBeGreaterThan(3.5);
-      expect(r.top).toBeLessThan(7);
-      expect(r.drift).toBeLessThan(0.8);
+      expect(r.top).toBeGreaterThan(2.5);
+      expect(r.top).toBeLessThan(6);
+      // (off it at about the slant it came down on, not straight up; and on in the same line)
+      expect(Math.abs(r.up - r.off1), `up at ${r.up.toFixed(0)}°, down at ${r.off1.toFixed(0)}°`).toBeLessThan(18);
+      expect(r.on).toBeGreaterThan(0.99);
+      expect(r.drift).toBeGreaterThan(4);
     }
   });
 
