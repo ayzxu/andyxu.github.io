@@ -14,7 +14,8 @@
 
 import { Act, people, type Person } from './crowdSim';
 import { HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, FORE, limb, poseOf, type Pose } from './crowdPose';
-import { WAIST } from './contact';
+import { WAIST, type Legs } from './contact';
+import { scrapPose } from './scrap';
 import type { Skeleton } from './humans';
 import { Part, letGo, lyingOf, push, stance, stanceOf, stepRagdoll, tumble, uprightOf, wake, type Around, type Build, type Hull, type Pole, type Ragdoll, type Stance } from './ragdoll';
 import type { PlayerState } from './runner';
@@ -182,6 +183,7 @@ function euler(out: Float64Array, i: number, rx: number, ry: number, rz: number,
 
 const pose: Pose = { legL: limb(), legR: limb(), armL: limb(), armR: limb(), nod: 0, turn: 0, lean: 0, lift: 0 };
 const start = stance();
+const fightLegs: Legs = { hx: 0, hy: 0, hz: 0, thigh: 0, shin: 0 };
 
 /** How someone's standing, as a stance: what crowdPose.ts has them doing, where Crowd.tsx draws it */
 function standing(w: Person, t: number, sk: Skeleton | null, size: number): Stance {
@@ -191,10 +193,15 @@ function standing(w: Person, t: number, sk: Skeleton | null, size: number): Stan
   w.react = Act.None;
   w.fall = 0;
   poseOf(w, t, pose, b.hip[1], sk ?? undefined);
+  // (or in the middle of a fight, however that last had them)
+  if (w.scrap) {
+    Object.assign(fightLegs, { hx: b.hip[0], hy: b.hip[1], hz: b.hip[2], thigh: b.thigh, shin: b.shin });
+    scrapPose(w, pose, 0, size, fightLegs);
+  }
   w.react = react;
   w.fall = fall;
   const q = start.turns;
-  const yaw = w.yaw + w.spin;
+  const yaw = w.yaw + w.spin + (pose.yaw ?? 0);
   euler(q, Part.Hips, pose.lean, yaw, pose.roll ?? 0, true);
   euler(q, Part.Chest, pose.bend ?? 0, pose.twist ?? 0, pose.side ?? 0, true);
   euler(q, Part.Head, pose.nod, pose.turn, 0, true);
