@@ -25,6 +25,26 @@ const l = new THREE.Vector3();
 const r = new THREE.Vector3();
 const tip = [0, 0, 0];
 
+/** how much room the other hand leaves a ball that's about to be hit (m: its own length, and a little air) */
+const AIR = 0.12;
+
+/** Your left hand off a ball your right's about to go through: pointing at it, not in it */
+function keepClear(rig: RigArms) {
+  const b = arena.clear;
+  rig.root.updateMatrixWorld(true);
+  rig.hands[0].getWorldPosition(to);
+  l.set(to.x - b.x, to.y - b.y, to.z - b.z);
+  const d = l.length();
+  const room = b.r + AIR;
+  if (d >= room) return;
+  // (out the side it's on; and down, if it's right in the middle of it)
+  l.y -= 0.02;
+  l.setLength(room);
+  to.set(b.x + l.x, b.y + l.y, b.z + l.z);
+  reachRig(rig.shoulder[0], rig.elbow[0], 1, -rig.hands[0].position.y, to, 1, ELBOWS_OUT);
+  rig.elbow[0].rotation.x = Math.min(0, rig.elbow[0].rotation.x);
+}
+
 /** `s`: you, this frame (the figure's posed there, facing `facing`) */
 export function putHands(rig: RigArms, g: Grip, s: { x: number; y: number; z: number; facing: number }, dt: number) {
   const tch = arena.touch;
@@ -54,6 +74,7 @@ export function putHands(rig: RigArms, g: Grip, s: { x: number; y: number; z: nu
   g.sx = s.x;
   g.sy = s.y;
   g.sz = s.z;
+  if (arena.clear.r > 0) keepClear(rig);
   if (g.w <= 0) return;
   // (met exactly, how much is the game's say; otherwise it's eased here)
   const w = on && tch.exact ? g.w : g.w * g.w * (3 - 2 * g.w);

@@ -33,7 +33,7 @@ afterEach(() => {
 /** A touch: whose, what with, how far the ball was off it (m) as it was made */
 type Hit = { you: boolean; how: 'forearms' | 'fingers' | 'palm' | 'wall'; gap: number; said: string };
 /** What a match came to: the touches; how much anything's speed changed from one frame to the next (m/s); your swings shown again */
-type Seen = { hits: Hit[]; hips: number[]; replays: number[] };
+type Seen = { hits: Hit[]; hips: number[]; replays: number[]; /** the least your other hand was off it, going up to hit it (m) */ other: number };
 
 /** `secs` of a match at `fps`, everyone drawn every frame */
 function play(seed: number, secs: number, fps: number): Seen {
@@ -50,7 +50,7 @@ function play(seed: number, secs: number, fps: number): Seen {
   arena.early = true;
   const bot = makeBot(x0, z0, seed, true);
   const fig = yourFigure();
-  const seen: Seen = { hits: [], hips: [], replays: [] };
+  const seen: Seen = { hits: [], hips: [], replays: [], other: 9 };
   const b3 = new THREE.Vector3();
   const hip = new THREE.Vector3();
   const was: THREE.Vector3[] = [];
@@ -85,6 +85,7 @@ function play(seed: number, secs: number, fps: number): Seen {
       was.length = 0;
       continue;
     }
+    if (arena.pose === 'spike' && arena.poseT > -0.5 && arena.poseT < 0) seen.other = Math.min(seen.other, fig.offPalm(0, b3, b.r));
     fig.rig.body.getWorldPosition(hip);
     was.push(hip.clone());
     if (was.length > 3) was.shift();
@@ -136,6 +137,8 @@ describe('the ball and the hands', () => {
         const worst = mine.filter((h) => h.gap > (h.how === 'wall' ? 0.3 : 0.25));
         expect(worst.length, say(worst)).toBe(0);
       }
+      // (and only the hand that's hitting it: the other one points, and keeps out of its way)
+      expect(Math.min(...all.map((s) => s.other))).toBeGreaterThan(0.05);
       // (your weight goes to it smoothly: a step, never a jerk)
       const hips = all.flatMap((s) => s.hips);
       expect(at(hips, 0.99)).toBeLessThan(2.4 * Math.max(1, 60 / fps));
