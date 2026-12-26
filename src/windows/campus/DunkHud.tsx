@@ -73,9 +73,10 @@ function Clock() {
 }
 
 /** The presses, coming along to the ring (px a second), and gone past it */
-const PACE = 230;
+const PACE = 250;
 function Lane() {
   const track = useRef<HTMLDivElement>(null);
+  const word = useRef<HTMLParagraphElement>(null);
   const beats = contest.beats;
   useEffect(() => {
     let frame = 0;
@@ -87,6 +88,9 @@ function Lane() {
       const all = lane();
       const pace = Math.min(PACE, el.clientWidth * 0.42);
       let next = true;
+      // (what the next of them is: over the lane, where nothing runs into it)
+      const said = all.find((b) => !b.mark)?.beat.word ?? '';
+      if (word.current && word.current.textContent !== said) word.current.textContent = said;
       all.forEach((b, i) => {
         const n = notes[i];
         if (!n) return;
@@ -102,15 +106,17 @@ function Lane() {
     return () => cancelAnimationFrame(frame);
   }, [beats]);
   return (
+    <>
+    <p className="campus-dunk-word" ref={word} aria-hidden />
     <div className="campus-dunk-lane" ref={track} aria-hidden>
       <span className="campus-dunk-ring" />
       {beats.map((b, i) => (
         <span key={i} className="campus-dunk-note" data-note data-kind={b.kind}>
           <i />
-          <b>{b.word}</b>
         </span>
       ))}
     </div>
+    </>
   );
 }
 
@@ -156,7 +162,7 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
   const some = { dunk: ALL.length, prop: propsFor(plan.dunk).length, feed: feedsFor(plan.dunk, plan.prop).length };
   const done = Object.keys(contestStats.book).length;
   return (
-    <div className="campus-panel campus-dunk-pick" role="group" aria-label="Your next dunk" onPointerDown={(e) => e.stopPropagation()}>
+    <div className="campus-panel campus-dunk-pick" data-open={open || undefined} role="group" aria-label="Your next dunk" onPointerDown={(e) => e.stopPropagation()}>
       {open && (
         <div className="campus-dunk-book">
           <header>
@@ -196,7 +202,7 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
           ))}
         </div>
       )}
-      {ROWS.map(({ what, label }, i) => (
+      {!open && ROWS.map(({ what, label }, i) => (
         <div key={what} className="campus-dunk-row" data-at={!touch && row === i ? 'yes' : undefined} data-only={some[what] < 2 || undefined}>
           <small>{label}</small>
           <button type="button" className="mac-button" aria-label={`Last ${label.toLowerCase()}`} aria-disabled={some[what] < 2 || undefined} onClick={() => nudge(what, -1)}>
@@ -214,9 +220,9 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
           </button>
         </div>
       ))}
-      <footer>
+      {!open && <footer>
         <Stars n={starsOf(plan)} />
-        <button type="button" className="mac-button" onClick={() => setOpen(!open)}>
+        <button type="button" className="mac-button" onClick={() => setOpen(true)}>
           All {ALL.length}
         </button>
         {!touch && (
@@ -236,8 +242,8 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
             {practice || go === 1 ? 'Run in' : `Go ${go}`}
           </button>
         )}
-      </footer>
-      <p>{touch ? 'Hold Run in, and let go at the green to jump' : 'Hold Space to run in, let go at the green to jump'}</p>
+      </footer>}
+      {!open && <p>{touch ? 'Hold Run in, and let go at the green to jump' : 'Hold Space to run in, let go at the green to jump'}</p>}
     </div>
   );
 }
@@ -246,8 +252,8 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
 function cue(touch: boolean): string {
   const { phase, marks } = contest;
   if (phase !== 'run' || !dunkerNow().you) return '';
-  if (!marks[0]) return touch ? 'Let go as the ring fills' : 'Let go as Jump reaches the ring';
-  return marks.some((m) => !m) ? (touch ? 'Tap as each one reaches the ring' : 'Press Space as each one reaches the ring') : '';
+  if (!marks[0]) return 'Let go as Jump reaches the ring';
+  return marks.some((m) => !m) ? (touch ? 'Tap as each reaches the ring' : 'Space as each reaches the ring') : '';
 }
 
 export function DunkHud({ touch, onPress, onLift, onAgain, onPractice, onLeave, onCursor }: Props) {
@@ -298,7 +304,7 @@ export function DunkHud({ touch, onPress, onLift, onAgain, onPractice, onLeave, 
       {phase === 'ready' && (
         <p className="campus-dunk-doing">
           {DUNKS[plan.dunk].name}
-          {p.half > 0 && <span>over {/^[A-Z][a-z]+ [a-z]/.test(p.name) && !p.name.startsWith('The') ? p.name.charAt(0).toLowerCase() + p.name.slice(1) : p.name}</span>}
+          {p.half > 0 && <span>over {p.over}</span>}
         </p>
       )}
       {banner && !replay && !over && (

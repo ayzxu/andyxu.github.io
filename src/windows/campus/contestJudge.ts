@@ -19,11 +19,15 @@ export type PropId = 'none' | 'friend' | 'three' | 'fence' | 'bike' | 'piano' | 
 export type Prop = {
   id: PropId;
   name: string;
+  /** …as in: a windmill over what */
+  over: string;
   /** what's said as it's brought on */
   about: string;
   /** how high the feet have to be over it, and how far it reaches either side of its middle, the way you come (m) */
   high: number;
   half: number;
+  /** and to the sides, across it (m) */
+  broad: number;
   /** how much harder it makes a dunk, and how new it is to see (0 … 1) */
   hard: number;
   fresh: number;
@@ -33,17 +37,17 @@ export type Prop = {
   people?: number;
 };
 export const PROPS: Prop[] = [
-  { id: 'none', name: 'Nothing', about: 'Just you and the rim.', high: 0, half: 0, hard: 0, fresh: 0 },
-  { id: 'friend', name: 'A friend', about: 'Somebody brave, standing in the lane.', high: 1.5, half: 0.22, hard: 0.9, fresh: 0.2, people: 1 },
-  { id: 'fence', name: 'The Fence', about: 'Carnegie Mellon’s own, freshly painted.', high: 1.15, half: 0.12, hard: 0.8, fresh: 0.35 },
-  { id: 'bike', name: 'A motorcycle', about: 'Parked across the lane.', high: 1.15, half: 0.36, hard: 1.3, fresh: 0.35 },
-  { id: 'three', name: 'Three friends', about: 'One behind another.', high: 1.5, half: 0.78, hard: 1.9, fresh: 0.35, people: 3 },
-  { id: 'piano', name: 'A grand piano', about: 'Borrowed from the School of Music.', high: 1.05, half: 0.78, hard: 1.7, fresh: 0.6 },
-  { id: 'six', name: 'Six people', about: 'Bent over in a row. Don’t come up short.', high: 1.0, half: 1.55, hard: 2.6, fresh: 0.55, people: 6 },
-  { id: 'bar', name: 'A high-jump bar', about: 'Set at two metres, with the mat behind it.', high: 2.0, half: 0.06, hard: 2.4, fresh: 0.6 },
-  { id: 'car', name: 'A sports car', about: 'Side on, right under the rim.', high: 1.22, half: 0.98, hard: 2.5, fresh: 0.5 },
-  { id: 'suv', name: 'An SUV', about: 'All of it. Over the roof.', high: 1.72, half: 1.0, hard: 3.3, fresh: 0.6 },
-  { id: 'sunroof', name: 'A car, a friend and the ball', about: 'Out of the sunroof, holding it up for you.', high: 1.5, half: 0.95, hard: 3.6, fresh: 0.8, gives: true, people: 1 },
+  { id: 'none', name: 'Nothing', over: '', about: 'Just you and the rim.', high: 0, half: 0, broad: 0, hard: 0, fresh: 0 },
+  { id: 'friend', name: 'A friend', over: 'a friend', about: 'Somebody brave, standing in the lane.', high: 1.5, half: 0.22, broad: 0.4, hard: 0.9, fresh: 0.2, people: 1 },
+  { id: 'fence', name: 'The Fence', over: 'the Fence', about: 'Carnegie Mellon’s own, freshly painted.', high: 1.15, half: 0.12, broad: 1.7, hard: 0.8, fresh: 0.35 },
+  { id: 'bike', name: 'A motorcycle', over: 'a motorcycle', about: 'Parked across the lane.', high: 1.15, half: 0.36, broad: 1.0, hard: 1.3, fresh: 0.35 },
+  { id: 'three', name: 'Three friends', over: 'three friends', about: 'One behind another.', high: 1.5, half: 0.78, broad: 0.4, hard: 1.9, fresh: 0.35, people: 3 },
+  { id: 'piano', name: 'A grand piano', over: 'a grand piano', about: 'Borrowed from the School of Music.', high: 1.05, half: 0.78, broad: 1.3, hard: 1.7, fresh: 0.6 },
+  { id: 'six', name: 'Six people', over: 'six people', about: 'Bent over in a row. Don’t come up short.', high: 1.0, half: 1.55, broad: 0.6, hard: 2.6, fresh: 0.55, people: 6 },
+  { id: 'bar', name: 'A high-jump bar', over: 'a two-metre bar', about: 'Set at two metres. Knees up.', high: 2.0, half: 0.06, broad: 1.7, hard: 2.4, fresh: 0.6 },
+  { id: 'car', name: 'A sports car', over: 'a sports car', about: 'Side on, right under the rim.', high: 1.22, half: 0.98, broad: 2.3, hard: 2.5, fresh: 0.5 },
+  { id: 'suv', name: 'An SUV', over: 'an SUV', about: 'All of it. Over the roof.', high: 1.72, half: 1.0, broad: 2.4, hard: 3.3, fresh: 0.6 },
+  { id: 'sunroof', name: 'A car, a friend and the ball', over: 'a car, off a friend’s hands', about: 'Out of the sunroof, holding it up for you.', high: 1.5, half: 0.95, broad: 2.3, hard: 3.6, fresh: 0.8, gives: true, people: 1 },
 ];
 export const propOf = (id: PropId): Prop => PROPS.find((p) => p.id === id) ?? PROPS[0];
 

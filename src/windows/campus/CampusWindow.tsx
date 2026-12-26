@@ -3484,8 +3484,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             // (a panel open takes the thumbs' half of the view: the stick and
             // the pad go, rather than poke out from behind it)
             <>
-              {/* (none on the Ferris wheel: it takes you round; nor sat at the chess table) */}
-              {!onFerris && !seated && (
+              {/* (none on the Ferris wheel: it takes you round; nor sat at the chess table; nor in a dunk contest: it's all the one button) */}
+              {!onFerris && !seated && !dunking && (
                 <div
                   ref={holdStick}
                   className={`campus-stick${guideMove === 'move' ? ' campus-guide-pulse' : ''}`}

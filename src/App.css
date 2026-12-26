@@ -6038,7 +6038,7 @@ button.chess-move-san.current {
 }
 
 .campus-dunk-doing[data-low] {
-  bottom: 74px;
+  bottom: 108px;
   font-size: clamp(16px, 2.4vw, 26px);
 }
 
@@ -6065,6 +6065,7 @@ button.chess-move-san.current {
   display: grid;
   gap: 4px;
   width: min(400px, 48%);
+  max-height: min(430px, calc(100% - 100px));
   box-sizing: border-box;
   padding: 10px;
 }
@@ -6076,13 +6077,34 @@ button.chess-move-san.current {
   opacity: 0.7;
 }
 
-/* (on a phone, or in a narrow window, along the bottom) */
-.is-touch .campus-dunk-pick {
+/* (on a phone, along the bottom, with room by the stars for the pad's button) */
+.is-touch .campus-panel.campus-dunk-pick {
+  z-index: 1;
   right: 0;
   bottom: 0;
   left: 0;
   width: auto;
-  padding: 8px 10px 14px;
+  max-width: none;
+  max-height: min(480px, calc(100% - 48px));
+  padding: 8px 10px 22px;
+}
+
+.campus-panel.campus-dunk-pick[data-open] {
+  z-index: 4;
+}
+
+.is-touch .campus-dunk-pick footer {
+  min-height: 68px;
+  padding-right: 100px;
+}
+
+.is-touch .campus-dunk-pick > p {
+  display: none;
+}
+
+.is-touch .campus-dunk-row:not(:first-of-type) > span i,
+.is-touch .campus-dunk-row > span em {
+  display: none;
 }
 
 .campus-dunk-row {
@@ -6140,10 +6162,6 @@ button.chess-move-san.current {
   display: none;
 }
 
-.is-touch .campus-dunk-row > span em {
-  display: inline;
-}
-
 .campus-dunk-row > span i {
   font-size: 13px;
   font-style: normal;
@@ -6182,7 +6200,7 @@ button.chess-move-san.current {
 .campus-dunk-book {
   display: grid;
   gap: 8px;
-  max-height: min(340px, 44vh);
+  min-height: 0;
   overflow-y: auto;
   padding: 2px 4px 8px;
   overscroll-behavior: contain;
@@ -6196,7 +6214,6 @@ button.chess-move-san.current {
   align-items: center;
   gap: 10px;
   padding: 4px 0;
-  background: inherit;
 }
 
 .campus-dunk-book header span {
@@ -6300,9 +6317,18 @@ button.chess-move-san.current {
   background: #7f8896;
 }
 
-.campus-dunk-note b {
-  font-size: 15px;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+.campus-dunk-word {
+  position: absolute;
+  z-index: 2;
+  bottom: 140px;
+  left: max(28px, calc(50% - 286px));
+  margin: 0;
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1.1;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
 }
 
 .campus-dunk-note[data-kind="jump"] i {
@@ -6346,7 +6372,7 @@ button.chess-move-san.current {
 }
 
 .campus-dunk-timing {
-  bottom: 146px;
+  bottom: 178px;
 }
 
 .campus-dunk-now {
@@ -6514,6 +6540,36 @@ button.chess-move-san.current {
 
 .campus-dunk-final .campus-dunk-table strong {
   font-size: 16px;
+}
+
+.is-touch .campus-dunk-lane {
+  bottom: 118px;
+}
+
+.is-touch .campus-dunk-word {
+  bottom: 186px;
+}
+
+.is-touch .campus-dunk-timing {
+  bottom: 226px;
+}
+
+.is-touch .campus-dunk-now {
+  bottom: 30px;
+  left: 16px;
+  max-width: calc(100% - 130px);
+  transform: none;
+}
+
+.is-touch .campus-dunk-cards {
+  bottom: 116px;
+}
+
+/* (clear of what's along the top of a phone) */
+@container (max-width: 560px) {
+  .is-touch .campus-dunk-bug {
+    top: 104px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

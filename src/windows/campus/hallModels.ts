@@ -9,7 +9,6 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { PAINTED, bayShapes } from './bayProps';
 import type { PropId } from './contestJudge';
 import { JUDGES } from './contestJudge';
 import { TABLE } from './contestShow';
@@ -425,17 +424,77 @@ export function buildTable(): Table {
 
 /* --- What's jumped over -------------------------------------------------------------------------------------- */
 
-function painted(k: ReturnType<typeof keeper>, shape: THREE.BufferGeometry, colour: string) {
-  const m = k.mat(new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.1 }));
-  m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', PAINTED);
-  };
-  m.customProgramCacheKey = () => 'hall-car';
-  const o = new THREE.InstancedMesh(k.geo(shape), m, 1);
-  o.setMatrixAt(0, new THREE.Matrix4());
-  o.setColorAt(0, new THREE.Color(colour));
-  o.castShadow = o.receiveShadow = true;
-  return o;
+/** A car you can stand next to: nose along +x, `high` to its roof, with a hole in that if it's a `sunroof` */
+function wagon(k: ReturnType<typeof keeper>, colour: string, high: number, long: number, sunroof = false): THREE.Group {
+  const root = new THREE.Group();
+  const paint = k.mat(new THREE.MeshPhysicalMaterial({ color: colour, roughness: 0.3, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.06 }));
+  const glass = k.mat(new THREE.MeshPhysicalMaterial({ color: '#0b0f14', roughness: 0.08, metalness: 0.1, clearcoat: 1 }));
+  const dark = k.mat(new THREE.MeshStandardMaterial({ color: '#15161a', roughness: 0.65 }));
+  const alloy = k.mat(new THREE.MeshStandardMaterial({ color: '#c9ccd2', roughness: 0.25, metalness: 0.9 }));
+  const white = k.mat(new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.4, 2.2), toneMapped: false }));
+  const red = k.mat(new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 0.06, 0.05), toneMapped: false }));
+  const h = long / 2;
+  const belt = high * 0.6;
+  const axle = [h - 0.9, -h + 0.95];
+  const R = 0.37;
+  /** cut out of a sheet, as deep as it's wide, its edges rounded over */
+  const slab = (s: THREE.Shape, wide: number, round: number) => new THREE.ExtrudeGeometry(s, { depth: wide - round * 2, bevelEnabled: true, bevelSize: round, bevelThickness: round, bevelSegments: 5, curveSegments: 20 }).translate(0, 0, -(wide - round * 2) / 2);
+  // the body, up to the windows: over the wheels in arches
+  const b = new THREE.Shape();
+  b.moveTo(-h + 0.12, 0.42);
+  for (const x of [axle[1], axle[0]]) {
+    b.lineTo(x - R - 0.08, 0.36);
+    b.absarc(x, 0.38, R + 0.08, Math.PI, 0, true);
+  }
+  b.lineTo(h - 0.14, 0.4);
+  b.quadraticCurveTo(h - 0.02, 0.5, h - 0.04, belt - 0.24);
+  b.quadraticCurveTo(h - 0.08, belt - 0.1, h - 0.42, belt - 0.05);
+  b.lineTo(h - 1.32, belt + 0.03);
+  b.lineTo(-h + 0.14, belt + 0.03);
+  b.quadraticCurveTo(-h + 0.03, belt - 0.05, -h + 0.05, 0.62);
+  b.closePath();
+  root.add(k.mesh(slab(b, 1.9, 0.09), paint));
+  // the cabin: all of it glass, narrower, with a painted roof and posts laid on it
+  const front = h - 1.32;
+  const c = new THREE.Shape();
+  c.moveTo(-h + 0.2, belt - 0.04);
+  c.lineTo(front, belt - 0.04);
+  c.quadraticCurveTo(front - 0.42, high - 0.22, front - 0.72, high - 0.09);
+  c.lineTo(-h + 0.52, high - 0.09);
+  c.quadraticCurveTo(-h + 0.3, high - 0.14, -h + 0.2, belt - 0.04);
+  root.add(k.mesh(slab(c, 1.66, 0.1), glass));
+  const r = new THREE.Shape();
+  r.moveTo(-h + 0.42, high - 0.09);
+  r.lineTo(front - 0.62, high - 0.09);
+  r.quadraticCurveTo(front - 0.86, high - 0.02, front - 1.1, high - 0.015);
+  r.lineTo(-h + 0.8, high - 0.015);
+  r.quadraticCurveTo(-h + 0.5, high - 0.02, -h + 0.42, high - 0.09);
+  root.add(k.mesh(slab(r, 1.62, 0.05), paint));
+  for (const z of [-0.825, 0.825]) {
+    for (const [x0, x1] of [[0.1, 0.13], [-h + 1.15, -h + 1.08]]) root.add(k.mesh(rod(v3(x0, belt, z), v3(x1, high - 0.09, z * 0.93), 0.035, 6), paint));
+    // the mirrors, the handles, a rail along the roof
+    root.add(k.mesh(new THREE.BoxGeometry(0.16, 0.13, 0.2), paint, front - 0.2, belt + 0.12, z * 1.24), k.mesh(new THREE.BoxGeometry(0.18, 0.025, 0.02), alloy, 0.02, belt - 0.14, z * 1.153), k.mesh(new THREE.BoxGeometry(0.18, 0.025, 0.02), alloy, -1.0, belt - 0.14, z * 1.153));
+    if (!sunroof) root.add(k.mesh(rod(v3(-h + 0.7, high + 0.035, z * 0.82), v3(front - 1.0, high + 0.035, z * 0.82), 0.016), alloy));
+    root.add(k.mesh(new THREE.BoxGeometry(long - 1.9, 0.09, 0.05), dark, 0, 0.34, z * 1.13));
+  }
+  if (sunroof) root.add(k.mesh(new THREE.BoxGeometry(0.86, 0.012, 0.84), dark, -0.12, high + 0.038, 0), k.mesh(new THREE.BoxGeometry(0.5, 0.02, 0.84), glass, -0.82, high + 0.052, 0));
+  // the grille and the lamps, front and back
+  root.add(k.mesh(new THREE.BoxGeometry(0.05, 0.22, 1.05), dark, h - 0.0, 0.68, 0), k.mesh(new THREE.BoxGeometry(0.06, 0.1, 1.6), dark, h - 0.03, 0.46, 0));
+  for (const z of [-0.7, 0.7]) root.add(k.mesh(new THREE.BoxGeometry(0.05, 0.07, 0.36), white, h - 0.005, belt - 0.21, z), k.mesh(new THREE.BoxGeometry(0.05, 0.16, 0.24), red, -h - 0.0, belt - 0.16, z));
+  root.add(k.mesh(new THREE.BoxGeometry(0.05, 0.02, 1.2), red, -h - 0.002, belt - 0.1, 0));
+  // the wheels
+  const tyre = k.geo(new THREE.CylinderGeometry(R, R, 0.24, 32).rotateX(Math.PI / 2));
+  const rimG = k.geo(mergeGeometries([new THREE.TorusGeometry(R * 0.68, 0.022, 8, 32), new THREE.CylinderGeometry(0.06, 0.06, 0.05, 16).rotateX(Math.PI / 2), ...Array.from({ length: 5 }, (_, i) => new THREE.BoxGeometry(R * 0.66, 0.06, 0.035).translate(R * 0.34, 0, 0).rotateZ((i / 5) * Math.PI * 2))]));
+  for (const x of axle)
+    for (const z of [-1, 1]) {
+      const t = new THREE.Mesh(tyre, dark);
+      t.position.set(x, R, z * 0.82);
+      const w = new THREE.Mesh(rimG, alloy);
+      w.position.set(x, R, z * 0.945);
+      t.castShadow = w.castShadow = true;
+      root.add(t, w);
+    }
+  return root;
 }
 
 /** Carnegie Mellon's Fence, or enough of it to jump */
@@ -533,7 +592,6 @@ function bar(k: ReturnType<typeof keeper>): THREE.Group {
 export function buildProps(): Built<{ show: (id: PropId) => void; bar: THREE.Object3D }> {
   const k = keeper();
   const root = new THREE.Group();
-  const shapes = bayShapes();
   const made: Partial<Record<PropId, THREE.Object3D>> = {};
   const rides: { dispose: () => void }[] = [];
   const add = (id: PropId, o: THREE.Object3D) => {
@@ -556,9 +614,8 @@ export function buildProps(): Built<{ show: (id: PropId) => void; bar: THREE.Obj
   };
   add('bike', parked('sport'));
   add('car', parked('razorbill'));
-  add('suv', painted(k, shapes.suv, '#dfe3e8'));
-  add('sunroof', painted(k, shapes.sedan, '#f2c14a'));
-  for (const [id, g] of Object.entries(shapes)) if (id !== 'suv' && id !== 'sedan') g.dispose();
+  add('suv', wagon(k, '#dfe3e8', 1.72, 4.7));
+  add('sunroof', wagon(k, '#f2a81a', 1.48, 4.4, true));
   let shown: PropId = 'none';
   return {
     root,

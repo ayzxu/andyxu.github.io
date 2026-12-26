@@ -2040,6 +2040,18 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       rig.neck.rotation.x = f.nod;
       break;
     }
+    case 'duck': {
+      // (still but for a breath, and a glance up)
+      const b = 0.02 * Math.sin(t * 2.2);
+      rig.spine.rotation.x += 1.12 + b;
+      rig.neck.rotation.x = 0.42 - 0.2 * Math.max(0, Math.sin(t * 0.9)) ** 6;
+      for (const i of [L, R]) {
+        leg(i, -0.5, 0.62, -0.12, 1);
+        set(i, -0.86 - b, (i === L ? 1 : -1) * 0.12, -0.42);
+      }
+      ground = 1;
+      break;
+    }
     case 'rue': {
       // hands on the head, elbows out, looking at the ground
       const k = smooth(0, 0.35, t);

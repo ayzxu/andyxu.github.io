@@ -27,8 +27,8 @@ export type Scene = {
   /** how far into the run (0 … 1 at the mark), and into the air (0 … 1 as it goes down; past it after) */
   run: number;
   up: number;
-  /** what's being jumped: how far out its far side is (m) */
-  far: number;
+  /** what's being jumped: how far to either side of the run it reaches (m) */
+  broad: number;
 };
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
@@ -77,10 +77,11 @@ export function shotOn(c: Scene): Shot {
     case 'go': {
       // beside them as they come, holding them and the rim both; then in, and down, and looking up at it
       const air = ease(c.up / 0.55);
-      const half = (Math.max(u, 1.2) + 1.5) / 2;
-      const side = lerp(lerp(8.6, 6.6, c.run), 5.1, air) * lerp(1, 1.25, tall);
-      const mid = lerp((u - 0.9) / 2, 1.25, air * 0.7);
-      const at = on(mid + lerp(1.0, 0.7, air), -side, lerp(1.75, 1.5, Math.max(air, c.run * 0.5)));
+      const half = (Math.max(u, 1.2) + 2.1) / 2;
+      // (and never with a car right in front of it)
+      const side = Math.max(lerp(lerp(8.6, 6.6, c.run), 5.1, air), c.broad + 4.3) * lerp(1, 1.25, tall);
+      const mid = Math.max(0.5, (u - 0.8) / 2);
+      const at = on(mid + lerp(0.8, 0.5, air), -side, lerp(1.75, 1.5, Math.max(air, c.run * 0.5)));
       const fov = clamp(wide(half + 0.5, side, aspect), 30, 66);
       const up = clamp(2 * Math.atan(Math.tan((fov * Math.PI) / 360)) * (180 / Math.PI), 30, 66);
       return { at, look: on(mid, 0, lerp(1.6, lerp(1.8, 1.85 + wy * 0.26, air), Math.max(air, c.run * 0.4))), fov: lerp(up, Math.max(39, up * 0.96), air) };
@@ -117,7 +118,7 @@ export function shotOn(c: Scene): Shot {
     }
     case 'again floor': {
       // sat on the baseline with the photographers
-      return { at: on(-1.15, 2.3 * room, 0.42), look: on(lerp(u, 0.3, 0.45), 0, clamp(wy + 1.25, 1.2, 2.8)), fov: lerp(58, 50, ease(c.up)) };
+      return { at: on(-1.7, 3.5 * room, 0.62), look: on(lerp(u, 0.35, 0.5), 0, clamp(wy + 0.85, 1.1, 2.35)), fov: lerp(50, 44, ease(c.up)) };
     }
     case 'again glass':
       // over the top of the board, looking down their throat

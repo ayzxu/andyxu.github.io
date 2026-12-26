@@ -54,6 +54,8 @@ export type ArenaPose =
   | 'save'
   | 'soar'
   | 'rue'
+  /** bent double, the hands on the knees and the head well down: somebody's coming over (the dunk contest) */
+  | 'duck'
   /** and the rest of how a footballer carries on (celebrate.ts) */
   | Party;
 

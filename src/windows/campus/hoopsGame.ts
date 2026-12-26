@@ -32,8 +32,8 @@
    the court alike, and the camera pushes in on the rim; it stays slow as
    the ball's hammered through, then picks back up.
 
-   Dunks come in styles (dunks.ts): a power slam, a tomahawk, a reverse,
-   rock the cradle, a windmill, a 360, between the legs, a front flip. Each
+   Dunks come in styles (dunks.ts), fifty of them: a power slam, a tomahawk,
+   a windmill, and on through eastbays and underboths to a 720. Each
    dunker has a package of them (yours you pick, theirs are dealt), and the
    one that goes down suits the take-off. After it they may hang on the
    rim a moment (you do if you're still holding F/Shoot) and drop.

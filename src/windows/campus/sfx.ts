@@ -130,7 +130,7 @@ export type SfxKind =
 export const YELLS = ['hey', 'whoa', 'ow', 'aah'] as const;
 export type YellWord = (typeof YELLS)[number];
 
-export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number; word?: YellWord; voice?: number };
+export type SfxEvent = { kind: SfxKind; x: number; y: number; z: number; power: number; word?: YellWord; voice?: number; /** made in a hall you're in (the dunk contest): what's outside isn't heard there */ inside?: boolean };
 
 /** Waiting to be heard; Sound.tsx empties it every frame (and it's capped,
     so nothing piles up while the sound is off) */
@@ -139,6 +139,12 @@ export const sfxQueue: SfxEvent[] = [];
 export function sfx(kind: SfxKind, x: number, y: number, z: number, power = 1, more?: { word?: YellWord; voice?: number }) {
   if (sfxQueue.length < 48) sfxQueue.push(more ? { kind, x, y, z, power, ...more } : { kind, x, y, z, power });
 }
+/** …in the hall you're in */
+export function sfxInside(kind: SfxKind, x: number, y: number, z: number, power = 1) {
+  if (sfxQueue.length < 48) sfxQueue.push({ kind, x, y, z, power, inside: true });
+}
+/** what your own feet do goes with you, wherever you are */
+export const YOUR_FEET = new Set<SfxKind>(['step', 'squeak']);
 
 /** Sneakers on a court: how hard a squeak moving at (lagX, lagZ) a moment
     ago and (vx, vz) now makes, 0 for none. Only a real cut or a stop from a

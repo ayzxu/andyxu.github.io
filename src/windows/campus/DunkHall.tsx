@@ -385,7 +385,7 @@ function Inside({ hall, full, gloss, still }: Props & { hall: Hall }) {
     const truss = new THREE.MeshStandardMaterial({ color: '#1c1e25', roughness: 0.5, metalness: 0.6 });
     bits.push(lamp, truss);
     const cone = new THREE.CylinderGeometry(0.14, 1.5, 1, 28, 1, true).translate(0, -0.5, 0);
-    const disc = new THREE.CircleGeometry(0.17, 20).rotateX(Math.PI / 2);
+    const disc = new THREE.CircleGeometry(0.165, 20).rotateX(Math.PI / 2).translate(0, -0.045, 0);
     const can = new THREE.CylinderGeometry(0.2, 0.17, 0.42, 14).translate(0, 0.18, 0);
     bits.push(cone, disc, can);
     const spots = Array.from({ length: BEAMS }, (_, i) => {

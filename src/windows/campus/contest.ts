@@ -30,7 +30,7 @@ import { BENCH, shotOn, TABLE, type Scene, type View } from './contestShow';
 import { CONTACT, DUNKS, type DunkId } from './dunks';
 import { hooked } from './dunkRig';
 import { moveOf } from './dunkMoves';
-import { sfx } from './sfx';
+import { sfxInside as sfx } from './sfx';
 import { sim } from './sim';
 import { clearStands, erupt, stands, stepStands } from './stands';
 import type { Hoop } from './venues';
@@ -221,19 +221,15 @@ const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length) % a
 /** This go at it, and what's not anybody else's business */
 const now = {
   at: null as Attempt | null,
-  /** seconds into the run (the world's), and how fast it's going */
+  /** seconds into the run (the world's) */
   clock: 0,
-  rate: 1,
-  /** the button's been let go of since the run started; and is down */
-  freed: false,
+  /** the button was down last frame */
   held: false,
   /** theirs: how far off each press is, and which goes wrong */
   off: [] as number[],
   miss: -1,
-  /** the pick's own clock's running */
+  /** what the judges have to go on */
   performed: null as Performed | null,
-  /** what's been heard already */
-  heard: 0,
   cardT: 0,
   viewT: 0,
   /** the cuts of it being shown again: which, and how far in */
@@ -245,8 +241,8 @@ const now = {
   /** where they ended up */
   spot: null as Moment | null,
   size: 1,
+  /** how worked up everyone is about it (0 … 1) */
   hyped: 0,
-  puppetYaw: 0,
 };
 
 export const theirSize = (r: Rival) => (r.look.build === 'f' ? 0.9 : 1);
@@ -341,7 +337,7 @@ function setUp() {
   if (d.rival && contest.phase !== 'pick') contest.plan = chooses(d.rival, contest.seen, { final: contest.round > 1, need: needed() ?? undefined, go: contest.go, last: contest.go > 1 ? contest.plan : undefined });
   else contest.plan = possible(contest.plan);
   now.at = attempt(contest.plan, hall, d.you ? now.size : theirSize(d.rival!), Math.random() < 0.5 ? 1 : -1);
-  Object.assign(now, { clock: 0, rate: 1, freed: false, heard: 0, spot: null, mood: 'none', moodT: 0 });
+  Object.assign(now, { clock: 0, spot: null, mood: 'none', moodT: 0 });
   contest.beats = beatsOf(now.at);
   contest.marks = contest.beats.map(() => null);
   contest.made = false;
@@ -421,6 +417,12 @@ export function stepContest(real: number, inp: ContestYou) {
       break;
     case 'run':
       rate = stepRun(real, inp, d);
+      // (theirs, if you'd sooner not watch: straight on to how it came out)
+      if (skip && !d.you) {
+        for (let i = 0; i < 900 && contest.phase === 'run'; i++) stepRun(0.03, { press: false, hold: false }, d);
+        rate = 1;
+        arena.cut = true;
+      }
       break;
     case 'after':
       rate = now.at ? rateAt(now.at, now.clock) : 1;
@@ -445,7 +447,7 @@ export function stepContest(real: number, inp: ContestYou) {
   }
   if (!contest.on) return;
   now.held = inp.hold;
-  now.rate = sim.rate = rate;
+  sim.rate = rate;
   place(real);
   stepStands(real, mood());
   noises(real * rate);
@@ -520,7 +522,6 @@ const best = (d: Dunker) => Math.max(0, ...d.scores.flat());
 function run(inp: ContestYou) {
   if (!now.at) setUp();
   now.clock = 0;
-  now.freed = !inp.hold;
   now.held = inp.hold;
   const d = dunkerNow();
   if (d.rival) {
@@ -537,6 +538,7 @@ function run(inp: ContestYou) {
 function mark(i: number, off: number, grade: Grade) {
   contest.marks[i] = { grade, off };
   if (dunkerNow().you) contest.timing = { text: GRADE_WORD[grade] + (grade === 'near' || grade === 'off' ? (off < 0 ? ': early' : ': late') : ''), tone: grade === 'perfect' ? 'big' : grade === 'good' ? 'good' : grade === 'near' ? 'info' : 'bad', id: ++saidId };
+  if (dunkerNow().you && i > 0) sfx(grade === 'perfect' ? 'chime' : grade === 'miss' ? 'bump' : 'flick', arena.cam.x, arena.cam.y, arena.cam.z, grade === 'perfect' ? 0.3 : 0.5);
   changed();
 }
 const gradeOf = (off: number): Grade => {
@@ -776,7 +778,7 @@ function stepCards(real: number, skip: boolean) {
       if (score > contestStats.best) {
         contestStats.best = score;
         const p = propOf(contest.plan.prop);
-        contestStats.bestWas = DUNKS[contest.plan.dunk].name + (p.half ? ` over ${p.name.replace(/^(A|An|The|Three|Six) /, (w) => w.toLowerCase())}` : '');
+        contestStats.bestWas = DUNKS[contest.plan.dunk].name + (p.half ? ` over ${p.over}` : '');
       }
       saveStats();
     }
@@ -804,7 +806,7 @@ function mood() {
   return { tense: 0, swell: 0, chant: p === 'over' ? 1 : 0.7, jeer: 0 };
 }
 
-const scene: Scene = { view: 'sweep', t: 0, aspect: 1.6, angle: 0, who: [0, 0, 0], way: [0, 1], ball: [0, 0, 0], run: 0, up: 0, far: 0 };
+const scene: Scene = { view: 'sweep', t: 0, aspect: 1.6, angle: 0, who: [0, 0, 0], way: [0, 1], ball: [0, 0, 0], run: 0, up: 0, broad: 0 };
 
 function viewNow(): View {
   const a = now.at;
@@ -926,7 +928,6 @@ function place(dt: number) {
   }
   if (arena.pose !== pose) arena.pose = pose;
   arena.poseT = poseT;
-  now.puppetYaw = arena.puppet!.facing;
 
   /* everyone else */
   for (const w of stage.cast) {
@@ -976,7 +977,7 @@ function place(dt: number) {
       w.facing = many > 3 ? out + Math.PI / 2 : out;
       const coming = phase === 'run' && now.clock > a.due - 0.9;
       const past = phase === 'after' || (a.off !== null && now.clock > slamTime(a) + 0.1);
-      w.pose = past && contest.made ? 'cheer' : many > 3 || coming || phase === 'replay' ? 'slump' : 'none';
+      w.pose = past && contest.made ? 'cheer' : many > 3 || coming || phase === 'replay' ? 'duck' : 'none';
       w.poseT = contest.t + w.n * 0.4;
       if (p.gives) {
         // up through the roof, the ball held up
@@ -1020,7 +1021,7 @@ function place(dt: number) {
     scene.angle = Math.atan2(s, d);
     scene.run = clamp(now.clock / a.due, 0, 1);
     scene.up = a.off === null ? 0 : (now.clock - a.off) / (a.flight!.T * CONTACT);
-    scene.far = p.half ? propAt(p) + p.half : 0;
+    scene.broad = p.broad;
   }
   const [ws, wd] = inHall(hall, who.x, who.z);
   scene.who = [ws, who.y - hall.y, wd];

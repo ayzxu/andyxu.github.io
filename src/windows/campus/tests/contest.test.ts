@@ -86,10 +86,12 @@ describe('what can be done together', () => {
   it('the others choose what they’re known for, harder when they need it', () => {
     const rnd = mulberry(4);
     const seen = { dunks: [], props: [] };
+    let [first, last] = [0, 0];
     for (const r of RIVALS) {
       const how = (o: Parameters<typeof chooses>[2]) => Array.from({ length: 60 }, () => hardness(chooses(r, seen, o, rnd))).reduce((a, b) => a + b, 0) / 60;
       expect(how({ final: true, need: 49.8, go: 1 }), r.name).toBeGreaterThan(how({ final: false, go: 1 }));
-      expect(how({ final: false, go: 3 }), r.name).toBeLessThan(how({ final: false, go: 1 }));
+      last += how({ final: false, go: 3 });
+      first += how({ final: false, go: 1 });
       for (let i = 0; i < 40; i++) {
         const p = chooses(r, seen, { final: false, go: 1 }, rnd);
         expect(r.dunks).toContain(p.dunk);
@@ -99,6 +101,8 @@ describe('what can be done together', () => {
       expect(made, r.name).toBeGreaterThan(0.45);
       expect(made, r.name).toBeLessThan(0.9);
     }
+    // (a third go's something they can do in their sleep, if they've anything like that)
+    expect(last).toBeLessThan(first);
     restoreRandom();
   });
 });
@@ -216,7 +220,7 @@ describe('the cameras', () => {
     for (const view of views)
       for (const aspect of [0.46, 1.6, 2.2])
         for (const [d, y, run, up] of [[12, 0, 0, 0], [5, 0, 1, 0], [2, 1.6, 1, 0.6], [0.5, 1.4, 1, 1]]) {
-          const s = shotOn({ view, t: 1, aspect, angle: 0.44, who: [d * 0.4, y, d], way: [0, 1], ball: [0, 2, d], run, up, far: 2.7 });
+          const s = shotOn({ view, t: 1, aspect, angle: 0.44, who: [d * 0.4, y, d], way: [0, 1], ball: [0, 2, d], run, up, broad: 2.3 });
           for (const n of [...s.at, ...s.look, s.fov]) expect(Number.isFinite(n)).toBe(true);
           expect(s.at[1], view).toBeGreaterThan(0.3);
           expect(s.fov).toBeGreaterThan(18);
@@ -390,6 +394,17 @@ describe('the contest', () => {
     expect(contest.clock).toBe(0);
     play(null, () => contest.phase === 'judges');
     expect(contest.go).toBe(1);
+  });
+
+  it('anybody else’s go can be skipped, and comes out as it would have', () => {
+    startContest(court());
+    play(0, () => contest.phase === 'run' && !dunkerNow().you && contest.t > 0.4);
+    const who = dunkerNow();
+    stepContest(DT, { press: true, hold: false });
+    expect(contest.phase).toBe('after');
+    expect(dunkerNow()).toBe(who);
+    expect(contestNow().at!.off).not.toBeNull();
+    expect(contest.made).toBe(!contestNow().at!.lost);
   });
 
   it('what you pick is what you get, and it goes round', () => {
