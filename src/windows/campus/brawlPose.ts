@@ -8,6 +8,10 @@
    cross the back heel lifts; and for the kick you coil, plant, open out side
    on, lean right back from it, and carry on all the way round.
 
+   Then the spinning ones. A drawing's held while the whole of you goes round
+   (SPINS), or right over backwards (FLIPS): a sweep down by the grass, a kick
+   going round and round on the way forward, a fist going up with you turning after it.
+
    There's nothing here about getting from one to the next: that's
    fightBody.ts, which is told where to be and gets there as a body does. The
    sooner it's to be there, the higher the number beside it. */
@@ -16,7 +20,8 @@ import type * as THREE from 'three';
 import { FightBody, J, CHANNELS, type Drawing, type Place } from './fightBody';
 import { HIP_Y, type Rig } from './runner';
 
-export type Blow = 'jab' | 'cross' | 'kick' | 'air';
+/** One after another on your feet; what the third can be instead; up off them; and in the air, by which way you're holding (none, toward, away, up, and down onto somebody) */
+export type Blow = 'jab' | 'cross' | 'kick' | 'whirl' | 'sweep' | 'rise' | 'nair' | 'fair' | 'bair' | 'uair' | 'dair';
 
 type Said = {
   /** ahead and left of the middle of you, the left foot and the right (m) */
@@ -75,6 +80,23 @@ const LANDED = drawn({ feet: [0.12, 0.12, -0.2, -0.15], low: 0.12, waist: [0.2, 
 /** Theirs, about to be thrown: the shoulder drawn right back, for you to see */
 export const WOUND = drawn({ feet: [0.16, 0.12, -0.27, -0.15], low: 0.13, waist: [-0.06, -0.8, -0.08], armL: [-1.15, 0.45, -1.3], armR: [0.45, -0.75, -1.9], head: [0.06, 1.05], turn: -0.75, heel: 0 });
 const FLY_IN = drawn({ feet: STOOD, low: 0, waist: [0.18, 0.15, 0], armL: [-0.75, 0.4, -1.5], armR: [0.1, -0.55, -1.2], tip: -0.1, legL: [-0.7, 0.1, 1.6, 0.4], legR: [-1.1, -0.1, 1.8, 0.2] });
+/** Round and round, one leg straight out: in the air, or on your way along just off the ground */
+const HELICOPTER = drawn({ feet: STOOD, low: 0, waist: [0.08, 0.1, -0.25], armL: [-0.25, 1.25, -0.45], armR: [-0.2, -1.05, -0.5], head: [0.05, 0.3], roll: -0.2, legL: [-0.55, 0.14, 1.35, 0.4], legR: [-0.25, -1.4, 0.05, 0.5] });
+const WHIRL = drawn({ feet: STOOD, low: 0, waist: [0.05, 0.15, -0.3], armL: [-0.35, 1.1, -0.8], armR: [-0.25, -0.95, -0.9], head: [0.05, 0.35], roll: -0.22, legL: [-0.1, 0.06, 0.35, 0.5], legR: [-0.15, -1.5, 0.03, 0.5] });
+/** Right down, the one leg folded under you and the other round just over the grass */
+const SWEPT = drawn({ feet: [0.02, 0.04, 0.1, -0.3], low: 0.4, waist: [0.55, 0.25, 0.15], armL: [-0.7, 0.95, -0.7], armR: [-0.75, -0.7, -0.35], head: [-0.2, 0.2], legR: [-0.45, -1.02, 0.04, 0.35] });
+const DUCKED = drawn({ feet: [0.08, 0.1, -0.12, -0.14], low: 0.3, waist: [0.45, -0.55, 0], armL: [-0.8, 0.35, -1.7], armR: [-0.05, -0.45, -2.0], head: [-0.1, 0.5], turn: -0.5, heel: 0.4 });
+/** Up off the ground behind your own fist */
+const RISING = drawn({ feet: STOOD, low: 0, waist: [-0.12, 0.35, 0.05], armL: [-0.35, 0.5, -1.5], armR: [-2.95, -0.1, -0.12], head: [-0.45, 0.1], legL: [-1.25, 0.1, 1.75, 0.3], legR: [0.12, -0.06, 0.18, 0.7] });
+/** Kicked out behind you, looking back along it */
+const DRAWN_UP = drawn({ feet: STOOD, low: 0, waist: [0.5, -0.35, 0], armL: [-0.9, 0.35, -1.5], armR: [-0.7, -0.45, -1.6], head: [0.05, -0.8], tip: 0.25, legL: [-0.9, 0.1, 1.7, 0.4], legR: [-1.25, -0.1, 2.0, 0.2] });
+const BEHIND = drawn({ feet: STOOD, low: 0, waist: [-0.2, -0.45, 0], armL: [-1.35, 0.5, -0.5], armR: [-0.9, -0.75, -0.7], head: [-0.15, -1.05], tip: 0.78, legL: [-1.0, 0.12, 1.75, 0.4], legR: [0.84, -0.1, 0.03, -0.35] });
+/** Tucked, to go over backwards; and a leg flung up over your head on the way */
+const TUCKED = drawn({ feet: STOOD, low: 0, waist: [0.45, 0, 0], armL: [-0.8, 0.4, -1.4], armR: [-0.8, -0.4, -1.4], head: [0.2, 0], legL: [-1.5, 0.12, 1.9, 0.3], legR: [-1.4, -0.12, 1.8, 0.3] });
+const OVERHEAD = drawn({ feet: STOOD, low: 0, waist: [0.05, 0, 0], armL: [-0.3, 0.95, -0.4], armR: [-0.3, -0.95, -0.4], head: [-0.3, 0], legL: [-0.7, 0.12, 1.5, 0.4], legR: [-1.62, -0.05, 0.04, 0.5] });
+/** Knees up, and both feet down onto whoever's there */
+const PERCHED = drawn({ feet: STOOD, low: 0, waist: [0.35, 0, 0], armL: [-1.6, 0.7, -0.8], armR: [-1.6, -0.7, -0.8], head: [0.45, 0], legL: [-1.55, 0.12, 2.1, 0.2], legR: [-1.55, -0.12, 2.1, 0.2] });
+const STAMPED = drawn({ feet: STOOD, low: 0, waist: [0.08, 0, 0], armL: [-2.5, 0.6, -0.4], armR: [-2.5, -0.6, -0.4], head: [0.5, 0], legL: [-0.12, 0.06, 0.05, 0.15], legR: [-0.12, -0.06, 0.05, 0.15] });
 const FLYING = drawn({ feet: STOOD, low: 0, waist: [0.12, 0.45, 0], armL: [-0.9, 0.55, -1.2], armR: [0.7, -0.55, -0.55], head: [0.16, -0.2], tip: -0.4, legL: [-0.75, 0.16, 2.05, 0.6], legR: [-1.6, -0.03, 0.04, 0.3] });
 
 /** Hit: the head's gone first, one way or the other, and the shoulders after it, the hands come open; and hit hard, further */
@@ -92,7 +114,34 @@ const KEYS: Record<Blow, readonly Key[]> = {
   jab: [[0, JAB, 40], [0.17, GUARD, 15]],
   cross: [[0, LOAD, 30], [0.065, CROSS, 36], [0.25, GUARD, 13]],
   kick: [[0, COIL, 22], [0.12, CHAMBER, 27], [0.2, KICK, 34], [0.44, ROUND, 13], [0.6, LANDED, 12]],
-  air: [[0, FLY_IN, 34], [0.05, FLYING, 32], [0.4, FLY_IN, 14]],
+  whirl: [[0, COIL, 24], [0.1, WHIRL, 26], [0.74, LANDED, 13]],
+  sweep: [[0, DUCKED, 28], [0.09, SWEPT, 32], [0.5, DUCKED, 14], [0.64, GUARD, 12]],
+  rise: [[0, DUCKED, 30], [0.1, RISING, 34], [0.52, TUCKED, 10]],
+  nair: [[0, HELICOPTER, 30], [0.46, TUCKED, 12]],
+  fair: [[0, FLY_IN, 34], [0.05, FLYING, 32], [0.4, FLY_IN, 14]],
+  bair: [[0, DRAWN_UP, 34], [0.07, BEHIND, 34], [0.34, TUCKED, 12]],
+  uair: [[0, TUCKED, 34], [0.05, OVERHEAD, 32], [0.24, TUCKED, 22], [0.44, FLY_IN, 14]],
+  dair: [[0, PERCHED, 34], [0.09, STAMPED, 38], [0.34, FLY_IN, 13]],
+};
+const TAU = Math.PI * 2;
+/** From nothing to all of it, between `a` and `b`, gathering and easing off at either end */
+const over = (a: number, b: number, t: number) => {
+  const u = Math.max(0, Math.min(1, (t - a) / (b - a)));
+  const e = 0.2;
+  // (at one pace, but for the first and last fifth)
+  const v = 1 / (1 - e);
+  return u < e ? (v * u * u) / (2 * e) : u > 1 - e ? 1 - (v * (1 - u) * (1 - u)) / (2 * e) : v * (u - e / 2);
+};
+/** How far round (rad, + to the left) each of these has all of you, `t` into it; and how far over (− backwards) */
+const SPINS: Partial<Record<Blow, (t: number) => number>> = {
+  // (whole turns: you end up facing the way you were)
+  whirl: (t) => 2 * TAU * over(0.05, 0.74, t),
+  sweep: (t) => TAU * over(0.08, 0.5, t),
+  rise: (t) => TAU * over(0.09, 0.52, t),
+  nair: (t) => TAU * over(0, 0.42, t),
+};
+const FLIPS: Partial<Record<Blow, (t: number) => number>> = {
+  uair: (t) => -TAU * over(0.02, 0.46, t),
 };
 /** Hands up, and nothing going on (per second) */
 export const SETTLED = 11;
@@ -104,9 +153,19 @@ export function during(blow: Blow, t: number): { as: Drawing; quick: number } {
   while (i > 0 && keys[i][0] > t) i--;
   said.as = keys[i][1];
   said.quick = keys[i][2];
+  const spin = SPINS[blow];
+  const flip = FLIPS[blow];
+  if (spin || flip) {
+    turned.j.set(said.as.j);
+    turned.feet = said.as.feet;
+    if (spin) turned.j[J.Turn] += spin(t);
+    if (flip) turned.j[J.Tip] += flip(t);
+    said.as = turned;
+  }
   return said;
 }
-const said = { as: GUARD, quick: SETTLED };
+const turned: { j: Float64Array; feet: Drawing['feet'] } = { j: new Float64Array(CHANNELS), feet: STOOD };
+const said: { as: Drawing; quick: number } = { as: GUARD, quick: SETTLED };
 
 /* --- On the scene's figure ---------------------------------------------------------------------- */
 
@@ -205,7 +264,9 @@ export class RigFight {
     const own = look === look;
     const up = own ? look * 0.5 + 0.2 * (1 - Math.min(1, Math.max(0, a[J.Kick]))) : 0;
     const set = (o: THREE.Object3D, rx: number, ry: number, rz: number) => o.rotation.set(mix(o.rotation.x, rx, w), mix(o.rotation.y, ry, w), mix(o.rotation.z, rz, w));
-    set(rig.spine, a[J.Bend] - (own ? look * 0.35 : 0), a[J.Twist], a[J.Side]);
+    // (nor bent right over, in your own eyes: there's no head on you to look past, only your collar. And going round, what's back for you is into the view)
+    const facing = Math.cos(a[J.Turn]);
+    set(rig.spine, own ? (Math.min(0.16, a[J.Bend]) - look * 0.35) * facing + 0.15 * (1 - facing) : a[J.Bend], a[J.Twist], own ? a[J.Side] * Math.max(0, facing) : a[J.Side]);
     set(rig.neck, a[J.Nod], a[J.Look], 0);
     // (in your own eyes, a hand that's up by your chin would be up your nose: out to where you can see it)
     const hand = (i: 0 | 1, x: J, o: J, e: J) => {
@@ -232,8 +293,9 @@ export class RigFight {
     const r = this.root;
     // (letting go, back round the short way)
     r.turn = (to ? a[J.Turn] : wrap(a[J.Turn])) * w;
-    r.tip = a[J.Tip] * w;
-    r.roll = a[J.Roll] * w;
+    // (in your own eyes you aren't thrown right over with it: back a bit, and your foot comes up past you)
+    r.tip = own ? -0.4 * (1 - Math.cos(a[J.Tip])) * w : (to ? a[J.Tip] : wrap(a[J.Tip])) * w;
+    r.roll = a[J.Roll] * w * (own ? Math.max(0, facing) : 1);
     return r;
   }
 }

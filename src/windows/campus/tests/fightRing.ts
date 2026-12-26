@@ -1,5 +1,5 @@
 /* A fight on open grass, the way the scene runs one: you (standing there, or hitting back) and up to three people. */
-import { askBlow, brawl, brawlPush, endBrawl, stepBrawl } from '../brawl';
+import { askBlow, brawl, brawlPush, endBrawl, pull, stepBrawl } from '../brawl';
 import { Act, people, populate, stepCrowd, type Person } from '../crowdSim';
 import { clearFalls, lookAround, stepFalls } from '../falls';
 import { initialPlayer, type PlayerState } from '../runner';
@@ -46,15 +46,26 @@ let clock = 0;
 /** A frame of it */
 export function frame(s: PlayerState, able = true) {
   clock += DT;
-  if (!brawl.on) s.facing = s.yaw;
+  if (!brawl.on && !s.airborne) s.facing = s.yaw;
+  else if (brawl.on) s.facing += wrap(brawl.face - s.facing) * 0.25;
   stepBrawl(s, DT, able && !s.thrown);
   if (s.thrown) stepThrown(s, DT, (x, z, q) => lookAround(x, z, q, null), (x, z, y) => isFree(x, z, 0.38, y), true);
-  else {
+  else if (s.airborne) {
+    s.vy -= 20 * pull() * DT;
+    s.y += s.vy * DT * (brawl.on ? brawl.rate : 1);
+    s.x += s.vx * DT;
+    s.z += s.vz * DT;
+    const floor = groundAt(s.x, s.z);
+    if (s.y <= floor) Object.assign(s, { y: floor, vy: 0, vx: 0, vz: 0, airborne: false });
+  } else {
     const p = brawlPush();
     if (p) {
       s.x += p.vx * DT;
       s.z += p.vz * DT;
     }
+    // (nothing else has wanted it: a jump's a jump)
+    if (s.jump) Object.assign(s, { airborne: true, vy: 6.3 });
+    s.jump = false;
   }
   stepCrowd(DT, s, () => false);
   stepFalls(DT, clock, s, () => ({ sk: null, size: 1 }));
