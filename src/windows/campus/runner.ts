@@ -214,7 +214,7 @@ export type Rig = {
   hands: THREE.Object3D[];
   /** how far each wrist's snapped over (+) or laid back (−), rad: this frame's, from the pose */
   wrist: [number, number];
-  /** how far each hand's closed: 0 as it hangs … 1 a fist (this frame's, from the pose) */
+  /** whether each hand's closed (1): fists.ts is drawn in its place (this frame's, from the pose) */
   fist: [number, number];
   pack: THREE.Object3D[];
   /** the straps over the shoulders, the backpack's or the jetpack's */
@@ -2279,7 +2279,7 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
 }
 
 const wristAt = new THREE.Matrix4();
-const fistOf = new THREE.Vector3();
+const TUCKED = new THREE.Vector3(0.45, 0.2, 0.45);
 
 /** Pose the figure in `row` of a crowd from the rig as it stands (once
     rig.root's matrices are up to date) */
@@ -2296,8 +2296,8 @@ export function poseFigure(rig: Rig, rest: FigureRest, human: HumanCrowd, row: n
     // the hands go with the forearms, but for the wrist
     const at = rest.elbow[i];
     wristAt.makeRotationX(-rig.wrist[i]);
-    // (closed: the fingers are all one piece with the palm, so a fist's a shorter, thicker hand)
-    if (rig.fist[i] > 0) wristAt.scale(fistOf.set(1 + 0.22 * rig.fist[i], 1 - 0.42 * rig.fist[i], 1 + 0.3 * rig.fist[i]));
+    // (closed: the fingers are all one piece with the palm, open. It's shrunk away into the fist that's drawn there)
+    if (rig.fist[i]) wristAt.scale(TUCKED);
     wristAt.setPosition(0, -rest.fore, 0).premultiply(rig.elbow[i].matrixWorld);
     human.joint(row, Joint.HandL + i, wristAt, at.x, at.y - rest.fore, at.z);
   }

@@ -152,6 +152,7 @@ import { shake, stepBlasts } from './blasts';
 import { brawl, brawlPush, stepBrawl } from './brawl';
 import { BrawlFx } from './BrawlFx';
 import { poseBlow, yourBlow } from './brawlPose';
+import { Fists } from './fists';
 import {
   barkColour,
   isConifer,
@@ -1599,6 +1600,10 @@ function Runner({
   const trails = useMemo(() => [new WingTrail(), new WingTrail()], []);
   useEffect(() => () => trails.forEach((t) => t.dispose()), [trails]);
   const { camera } = useThree();
+  // your hands closed, for when you're throwing them
+  const fists = useMemo(() => new Fists(), []);
+  useEffect(() => () => fists.dispose(), [fists]);
+  useEffect(() => fists.colour(closet.skin), [fists, closet.skin]);
   // a move of yours at the chess table: the reach out to the board
   const seatMood = useRef(seated());
   const pondered = useRef(0);
@@ -2042,26 +2047,31 @@ function Runner({
     if (!figure) return;
     const { human, rest } = figure;
     human.begin();
+    let seen = false;
     if (rig.root.visible) {
       rig.root.updateMatrixWorld(true);
       poseFigure(rig, rest, human, 0);
       human.draw(0, 0, 0);
+      seen = true;
     } else if (view === 'eyes' && player.current?.mode === 'walk' && !arena.on && yourBlow(player.current.speed)) {
       // (your own fists, and your foot going out in front of you)
       rig.root.updateMatrixWorld(true);
       poseFigure(rig, rest, human, 0);
       human.draw(0, 1, 0);
+      seen = true;
     } else if (skateEyes.on) {
       // (posed, though it's not there to be seen: noteHead's brought it up to date)
       poseFigure(rig, rest, human, 0);
       human.draw(0, 1, 0);
     }
     human.end();
+    fists.draw(rig, rest.fore, seen);
   });
 
   return (
     <>
       <primitive object={rig.root} />
+      <primitive object={fists.root} />
       <primitive object={prints.mesh} />
       <primitive object={trails[0].mesh} />
       <primitive object={trails[1].mesh} />
