@@ -55,6 +55,8 @@ export type SearchLimits = {
   depth: number;
   /** total node budget across the whole call */
   nodes: number;
+  /** `think` only: and no longer than this, however far it's got (ms; none: as long as that takes) */
+  ms?: number;
 };
 
 export type RootMove = {
@@ -90,6 +92,8 @@ export class Searcher {
 
   nodes = 0;
   private nodeLimit = Infinity;
+  /** when time's up (performance.now()'s clock) */
+  private until = Infinity;
   private stopped = false;
 
   constructor(private pos: Position) {}
@@ -187,7 +191,7 @@ export class Searcher {
   }
 
   private checkLimit(): void {
-    if (this.nodes >= this.nodeLimit) this.stopped = true;
+    if (this.nodes >= this.nodeLimit || (this.until !== Infinity && performance.now() >= this.until)) this.stopped = true;
   }
 
   /* --- quiescence ---------------------------------------------------------- */
@@ -365,6 +369,7 @@ export class Searcher {
   think(limits: SearchLimits): { move: number; score: number; depth: number } {
     this.nodes = 0;
     this.nodeLimit = limits.nodes;
+    this.until = limits.ms ? performance.now() + limits.ms : Infinity;
     this.stopped = false;
     let bestMove = 0;
     let bestScore = 0;

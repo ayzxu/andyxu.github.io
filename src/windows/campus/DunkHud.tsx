@@ -8,6 +8,7 @@
    and the clock are drawn straight to the page each frame. */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { HardTag, HardToggle } from './HardToggle';
 import { choose, contest, contestStats, contestVersion, dunkerNow, faceNow, GOES, lane, needed, nudge, subscribeContest, totalNow, type Dunker } from './contest';
 import { feedOf, feedsFor, propOf, propsFor, starsOf, type Plan } from './contestJudge';
 import { CursorFree } from './CursorFree';
@@ -289,6 +290,7 @@ export function DunkHud({ touch, onPress, onLift, onAgain, onPractice, onLeave, 
       {live && (
         <div className="campus-dunk-bug" role="status" aria-label={practice ? 'Dunk practice' : `Slam dunk contest, ${round === 1 ? 'round one' : round === 2 ? 'the final' : 'dunk-off'}: ${d.name} up`}>
           <small>{practice ? 'Practice' : round === 1 ? 'Round 1' : round === 2 ? 'Final' : 'Dunk-off'}</small>
+          <HardTag on={contest.hard} />
           <b data-you={d.you || undefined}>{d.name}</b>
           {!practice && (
             <span className="campus-dunk-goes" aria-label={`Go ${go} of ${GOES}`}>
@@ -367,6 +369,7 @@ export function DunkHud({ touch, onPress, onLift, onAgain, onPractice, onLeave, 
             <button type="button" className="mac-button default" onClick={onAgain}>
               Again
             </button>
+            <HardToggle game="hoops" short={touch} />
             <button type="button" className="mac-button" onClick={onPractice}>
               Practice
             </button>

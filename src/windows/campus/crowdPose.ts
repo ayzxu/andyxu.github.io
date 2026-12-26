@@ -236,6 +236,33 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
       // caught off balance: the elbows come up and a little out, the weight
       // rocks back, and it all settles again (eased in and out of whatever
       // they were doing, not flung wide)
+      if (w.rocked && w.react === Act.Stagger) {
+        // punched: the head's gone before the rest of them knows about it, the
+        // shoulders after it, the arms flung up and out; and then a hand to where it hurts
+        const { side, hard, front } = w.rocked;
+        const T = w.reactT;
+        const snap = Math.min(1, T / 0.045) * (1 - ease(T, 0.14, 0.5)) * hard;
+        const body = Math.min(1, T / 0.09) * (1 - ease(T, 0.2, 0.6)) * hard;
+        const hurt = ease(T, 0.16, 0.34) * (1 - ease(T, 0.5, 0.6));
+        const to = (l: Limb, rx: number, rz: number, bend: number, k: number) => {
+          l.rx += (rx - l.rx) * k;
+          l.rz += (rz - l.rz) * k;
+          l.bend += (bend - l.bend) * k;
+          l.end *= 1 - k;
+        };
+        to(armL, -0.55, 0.85, -0.9, body);
+        to(armR, -0.55, -0.85, -0.9, body);
+        to(side > 0 ? armR : armL, -1.15, side > 0 ? 0.35 : -0.35, -2.25, hurt * 0.9);
+        out.nod += (-0.55 * front - out.nod) * snap;
+        out.turn += (0.85 * side - out.turn) * snap;
+        out.twist = (out.twist ?? 0) * (1 - body) + 0.45 * side * body;
+        out.lean -= 0.24 * front * body;
+        out.bend = (out.bend ?? 0) - 0.16 * front * body + 0.22 * hurt;
+        // (a foot back to catch themselves)
+        to(legL, side > 0 ? 0.32 : -0.3, 0.08, 0.35, body * 0.8);
+        to(legR, side > 0 ? -0.3 : 0.32, -0.08, 0.35, body * 0.8);
+        break;
+      }
       const k = Math.sin(Math.PI * Math.min(1, w.reactT / (w.react === Act.Dodge ? 0.9 : 0.6)));
       const sway = 0.07 * Math.sin(w.reactT * 8 + seed);
       const to = (l: Limb, rx: number, rz: number, bend: number) => {

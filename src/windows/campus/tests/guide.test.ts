@@ -1,3 +1,4 @@
+import { SNOW } from '../materials';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   BYE,
@@ -158,7 +159,11 @@ describe("Kit's guide: the ghost's moves", () => {
     };
     expect(any('move', (p) => p.speed > 5)).toBe(true);
     expect(any('jump', (p) => p.airborne && p.h > 0.6)).toBe(true);
+    // (a punch and all that; or with snow lying, a snowball)
+    expect(any('throw', (p) => p.blow?.blow === 'kick')).toBe(true);
+    SNOW.amount.value = 1;
     expect(any('throw', (p) => !!p.ball && p.ball.u > 5)).toBe(true);
+    SNOW.amount.value = 0;
     expect(any('jet', (p) => p.jet && p.thrust > 0.5 && p.h > 4)).toBe(true);
     expect(any('glide', (p) => p.open > 0.95)).toBe(true);
     expect(any('ride', (p) => !!p.ride?.on && p.ride.speed > 8)).toBe(true);

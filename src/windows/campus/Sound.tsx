@@ -155,6 +155,9 @@ const NEAR: Partial<Record<SfxKind, number>> = {
   jump: 3,
   land: 3,
   throw: 3,
+  swing: 3,
+  punch: 6,
+  smash: 12,
   bump: 3,
   squish: 4,
   yell: 7,
@@ -781,6 +784,27 @@ class Soundscape {
       case 'throw':
         sy.burst(o, t, { type: 'bandpass', f: 500, f2: 1700, q: 1.4, gain: 0.16, attack: 0.03, decay: 0.16 });
         length = 0.3;
+        break;
+      case 'swing':
+        // a sleeve through the air: lower and longer the more there is behind it
+        sy.burst(o, t, { type: 'bandpass', f: 420 / k, f2: 1500 / k, q: 1.6, gain: 0.13 * k, attack: 0.02, decay: 0.07 + 0.06 * k });
+        length = 0.3;
+        break;
+      case 'punch':
+        // the smack of it, and the weight under that
+        sy.burst(o, t, { type: 'bandpass', f: 1900 + r() * 500, f2: 700, q: 0.8, gain: 0.5 * k, decay: 0.045 });
+        sy.burst(o, t, { type: 'lowpass', f: 620, gain: 0.45 * k, decay: 0.08, brown: true });
+        sy.thud(o, t, 0.42 * k, 120, 0.1);
+        length = 0.35;
+        break;
+      case 'smash':
+        // the crack as it lands, a boom under it, and them leaving
+        sy.burst(o, t, { type: 'highpass', f: 2400, gain: 0.42, decay: 0.035 });
+        sy.burst(o, t, { type: 'bandpass', f: 1300, f2: 380, q: 0.7, gain: 0.75, decay: 0.12 });
+        sy.thud(o, t, 0.95, 74, 0.34);
+        sy.thud(o, t + 0.012, 0.5, 150, 0.1);
+        sy.burst(o, t + 0.15, { type: 'bandpass', f: 900, f2: 2600, q: 2.4, gain: 0.13, attack: 0.04, decay: 0.4 });
+        length = 0.8;
         break;
       case 'snowHit': {
         const g = 0.5 + Math.min(1.5, k) * 0.5;

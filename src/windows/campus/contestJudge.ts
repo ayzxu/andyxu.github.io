@@ -214,6 +214,9 @@ export const RIVALS: Rival[] = [
   },
 ];
 
+/** …and with hard mode on (hardMode.ts): it nearly always comes off, on time, and they go for more */
+export const hardened = (r: Rival): Rival => ({ ...r, nerve: Math.min(0.97, r.nerve + 0.13), touch: Math.min(0.98, r.touch + 0.1), dares: Math.min(1, r.dares + 0.25) });
+
 /** What one of them does next: harder if they need it (`need`: the score that'd do, if they know), or have dares left in them */
 export function chooses(r: Rival, seen: Performed['seen'], o: { final: boolean; need?: number; go: number; last?: Plan }, rnd: () => number = Math.random): Plan {
   // (missed twice: something they can do in their sleep)

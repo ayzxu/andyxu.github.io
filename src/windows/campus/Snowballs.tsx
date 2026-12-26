@@ -1,4 +1,5 @@
-/* Snowballs — thrown from the right hand at whatever the middle of the view
+/* Snowballs — when there's snow (without it, a click's a punch: brawl.ts),
+   thrown from the right hand at whatever the middle of the view
    is on, in an arc; they burst in a puff where they land and leave a white
    splat on the ground, the wall or the tree trunk they hit, which melts
    after a while. They burst in a tree's leaves, and on people (who may throw
@@ -17,6 +18,8 @@ import { sim } from './sim';
 import { arena } from './arena';
 import { inPalm, othersThrows, yourHand } from './contact';
 import { yourself } from './yourself';
+import { snowOut } from './snowy';
+import { askBlow } from './brawl';
 
 const BALLS = 24;
 /** A snowball still in your hand (its age till it's let go of) */
@@ -101,7 +104,9 @@ export function Snowballs({ player }: { player: React.RefObject<PlayerState> }) 
     /* a throw, if one was asked for (only on foot; in a game, F is the game's) */
     if (s.throwAsk && !arena.on) {
       s.throwAsk = false;
-      if (s.mode === 'walk' && s.throwT > COOLDOWN) {
+      // (with no snow about, it's your fists)
+      if (!snowOut()) askBlow();
+      else if (s.mode === 'walk' && s.throwT > COOLDOWN) {
         s.throwT = 0;
         const b = parts.ball[parts.nextBall];
         parts.nextBall = (parts.nextBall + 1) % BALLS;

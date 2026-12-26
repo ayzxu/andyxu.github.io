@@ -14,6 +14,9 @@ import type { PlayerState } from './runner';
 import { floorAt, groundAt, isFree } from './world';
 import { sfx } from './sfx';
 
+import { BLOWS, brawl, type Blow } from './brawl';
+import { snowOut } from './snowy';
+
 export type GuideStepId = 'hello' | 'move' | 'jump' | 'throw' | 'jet' | 'glide' | 'ride' | 'bye';
 
 export type GuideStep = {
@@ -118,6 +121,8 @@ export type GhostPose = {
   open: number;
   /** seconds since the snowball left the hand (large: none) */
   throwT: number;
+  /** or, with no snow, a punch or a kick, and how far into it (s) */
+  blow: { blow: Blow; t: number } | null;
   /** a snowball in the air, where it is */
   ball: { u: number; v: number; h: number } | null;
   /** the ride: where, and whether the ghost is on it */
@@ -142,6 +147,17 @@ export const DEMO_LENGTH: Record<GuideStepId, number> = {
 /** the rest between one play and the next */
 export const DEMO_REST = 0.45;
 
+/** With no snow about, a click's a punch: what Kit says about that */
+const PUNCH: GuideStep = {
+  id: 'throw',
+  say: 'Click to punch. Three quick clicks end in a kick.',
+  sayTouch: 'Tap Punch. Three quick taps end in a kick.',
+  keys: ['F'],
+  touch: ['Punch'],
+};
+/** The step at `i`, as it goes just now */
+export const stepAt = (i: number): GuideStep => (STEPS[i].id === 'throw' && !snowOut() ? PUNCH : STEPS[i]);
+
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const smooth = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a));
@@ -161,6 +177,7 @@ const still = (): GhostPose => ({
   thrust: 0,
   open: 0,
   throwT: 9,
+  blow: null,
   ball: null,
   ride: null,
   pressed: [],
@@ -219,6 +236,16 @@ export function demoAt(id: GuideStepId, t: number): GhostPose {
     case 'throw': {
       // stood still: the wind-up, the throw, the ball away
       const at = 0.45;
+      if (!snowOut()) {
+        // (no snow: left, right, and the kick)
+        let from = at - 0.12;
+        for (const blow of ['jab', 'cross', 'kick'] as const) {
+          if (t >= from && t < from + BLOWS[blow].len) p.blow = { blow, t: t - from };
+          if (t > from - 0.03 && t < from + 0.09) p.pressed = ['F'];
+          from += BLOWS[blow].next + 0.07;
+        }
+        break;
+      }
       p.throwT = t >= at ? t - at : 9;
       p.pressed = t > at - 0.12 && t < at + 0.25 ? ['F'] : [];
       const fly = t - at - 0.05;
@@ -331,9 +358,9 @@ export function kitSpot(s: PlayerState): Spot {
 /* --- What counts as having done it ------------------------------------------------------------- */
 
 /** What's noted as a move starts, to tell when you've done it */
-export type Watch = { x: number; z: number; throwT: number };
+export type Watch = { x: number; z: number; throwT: number; blows: number };
 
-export const watchFrom = (s: PlayerState): Watch => ({ x: s.x, z: s.z, throwT: s.throwT });
+export const watchFrom = (s: PlayerState): Watch => ({ x: s.x, z: s.z, throwT: s.throwT, blows: brawl.n });
 
 /**
  * Whether you've done the step's move. `above`: how high your feet are
@@ -349,7 +376,7 @@ export function didIt(id: GuideStepId, s: PlayerState, above: number, w: Watch):
     case 'jump':
       return s.mode === 'walk' && s.airborne && s.vy > 1 && !s.jet.equipped;
     case 'throw':
-      return threw;
+      return threw || brawl.n !== w.blows;
     case 'jet':
       return s.mode === 'walk' && s.jet.equipped && s.airborne && above > 2.5;
     case 'glide':
@@ -400,7 +427,7 @@ export const guide = {
   demoT: 0,
   ghost: null as Spot | null,
   kit: null as Spot | null,
-  watch: { x: 0, z: 0, throwT: 9 } as Watch,
+  watch: { x: 0, z: 0, throwT: 9, blows: 0 } as Watch,
   /** changes whenever something shown in words changes */
   version: 0,
 };
@@ -438,7 +465,7 @@ function enter(i: number, s: PlayerState) {
   guide.t = 0;
   guide.cheer = 0;
   guide.demoT = -0.35;
-  const id = STEPS[i].id;
+  const id = stepAt(i).id;
   guide.watch = watchFrom(s);
   guide.ghost = DEMO_LENGTH[id] > 0 ? ghostSpot(s, id) : null;
   // Kit comes along: over to you if you've gone off, or out of sight
@@ -502,7 +529,7 @@ export function pauseGuide(paused: boolean) {
  */
 export function stepGuide(s: PlayerState, above: number, dt: number) {
   if (!guide.on || guide.paused) return;
-  const step = STEPS[guide.at];
+  const step = stepAt(guide.at);
   guide.t += dt;
   const len = DEMO_LENGTH[step.id];
   if (len > 0) {
@@ -541,4 +568,4 @@ export function stepGuide(s: PlayerState, above: number, dt: number) {
 }
 
 /** Whether to offer going on without doing the move */
-export const stuck = () => guide.on && guide.cheer <= 0 && guide.t >= STUCK && STEPS[guide.at].keys.length > 0 && STEPS[guide.at].id !== 'bye';
+export const stuck = () => guide.on && guide.cheer <= 0 && guide.t >= STUCK && stepAt(guide.at).keys.length > 0 && stepAt(guide.at).id !== 'bye';

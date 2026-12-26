@@ -15,6 +15,11 @@ export type SfxKind =
   /** a snowball thrown, and where it lands */
   | 'throw'
   | 'snowHit'
+  /** a punch or a kick (brawl.ts): thrown (power: how hard), landing on
+      someone, and the kick that sends them off */
+  | 'swing'
+  | 'punch'
+  | 'smash'
   /** someone knocked down, or just jostled */
   | 'knock'
   | 'bump'

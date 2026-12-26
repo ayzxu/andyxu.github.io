@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { arena } from '../arena';
 import { againContest, choose, contest, contestButton, contestNow, contestStats, dunkerNow, endContest, GOES, jumpGrade, lane, needed, nudge, stage, startContest, stepContest, theirSize, TIMING, totalNow, type ContestYou } from '../contest';
 import { attempt, atHall, ballAt, beatsOf, clearance, GOOD, goUp, inHall, landTime, lastChance, loose, momentAt, propAt, rateAt, REACH, realBetween, RIM, runAt, slamTime, type Attempt, type Hall } from '../contestDunk';
-import { attempts, averaged, chooses, feedsFor, hardness, judged, JUDGES, merits, possible, PROPS, propsFor, propOf, RIVALS, starsOf, totalOf, type FeedId, type Performed, type Plan } from '../contestJudge';
+import { attempts, averaged, chooses, feedsFor, hardened, hardness, judged, JUDGES, merits, possible, PROPS, propsFor, propOf, RIVALS, starsOf, totalOf, type FeedId, type Performed, type Plan } from '../contestJudge';
+import { setHard } from '../hardMode';
 import { DUNKS, type DunkId } from '../dunks';
 import { shotOn, type View } from '../contestShow';
 import { sim } from '../sim';
@@ -104,6 +105,41 @@ describe('what can be done together', () => {
     // (a third go's something they can do in their sleep, if they've anything like that)
     expect(last).toBeLessThan(first);
     restoreRandom();
+  });
+
+  it('and in hard mode they go for more, miss less and are nearer the beat', () => {
+    const rnd = mulberry(9);
+    const seen = { dunks: [], props: [] };
+    const mean = (n: number, f: () => number) => Array.from({ length: n }, f).reduce((x, y) => x + y, 0) / n;
+    for (const r of RIVALS) {
+      const h = hardened(r);
+      const go = (q: typeof r) => mean(300, () => hardness(chooses(q, seen, { final: false, go: 1 }, rnd)));
+      const made = (q: typeof r) => mean(600, () => (attempts(q, plan('spin540', 'car'), 5, 1, rnd).miss < 0 ? 1 : 0));
+      const late = (q: typeof r) => mean(300, () => Math.abs(attempts(q, plan('spin540', 'car'), 5, 1, rnd).off[0]));
+      expect(go(h), r.name).toBeGreaterThan(go(r));
+      expect(made(h), r.name).toBeGreaterThan(made(r) + 0.05);
+      // (they can still miss)
+      expect(made(h), r.name).toBeLessThan(0.97);
+      expect(late(h), r.name).toBeLessThan(late(r));
+      // (the same dunker, though)
+      expect(h.dunks).toEqual(r.dunks);
+    }
+    // it's as it was when the contest began, till it's over; and practice is just practice
+    setHard('hoops', true);
+    startContest(HOOPS[0]);
+    expect(contest.hard).toBe(true);
+    for (const d of contest.dunkers.filter((q) => q.rival)) expect(d.rival!.nerve).toBeGreaterThan(RIVALS.find((q) => q.name === d.name)!.nerve);
+    setHard('hoops', false);
+    expect(contest.hard).toBe(true);
+    endContest();
+    startContest(HOOPS[0]);
+    expect(contest.hard).toBe(false);
+    endContest();
+    setHard('hoops', true);
+    startContest(HOOPS[0], true);
+    expect(contest.hard).toBe(false);
+    endContest();
+    setHard('hoops', false);
   });
 });
 

@@ -7,7 +7,7 @@
    here is only a small card: whose move it is, what they said, and the
    result when it's over; with a new game and the rest along the bottom. */
 
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Chess, type Move, type Square } from 'chess.js';
 import { useAndyBot } from '../../chess/useAndyBot';
 import type { EngineResult } from '../../chess/engine/types';
@@ -19,6 +19,8 @@ import type { Waiting } from './gotNext';
 import { PROMOTE, soundFor } from './chessRules';
 import { Acts, TableCard } from './TableCard';
 import { useTableBoard } from './useTableBoard';
+import { HardToggle, HardWon } from './HardToggle';
+import { beatHard, hardVersion, isHard, subscribeHard } from './hardMode';
 
 type UserColor = 'white' | 'black';
 type Outcome = 'andy' | 'user' | 'draw';
@@ -65,6 +67,10 @@ export default function TableChess({ onStand, next, waiting, onNext }: Props) {
   const prevEval = useRef<number | null>(null);
   const book = useRef<'none' | 'in' | 'left'>('none');
   const spoke = useRef(false);
+  /** hard mode, on or off as you like from move to move; and whether it's been on for every one of theirs in this game: that's beating it */
+  useSyncExternalStore(subscribeHard, hardVersion);
+  const hardAll = useRef(true);
+  const [beat, setBeat] = useState<'first' | 'again' | null>(null);
   /** (put down whatever was picked up: useTableBoard's, below) */
   const clearRef = useRef(() => {});
 
@@ -82,6 +88,7 @@ export default function TableChess({ onStand, next, waiting, onNext }: Props) {
       if (g.isGameOver()) {
         const outcome = outcomeOf(g, color);
         setOver({ outcome, text: resultLine(g) });
+        if (outcome === 'user' && hardAll.current && g.history().length > 1) setBeat(beatHard('chess') ? 'first' : 'again');
         setReaction({ mood: 'idle', line: say(outcome === 'andy' ? 'win' : outcome === 'user' ? 'loss' : 'draw') });
       }
     },
@@ -96,8 +103,10 @@ export default function TableChess({ onStand, next, waiting, onNext }: Props) {
       const verbose = g.history({ verbose: true });
       const last = verbose[verbose.length - 1];
       const lastMove = last ? { to: last.to, capture: last.flags.includes('c') || last.flags.includes('e') } : undefined;
+      const hard = isHard('chess');
+      hardAll.current &&= hard;
       try {
-        const res: EngineResult | null = await requestMove(g.fen(), lastMove, verbose.map((m) => m.from + m.to + (m.promotion ?? '')));
+        const res: EngineResult | null = await requestMove(g.fen(), lastMove, verbose.map((m) => m.from + m.to + (m.promotion ?? '')), hard);
         // (not till your piece is on its square: two hands aren't over the board at once)
         await settled();
         if (mine !== gameId.current) return;
@@ -140,6 +149,8 @@ export default function TableChess({ onStand, next, waiting, onNext }: Props) {
       prevEval.current = null;
       book.current = 'none';
       spoke.current = false;
+      hardAll.current = true;
+      setBeat(null);
       setUserColor(color);
       clearRef.current();
       setFrozen(false);
@@ -208,16 +219,18 @@ export default function TableChess({ onStand, next, waiting, onNext }: Props) {
           void askAndy(userColor);
         })}
       {button(over ? 'Rematch' : `New game as ${swapped === 'white' ? 'White' : 'Black'}`, () => newGame(swapped), !!over)}
+      <HardToggle game="chess" short />
       {person}
       {button('Stand up', onStand)}
     </Acts>
   );
   return (
-    <TableCard label="Chess with the Regular, who plays like Andy (about 1900)" acts={acts}>
+    <TableCard label={isHard('chess') ? 'Chess with the Regular on hard: Andy on his best day' : 'Chess with the Regular, who plays like Andy (about 1900)'} acts={acts}>
       <span className="campus-tablechess-status" aria-live="polite">
         {status}
       </span>
       {over && <span className="campus-table-note">{over.text} in {moveCount} move{moveCount === 1 ? '' : 's'}.</span>}
+      <HardWon beat={beat} />
       {line && <span className="campus-tablechess-line">“{line}”</span>}
     </TableCard>
   );

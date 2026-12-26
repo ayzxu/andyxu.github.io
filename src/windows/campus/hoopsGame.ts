@@ -50,6 +50,7 @@ import { floorAt, PITCHES, solidAt } from './world';
 import { pitchLocal, pitchWorld, type Pitch } from './pitches';
 import { HOOPS, boardPush, type Hoop } from './venues';
 import { balls, ballClock, launch, makeBall, SHOT_SPIN, shotAt, spinAlong, turnBall, turnHeld, type Ball } from './ballPhysics';
+import { beatHard, isHard } from './hardMode';
 import { benched, cheerBench, free, hands, holdAt, player, setMove, steer, unbench, yawTo, type Move } from './fieldPlay';
 import { arena, flightDown, HANG_REACH, HOOK_REACH, leaveArena, LOB_RELEASE, PASS_RELEASE, POSE_FOR, setPose, settlePose, touchYou } from './arena';
 import { strikeWeight, touch, withinArms } from './contact';
@@ -243,6 +244,8 @@ type Match = {
   seenScore: number;
   called: number;
   marks: Map<Person, Who>;
+  /** how long into your jumper each of them goes up with it (s) */
+  leaps: Map<Person, number>;
   spots: Map<Person, [number, number]>;
   think: number;
   stealT: number;
@@ -311,6 +314,9 @@ type Match = {
   replay: boolean;
   winner: Side | null;
   version: number;
+  /** the two across from you know what they're doing (hardMode.ts), and that's you having beaten them (the first time?) */
+  hard: boolean;
+  beat: 'first' | 'again' | null;
   /** with other people in it (hoopsNet.ts) */
   together: boolean;
   /** how many times it's been checked (two people on a side take turns at it) */
@@ -362,6 +368,7 @@ export const match: Match = {
   seenScore: -10,
   called: -10,
   marks: new Map(),
+  leaps: new Map(),
   spots: new Map(),
   think: 0,
   stealT: 0,
@@ -392,6 +399,8 @@ export const match: Match = {
   banner: null,
   winner: null,
   version: 0,
+  hard: false,
+  beat: null,
   together: false,
   checks: 0,
   shotClock: 0,
@@ -712,6 +721,7 @@ export function startHoopsNet(h: Hoop, n: Net, game: number) {
   startMatch(h);
   net = n;
   match.together = true;
+  match.hard = false;
   Object.assign(NT, { got: [null, null, null, null], seq: 0, heard: [0, 0, 0, 0], told: 0, truthT: 0, sig: '', sure: 0 });
   called();
   startOver(game);
@@ -1374,6 +1384,8 @@ export function startMatch(h: Hoop) {
   match.opp = opp;
   match.names = { mate: names[0], opp: [names[1], names[2]] };
   match.together = false;
+  match.hard = isHard('hoops');
+  match.beat = null;
   match.checks = 0;
   match.caller = null;
   const [bx, bz] = toWorld(frame.arc + 1.3, 0);
@@ -1484,6 +1496,8 @@ export function rematch() {
   match.score = { us: 0, them: 0 };
   match.poss = 'us';
   match.winner = null;
+  match.hard = isHard('hoops');
+  match.beat = null;
   match.streak = new Map();
   match.hot = null;
   match.misses = new Map();
@@ -1971,6 +1985,7 @@ function onFrom() {
     return;
   }
   enter('over');
+  if (match.hard && match.winner === 'us') match.beat = beatHard('hoops') ? 'first' : 'again';
   sfx('buzzer', h.x, h.y, h.z);
   sfx('cheer', h.x, h.y, h.z, 1.5);
   cheerBench(h.court, 1);
@@ -2608,7 +2623,7 @@ function slamDown(by: Who, you: YouInput, style: DunkId = 'power') {
   for (const g of guards) {
     const [gx, gz] = posOf(g, you);
     const up = g === 'you' ? you.up : g.hop;
-    if (Math.hypot(gx - h.x, gz - h.z) < 1.6 && up > 0.9 && Math.random() < 0.25) {
+    if (Math.hypot(gx - h.x, gz - h.z) < 1.6 && up > 0.9 && Math.random() < (pro(g) ? PRO.stuff : 0.25)) {
       match.holder = null;
       swat(g, by, false, true, you);
       if (by === 'you') setPose('none');
@@ -2714,6 +2729,8 @@ function stepHangs(dt: number, you: YouInput) {
 /** Well behind, a side plays a little sharper (and a little closer to the
     ball): 1 level or ahead, up to 1.6 eight or more down */
 function catchUp(side: Side): number {
+  // (not against people who are this good, nor for them: it's won or it isn't)
+  if (match.hard) return 1;
   const behind = side === 'us' ? match.score.them - match.score.us : match.score.us - match.score.them;
   return 1 + Math.max(0, Math.min(1, (behind - 3) / 5)) * 0.6;
 }
@@ -2778,7 +2795,7 @@ function dribble(w: Person, dt: number, you: YouInput) {
     const [foe, foeD] = nearestFoe(sideOf(w), w.x, w.z, you);
     if (foe && foeD < 2.4) {
       const [ox, oz] = posOf(foe, you);
-      if (!elsewhere(w) && handSide(w.x, w.z, fx, fz, ox, oz) === p.hand && Math.random() < dt * 2.2) p.cross = 0;
+      if (!elsewhere(w) && handSide(w.x, w.z, fx, fz, ox, oz) === p.hand && Math.random() < dt * (pro(w) ? 6 : 2.2)) p.cross = 0;
     }
   }
   const floorY = (x: number, z: number) => floorAt(x, z, w.y + 0.5).y;
@@ -2875,7 +2892,10 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
   // (ice cold: they look to pass more than shoot)
   const shy = match.cold.has(w) ? COLD_SHY : 1;
 
-  if (match.think <= 0) {
+  if (match.think <= 0 && pro(w)) {
+    match.think = rand(PRO.think[0], PRO.think[1]);
+    if (proPlays(w, you, foe, foeD, d)) return;
+  } else if (match.think <= 0) {
     match.think = rand(0.25, 0.5);
     // you've called for it: up it goes (a lob if you're at the rim)
     if (human(mate) && (!net || match.caller === mate) && ballClock() - match.called < 1.5 && inBounds(mx, mz, 0.3)) {
@@ -2927,7 +2947,7 @@ function stepHolder(w: Person, dt: number, you: YouInput) {
   p.tx = at[0];
   p.tz = at[1];
   // a burst of turbo on the drive
-  p.speed = match.clear ? 4.6 : d < frame.arc + 2 ? 6.6 : 5.2;
+  p.speed = pro(w) ? (match.clear ? 6 : PRO.drive) : match.clear ? 4.6 : d < frame.arc + 2 ? 6.6 : 5.2;
   p.face = yawTo(w.x, w.z, h.x, h.z);
 }
 
@@ -3003,14 +3023,15 @@ function stepWindup(dt: number, you: YouInput) {
   const dist = hoopDist(b.x, b.z);
   const [, foeD] = nearestFoe(side, w.x, w.z, you);
   const contest = Math.max(0, 1.8 - foeD) * 0.15;
-  const skill = w === match.mate ? 0.9 : 1;
+  const skill = w === match.mate ? (match.hard ? PRO.mate : 0.9) : pro(w) ? PRO.aim : 1;
   let error = wu.layup ? 0.05 + contest * 0.6 : (0.06 + dist * 0.019 + contest) * skill;
   if (match.hot === w) error *= 0.35;
   else if (match.cold.has(w)) error *= COLD_AIM;
   error /= catchUp(side);
   rolling(w, 'shot', rp.clock - T - 0.55, w.x, w.z);
   rp.key = rp.clock;
-  release(w, b.x, b.y, b.z, error, wu.layup ? 1.1 : rand(0.9, 1.0), dist, you, false);
+  // (good ones put some arc on it: a layup soft and steep, over the front of the rim)
+  release(w, b.x, b.y, b.z, error, pro(w) ? (wu.layup ? 1.35 : PRO.arc) : wu.layup ? 1.1 : rand(0.9, 1.0), dist, you, false);
 }
 
 /** The way out from the rim to (x, z), a unit long */
@@ -3168,7 +3189,7 @@ function blocked(by: Who, x: number, z: number, dist: number, inHand: [number, n
     if (d.play!.move === 'block' && d.hop > 0.2 && dd < 1.7) {
       // (now and then, right on top of it, theirs is spiked too)
       const spike = dd < SPIKE_REACH && front(d.x, d.z) > 0.4 && Math.random() < 0.18;
-      blockers.push({ w: d, chance: (dist < 2.5 ? 0.22 : 0.12) * (2 - dd) * (human(by) ? 0.45 : 1), spike });
+      blockers.push({ w: d, chance: (dist < 2.5 ? 0.22 : 0.12) * (2 - dd) * (pro(d) ? PRO.block : human(by) ? 0.45 : 1), spike });
     }
   }
   if (match.hot === by) blockers.length = 0;
@@ -4185,10 +4206,11 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
       .filter((o) => free(o) || o.hop > 0)
       .map((o) => [o, Math.hypot(o.x - land[0], o.z - land[1])] as const)
       .sort((x, y) => x[1] - y[1]);
-    if (ranked.findIndex(([o]) => o === w) < 2 && match.flight?.kind !== 'shot') {
+    const near = ranked.find(([o]) => o === w)?.[1] ?? 9;
+    if ((ranked.findIndex(([o]) => o === w) < 2 || (pro(w) && near < 4.5)) && match.flight?.kind !== 'shot') {
       p.tx = land[0];
       p.tz = land[1];
-      p.speed = 6.5;
+      p.speed = pro(w) ? PRO.run : 6.5;
       p.face = yawTo(w.x, w.z, b.x, b.z);
       if (!busy(w)) setMove(w, 'none');
       // up for a board that's high
@@ -4201,16 +4223,23 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
     if (match.flight?.kind === 'shot' && hoopDist(w.x, w.z) < 6.5) {
       const [a, c] = toLocal(w.x, w.z);
       const r = Math.hypot(a, c) || 1;
-      const at = toWorld((a / r) * 1.7 + 0.4, (c / r) * 1.7);
+      // (boxed out: nearer the rim than whoever they've got)
+      const out = pro(w) ? 1.3 : 1.7;
+      const at = toWorld((a / r) * out + 0.4, (c / r) * out);
       p.tx = at[0];
       p.tz = at[1];
-      p.speed = 5;
+      p.speed = pro(w) ? PRO.run : 5;
       p.face = yawTo(w.x, w.z, b.x, b.z);
       if (!busy(w)) setMove(w, 'none');
       return;
     }
   }
 
+  if (pro(w)) {
+    if (side === match.poss) proMoves(w, dt, you);
+    else proGuards(w, dt, you);
+    return;
+  }
   if (side === match.poss) {
     let at = match.spots.get(w);
     if (!at || Math.random() < dt * 0.35) {
@@ -4244,35 +4273,249 @@ function stepOffBall(w: Person, dt: number, you: YouInput) {
       w.hop = 0.01;
     }
     if (human(mark) && p.move === 'block' && match.holder === mark && Math.hypot(mx - w.x, mz - w.z) < 2.2) goForBall(w, you, smooth(p.t / CONTEST));
-    // (nobody strips you on your way up to the rim; nor in the moment after
-    // a catch or a steal, which had it ping-ponging back to whoever just
-    // lost it a fraction of a second later)
-    if (onBall && match.holder && match.held > GRACE && !match.windup && !match.slam && !match.dunking && !(net && mark !== 'you' && goingUp(mark)) && free(w)) {
-      const d = Math.hypot(mx - w.x, mz - w.z);
-      const standing = human(mark) ? Math.hypot(...velOf(mark, you)) < 1 : true;
-      // (easier at it from the side the ball's on)
-      const rate = (human(mark) ? 0.035 : 0.025) * (standing ? 1.5 : 1) * reachOdds(match.holder, w.x, w.z, you) * catchUp(sideOf(w));
-      if (d < 1.15 && Math.random() < dt * rate) {
-        // now and then not a swipe but a shove, as rough as you play
-        if (human(mark) && Math.random() < 0.25) {
-          const dx = mx - w.x;
-          const dz = mz - w.z;
-          const l = Math.hypot(dx, dz) || 1;
-          if (mark !== 'you') {
-            // (another person's: their page has them lose it)
-            act(ACT.shove, w, slotOf(mark), (dx / l) * 7, (dz / l) * 7, 0);
-            setMove(w, 'shove');
-            return;
-          }
-          match.shoved = { vx: (dx / l) * 7, vz: (dz / l) * 7 };
-          arena.shake = 0.7;
-          stolen('you', w, you);
+    if (onBall) pokeAt(w, mark, dt, you);
+  }
+}
+
+/** Right on whoever has it: now and then, a hand in at the ball */
+function pokeAt(w: Person, mark: Who, dt: number, you: YouInput) {
+  const [mx, mz] = posOf(mark, you);
+  // (nobody strips you on your way up to the rim; nor in the moment after
+  // a catch or a steal, which had it ping-ponging back to whoever just
+  // lost it a fraction of a second later)
+  if (match.holder && match.held > GRACE && !match.windup && !match.slam && !match.dunking && !(net && mark !== 'you' && goingUp(mark)) && free(w)) {
+    const d = Math.hypot(mx - w.x, mz - w.z);
+    const standing = human(mark) ? Math.hypot(...velOf(mark, you)) < 1 : true;
+    // (easier at it from the side the ball's on)
+    const rate = (human(mark) ? 0.035 : 0.025) * (standing ? 1.5 : 1) * reachOdds(match.holder, w.x, w.z, you) * catchUp(sideOf(w)) * (pro(w) ? PRO.hands : 1);
+    if (d < 1.15 && Math.random() < dt * rate) {
+      // now and then not a swipe but a shove, as rough as you play
+      if (human(mark) && Math.random() < 0.25) {
+        const dx = mx - w.x;
+        const dz = mz - w.z;
+        const l = Math.hypot(dx, dz) || 1;
+        if (mark !== 'you') {
+          // (another person's: their page has them lose it)
+          act(ACT.shove, w, slotOf(mark), (dx / l) * 7, (dz / l) * 7, 0);
           setMove(w, 'shove');
-          say('Shoved off it!', 'bad');
-        } else stolen(mark, w, you);
-      } else if (d < 1.4 && !busy(w) && Math.random() < dt * 0.35) setMove(w, 'swipe');
+          return;
+        }
+        match.shoved = { vx: (dx / l) * 7, vz: (dz / l) * 7 };
+        arena.shake = 0.7;
+        stolen('you', w, you);
+        setMove(w, 'shove');
+        say('Shoved off it!', 'bad');
+      } else stolen(mark, w, you);
+    } else if (d < 1.4 && !busy(w) && Math.random() < dt * 0.35) setMove(w, 'swipe');
+  }
+}
+
+/* --- Hard mode (hardMode.ts) ------------------------------------------------------------------ */
+
+/* The two across from you, playing it properly. Going forward they look at what
+   there is, several times a second, and take the best of it: the rim if it's
+   open, whoever's been left if it isn't, a shot with room to get it off. Going
+   back they stay between you and the rim, the other one comes across when you've
+   beaten the first, and a dunk's met at the rim. Their legs are no
+   quicker than yours at a run, they get tired of nothing, and they can still be shaken,
+   screened, shoved, stripped and passed round: that's how you beat them. */
+const PRO = {
+  /** between one look and the next (s) */
+  think: [0.12, 0.24],
+  /** how much of anyone else's error their shots keep (and your teammate's: left open, they've to be a threat) */
+  aim: 0.62,
+  /** and the angle they go up at (rad) */
+  arc: 1.18,
+  mate: 0.62,
+  /** how fast: with the ball, sliding with you, and after a loose one (m/s; you run at 6.6, and 9.6 with turbo) */
+  drive: 7.3,
+  slide: 7.2,
+  run: 7.2,
+  /** how long before they're up with your shot (s), and how often they are */
+  react: [0.09, 0.2],
+  up: 0.85,
+  /** how much of a block's chance theirs has on you, and one at the rim's on a dunk */
+  block: 0.95,
+  stuff: 0.6,
+  /** how often they're after the ball in your hands, against how often anyone is */
+  hands: 1.8,
+} as const;
+
+/** One of the two, and that good */
+const pro = (w: Who): boolean => match.hard && w !== 'you' && sideOf(w) === 'them';
+
+/** Whether a pass from (x, z) to (tx, tz) goes near anyone of the other side's */
+function passOpen(side: Side, x: number, z: number, tx: number, tz: number, you: YouInput): boolean {
+  const dx = tx - x;
+  const dz = tz - z;
+  const l = Math.hypot(dx, dz) || 1;
+  for (const f of side === 'us' ? match.opp : (['you', match.mate!] as Who[])) {
+    const [fx, fz] = posOf(f, you);
+    const a = ((fx - x) * dx + (fz - z) * dz) / l;
+    // (the further along it they are, the longer they've to get across to it; and right by whoever it's for, it's a fight for it)
+    if (a > 0.2 && a < l + 0.6 && Math.abs((fx - x) * dz - (fz - z) * dx) / l < 1.05 + 0.1 * Math.min(a, 5)) return false;
+  }
+  return true;
+}
+
+/** With the ball: true if they've done something about it, otherwise they've somewhere to go */
+function proPlays(w: Person, you: YouInput, foe: Who | null, foeD: number, d: number): boolean {
+  const side = sideOf(w);
+  const mate = teammateOf(w) as Person;
+  const [mx, mz] = posOf(mate, you);
+  const [, mateFoe] = nearestFoe(side, mx, mz, you);
+  const mateD = hoopDist(mx, mz);
+  const open = passOpen(side, w.x, w.z, mx, mz, you);
+  const settled = match.held > 0.35;
+  if (match.clear) {
+    // out past the arc, by whichever of them's nearer to it
+    if (settled && beyondArc(mx, mz) && mateFoe > 1.5 && open) {
+      windPass(w, mate, false);
+      return true;
+    }
+    const [a, b] = toLocal(w.x, w.z);
+    const ang = Math.atan2(b, Math.max(0.5, a));
+    const out = frame.arc + 1.1;
+    match.spots.set(w, toWorld(Math.min(Math.cos(ang) * out, frame.depth - 0.8), clamp(Math.sin(ang) * out, -frame.halfW + 0.6, frame.halfW - 0.6)));
+    return false;
+  }
+  const lane = !laneBlocked(side, w.x, w.z, you);
+  const h = match.hoop!;
+  const guarded = (['you', match.mate!] as Who[]).some((f) => {
+    const [fx, fz] = posOf(f, you);
+    return Math.hypot(fx - h.x, fz - h.z) < 1.9;
+  });
+  if (d < 3.5 && (lane || (!guarded && foeD > 0.8))) {
+    npcDunk(w);
+    return true;
+  }
+  if (settled && mateD < 3.3 && mateFoe > 1.1 && open) {
+    windPass(w, mate, true);
+    return true;
+  }
+  const three = beyondArc(w.x, w.z);
+  const range = d < frame.arc + 1.4;
+  // the shot, if there's the room for it
+  if (settled && range && foeD > (three ? 1.5 : 1.75) && Math.random() < 0.8) {
+    windup(w, false);
+    return true;
+  }
+  // somebody's come across to help: whoever they've left
+  if (settled && open && mateFoe > Math.max(1.8, foeD + 0.7) && mateD < frame.arc + 1.6 && Math.random() < 0.75) {
+    windPass(w, mate, false);
+    return true;
+  }
+  if (d < 2.3 || match.held > 6.5) {
+    // (somebody at the rim: a little pull-up over them as often as not)
+    if (d < 3 && Math.random() < 0.5) npcDunk(w);
+    else windup(w, d < 2.4 && foeD > 1.4);
+    return true;
+  }
+  // at them, and past on whichever side there's more room
+  const [a, b] = toLocal(w.x, w.z);
+  const [fx, fz] = foe ? posOf(foe, you) : [h.x, h.z];
+  const [fa, fb] = toLocal(fx, fz);
+  const [oa, ob] = toLocal(...posOf(foe === 'you' ? match.mate! : 'you', you));
+  let way = b > fb ? 1 : -1;
+  if (Math.abs(b - fb) < 0.35) way = oa < fa ? (ob > fb ? -1 : 1) : Math.random() < 0.5 ? 1 : -1;
+  const by = fa < a && Math.abs(fb - b) < 1.6 ? 1.5 * way : 0;
+  match.spots.set(w, toWorld(Math.max(0.8, a - 2.6), clamp((by ? fb + by : b * 0.55), -frame.halfW + 0.6, frame.halfW - 0.6)));
+  return false;
+}
+
+/** Without it, their side's ball: to where they'd be open, or in behind whoever's stopped watching them */
+function proMoves(w: Person, dt: number, you: YouInput) {
+  const p = w.play!;
+  const b = match.ball!;
+  const side = sideOf(w);
+  const has = match.holder;
+  const [bx, bz] = has ? posOf(has, you) : [b.x, b.z];
+  const [foe, foeD] = nearestFoe(side, w.x, w.z, you);
+  let at = match.spots.get(w);
+  if (!at || Math.random() < dt * 2) {
+    const mine = hoopDist(w.x, w.z);
+    const theirs = foe ? hoopDist(...posOf(foe, you)) : 9;
+    if (!match.clear && mine < 6.5 && (theirs > mine - 0.2 || foeD > 2) && !laneBlocked(side, w.x, w.z, you)) at = toWorld(1.3, 0);
+    else {
+      let best = -Infinity;
+      for (const [a, c] of spots()) {
+        const [x, z] = toWorld(a, c);
+        const [, room] = nearestFoe(side, x, z, you);
+        const s = Math.min(room, 3.2) + 0.35 * Math.min(Math.hypot(x - bx, z - bz), 5) - 0.22 * Math.hypot(x - w.x, z - w.z) + (match.clear && !beyondArc(x, z) ? -3 : 0);
+        if (s > best) {
+          best = s;
+          at = [x, z];
+        }
+      }
+    }
+    match.spots.set(w, at!);
+  }
+  p.tx = at![0];
+  p.tz = at![1];
+  p.speed = PRO.run * 0.92;
+  p.face = yawTo(w.x, w.z, b.x, b.z);
+  if (!busy(w)) stance(w, 'ready', 0.6);
+}
+
+/** Defending: their own man, the rim, and the ball, in whichever order it matters */
+function proGuards(w: Person, dt: number, you: YouInput) {
+  const p = w.play!;
+  const h = match.hoop!;
+  const mark = match.marks.get(w) ?? 'you';
+  const other = teammateOf(w) as Person;
+  const has = match.holder;
+  const onBall = mark === has;
+  const [mx, mz] = posOf(mark, you);
+  const [vx, vz] = velOf(mark, you);
+  // (to where they're going, not where they are)
+  let [gx, gz] = guardSpot(mark, you, onBall ? (hoopDist(mx, mz) > frame.arc ? 1.15 : 0.9) : 1.5);
+  gx += vx * 0.16;
+  gz += vz * 0.16;
+  p.speed = PRO.slide;
+  if (!onBall && has && sideOf(has) === 'us') {
+    const [hx, hz] = posOf(has, you);
+    const hd = hoopDist(hx, hz);
+    const od = hoopDist(other.x, other.z);
+    // (past the other one, on the way in, or there's nobody else: across, to be in the way)
+    const past = hd < 7 && (od > hd - 0.25 || !free(other) || Math.hypot(other.x - hx, other.z - hz) > 2.4);
+    // in front of the rim, on the side it's coming from: right there if it is, and a step toward their
+    // own man if it's still a way out (who's left with room for a shot: that's the price of it)
+    const k = Math.min(1.35, hd * 0.45) / (hd || 1);
+    const own = past ? 0 : hd > 9 ? 0.75 : hd > 6.5 ? 0.42 : 0.2;
+    gx = (h.x + (hx - h.x) * k) * (1 - own) + gx * own;
+    gz = (h.z + (hz - h.z) * k) * (1 - own) + gz * own;
+    p.speed = PRO.run;
+  }
+  p.tx = gx;
+  p.tz = gz;
+  p.face = yawTo(w.x, w.z, ...posOf(onBall || !has ? mark : has, you));
+  if (!busy(w)) stance(w, 'defend', 2, onBall);
+  const near = Math.hypot(you.x - w.x, you.z - w.z);
+  // your jumper: up with it, a moment after you
+  if (match.jumper && has === 'you') {
+    if (match.jumper.t < dt * 1.5) match.leaps.set(w, Math.random() < PRO.up ? rand(PRO.react[0], PRO.react[1]) : Infinity);
+    if (match.jumper.t >= (match.leaps.get(w) ?? Infinity) && near < 2 && free(w)) goUp(w);
+  }
+  // a dunk: to the front of the rim, and up to be there as it comes down
+  if (match.dunking) {
+    const left = match.dunking.at - match.dunking.t;
+    const d = hoopDist(w.x, w.z);
+    if (d < 4) {
+      const [ux, uz] = outFrom(you.x, you.z);
+      p.tx = h.x + ux * 0.75;
+      p.tz = h.z + uz * 0.75;
+      p.speed = PRO.run;
+      if (left < 0.5 && left > 0.2 && d < 1.9 && free(w)) goUp(w);
     }
   }
+  if (p.move === 'block' && has === mark && Math.hypot(mx - w.x, mz - w.z) < 2.2) goForBall(w, you, smooth(p.t / CONTEST));
+  if (onBall) pokeAt(w, mark, dt, you);
+}
+
+function goUp(w: Person) {
+  setMove(w, 'block');
+  w.vy = 5;
+  w.hop = 0.01;
 }
 
 function landing(b: Ball): [number, number] {

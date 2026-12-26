@@ -24,12 +24,13 @@
 import { arena, leaveArena, type ArenaPose } from './arena';
 import type { ArenaFlight } from './arena';
 import { claimArea, releaseArea } from './keepOff';
-import { attempts, averaged, chooses, feedsFor, hardness, judged, JUDGES, MISSED, possible, propOf, propsFor, RIVALS, totalOf, type FeedId, type Performed, type Plan, type PropId, type Rival } from './contestJudge';
+import { attempts, averaged, chooses, feedsFor, hardened, hardness, judged, JUDGES, MISSED, possible, propOf, propsFor, RIVALS, totalOf, type FeedId, type Performed, type Plan, type PropId, type Rival } from './contestJudge';
 import { atHall, attempt, ballAt, beatsOf, goUp, GOOD, headingIn, heldUpAt, inHall, landTime, lastChance, momentAt, propAt, rateAt, REACH, reaching, realBetween, RIM, runAt, slamTime, type Attempt, type Beat, type Hall, type Moment } from './contestDunk';
 import { BENCH, shotOn, TABLE, type Scene, type View } from './contestShow';
 import { CONTACT, DUNKS, type DunkId } from './dunks';
 import { hooked } from './dunkRig';
 import { moveOf } from './dunkMoves';
+import { isHard } from './hardMode';
 import { sfxInside as sfx } from './sfx';
 import { sim } from './sim';
 import { clearStands, erupt, stands, stepStands } from './stands';
@@ -70,6 +71,8 @@ export const contest = {
   hoop: null as Hoop | null,
   /** on your own, as many as you like */
   practice: false,
+  /** against the better ones (basketball's hard mode, as it was when it began) */
+  hard: false,
   phase: 'intro' as Phase,
   /** real seconds in this phase */
   t: 0,
@@ -264,10 +267,10 @@ export function startContest(hoop: Hoop, practice = false) {
   const hall: Hall = { x: hoop.x, y: hoop.y - RIM, z: hoop.z, nx: hoop.nx, nz: hoop.nz };
   stage.hall = hall;
   now.size = arena.size;
-  Object.assign(contest, { on: true, hoop, practice, winner: null, settled: false, banner: null, timing: null });
+  Object.assign(contest, { on: true, hoop, practice, hard: !practice && isHard('hoops'), winner: null, settled: false, banner: null, timing: null });
   // (three of the six, whoever's turned up tonight)
   const pool = [...RIVALS];
-  const rivals = practice ? [] : [0, 1, 2].map(() => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  const rivals = practice ? [] : [0, 1, 2].map(() => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]).map((r) => (contest.hard ? hardened(r) : r));
   const you: Omit<Dunker, 'id'> = { you: true, name: 'YOU', about: 'Carnegie Mellon', number: 1, rival: null, scores: [[], [], []] };
   const all: Omit<Dunker, 'id'>[] = rivals.map((r) => ({ you: false, name: r.name, about: r.about, number: r.number, rival: r, scores: [[], [], []] }));
   // (you're never first up)
