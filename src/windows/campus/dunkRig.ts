@@ -195,15 +195,17 @@ export function seatDunk(rig: Rig, id: DunkId, a: InAir) {
  * in after it if that's how it finishes. The rig's already posed and put in
  * place. `hang`: how far into hanging there after (0 … 1, and held where
  * they had hold of it). `on`: how much each hand's on it yet (left, right),
- * if it's one they meet in the air.
+ * if it's one they meet in the air. `off`: how far from where it is the
+ * ball's drawn (it's still on its way into their hands).
  */
-export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, hang = 0, on: readonly [number, number] | null = null) {
+export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, hang = 0, on: readonly [number, number] | null = null, off?: readonly number[]) {
   const m = moveOf(id);
   rig.root.updateMatrixWorld(true);
   const k = a.k;
   const finish = m.finish ?? 'slam';
   const grips = gripsAt(m.ball, k);
   const hold = ballOn(m, m.ball, id, a, way, ballAt, 0, path);
+  if (off) ballAt.add(from.fromArray(off));
   if (m.second) {
     ballOn(m, m.second, id, a, way, second, SECOND, path);
     grips[0] = 1;
@@ -222,7 +224,8 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
     const its = (m.second ? 1 : grips[i]) * (on ? on[i] : 1);
     const ball = m.second && i === 0 ? second : ballAt;
     // on the way: against the side of the ball the arm comes from (both: either side of it)
-    if (its > 0 && k < CONTACT + late + 0.02) {
+    // (and till it's got the rim, if that's where it goes: `held`, below, is from one to the other)
+    if (its > 0 && k < CONTACT + late + (finish === 'throw' ? 0.02 : 0.04)) {
       rig.shoulder[i].getWorldPosition(from);
       palm.copy(from).sub(ball).normalize();
       if (both) palm.multiplyScalar(0.25).addScaledVector(across, side).normalize();
@@ -269,8 +272,8 @@ export function seatFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: n
   up.set(0, by, 0).applyQuaternion(rig.root.quaternion);
   rig.root.position.set(x - up.x, y + by - up.y, z - up.z);
 }
-/** and their hands in it: on the ball, over the rim and down through it with it, and on the rim after. `on`: see handDunk */
-export function graspFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: number, z: number, facing: number, size: number, on: readonly [number, number] | null = null) {
+/** and their hands in it: on the ball, over the rim and down through it with it, and on the rim after. `on`, `off`: see handDunk */
+export function graspFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: number, z: number, facing: number, size: number, on: readonly [number, number] | null = null, off?: readonly number[]) {
   const { rim, ax, az } = f.dunk!;
   const at = inAir(f, f.hang ? f.T : f.t, x, y, z, facing, size);
   if (f.hang) at.spin = f.turned ?? 0;
@@ -279,7 +282,7 @@ export function graspFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: 
     return inAir(f, u * f.T, px, py, pz, facing, size);
   };
   // (hanging, the other hand comes up to it too)
-  handDunk(rig, id, at, { rim, ax, az }, place, f.hang ? ramp(0, 0.2, f.t) : 0, on);
+  handDunk(rig, id, at, { rim, ax, az }, place, f.hang ? ramp(0, 0.2, f.t) : 0, on, off);
 }
 
 /** Hung there by the elbows, not the hands */

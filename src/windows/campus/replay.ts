@@ -42,7 +42,7 @@ const PLAY_HAND = PLAY + 6;
 const EACH = PLAY + 9;
 
 /** the ball: where, how it's moving and spinning */
-const BALL = 9;
+const BALL = 12;
 /** you: x, y, z, facing, speed, seconds into your pose, the dribbling hand, the bounce, a crossover */
 const YOU = 9;
 
@@ -52,6 +52,8 @@ type Frame = {
   held: Ball['held'];
   /** which of the cast has both hands on it (−1: nobody) */
   holder: number;
+  /** whose it is (the 2-on-2's ball): one of the cast, or you (−2), or nobody's (−1) */
+  has: number;
   you: Float64Array;
   air: boolean;
   pose: ArenaPose;
@@ -97,6 +99,8 @@ export function makeReplay(o: ReplayOpts) {
     i: 0,
     /** real seconds it's been running */
     real: 0,
+    /** whose the ball is, as shown now: one of the cast, or you (−2), or nobody's (−1) */
+    has: -1,
   };
   /** your flight as it was when it cut in (the game's own: put back, not a copy) */
   let liveFlight: ArenaFlight | null = null;
@@ -108,6 +112,7 @@ export function makeReplay(o: ReplayOpts) {
     ball: new Float64Array(BALL),
     held: null,
     holder: -1,
+    has: -1,
     you: new Float64Array(YOU),
     air: false,
     pose: 'none',
@@ -138,17 +143,23 @@ export function makeReplay(o: ReplayOpts) {
     if (!b) return;
     const s = tape.length >= TAPE ? tape.shift()! : blank();
     s.t = clock;
-    s.ball[0] = b.x;
-    s.ball[1] = b.y;
-    s.ball[2] = b.z;
+    // (where it's drawn, on its way from one pair of hands to the next)
+    s.ball[0] = b.x + (b.shift?.[0] ?? 0);
+    s.ball[1] = b.y + (b.shift?.[1] ?? 0);
+    s.ball[2] = b.z + (b.shift?.[2] ?? 0);
     s.ball[3] = b.vx;
     s.ball[4] = b.vy;
     s.ball[5] = b.vz;
     s.ball[6] = b.wx;
     s.ball[7] = b.wy;
     s.ball[8] = b.wz;
+    // (and where it was, for the game to go on from)
+    s.ball[9] = b.x;
+    s.ball[10] = b.y;
+    s.ball[11] = b.z;
     s.held = b.held;
     s.holder = -1;
+    s.has = b.held === 'you' ? -2 : -1;
     s.you[0] = x;
     s.you[1] = y;
     s.you[2] = z;
@@ -170,6 +181,7 @@ export function makeReplay(o: ReplayOpts) {
       s.moves[j] = p ? p.move : null;
       if (!w || !p) continue;
       if (heldBy.get(w) === b) s.holder = j;
+      if (b.held === w) s.has = j;
       const at = j * EACH;
       const n = w as unknown as Record<string, number>;
       for (let k = 0; k < KEPT.length; k++) s.who[at + k] = n[KEPT[k]];
@@ -201,9 +213,14 @@ export function makeReplay(o: ReplayOpts) {
       ball.wx = a.ball[6];
       ball.wy = a.ball[7];
       ball.wz = a.ball[8];
+      if (ball.shift) ball.shift = undefined;
+      st.has = last ? -1 : a.has;
       if (last) {
         // (its own again: in whoever's hands, or on its way)
         ball.held = a.held;
+        ball.x = a.ball[9];
+        ball.y = a.ball[10];
+        ball.z = a.ball[11];
         ball.vx = a.ball[3];
         ball.vy = a.ball[4];
         ball.vz = a.ball[5];

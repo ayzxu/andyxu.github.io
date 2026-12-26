@@ -57,7 +57,7 @@ import { claimArea, releaseArea } from './keepOff';
 import { moveOf, pathAt } from './dunkMoves';
 import { hooked } from './dunkRig';
 import { armsAt, bodyAt, byRim, CONTACT, dunkFlight, DUNKS, FEET, LIFT, nextPackage, NPC_DUNK, NPC_SLAM, PACKAGES, pickDunk, slamAt, type DunkId, type PackageId } from './dunks';
-import { crossOver, placeHeldBall } from './dribble';
+import { crossOver, dribbleState, placeHeldBall, scoop, softHeld } from './dribble';
 import { sfx } from './sfx';
 import { sim } from './sim';
 import { isSeat, within } from './duelProtocol';
@@ -703,6 +703,8 @@ function putBall(d: number[], i: number, ago: number) {
   Object.assign(b, { x, y, z, vx, vy, vz, grounded: false, still: 0 });
   const off = Math.hypot(wx - x, wy - y, wz - z);
   b.shift = off < 5 ? [wx - x, wy - y, wz - z] : undefined;
+  if (off < 5) softHeld.hand(TAKEN);
+  else freshBall();
 }
 
 /** Into a game with others: which match it is between you, too (they take turns to start with it) */
@@ -857,14 +859,12 @@ function tellThem(dt: number, you: YouInput) {
 function hearFrame(dt: number, you: YouInput) {
   NT.you = you;
   NT.sure += dt;
-  const b = match.ball!;
-  if (b.shift) {
-    const k = Math.exp(-14 * dt);
-    b.shift = [b.shift[0] * k, b.shift[1] * k, b.shift[2] * k];
-    if (b.held || Math.hypot(...b.shift) < 0.004) b.shift = undefined;
-  }
   for (const w of players()) if (elsewhere(w)) stepElsewhere(w, dt);
 }
+
+/** how long somebody's way is taken to go on for, unheard (s); and the fastest they're brought to where they are (m/s) */
+const CARRIES = 0.18;
+const CATCH_UP = 7.5;
 
 function stepElsewhere(w: Person, dt: number) {
   const g = NT.got[slotOf(w)];
@@ -873,10 +873,13 @@ function stepElsewhere(w: Person, dt: number) {
   const h = match.hoop!;
   g.age += dt;
   g.t += dt;
-  const on = Math.min(g.age, 0.25);
+  // (on the way they were going, a little: less and less, the longer it is since they were heard from)
+  const on = CARRIES * (1 - Math.exp(-g.age / CARRIES));
   const dx = h.x + g.x + g.vx * on - w.home[0];
   const dz = h.z + g.z + g.vz * on - w.home[1];
-  const k = Math.hypot(dx, dz) > 4 ? 1 : 1 - Math.exp(-14 * dt);
+  // (a good way behind them, it's made up at a run: they don't jump there)
+  const far = Math.hypot(dx, dz);
+  const k = far > 9 ? 1 : Math.min(1 - Math.exp(-14 * dt), (Math.max(CATCH_UP, 1.3 * Math.hypot(g.vx, g.vz)) * dt) / Math.max(far, 1e-6));
   w.home[0] += dx * k;
   w.home[1] += dz * k;
   p.pace += (Math.hypot(g.vx, g.vz) - p.pace) * Math.min(1, dt * 10);
@@ -1377,6 +1380,7 @@ export function startMatch(h: Hoop) {
   const ball = makeBall('basket', bx, floorAt(bx, bz).y + 0.12, bz, false);
   balls.push(ball);
   match.ball = ball;
+  freshBall();
   match.score = { us: 0, them: 0 };
   match.poss = 'us';
   match.winner = null;
@@ -1952,6 +1956,8 @@ export function stepMatch(dt: number, you: YouInput) {
   // frame's old one
   aim(you, dt);
   if (net) tellThem(dt, you);
+  easeBall(dt);
+  drawBack(dt);
   tape.record(rp.clock, you.x, you.y, you.z, you.facing, Math.hypot(you.vx, you.vz), you.up > 0.02 || !!arena.flight);
 }
 
@@ -2750,13 +2756,10 @@ function gather(w: Person) {
 function gathered(to: [number, number, number], dt: number): [number, number, number] {
   const g = match.gather;
   if (!g) return to;
-  // (the gap from the hands eased away, so the ball goes along with them as
-  // they move: up off the floor, up into a jumper, rather than left behind)
-  g.off ??= [g.from[0] - to[0], g.from[1] - to[1], g.from[2] - to[2]];
+  // (it's theirs at once: drawn on its way there, easeBall)
   g.t += dt;
-  const k = 1 - smooth(g.t / GATHER);
   if (g.t >= GATHER) match.gather = null;
-  return [to[0] + g.off[0] * k, to[1] + g.off[1] * k, to[2] + g.off[2] * k];
+  return to;
 }
 
 function dribble(w: Person, dt: number, you: YouInput) {
@@ -3206,8 +3209,35 @@ function meet(w: Who, you: YouInput, x: number, y: number, z: number, short = 0)
 /** Their hand (the right) there, `k` of the way to it from the block's arms */
 function reachTo(w: Who, at: readonly number[], k: number) {
   if (k <= 0) return;
-  if (w === 'you') touchYou(at[3], at[4], at[5], k, false, -1);
-  else touch(w, 'palm', at[0], at[1], at[2], match.ball!.r, -1, k);
+  if (w === 'you') {
+    touchYou(at[3], at[4], at[5], k, false, -1);
+    return;
+  }
+  touch(w, 'palm', at[0], at[1], at[2], match.ball!.r, -1, k);
+  let r = reaching.get(w);
+  if (!r) reaching.set(w, (r = { x: 0, y: 0, z: 0, k: 0, now: true }));
+  r.x = at[0] - w.x;
+  r.y = at[1] - w.y - w.hop;
+  r.z = at[2] - w.z;
+  r.k = k;
+  r.now = true;
+}
+/** each of theirs with a hand after the ball: to where (from them), how much, and whether it still is this frame */
+const reaching = new Map<Person, { x: number; y: number; z: number; k: number; now: boolean }>();
+
+/** The ones that were, and it's gone: the hand comes away again, it isn't just elsewhere */
+function drawBack(dt: number) {
+  for (const [w, r] of reaching) {
+    if (!r.now) {
+      r.k -= dt / 0.16;
+      if (r.k <= 0 || knocked(w)) {
+        reaching.delete(w);
+        continue;
+      }
+      touch(w, 'palm', w.x + r.x, w.y + w.hop + r.y, w.z + r.z, match.ball!.r, -1, smooth(r.k));
+    }
+    r.now = false;
+  }
 }
 
 /** Up in someone's face: a hand after the ball while they've still got it (not on it) */
@@ -3348,6 +3378,129 @@ function hitAway(s: NonNullable<Match['swat']>, you: YouInput) {
   cheerBench(h.court, 1);
   say(pick(['SPIKED!', 'DOWN GOES THE BALL!', 'PUT IT IN THE FLOOR!']), side);
 }
+
+/** Whose the ball was, and what they were doing with it, when it was last drawn */
+let hadBy = '';
+
+/** It's just been put where it is (a match begun, the view cut back from a replay): nowhere it's on its way from */
+function freshBall() {
+  softHeld.reset();
+  scoop.on = false;
+  hadBy = '';
+}
+
+/** The ball drawn on its way to whoever's got it now, from wherever it was:
+    never there from one frame to the next (softBall.ts). In your hands, that's
+    been seen to as you were posed (yourBall.ts) */
+function easeBall(dt: number) {
+  const b = match.ball!;
+  const h = b.held;
+  const seen = dribbleState.eased;
+  dribbleState.eased = false;
+  // (a dunk's one thing all the way: it goes from hand to hand in that as dunkMoves.ts has it, in one sweep)
+  let by = 'loose';
+  // (yours, and you've not been drawn: by what you're doing with it)
+  if (h === 'you') by = seen ? 'you' : `you ${arena.pose}`;
+  else if (h === 'script') by = match.swat ? 'swat' : yourBall() ? 'you' : match.toss ? (match.toss.lead > 0 ? 'giver' : 'toss') : match.check?.got ? 'giver' : 'script';
+  else if (h) by = `${players().indexOf(h)}${h.play!.move}${h.hop > 0.05 ? '^' : ''}${(h.play!.cross ?? -1) >= 0 ? 'x' : ''}`;
+  if (seen && by === 'you') {
+    hadBy = by;
+    return;
+  }
+  // (let go of, it's quickly the air's; anywhere else it's brought round)
+  const free = by === 'loose';
+  if (by !== hadBy) {
+    softHeld.hand(free ? LET_GO : TAKEN);
+    // (one of theirs picking up their dribble: when it's back up off the floor, whatever they do with it)
+    if (!h || typeof h === 'string' || h.play!.move === 'dribble' || !hadBy.startsWith(`${players().indexOf(h)}`)) scoop.on = false;
+    else if (hadBy.startsWith(`${players().indexOf(h)}dribble`) && !hadBy.includes('^')) {
+      const fl = floorAt(b.x, b.z, h.y + 0.5).y + b.r;
+      scoop.start(softHeld.height, softHeld.rising, fl, fl + DRIBBLED, h.play!.move === 'pass' ? NPC_PASS : 0.18);
+    }
+  }
+  hadBy = by;
+  // (the air has it on by another frame yet: ballPhysics.ts, after this)
+  const at = { x: b.x + (free ? b.vx * dt : 0), y: b.y + (free ? b.vy * dt : 0), z: b.z + (free ? b.vz * dt : 0) };
+  const [x, y, z] = [at.x, at.y, at.z];
+  let up = NaN;
+  if (scoop.on && h && typeof h !== 'string') {
+    const fl = floorAt(b.x, b.z, h.y + 0.5).y + b.r;
+    up = scoop.step(dt, fl, fl + DRIBBLED + h.hop);
+    if (!scoop.on) {
+      up = NaN;
+      softHeld.hand(TAKEN);
+    }
+  }
+  softHeld.draw(at, seen ? 0 : dt, up);
+  // (one caught up at the rim for a dunk is brought in at once to where their arms can have it, not waited for)
+  if (h && typeof h !== 'string' && h.play!.move === 'dunk') {
+    const p = h.play!;
+    const to: [number, number, number] = [at.x, at.y, at.z];
+    withinArms(h, armsAt(p.style ?? 'power', Math.min(1, p.t / NPC_DUNK)).ball, b.r, to);
+    const k = smooth(clamp(p.t / 0.1, 0, 1));
+    at.x += (to[0] - at.x) * k;
+    at.y += (to[1] - at.y) * k;
+    at.z += (to[2] - at.z) * k;
+  }
+  at.y = Math.max(at.y, floorAt(at.x, at.z, y + 0.5).y + b.r);
+  const off = Math.hypot(at.x - x, at.y - y, at.z - z);
+  b.shift = off < 0.002 ? undefined : [at.x - x, at.y - y, at.z - z];
+}
+/** how quickly it's the air's once it's let go of, and theirs once it's taken (per second) */
+/** how high theirs bounces (m) */
+const DRIBBLED = 0.78;
+const LET_GO = 34;
+const TAKEN = 18;
+
+/** The ball, if it's in your hands as you're posed: yours, or held out for the check */
+export function yourBall(): Ball | null {
+  const b = match.ball;
+  if (!match.on || !b || match.replay) return null;
+  if (b.held === 'you') return b;
+  if (b.held !== 'script' || (match.phase !== 'check' && match.phase !== 'intro') || checkPair()[1] !== 'you') return null;
+  return match.toss ? (match.toss.lead > 0 ? b : null) : match.check?.got ? b : null;
+}
+
+/** A ball on its way into your hands: a pass to you, the check, or a loose one you're on top of (and how much they should be out for it) */
+export function comingToYou(x: number, y: number, z: number): { b: Ball; w: number } | null {
+  const b = match.ball;
+  if (!match.on || !b || match.replay || b.held === 'you' || match.holder) return null;
+  if (arena.pose !== 'none' && arena.pose !== 'dribble' && arena.pose !== 'catch') return null;
+  const d = Math.hypot(b.x - x, b.z - z);
+  let w = 0;
+  if (match.toss) {
+    // (checked to you: up off the floor and in)
+    if (match.toss.lead > 0 || checkPair()[0] !== 'you') return null;
+    w = smooth(clamp((0.42 - (match.toss.T - match.toss.t)) / 0.26, 0, 1));
+  } else if (b.held || match.phase !== 'live') return null;
+  else if (match.flight?.kind === 'pass' && match.flight.to === 'you') {
+    const left = (d - 0.6) / Math.max(4, Math.hypot(b.vx, b.vz));
+    w = smooth(clamp((0.42 - left) / 0.26, 0, 1));
+  } else if (match.flight?.kind !== 'pass' && match.swat?.w !== 'you' && (!match.shot || b.vy < 0)) {
+    // (a board, one on the floor: where it'll be by the time they're out)
+    const near = Math.min(d, Math.hypot(b.x + b.vx * AHEAD - x, b.z + b.vz * AHEAD - z));
+    const up = b.y + b.vy * AHEAD - 4.9 * AHEAD * AHEAD - y;
+    w = smooth(clamp((1.8 - near) / 0.7, 0, 1)) * smooth(clamp((2.75 - up) / 0.35, 0, 1));
+  }
+  if (w <= 0) return null;
+  coming.b = b;
+  coming.w = w;
+  return coming;
+}
+/** and one on its way into one of theirs that isn't a pass: the check, up off the floor; a loose one they're on top of */
+export function comingTo(w: Person): boolean {
+  const b = match.ball!;
+  if (match.replay || match.holder) return false;
+  if (match.toss) return match.toss.lead <= 0 && match.toss.T - match.toss.t < 0.32 && checkPair()[0] === w;
+  if (b.held || match.phase !== 'live' || match.flight?.kind === 'pass' || match.swat?.w === w || (match.shot && b.vy > 0) || !free(w)) return false;
+  return Math.hypot(b.x + b.vx * AHEAD - w.x, b.z + b.vz * AHEAD - w.z) < 1.3 && b.y + b.vy * AHEAD - 4.9 * AHEAD * AHEAD - w.y < 2.5;
+}
+const coming = { b: null as unknown as Ball, w: 0 };
+/** how long it takes to have your hands out for one (s) */
+const AHEAD = 0.24;
+
+/** and in a replay: it was in your hands then (`you`), or one of theirs */
+export const replayHas = () => (match.on && match.replay ? tape.st.has : -1);
 
 /** The ball while the game has it, not the air (ballPhysics.ts turns it
     there): bounced along by one of them, gripped, or on its way on a script.
@@ -3874,6 +4027,7 @@ function startReplay() {
 /** Its end: the camera the game's again (everything else replay.ts has put back) */
 function endReplay() {
   tape.stop();
+  freshBall();
   if (!match.replay) return;
   match.replay = false;
   camBack.on = camIn.on = inScene = false;

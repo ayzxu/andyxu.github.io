@@ -6,6 +6,7 @@ import { initialPlayer } from '../runner';
 import { people, stepCrowd } from '../crowdSim';
 import { joinGames, stepGames } from '../fieldPlay';
 import { stepBalls } from '../ballPhysics';
+import { placeHeldBall } from '../dribble';
 import { hoopsBody, hoopsKeep, inApron, match, startMatch, stepMatch, toWorld, type YouInput } from '../hoopsGame';
 import { HOOPS, type Hoop } from '../venues';
 import { floorAt } from '../world';
@@ -58,8 +59,10 @@ export function startBotGame(court = 0, seed = 1): Bot {
   return { s, h, plan: null, spot: null, holding: 0, seed, rand };
 }
 
-/** One frame of you, then the game, the balls and the crowd */
-export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
+/** One frame of you, then the game, the balls and the crowd. (`draw`: you, posed, once
+    you've moved and before the game has its turn, as the scene does: then the ball in
+    your hands is put where they are, dribble.ts) */
+export function stepBot(bot: Bot, extra: Partial<YouInput> = {}, draw?: (you: YouInput, dt: number) => void) {
   const { s, h, rand } = bot;
   // (a frame of real time: in a dunk's slow motion, less of the game's)
   const dt = DT * sim.rate;
@@ -162,7 +165,9 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
     const k = Math.min(1, dt * 10);
     s.vx += (wx - s.vx) * k;
     s.vz += (wz - s.vz) * k;
-    if (d > 0.3) s.facing = Math.atan2(-dx, -dz);
+    // (drawn, you turn as the scene turns you; it makes no odds to the game)
+    const turn = Math.atan2(-dx, -dz);
+    if (d > 0.3) s.facing += Math.atan2(Math.sin(turn - s.facing), Math.cos(turn - s.facing)) * (draw ? Math.min(1, dt * 13) : 1);
     if (match.jumper && match.jumper.t === 0 && grounded) s.vy = arena.jump;
     s.x += s.vx * dt;
     s.z += s.vz * dt;
@@ -193,6 +198,10 @@ export function stepBot(bot: Bot, extra: Partial<YouInput> = {}) {
   }
   const fl = floorAt(s.x, s.z, s.y + 0.3).y;
   const you: YouInput = { x: s.x, y: s.y, z: s.z, vx: s.vx, vy: s.vy, vz: s.vz, facing: s.facing, up: s.y - fl, shoot, press, pass, turbo, dunk, dunkPress, ...extra };
+  if (draw) {
+    draw(you, dt);
+    if (b.held === 'you') placeHeldBall(b, { x: s.x, y: s.y, z: s.z, vx: s.vx, vz: s.vz, facing: s.facing, airborne: you.up > 0.02 }, dt);
+  }
   stepGames(dt, { x: s.x, z: s.z, holding: null });
   stepMatch(dt, you);
   stepBalls(dt, s.x, s.z);

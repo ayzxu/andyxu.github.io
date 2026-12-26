@@ -170,7 +170,14 @@ export const arena = {
       ball (`racket`), or a palm (`hand` 1 left, −1 right, 0 both, side by
       side), at (x, y, z), `w` of the way from the pose; asked for each
       frame (game clock `at`) */
-  touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1, apart: 0.09, quick: false },
+  touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1, apart: 0.09, quick: false, /** `w`'s the game's to say, frame by frame (yourHands.ts), and it's a ball (radius r) that it's got under or behind this way */ exact: false, how: null as 'forearms' | 'fingers' | null, r: 0 },
+  /** a ball your other hand's to keep out of the way of, going up to hit it with the right one (`r` 0: there isn't one) */
+  clear: { x: 0, y: 0, z: 0, r: 0 },
+  /** how high your arms go: from the waist to the shoulders and on to the palm, straight up (m; the figure drawn, whichever it is) */
+  tall: 0.945,
+  /** the game's had its frame already when you're posed (the lawn games): what it
+      asks of your hands is for this frame, not left from the last */
+  early: false,
   /** a game where you shuffle, back-pedal and lunge (volleyball): your feet
       are put down and left there, whichever way you face (lawnBody.ts), your
       eyes on `eyes`, and you're drawn `nudge` (m) from where you stand,
@@ -178,6 +185,10 @@ export const arena = {
   steps: false,
   eyes: null as [number, number, number] | null,
   nudge: { x: 0, z: 0 },
+  /** and this much (m) lower than you'd be, into the knees, for a low one */
+  stoop: 0,
+  /** and your shoulders this much of the way round to the ball, to pass it (0 … 1) */
+  square: 0,
 };
 
 /** Your hand (or racket) on a thing at (x, y, z) this frame, `w` of the way
@@ -192,6 +203,8 @@ export function touchYou(x: number, y: number, z: number, w: number, racket: boo
   t.hand = hand;
   t.apart = apart;
   t.quick = quick;
+  t.exact = false;
+  t.how = null;
   t.at = performance.now();
 }
 
@@ -218,9 +231,12 @@ export function leaveArena() {
   arena.stance = null;
   arena.roll = 0;
   arena.touch.w = 0;
+  arena.clear.r = 0;
+  arena.early = false;
   arena.steps = false;
   arena.eyes = null;
   arena.nudge.x = arena.nudge.z = 0;
+  arena.stoop = arena.square = 0;
 }
 
 /** A pose that plays once, over: back to none (the scene's clock keeps poseT) */

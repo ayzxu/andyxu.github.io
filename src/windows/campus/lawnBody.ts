@@ -53,6 +53,9 @@ const TRUNK = 18;
 /** From the hips to the shoulders (m) */
 const WAISTED = 0.46;
 
+/** and up onto the toes for a high one, off the grass or not (m) */
+const TOES = 0.07;
+
 /** how quickly they lean to a ball (per second) */
 const LEAN_IN = 17;
 /** and how fast up to a ball that's a little over their reach, off the ground */
@@ -200,16 +203,19 @@ function quickFor(move: string): number {
   }
 }
 
-/** The trunk brought some of the way round to the ball, `way` off (rad, + to the left), as far as it's a run */
-function turnTo(b: { turned: number; turnedV: number }, way: number, run: number, dt: number) {
+/** The trunk brought some of the way round to the ball, `way` off (rad, + to
+    the left), as far as it's a run; or nearly square to it (`square`, 0 … 1), to pass it */
+function turnTo(b: { turned: number; turnedV: number }, way: number, run: number, dt: number, square = 0) {
   // (one that's right behind them they look round for, but don't run wrung round to it)
-  const to = clamp(TO_BALL * way, -TO_BALL_MOST, TO_BALL_MOST) * (1 - 0.7 * smooth(1.9, 2.9, Math.abs(way))) * run;
+  const some = clamp(TO_BALL * way, -TO_BALL_MOST, TO_BALL_MOST) * (1 - 0.7 * smooth(1.9, 2.9, Math.abs(way))) * run;
+  const to = mix(some, clamp(way, -SQUARE_MOST, SQUARE_MOST) * (1 - smooth(1.9, 2.9, Math.abs(way))), square);
   if (dt <= 0) return;
-  const e = Math.exp(-9 * dt);
+  const w = mix(9, 34, square);
+  const e = Math.exp(-w * dt);
   const d = b.turned - to;
-  const j = b.turnedV + 9 * d;
+  const j = b.turnedV + w * d;
   b.turned = to + (d + j * dt) * e;
-  b.turnedV = (b.turnedV - j * 9 * dt) * e;
+  b.turnedV = (b.turnedV - j * w * dt) * e;
 }
 
 /** The eyes brought to where they're wanted, without a jerk */
@@ -289,6 +295,8 @@ const goal = { x: 0, y: 0, z: 0 };
 /** How far round to the ball the trunk goes on the run, of the way there is to go, and at most (rad) */
 const TO_BALL = 0.38;
 const TO_BALL_MOST = 0.45;
+/** and to pass it */
+const SQUARE_MOST = 1.05;
 
 /**
  * One of them, as they're to be drawn: `pose` as poseOf left it, in and out
@@ -398,14 +406,22 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
     const dz = tch.z - w.z;
     const d = Math.hypot(dx, dz);
     if (d < 2.4 * size) {
-      const go = (clamp(d - mix(ROOM[tch.kind], SPRAWL_REACH, dive.flat) * size, 0, 0.55 * size) * clamp(tch.w, 0, 1)) / (d || 1);
-      wx = dx * go;
-      wz = dz * go;
+      // (and a step back from one that's right on top of them: a pass is made out in front.
+      // Toward it, or the way they face if it's over their feet)
+      const room = mix(ROOM[tch.kind], SPRAWL_REACH, dive.flat) * size;
+      const back = tch.kind === 'forearms' && !diving && !air ? 0.2 * size : 9;
+      const go = (d > room ? Math.min(d - room, 0.55 * size) : Math.min(0, d - room + back)) * clamp(tch.w, 0, 1);
+      const ex = dx + sin * 0.15;
+      const ez = dz + cos * 0.15;
+      const el = Math.hypot(ex, ez) || 1;
+      wx = (ex / el) * go;
+      wz = (ez / el) * go;
       if (tch.kind === 'wall') {
-        // (along the net, not into it)
+        // (along the net, and hardly into it: it's the arms that go over)
         const along = clamp(dx * cos - dz * sin, -0.5, 0.5) * clamp(tch.w, 0, 1);
-        wx = cos * along;
-        wz = -sin * along;
+        const into = clamp(dx * sin + dz * cos - 0.36 * size, 0, 0.14) * clamp(tch.w, 0, 1);
+        wx = cos * along + sin * into;
+        wz = -sin * along + cos * into;
       }
     }
   }
@@ -477,7 +493,7 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   if (tch && tch.kind !== 'foot' && !diving) {
     toBody(w, o, size, tch.x, tch.y, tch.z, at, drawAt.gx, drawAt.gz);
     if (!air) more = clamp(0.78 - at[1], 0, 0.36) * clamp(tch.w, 0, 1);
-    else if (tch.kind === 'palm' || tch.kind === 'wall') {
+    if (air ? tch.kind === 'palm' || tch.kind === 'wall' : tch.kind === 'fingers') {
       // (to where the palm goes, up behind the ball: the further out in front
       // that is, the less of the arm's length is left to go up with)
       toTorso(o, legs, at);
@@ -485,7 +501,13 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
       const out = tch.kind === 'palm' ? Math.hypot(at[0] + arms.sx, at[2] - 0.6 * r - arms.sz) : 0;
       const arm = (arms.upper + arms.fore + 0.07) * 0.97 + 0.5 * r;
       // (asked for a little ahead of the arm, for the body to be there as it is)
-      over = clamp(at[1] + 0.4 * r - arms.sy - Math.sqrt(Math.max(0.09, arm * arm - out * out)), 0, 0.3) * clamp(tch.w * 1.5, 0, 1);
+      if (air) over = clamp(at[1] + 0.4 * r - arms.sy - Math.sqrt(Math.max(0.09, arm * arm - out * out)), 0, 0.3) * clamp(tch.w * 1.5, 0, 1);
+      else {
+        // (on the grass, that's up out of the knees, and onto the toes: no further. A hand either side of it, a little behind)
+        const [x, z] = [arms.sx - 0.09, at[2] - 0.04 - arms.sz];
+        const long = (arms.upper + arms.fore + 0.07) * 0.98;
+        over = clamp(at[1] - 0.02 - arms.sy - Math.sqrt(Math.max(0.09, long * long - x * x - z * z)), 0, Math.max(0, -o.lift) + TOES) * clamp(tch.w * 1.7, 0, 1);
+      }
     }
   }
   if (dt > 0) {
@@ -558,7 +580,8 @@ export function finishLawn(w: Person, o: Pose, dt: number, size: number, arms: A
   b.arms.quick = 26;
   // (let go of, or taken hold of, on its own terms: a reach eased in is just followed)
   // (a dive's arms come through in no time: any flick of theirs is carried over sooner)
-  b.arms.step(reached, dt, false, (diving ? 0.1 + 6 * dt : 0.16 + 9 * dt) + 1.5 * whip);
+  // (and with their hands on it, that's where they are: nothing's smoothed off the end of a reach)
+  b.arms.step(reached, dt, false, (diving ? 0.1 + 6 * dt : 0.16 + 9 * dt) + 1.5 * whip + (tch ? 0.6 * smooth(0, 0.2, tch.w) : 0));
   j = 0;
   for (const l of [o.armL, o.armR]) {
     l.rx = b.arms.shown[j++];
@@ -700,9 +723,11 @@ const leg = { rx: 0, rz: 0, bend: 0, end: 0 };
  * going and whatever way you face; the weight into it; your eyes on
  * `eyes`. `facing` is the scene's; `crouch` how low the pose has you (0 … 1);
  * `diving` how far into a dive you are (s from its touch), or null; and
- * `hitting` the same of a spike.
+ * `hitting` the same of a spike; `stoop` how much further down for a low
+ * ball, or (less than 0) up for a high one (m); `square` how much of the way
+ * round to the ball your shoulders are, to pass it (0 … 1).
  */
-export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, facing: number, airborne: boolean, crouch: number, eyes: readonly number[] | null, diving: number | null, hitting: number | null, dt: number, floor: (x: number, z: number) => number) {
+export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, facing: number, airborne: boolean, crouch: number, eyes: readonly number[] | null, diving: number | null, hitting: number | null, dt: number, floor: (x: number, z: number) => number, stoop = 0, square = 0) {
   const f = y.feet;
   const fresh = !y.on;
   if (fresh) {
@@ -739,6 +764,9 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   yourLegs.hx = Math.abs(rig.hip[0].position.x);
   yourLegs.hy = rig.hip[0].position.y;
   yourLegs.hz = rig.hip[0].position.z;
+
+  // (down off a jump: the feet stop, and the rest of you goes on down into the knees)
+  if (y.up && !airborne && diving === null) y.hipsV += clamp(y.rise, -9, 0) * 0.7;
 
   /* the hips: as high as the pose has them (told by legs that aren't these,
      on another clock: only as it changes, not as it bounces), or running,
@@ -791,8 +819,11 @@ export function yourLegsTo(rig: RigLegs, y: YourBody, x: number, z: number, faci
   rig.spine.rotation.z += y.roll;
   // bent over, the hips go back (and a little against the lean)
   rig.body.position.z -= 0.17 * Math.sin(clamp(rig.spine.rotation.x, 0, 1.1)) * mix(0.4, 1, f.w) * (1 - over);
+  // (into the knees, and over it a little: not just the arms. Or up, for a high one)
+  rig.body.position.y -= stoop * (1 - over);
+  if (stoop > 0) rig.spine.rotation.x += 0.6 * stoop * (1 - over);
   // (and on the run, the shoulders some of the way round to the ball)
-  turnTo(y, eyes && f.run > 0 && over <= 0 ? wrap(Math.atan2(eyes[0] - x, eyes[2] - z) - yaw) : 0, f.run, dt);
+  turnTo(y, eyes && (f.run > 0 || square > 0) && over <= 0 ? wrap(Math.atan2(eyes[0] - x, eyes[2] - z) - yaw) : 0, f.run, dt, square);
   rig.spine.rotation.y += y.turned;
 
   // the eyes
