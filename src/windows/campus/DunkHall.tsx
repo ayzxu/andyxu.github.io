@@ -312,7 +312,7 @@ function paintBoard(g: CanvasRenderingContext2D, w: number, h: number) {
 
 /* --- Putting it there ------------------------------------------------------------------------------------------------ */
 
-type Props = { /** 0 … 1: how much of a crowd there's room for */ full: number; /** how fine the floor's mirror is (px across; 0: none) */ gloss: number; /** reduced motion: no cameras going off, nothing flickering */ still: boolean };
+type Props = { /** black and white (the classic look): the crowd's kept well down, or there's no telling who's in front of it */ modern: boolean; /** 0 … 1: how much of a crowd there's room for */ full: number; /** how fine the floor's mirror is (px across; 0: none) */ gloss: number; /** reduced motion: no cameras going off, nothing flickering */ still: boolean };
 
 export function DunkHall(props: Props) {
   const hall = useSyncExternalStore(subscribeContest, () => (contest.on ? stage.hall : null));
@@ -326,7 +326,7 @@ const aim = new THREE.Vector3();
 const from = new THREE.Vector3();
 const DOWN = new THREE.Vector3(0, -1, 0);
 
-function Inside({ hall, full, gloss, still }: Props & { hall: Hall }) {
+function Inside({ hall, modern, full, gloss, still }: Props & { hall: Hall }) {
   const { gl, scene } = useThree();
   const kit = useMemo(() => {
     const rand = rng(23);
@@ -481,8 +481,9 @@ function Inside({ hall, full, gloss, still }: Props & { hall: Hall }) {
     const near = NEAR.has(contest.view);
     dim.current += ((near ? 0.4 : 1) - dim.current) * (near === wasNear.current ? Math.min(1, dt * 6) : 1);
     wasNear.current = near;
-    own.uDim.value = (0.5 + 0.3 * up) * dim.current;
-    own.uLit.value = (0.06 + 0.06 * up) * dim.current;
+    const down = modern ? dim.current : dim.current * 0.22;
+    own.uDim.value = (0.5 + 0.3 * up) * down;
+    own.uLit.value = (0.06 + 0.06 * up) * down;
     flash.visible = !still;
     tape.visible = stage.tape >= 0;
 

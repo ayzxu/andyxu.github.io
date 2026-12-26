@@ -390,7 +390,7 @@ export default function CampusScene({
       </Outdoors>
       <ContestStep player={player} />
       <DunkCast />
-      <DunkHall full={Math.min(1, quality.crowd / 200)} gloss={!modern || quality.ao <= 0 ? 0 : quality.ao >= 1 ? 1024 : 640} still={reducedMotion} />
+      <DunkHall modern={modern} full={Math.min(1, quality.crowd / 200)} gloss={!modern || quality.ao <= 0 ? 0 : quality.ao >= 1 ? 1024 : 640} still={reducedMotion} />
       <Blood on={graphics.blood} />
       <Replays on={graphics.replays} />
       <CarDamage player={player} light={light} spec={spec} modern={modern} />
@@ -689,7 +689,7 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
         d.intensity += (FLOOD_SUN - d.intensity) * lit;
       }
     }
-    const inside = arena.indoors && modern;
+    const inside = arena.indoors;
     if (d && inside) {
       // (in the hall: straight down out of the roof, whatever it's doing outside)
       focus.y = s?.y ?? focus.y;
@@ -697,7 +697,8 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
       d.target.updateMatrixWorld();
       d.position.copy(focus).add(HALL_SUN);
       d.color.copy(FLOOD_WHITE);
-      d.intensity = 2.5;
+      // (black and white wants more of it: it's all there is to tell them from the crowd)
+      d.intensity = modern ? 2.5 : 4.2;
     }
     const h = hemi.current;
     if (h) {
@@ -713,7 +714,7 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
     if (h && inside) {
       h.color.set('#dfe6ff');
       h.groundColor.set('#7a5a38');
-      h.intensity = 0.8;
+      h.intensity = modern ? 0.8 : 1.5;
     }
     const fog = scene.fog as THREE.Fog | null;
     // the render distance draws the haze in, so the world ends in it
