@@ -20,7 +20,7 @@ import { HANG_REACH, HOOK_REACH } from './arena';
 import { CONTACT, DUNKS, LIFT, dunkAt, dunkFlight } from './dunks';
 import { gripsAt, moveOf } from './dunkMoves';
 import { dunkBall, hooked, inAir, SECOND, type InAir } from './dunkRig';
-import { propOf, type Plan } from './contestJudge';
+import { propOf, type Plan, type Prop } from './contestJudge';
 
 /* --- The hall --------------------------------------------------------------------------------- */
 
@@ -81,8 +81,10 @@ export type Attempt = {
   way: 1 | -1;
 };
 
-/** Where the middle of what's jumped over is, out from the rim: far enough to land the other side of it */
-export const propAt = (half: number) => 0.92 + half;
+/** Where the middle of what's jumped over is, out from the rim: far enough to
+    land the other side of it (and the taller it is, the further: they've to
+    be over it before they start down to the rim) */
+export const propAt = (p: Prop) => 0.92 + p.half + Math.max(0, p.high - 1.25) * 0.75;
 /** which way they come in from: off to the right, or nearly straight at it if it's something wide */
 function angleOf(p: Plan): number {
   const prop = propOf(p.prop);
@@ -106,7 +108,7 @@ const outAt = (a: Pick<Attempt, 'rim' | 'ax' | 'az'>, f: ArenaFlight, t: number)
 export function clearance(a: Pick<Attempt, 'rim' | 'ax' | 'az' | 'plan'>, f: ArenaFlight): number {
   const p = propOf(a.plan.prop);
   if (!p.half) return 9;
-  const at = propAt(p.half);
+  const at = propAt(p);
   let low = 9;
   for (let t = 0; t <= f.T; t += f.T / 120) {
     const [d, y] = outAt(a, f, t);
@@ -127,9 +129,9 @@ export function attempt(plan: Plan, hall: Hall, size = 1, way: 1 | -1 = 1): Atte
   let over = least;
   if (prop.half) {
     // (the lowest jump that clears it, and from where)
-    const far = propAt(prop.half) + prop.half;
+    const far = propAt(prop) + prop.half;
     let best = Infinity;
-    for (let d = Math.max(mark, far + 1.2); d <= far + 2.7; d += 0.15)
+    for (let d = Math.max(mark, far + 1.2); d <= far + 3.7; d += 0.15)
       for (let o = least; o < 1.7; o += 0.06) {
         if (clearance(a, flightFrom(a, d, PACE, o)) < 0.05) continue;
         const cost = o + d * 0.06;
@@ -168,7 +170,7 @@ function whenAt(a: Attempt, d: number): number {
 /** No nearer than this to the rim before they've gone up (m): or to what's in the way */
 export const lastChance = (a: Attempt) => {
   const p = propOf(a.plan.prop);
-  return p.half ? propAt(p.half) + p.half + 0.62 : 1.9;
+  return p.half ? propAt(p) + p.half + 0.62 : 1.9;
 };
 /** How far from the mark is still fine; and how much further is still possible (m) */
 export const GOOD = 0.5;
@@ -279,6 +281,9 @@ function thrownAt(a: Attempt): number {
   return a.plan.feed === 'bounce' ? a.due - 0.95 : a.plan.feed === 'glass' ? a.due - 0.85 : Infinity;
 }
 
+/** and when they've got it in both hands, to throw it or to go up with */
+const pickedUp = (a: Attempt) => Math.min(a.due, thrownAt(a)) - PICK_UP;
+
 export function momentAt(a: Attempt, t: number): Moment {
   const floor = a.rim[1] - RIM;
   const facing = Math.atan2(a.ax, a.az);
@@ -296,7 +301,7 @@ export function momentAt(a: Attempt, t: number): Moment {
     if (moveOf(a.plan.dunk).second) base.pose = 'hold';
     else if (has && t <= 0) base.pose = 'hold';
     else if (has) {
-      base.pose = t > a.due - PICK_UP ? 'hold' : 'dribble';
+      base.pose = t > pickedUp(a) ? 'hold' : 'dribble';
       base.bounce = Math.abs(Math.cos(Math.PI * DRIBBLE * t));
     }
     return base;
@@ -409,12 +414,12 @@ function inHands(a: Attempt, f: ArenaFlight, k: number, second = false): P3 {
 /** Where someone holding it up for them has it: over the near edge of what's jumped */
 export function heldUpAt(a: Attempt): P3 {
   const p = propOf(a.plan.prop);
-  const d = propAt(p.half) + 0.3;
+  const d = propAt(p) + 0.3;
   return [a.rim[0] + a.ax * d + a.az * 0.42, a.rim[1] - RIM + 2.72, a.rim[2] + a.az * d - a.ax * 0.42];
 }
 /** and when they get there (`k`) */
 function takenAt(a: Attempt, f: ArenaFlight): number {
-  const d = propAt(propOf(a.plan.prop).half) + 0.3;
+  const d = propAt(propOf(a.plan.prop)) + 0.3;
   for (let k = LIFT; k < 0.6; k += 0.005) if (outAt(a, f, k * f.T)[0] <= d + 0.15) return k;
   return 0.35;
 }
@@ -485,14 +490,14 @@ export function ballAt(a: Attempt, t: number, second = false): BallAt {
     }
     const [d0] = runAt(a, throwT);
     if (a.plan.feed === 'bounce') {
-      const from = along(d0 - 0.45, 1.25, 0.1);
+      const from = along(d0 - 0.38, 1.05 * a.size);
       const spot = along(d0 - 2.1, R);
       const hit = 0.2;
       if (clock < throwT + hit) return out(mix(from, spot, (clock - throwT) / hit));
       const T = meet - throwT - hit;
       return out(fix(arc(spot, plan, Math.min(1, (clock - throwT - hit) / T), T)));
     }
-    const from = along(d0 - 0.4, 1.75);
+    const from = along(d0 - 0.38, 1.05 * a.size);
     const glass: P3 = [a.rim[0] - a.ax * 0.24, a.rim[1] + 0.85, a.rim[2] - a.az * 0.24];
     const T = (meet - throwT) * 0.52;
     if (clock < throwT + T) return out(arc(from, glass, (clock - throwT) / T, T));
@@ -505,7 +510,7 @@ export function ballAt(a: Attempt, t: number, second = false): BallAt {
   const chest = by(0, 1.05, 0.38);
   if (t <= 0) return out(chest);
   const bounced = by(0.26, (R + now.bounce * (0.86 - R)) / a.size, 0.55);
-  const up = Math.max(0, Math.min(1, (t - (a.due - PICK_UP)) / (PICK_UP * 0.7)));
+  const up = Math.max(0, Math.min(1, (t - pickedUp(a)) / (PICK_UP * 0.7)));
   const start = Math.min(1, t / 0.12);
   return out(mix(mix(chest, bounced, start), chest, up * up * (3 - 2 * up)));
 }

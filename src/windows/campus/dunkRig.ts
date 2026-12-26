@@ -194,9 +194,10 @@ export function seatDunk(rig: Rig, id: DunkId, a: InAir) {
  * The hands of a dunk: on the ball wherever it is, over the rim with it, and
  * in after it if that's how it finishes. The rig's already posed and put in
  * place. `hang`: how far into hanging there after (0 … 1, and held where
- * they had hold of it).
+ * they had hold of it). `on`: how much each hand's on it yet (left, right),
+ * if it's one they meet in the air.
  */
-export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, hang = 0) {
+export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, hang = 0, on: readonly [number, number] | null = null) {
   const m = moveOf(id);
   rig.root.updateMatrixWorld(true);
   const k = a.k;
@@ -218,7 +219,7 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
     const late = m.second && i === 0 ? SECOND : 0;
     const s = byTheRim(finish, hang > 0 ? 0.92 : k - late);
     const both = hold === 'both' && !m.second;
-    const its = m.second ? 1 : grips[i];
+    const its = (m.second ? 1 : grips[i]) * (on ? on[i] : 1);
     const ball = m.second && i === 0 ? second : ballAt;
     // on the way: against the side of the ball the arm comes from (both: either side of it)
     if (its > 0 && k < CONTACT + late + 0.02) {
@@ -235,14 +236,14 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
     // on the rim after, or in it
     const has = armsAt(id, 1).ball;
     const mine = m.second || has === 'both' || (has === 'left') === (i === 0) || hang > 0 || finish === 'elbows';
-    const on = finish === 'throw' ? 0 : ramp(CONTACT + late, CONTACT + late + 0.04, k) * (hang > 0 ? 1 : s.w);
-    if (on > 0 && mine) {
+    const held = finish === 'throw' ? 0 : ramp(CONTACT + late, CONTACT + late + 0.04, k) * (hang > 0 ? 1 : s.w);
+    if (held > 0 && mine) {
       const two = has === 'both' || finish === 'elbows' || m.second || hang > 0;
       const deep = finish === 'elbow' && has !== 'both' && (has === 'left') !== (i === 0) ? byTheRim('slam', 0.92) : s;
       const apart = side * GRAB.apart * (two ? (finish === 'elbows' ? 0.75 : 1) : 0);
       palm.set(way.rim[0] + way.ax * deep.palm[0] + across.x * apart, way.rim[1] + deep.palm[1], way.rim[2] + way.az * deep.palm[0] + across.z * apart);
       const other = has !== 'both' && (has === 'left') !== (i === 0) && !m.second && finish !== 'elbows';
-      armTo(rig, i, palm, other ? on * hang : on, other ? 0 : hook);
+      armTo(rig, i, palm, other ? held * hang : held, other ? 0 : hook);
     }
     // and one that hasn't got it, doing something of its own
     const f = freeAt(m, i === 0 ? 'left' : 'right', k);

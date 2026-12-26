@@ -133,6 +133,11 @@ export const arena = {
   hand: 1 as 1 | -1,
   bounce: 1,
   cross: -1,
+  /** in a dunk: the ball's gone out of your hands; and how much each is on it yet (left, right), if it's to be met in the air (null: they've had it all along) */
+  lost: false,
+  reach: null as [number, number] | null,
+  /** a game indoors (the dunk contest): nothing of the campus is drawn, or in the camera's way */
+  indoors: false,
   /** where your hands are (left, right), as the scene last drew them, and
       when (the game's clock): the ball held goes where they are */
   hands: [
@@ -191,6 +196,9 @@ export function touchYou(x: number, y: number, z: number, w: number, racket: boo
 /** Hand you back to the ordinary camera and legs */
 export function leaveArena() {
   arena.on = false;
+  arena.lost = false;
+  arena.reach = null;
+  arena.indoors = false;
   arena.flight = null;
   arena.pose = 'none';
   arena.shake = 0;

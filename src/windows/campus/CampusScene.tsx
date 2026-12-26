@@ -2010,11 +2010,11 @@ function Runner({
       }
       // a dunk: the hands on the ball, wherever it's got to, over the rim
       // with it and down through, and on the rim after
-      if (f?.dunk) {
+      if (f?.dunk && !arena.lost) {
         const { rim, ax, az } = f.dunk;
         const at = { ...inAir(f, f.hang ? f.T : f.t, s.x, s.y, s.z, s.facing, arena.size), ...(f.hang && { spin: f.turned ?? 0 }) };
         // (hanging, the other hand comes up to it too)
-        handDunk(rig, arena.dunk, at, { rim, ax, az }, (u) => flightPlace(f, u, s.facing), f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0);
+        handDunk(rig, arena.dunk, at, { rim, ax, az }, (u) => flightPlace(f, u, s.facing), f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0, arena.reach);
       }
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);
