@@ -4721,6 +4721,76 @@ button.chess-move-san.current {
   gap: 8px;
 }
 
+/* a fight: what the last one was called, and how many that is in a row (BrawlHud.tsx) */
+.campus-brawl {
+  position: absolute;
+  z-index: 2;
+  top: 24%;
+  right: 7%;
+  margin: 0;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  color: #ffffff;
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.55), 0 0 14px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  animation: campus-brawl 1.5s ease-out both;
+}
+
+.campus-brawl span {
+  font-size: 17px;
+}
+
+.campus-brawl b {
+  font-size: 34px;
+  color: #ffcf3a;
+}
+
+.campus-brawl[data-big] b {
+  font-size: 44px;
+  color: #ff8a3d;
+}
+
+.campus-brawl small {
+  font-size: 0.5em;
+}
+
+@keyframes campus-brawl {
+  0% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  9% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-brawl {
+    animation-name: campus-brawl-still;
+  }
+}
+
+@keyframes campus-brawl-still {
+  0%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* hard mode (HardToggle.tsx): the switch, wherever there's a game to start, the word on the score, and having beaten it */
 .campus-hard > b {
   margin-left: 6px;

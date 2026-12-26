@@ -13,7 +13,7 @@ import { animateRunner, buildRunner, fitRig, poseArena, poseFigure, poseGlider, 
 import { buildVehicle, type Garage } from './vehicle';
 import { HumanCrowd, loadHumans } from './humans';
 import { groundAt, standAt } from './world';
-import { poseBlow } from './brawlPose';
+import { RigFight, during } from './brawlPose';
 import { CHEER, DEMO_LENGTH, demoAt, guide, stepGuide, stepAt, type GhostPose } from './guide';
 
 /* --- The ghost's look: a glowing edge, nearly clear in the middle --------------- */
@@ -181,6 +181,7 @@ export function Guide({ player, garage, touch, modern }: { player: React.RefObje
   }, []);
   const keys = useRef(new Map<string, THREE.CanvasTexture | null>());
   const ghostAnim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
+  const fight = useMemo(() => new RigFight(), []);
   useEffect(
     () => () => {
       ghost.dispose();
@@ -315,10 +316,8 @@ export function Guide({ player, garage, touch, modern }: { player: React.RefObje
         animateRunner(ghost, ghostAnim.current, pose.speed, pose.airborne, 0, dt, (x, z) => (pose.airborne ? floor(x, z) : y));
         poseThrow(ghost, pose.throwT);
         ghost.fist[0] = ghost.fist[1] = 0;
-        if (pose.blow) {
-          const turned = poseBlow(ghost, pose.blow.blow, pose.blow.t, 0, false);
-          ghost.root.rotation.set(turned.tip, facing + Math.PI + turned.turn, turned.roll, 'YXZ');
-        }
+        const turned = fight.step(ghost, pose.blow ? during(pose.blow.blow, pose.blow.t) : null, p.x, y, p.z, facing + Math.PI, 0, 0, pose.speed > 0.1 || pose.airborne, dt);
+        if (turned) ghost.root.rotation.set(turned.tip, facing + Math.PI + turned.turn, turned.roll, 'YXZ');
         poseGlider(ghost, pose.open, 0, ghostAnim.current.time);
         if (pose.open > 0.001) {
           // laid out flat along the flight, turned about the hips

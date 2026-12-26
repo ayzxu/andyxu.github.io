@@ -63,6 +63,13 @@ export function throwOff(s: PlayerState, speed: number, dx: number, dz: number, 
   Object.assign(r, { drift: 0, tier: 0, driftTime: 0, boost: 0, held: false, thrown: 0 });
 }
 
+/** Kicked off your feet: from where you're stood, at `speed` along (dx, dz) and `up` */
+export function knockOff(s: PlayerState, speed: number, dx: number, dz: number, up: number) {
+  const facing = s.facing;
+  Object.assign(s, { vx: dx * speed, vz: dz * speed, vy: 0, speed, airborne: true, jump: false });
+  s.thrown = { phase: 'air', t: 0, doll: null, now: stance(), lain: 0, speed, dx, dz, how: 'blast', up, at: null, face: 1, facing, from: [s.x, s.z], to: [s.x, s.z], seed: Math.random() };
+}
+
 const smooth = (a: number, b: number, x: number) => {
   const k = Math.max(0, Math.min(1, (x - a) / (b - a)));
   return k * k * (3 - 2 * k);

@@ -31,6 +31,8 @@ export type WingTrailOptions = {
   colour?: THREE.ColorRepresentation;
   /** how bright the centre line is, at its brightest */
   peak?: number;
+  /** how much wider it is by its end */
+  spread?: number;
 };
 
 export class WingTrail {
@@ -39,6 +41,7 @@ export class WingTrail {
   private readonly step: number;
   private readonly life: number;
   private readonly peak: number;
+  private readonly spread: number;
   private readonly pts: Float32Array;
   /** how bright each point was laid, 0…1 */
   private readonly lit: Float32Array;
@@ -53,7 +56,8 @@ export class WingTrail {
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.MeshBasicMaterial;
 
-  constructor({ n = 320, step = 0.65, life = 10, colour = '#eef4ff', peak = 0.7 }: WingTrailOptions = {}) {
+  constructor({ n = 320, step = 0.65, life = 10, colour = '#eef4ff', peak = 0.7, spread = 4.4 }: WingTrailOptions = {}) {
+    this.spread = spread;
     this.n = n;
     this.step = step;
     this.life = life;
@@ -175,7 +179,7 @@ export class WingTrail {
       const back = Math.min(1, Math.max(0, (odo[tip] - run) / span));
       const age = Math.min(1, Math.max(0, (now - born[i]) / life));
       // spreading as it goes
-      const w = (width * (0.6 + 4.4 * back)) / 2 / cl;
+      const w = (width * (0.6 + this.spread * back)) / 2 / cl;
       cx *= w;
       cy *= w;
       cz *= w;

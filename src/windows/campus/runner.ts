@@ -259,7 +259,7 @@ export type RunnerAnim = {
 const THIGH = 0.42;
 const SHIN = 0.44;
 const FOOT = 0.09; // ankle above the sole
-const HIP_Y = THIGH + SHIN + FOOT; // 0.95
+export const HIP_Y = THIGH + SHIN + FOOT; // 0.95
 const UPPER_ARM = 0.27;
 const FOREARM = 0.235;
 
@@ -2316,7 +2316,7 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
 }
 
 const wristAt = new THREE.Matrix4();
-const TUCKED = new THREE.Vector3(0.45, 0.2, 0.45);
+export const TUCKED = new THREE.Vector3(0.45, 0.2, 0.45);
 
 /** How big a figure is, by how far up it reaches (1: 1.76 m tall) */
 export const sizeOf = (rig: Rig) => (HIP_Y + SPINE + rig.shoulder[0].position.y - rig.elbow[0].position.y - rig.hands[0].position.y) / REACH;

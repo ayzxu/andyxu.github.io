@@ -57,6 +57,8 @@ export type PoseLike = {
   twist?: number;
   side?: number;
   roll?: number;
+  /** all of them, turned further round than they're facing (+ to the left): in the middle of a kick (scrap.ts) */
+  yaw?: number;
 };
 /** where a figure's shoulders are and how long its arms (metres, for a
     1.75 m body; +x its left) */

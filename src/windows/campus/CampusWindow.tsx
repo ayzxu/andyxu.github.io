@@ -142,6 +142,7 @@ import type { MapPlace } from './campusMap';
 import { aboard, deckHeight, endFerris, eyeHeight, leaveFerris, resetWheel, rideWords, seated as inWheelCar, standSpot, startFerris, subscribeFerris, wheel, type FerrisPhase } from './ferris';
 import { leaveTopple, restartTopple, startTopple, subscribeTopple, topple } from './toppleGame';
 import { ToppleHud } from './ToppleHud';
+import { BrawlHud } from './BrawlHud';
 import { SkateHud } from './SkateHud';
 import { endRun, skateRun, startRun } from './skateRun';
 import { initialSkate } from './skate';
@@ -3366,6 +3367,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
 
         {race !== 'off' && !shooting && <RaceHud race={race} touch={touch} onPhase={setRace} />}
         {(skating || nearPark) && !shooting && <SkateHud player={player} touch={touch} />}
+        {mode === 'walk' && !inGame && !shooting && <BrawlHud />}
         {onFerris && mode === 'walk' && !shooting && <FerrisHud touch={touch} />}
         {kicking !== 'off' && !shooting && <KickHud touch={touch} onChange={onKickChange} />}
         {toppling && !shooting && <ToppleHud touch={touch} onAgain={againSprint} onDone={endSprint} />}
