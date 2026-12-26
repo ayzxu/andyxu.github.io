@@ -2,17 +2,17 @@
    the same steps in the same order, on the simple figure, without a scene. For the
    tests that ask where your hands really were. */
 import * as THREE from 'three';
-import { HANG_REACH, arena } from '../arena';
+import { arena } from '../arena';
 import { makeYourBody, yourLegsTo } from '../lawnBody';
 import { flowPose, gaitSpeed, makeFlow } from '../poseFlow';
 import { animateRunner, buildRunner, poseArena, type RunnerAnim } from '../runner';
 import type { LawnYou } from '../volleyGame';
 import { groundAt } from '../world';
-import { bodyAt, turnAt } from '../dunks';
+import { graspFlight, seatFlight } from '../dunkRig';
 import { flowRoot } from '../poseFlow';
 import { comingToYou, match, replayHas, yourBall } from '../hoopsGame';
 import { ballInYourHands, handsOut } from '../yourBall';
-import { dunkHands, makeGrip, putHands } from '../yourHands';
+import { makeGrip, putHands, sayHands } from '../yourHands';
 
 const PALM = new THREE.Vector3();
 
@@ -97,21 +97,16 @@ export function yourHooper() {
       rig.wrist[0] = rig.wrist[1] = 0;
       poseArena(rig, arena.pose, arena.poseT, { dunk: arena.dunk, k: f && !f.hang ? f.t / f.T : 1, hand: arena.hand, bounce: arena.bounce, cross: arena.cross, speed, air: anim.air, up: you.up });
       flowPose(rig, flow, { pose: arena.pose, poseT: arena.poseT, hand: arena.hand, cross: arena.cross, bounce: arena.bounce, airborne, y: you.y, dt });
-      if (f) {
-        const k = Math.min(1, f.t / f.T);
-        const turn = f.hang ? 0 : f.dunk ? turnAt(k) : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
-        const yaw = you.facing + Math.PI + ((f.turned ?? 0) + f.spin * turn) * Math.PI * 2;
-        const pivot = f.hang ? HANG_REACH : 0.95;
-        rig.root.rotation.set(f.hang ? -0.3 * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9) : f.flip * Math.PI * 2 * turn + (f.dunk ? bodyAt(arena.dunk, k).pitch : 0), yaw, 0, 'YXZ');
-        PALM.set(0, pivot, 0).applyEuler(rig.root.rotation);
-        rig.root.position.set(you.x - PALM.x, you.y + pivot - PALM.y, you.z - PALM.z);
-      }
+      if (f?.dunk) seatFlight(rig, f, arena.dunk, you.x, you.y, you.z, you.facing, arena.size);
       flowRoot(rig, flow, f, dt);
       putHands(rig, grip, you, dt);
-      if (f?.dunk) dunkHands(rig, f);
       const has = yourBall() ?? (replayHas() === -2 ? match.ball : null);
       if (has) ballInYourHands(rig, has, { ...you, airborne }, dt, match.replay);
       else handsOut(rig, comingToYou(you.x, you.y, you.z), { ...you, airborne }, dt);
+      if (f?.dunk) {
+        graspFlight(rig, f, arena.dunk, you.x, you.y, you.z, you.facing, arena.size, null, match.replay ? undefined : has?.shift);
+        sayHands(rig);
+      }
       for (let i = 0; i < 2; i++) rig.hands[i].getWorldPosition(palm[i]);
       rig.body.getWorldPosition(hips);
     },

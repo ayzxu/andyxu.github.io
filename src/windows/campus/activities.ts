@@ -14,7 +14,7 @@ import { MIDWAY_ARRIVE, WHEEL } from './carnival';
 import { goalWorld, goals } from './goal';
 import { PARK_ARRIVE, PARK_NAME, parkX, parkZ } from './skatepark';
 
-export type ActivityId = '__chess' | '__carnival' | '__hoops' | '__tennis' | '__volley' | '__spike' | '__penalty' | '__kick' | '__topple' | '__skate' | '__ferris' | '__fence';
+export type ActivityId = '__chess' | '__carnival' | '__hoops' | '__dunk' | '__tennis' | '__volley' | '__spike' | '__penalty' | '__kick' | '__topple' | '__skate' | '__ferris' | '__fence';
 
 export type Activity = {
   id: ActivityId;
@@ -72,6 +72,17 @@ export const ACTIVITIES: Activity[] = [
     arrive: () => {
       const c = hoopsCourt();
       return c && beside(c, [[0, c.wid / 2 + 1.5], [0, -c.wid / 2 - 1.5], [0, c.wid / 4], [0, 0]]);
+    },
+  },
+  {
+    id: '__dunk',
+    label: 'Slam dunk contest',
+    place: 'The basketball court',
+    // out in front of a basket, looking at it
+    arrive: () => {
+      const c = hoopsCourt();
+      const h = c && HOOPS.find((o) => o.court === c && o.side === -1);
+      return h ? facing(h.x + h.nx * 7, h.z + h.nz * 7, h.x, h.z, -0.02) : null;
     },
   },
   {

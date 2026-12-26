@@ -1812,9 +1812,10 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       const w = k < 1 ? 1 : air;
       leg(L, b.left.hip, b.left.knee, b.left.ankle, w);
       leg(R, b.right.hip, b.right.knee, b.right.ankle, w);
-      rig.hip[L].rotation.z = mix(rig.hip[L].rotation.z, 0.04 + 0.36 * b.apart, w);
-      rig.hip[R].rotation.z = mix(rig.hip[R].rotation.z, -0.04 - 0.36 * b.apart, w);
+      rig.hip[L].rotation.z = mix(rig.hip[L].rotation.z, 0.04 + 0.36 * b.apart + (b.out?.[0] ?? 0), w);
+      rig.hip[R].rotation.z = mix(rig.hip[R].rotation.z, -0.04 - 0.36 * b.apart - (b.out?.[1] ?? 0), w);
       rig.spine.rotation.x += b.back * w;
+      rig.spine.rotation.y += b.twist * w;
       rig.neck.rotation.x = b.nod;
       // (the last stride's on the floor, down in the knees)
       ground = k < 1 ? 1 - smooth(LIFT, LIFT + 0.05, k) : 0;
@@ -2040,6 +2041,18 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       }
       rig.spine.rotation.x += f.lean;
       rig.neck.rotation.x = f.nod;
+      break;
+    }
+    case 'duck': {
+      // (still but for a breath, and a glance up)
+      const b = 0.02 * Math.sin(t * 2.2);
+      rig.spine.rotation.x += 1.12 + b;
+      rig.neck.rotation.x = 0.42 - 0.2 * Math.max(0, Math.sin(t * 0.9)) ** 6;
+      for (const i of [L, R]) {
+        leg(i, -0.5, 0.62, -0.12, 1);
+        set(i, -0.86 - b, (i === L ? 1 : -1) * 0.12, -0.42);
+      }
+      ground = 1;
       break;
     }
     case 'rue': {
@@ -2280,6 +2293,11 @@ export function fitRig(rig: Rig, sk: Skeleton): FigureRest {
 
 const wristAt = new THREE.Matrix4();
 export const TUCKED = new THREE.Vector3(0.45, 0.2, 0.45);
+
+/** How big a figure is, by how far up it reaches (1: 1.76 m tall) */
+export const sizeOf = (rig: Rig) => (HIP_Y + SPINE + rig.shoulder[0].position.y - rig.elbow[0].position.y - rig.hands[0].position.y) / REACH;
+/** the reach of someone 1.76 m tall, from the floor to the palm (m) */
+const REACH = 1.99;
 
 /** Pose the figure in `row` of a crowd from the rig as it stands (once
     rig.root's matrices are up to date) */

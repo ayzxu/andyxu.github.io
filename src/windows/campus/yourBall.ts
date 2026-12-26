@@ -149,6 +149,17 @@ function either(rig: RigArms, s: Holder, w: number) {
     grab(rig, i, w, 0, s.facing);
   }
 }
+/** Brought up from your hip to over your head, the ball at p comes up in front of you: never through you */
+function roundYou(s: Holder) {
+  fromYou(s, p.x, p.y, p.z, from);
+  const w = smooth(0.4, 0.22, Math.abs(from[0])) * smooth(2.05, 1.8, from[1]);
+  if (w <= 0 || from[2] >= CLEAR) return;
+  from[2] += (CLEAR - from[2]) * w;
+  [p.x, p.y, p.z] = toWorld(s, from);
+}
+const from = [0, 0, 0];
+/** how far ahead of your middle the ball's clear of you (m) */
+const CLEAR = 0.27;
 /** how far behind your shoulder a hand goes (m) */
 const BEHIND = -0.1;
 /** how low your hands go for a ball with your back straight (m over your feet) */
@@ -203,6 +214,7 @@ export function ballInYourHands(rig: RigArms, b: Ball, s: Holder, dt: number, sh
       }
     }
     softHeld.draw(p, dt, y);
+    if (how === 'both' || how === 'shot') roundYou(s);
     // (never through the floor on the way)
     p.y = Math.max(p.y, floorAt(p.x, p.z, s.y + 0.5).y + b.r);
     b.shift = [p.x - b.x, p.y - b.y, p.z - b.z];
@@ -260,6 +272,9 @@ export function ballInYourHands(rig: RigArms, b: Ball, s: Holder, dt: number, sh
       if (!shown) ask(i, smooth(0, 0.09, Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z)), 0, false);
       break;
     }
+    case 'dunk':
+      // (dunkRig.ts's: wherever it's got to on its way round, once this has said where it's drawn)
+      break;
     case 'bounce': {
       // on top of it, down with it, and waiting over it for it to come back up
       const wait = dribbleState.floor + RIDES * (dribbleState.top - dribbleState.floor);

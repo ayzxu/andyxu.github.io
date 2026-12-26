@@ -57,7 +57,7 @@ export const keyLabel = (code: string) =>
             : code;
 
 export type ControlRow = { keys: string[]; what: string };
-export type SectionId = 'window' | 'map' | 'walk' | 'jet' | 'ride' | 'skate' | 'swim' | 'water' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
+export type SectionId = 'window' | 'map' | 'walk' | 'jet' | 'ride' | 'skate' | 'swim' | 'water' | 'wheel' | 'hoops' | 'tennis' | 'volley' | 'spike' | 'penalty' | 'dunk' | 'kick' | 'topple' | 'race' | 'fly' | 'photo';
 export type ControlSection = { id: SectionId; title: string; rows: ControlRow[] };
 
 const KEYBOARD: ControlSection[] = [
@@ -242,6 +242,19 @@ const KEYBOARD: ControlSection[] = [
       { keys: ['←', '→', '↑', '↓'], what: 'After a goal: how to celebrate' },
       { keys: ['N'], what: 'Got next: play whoever else is on campus. In goal nothing shows you where it’s going, so pick a side' },
       { keys: ['B'], what: 'Leave the shootout' },
+    ],
+  },
+  {
+    id: 'dunk',
+    title: 'Dunk contest',
+    rows: [
+      { keys: ['C'], what: 'By a basket: start one' },
+      { keys: ['↑', '↓'], what: 'Before your dunk: which to change, the dunk, what it’s over or how the ball gets to you (W and S do too)' },
+      { keys: ['←', '→'], what: 'Change it. All 50 dunks are in the list' },
+      { keys: ['Space'], what: 'Hold it to run in, and let go at the green to jump (F or the mouse does too)' },
+      { keys: ['Space'], what: 'In the air: press as each part of the dunk reaches the ring, then the slam. Held through the slam, you hang on the rim' },
+      { keys: ['Space'], what: 'In between: skip on' },
+      { keys: ['B'], what: 'Leave the contest' },
     ],
   },
   {
@@ -454,6 +467,17 @@ const TOUCH: ControlSection[] = [
       { keys: ['Tap'], what: 'Their kick: you’re in goal. As they shoot, tap the side it’s going (the stick does too)' },
       { keys: ['Wave'], what: 'In goal: wave your arms at them' },
       { keys: ['Got next'], what: 'Play whoever else is on campus. In goal nothing shows you where it’s going, so pick a side' },
+    ],
+  },
+  {
+    id: 'dunk',
+    title: 'Dunk contest',
+    rows: [
+      { keys: ['Dunk contest'], what: 'By a basket: start one' },
+      { keys: ['◀', '▶'], what: 'Before your dunk: change it, what it’s over, or how the ball gets to you. All 50 dunks are in the list' },
+      { keys: ['Run in'], what: 'Hold it to run in, and let go at the green to jump (anywhere on the view does too)' },
+      { keys: ['Now'], what: 'In the air: tap as each part of the dunk reaches the ring, then the slam. Held through the slam, you hang on the rim' },
+      { keys: ['Skip'], what: 'In between: skip on' },
     ],
   },
   {

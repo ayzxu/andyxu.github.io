@@ -726,8 +726,10 @@ if (vKit.x > 0.5) {
   vec3 q = vec3(floor(feet / 16384.0), floor(mod(feet, 16384.0) / 128.0), mod(feet, 128.0)) / 127.0;
   vSock = q * q;
   float more = personTexel(3).a - 1.0;
-  float gloves = step(8.0, more);
-  float boots = (more - 8.0 * gloves) / 7.0;
+  float vest = floor(more / 16.0);
+  float gloves = step(8.0, more - 16.0 * vest);
+  float boots = (more - 16.0 * vest - 8.0 * gloves) / 7.0;
+  vKit.y = vest;
   if (part == 4) vTint = vec3(0.2 + 1.3 * boots);
   if (part == 0 && gloves > 0.5) {
     if (boneIndex.x > 11.5) vTint = vec3(0.92);
@@ -759,11 +761,15 @@ if (vKit.x > 0.5) {
     tint = mix(tint, vSkinTone, 1.0 - smoothstep(0.575 - soft, 0.575 + soft, vRest.y));
     // (a band of the shirt's colour at the top of the sock would be lost at this size: plain)
     tint = mix(tint, vSock, 1.0 - smoothstep(0.445 - soft, 0.445 + soft, vRest.y));
+  } else if (vKit.y > 0.5 && vPart > 1.5 && vPart < 2.5 && abs(vRest.x) > (vKit.y > 1.5 ? 0.15 : 0.186)) {
+    // (a vest: the arm out of it, from the shoulder, and an edge to it)
+    float edge = vKit.y > 1.5 ? 0.158 : 0.194;
+    tint = mix(vSock, vSkinTone * 0.92, smoothstep(edge, edge + 0.004, abs(vRest.x)));
   } else if (vPart > 1.5 && vPart < 2.5 && abs(vRest.w) > 0.25) {
     float both = vKit.x - 0.5;
     float front = floor(both / ${(CELLS * CELLS).toFixed(1)});
     float cell = vRest.w < 0.0 ? floor(both - front * ${(CELLS * CELLS).toFixed(1)}) : front;
-    vec2 at = vec2(0.5 - sign(-vRest.w) * vRest.x / 0.44, (1.5 - vRest.y) / 0.46);
+    vec2 at = vec2(0.5 - sign(-vRest.w) * vRest.x / 0.44, ((vKit.y > 1.5 ? 1.33 : 1.5) - vRest.y) / 0.46);
     if (cell > 0.5 && at.x > 0.02 && at.x < 0.98 && at.y > 0.02 && at.y < 0.98) {
       float lod = clamp(log2(soft * 556.0), 0.0, 4.0);
       vec4 ink = textureLod(printTex, (vec2(mod(cell, ${CELLS.toFixed(1)}), floor(cell / ${CELLS.toFixed(1)})) + at) / ${CELLS.toFixed(1)}, lod);
@@ -824,6 +830,8 @@ function bodyMaterial(atlas: THREE.Texture, bones: THREE.Texture, side: THREE.Si
         `vec4 texel = texture2D(map, vMapUv);
         ${CUT}
         vec3 tint = vTint;
+        // (plain cloth: whatever was printed on what the vest's painted over)
+        if (vKit.y > 0.5 && vPart > 1.5 && vPart < 3.5) texel.rgb = mix(texel.rgb, vec3(0.46), 0.82);
         ${KIT}
         diffuseColor.rgb *= 2.0 * texel.rgb * tint;`,
       )
