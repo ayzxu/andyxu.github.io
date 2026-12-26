@@ -38,7 +38,8 @@
    The ball's the game's own: its flight's flown here (gravity, and a light
    drag that lets a volleyball float), through the net or over the tape or
    wide of the poles, down onto the grass (the lawn's not quite flat, so the
-   ground under the ball). Ballgames.tsx draws it and calls stepVolley every
+   ground under the ball). A touch is made when and where hands can be on it
+   (volleyTouch.ts: how it's met, and gives), and yours are put there by yourHands.ts. Ballgames.tsx draws it and calls stepVolley every
    frame; LawnProps.tsx draws the net, the lines and the ring (`cue`);
    VolleyHud.tsx the score. Plain numbers, no THREE, so it all runs in the
    tests. */
@@ -564,8 +565,8 @@ type High = { x0: number; z0: number; x1: number; z1: number; T: number };
 
 /** A touch you've pressed for (or, `auto`, one that's coming right to you):
     when it's made (the flight's clock) and since when that's been known; of
-    which flight, which touch of your side's; set or not; how long after the
-    press that is, and how high over where it's best met; how far on your
+    which flight, which touch of your side's; what your hands do about it, and
+    whether it's a set you asked for; how long after the press that is, and how high over where it's best met; how far on your
     hands were already, and how far off (m) from where they're wanted now */
 type Meet = { at: number; from: number; gen: number; n: number; how: 'bump' | 'set' | 'down'; alt: boolean; auto: boolean; wait: number; off: number; w0: number; ox: number; oy: number; oz: number; dist: number };
 
@@ -1432,6 +1433,9 @@ function serveSpot(i: number): [number, number] {
 
 /* --- Keeping you in ------------------------------------------------------------------------------- */
 
+/** the most you're moved back to where you serve from in a frame (m) */
+const BACK_IN = 0.12;
+
 /**
  * Where you're allowed to be: never over (or under) the net, not far off
  * the lawn, and when you're serving behind your end line (with it tossed,
@@ -1448,6 +1452,9 @@ export function volleyKeep(x: number, z: number): [number, number] | null {
     // (gone up after a high one: over the line, once you're off the ground)
     if (S.toss?.high) ku = clamp(u, -HU - 3.5, S.me?.airborne ? -HU + 1.6 : -HU);
     else if (S.toss && S.tossAt) [ku, kv] = S.tossAt;
+    // (walked back into it, not put there from one frame to the next)
+    const by = Math.hypot(ku - u, kv - v);
+    if (by > BACK_IN) [ku, kv] = [u + ((ku - u) / by) * BACK_IN, v + ((kv - v) / by) * BACK_IN];
   }
   if (Math.abs(ku - u) < 1e-6 && Math.abs(kv - v) < 1e-6) return null;
   return toWorld(ku, kv);
@@ -1554,7 +1561,8 @@ export function stepVolley(dt: number, you: LawnYou) {
       break;
     case 'rally':
       S.atNet = volley.on && me.airborne && S.dive <= 0 && S.yu > -1.4;
-      S.youBlock = S.atNet && !!S.press;
+      // (not the end of a swing: that's through first)
+      S.youBlock = S.atNet && !!S.press && !(arena.pose === 'spike' && S.myT < SWUNG);
       stepFlight(dt);
       if (volley.phase !== 'rally') {
         // (down: nobody stops dead for it)
@@ -1994,7 +2002,7 @@ function cheerWatcher() {
 }
 
 /** how high over their feet a serve's struck (m, size 1): as high as the hand goes, up on the toes */
-const SERVE_AT = 2.08;
+const SERVE_AT = 2.02;
 
 /* --- Serving ---------------------------------------------------------------------------------------- */
 
@@ -3333,7 +3341,7 @@ const SET_H: [number, number, number] = [0.9, 2.7, 1.86];
 /** how far from it they stand (or take off) to play it (m, on the level): the
     platform of a pass out in front, a set just off the forehead, a spike in
     front of the hitting shoulder */
-const STAND = { pass: 0.5, set: 0.16, spike: 0.42 };
+const STAND = { pass: 0.58, set: 0.16, spike: 0.42 };
 /** and how far to that shoulder's side */
 const SHOULDER_SIDE = 0.2;
 
@@ -4221,6 +4229,12 @@ function anticipate(you: LawnYou, dt: number) {
     S.readying += dt;
     const [x, y, z] = ballIn(t);
     handsOn(want === 'spike' ? 'palm' : want, x, y, z, strikeWeight(-t, READY) * 0.9 * smooth(clamp(S.readying / READY_IN, 0, 1)), you.x, you.z, want === 'spike' ? 0 : undefined, -1, true, Math.max(t, READY_IN - S.readying));
+    if (want === 'spike' && you.airborne) {
+      // (as high as you'd have to be if you swung at it now: so when you do, you are)
+      const y = ballIn(SWING)[1] - (you.y + S.youVy * SWING - (GRAVITY * SWING * SWING) / 2);
+      S.stoop.w = -clamp(y - ARM_UP.palm - (arena.tall - AS_TALL) + 0.1, 0, 0.36) * smooth(clamp((READY - t) / 0.2, 0, 1));
+      S.lean.due = -1;
+    }
   } else S.readying = 0;
   const hold = loading ? LOADED : WAIT[want];
   if (want === 'spike' && !loading && arena.poseT < WAIT.spike) {
@@ -4263,10 +4277,10 @@ function handsOnBlock(t: number) {
 
 const holdFor = (pose: ArenaPose): Hold => (pose === 'spike' || pose === 'serve' ? 'palm' : pose === 'set' ? 'set' : 'bump');
 /** How far off a ball (on the level) each is made without leaning to it (m), and how much nearer it can be before you're better off a step back */
-const ARM_ROOM: Record<Hold, number> = { bump: 0.52, set: 0.2, palm: 0.4 };
+const ARM_ROOM: Record<Hold, number> = { bump: 0.62, set: 0.2, palm: 0.3 };
 /** (a serve from the ground: a step in after it) */
 const SERVE_ROOM = 0.2;
-const SLACK: Record<Hold, number> = { bump: 0.07, set: 0.3, palm: 0.35 };
+const SLACK: Record<Hold, number> = { bump: 0.05, set: 0.3, palm: 0.25 };
 /** and the most you lean (a step, a lunge) */
 const LUNGE = 0.95;
 /** how far round from straight ahead a ball's played (rad) */
@@ -4274,9 +4288,11 @@ const IN_FRONT = 0.9;
 /** how high your shoulders are down in a pass (m over your feet), and how far down to the ball your arms go from them; and the most you get down for a low one */
 const PASS_SHOULDERS = 1.2;
 const PASS_DROP = 0.4;
-const STOOP = 0.36;
+const STOOP = 0.46;
 /** how high a ball your hands get to with your feet where they are (m), and how much higher you go for it on the grass: onto your toes */
-const ARM_UP: Record<Hold, number> = { bump: 9, set: 1.94, palm: 2.07 };
+const ARM_UP: Record<Hold, number> = { bump: 9, set: 1.94, palm: 2 };
+/** (for arms this long) */
+const AS_TALL = 0.945;
 const TIPTOE = 0.1;
 
 /** Your hands on a ball at (x, y, z), `w` of the way, leaning to it if it's
@@ -4310,11 +4326,11 @@ function handsOn(how: Hold, x: number, y: number, z: number, w: number, mx: numb
     S.lean.asked = true;
     S.lean.due = left;
     // (over your feet as they'll be by then: you're on your way up, or down)
-    const feet = aloft && left > 0 ? Math.max(0, S.youVy * left - (GRAVITY * left * left) / 2) : 0;
+    const feet = aloft && left > 0 ? Math.max(-yourFeet, S.youVy * left - (GRAVITY * left * left) / 2) : 0;
     const up = y - yourFeet - feet - court.y;
     if (how === 'bump') S.stoop.w = S.dive > 0 ? 0 : clamp(PASS_SHOULDERS - PASS_DROP - up, 0, STOOP) * all;
     // (as high as your hand goes, less the further out in front it is; and that much further up yourself, to be over it)
-    else S.stoop.w = -clamp(up - ARM_UP[how] + 0.5 * Math.max(0, Math.min(d, ARM_ROOM[how]) - 0.15), 0, aloft ? 0.36 : TIPTOE) * all;
+    else S.stoop.w = -clamp(up - ARM_UP[how] - (arena.tall - AS_TALL) + 0.5 * Math.max(0, Math.min(d, ARM_ROOM[how]) - 0.15), 0, aloft ? 0.36 : TIPTOE) * all;
   }
   S.aim[0] = x;
   S.aim[1] = y;
@@ -4626,7 +4642,7 @@ function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false)
     S.replayAt = -1;
     S.slamT = 0;
     slowTo(SLAM_RATE);
-    arena.shake = 0.9;
+    arena.shake = 0.6;
     say('Perfect timing! Hammered!', 'good');
   } else if (!standing) {
     spikeGrade(q, rel);

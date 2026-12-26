@@ -1408,9 +1408,18 @@ describe("the volleyball's spin", () => {
     let rolled = 0;
     let rolling = 0;
     let slip = 0;
+    let gen = -1;
+    let touches = 0;
+    let clean = true;
     for (let t = 0; t < 240; t += DT) {
       play();
       const f = volleyInside.flight()!;
+      // (off somebody's hands, or it's been off the tape since, which takes most of it off)
+      if (f.gen !== gen) {
+        clean = volleyStats.touches !== touches;
+        gen = f.gen;
+        touches = volleyStats.touches;
+      }
       const w = turned();
       const spin = Math.hypot(...w);
       expect(spin).toBeLessThan(30.5);
@@ -1425,7 +1434,7 @@ describe("the volleyball's spin", () => {
       // how fast its top goes the way it's going (+: topspin), over its size
       const over = v > 0.03 ? (w[2] * -vx + w[0] * vz) / v : 0;
       if (k === 'held' && since > 20) (seen.held ??= []).push(spin);
-      else if (k !== 'other' && k !== 'held' && since > 2 && !f.netted) (seen[f.kind] ??= []).push(over);
+      else if (k !== 'other' && k !== 'held' && since > 2 && !f.netted && clean) (seen[f.kind] ??= []).push(over);
       // on the grass: it rolls, not slid along
       if (volley.phase === 'point' && at.hold < 0 && !at.lob && f.vh === 0 && v > 0.03) {
         // (it takes a moment to grip, coming down spinning)

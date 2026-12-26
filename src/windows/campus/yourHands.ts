@@ -28,6 +28,7 @@ const tip = [0, 0, 0];
 /** `s`: you, this frame (the figure's posed there, facing `facing`) */
 export function putHands(rig: RigArms, g: Grip, s: { x: number; y: number; z: number; facing: number }, dt: number) {
   const tch = arena.touch;
+  arena.tall = rig.shoulder[0].position.y - rig.elbow[0].position.y - rig.hands[0].position.y;
   const on = tch.w > 0 && performance.now() - tch.at < 150;
   // (a palm comes to what it holds, and any hand lets go, over a few
   // frames; a racket's swing at a ball has its own time)

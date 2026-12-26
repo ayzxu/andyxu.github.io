@@ -161,6 +161,8 @@ export const arena = {
       side), at (x, y, z), `w` of the way from the pose; asked for each
       frame (game clock `at`) */
   touch: { racket: false, hand: -1 as 1 | -1 | 0, x: 0, y: 0, z: 0, w: 0, at: -1, apart: 0.09, quick: false, /** `w`'s the game's to say, frame by frame (yourHands.ts), and it's a ball (radius r) that it's got under or behind this way */ exact: false, how: null as 'forearms' | 'fingers' | null, r: 0 },
+  /** how high your arms go: from the waist to the shoulders and on to the palm, straight up (m; the figure drawn, whichever it is) */
+  tall: 0.945,
   /** the game's had its frame already when you're posed (the lawn games): what it
       asks of your hands is for this frame, not left from the last */
   early: false,

@@ -62,6 +62,7 @@ export function yourFigure() {
       return best;
     },
     offPalm: (i: 0 | 1, c: THREE.Vector3, r: number) => palm[i].distanceTo(c) - r,
+    crouch: () => flow.crouch,
     dispose: () => rig.dispose(),
   };
   return me;

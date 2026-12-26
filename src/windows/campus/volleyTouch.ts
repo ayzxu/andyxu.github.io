@@ -38,6 +38,8 @@ export const GIVE = {
 /** One pair of hands to another (picked up, tossed, dropped): how quickly it's all theirs (per second), and the most of its speed it's carried on at (m/s) */
 const OVER = 17;
 const FLUNG = 9;
+/** and the fastest it crosses to them (m/s) */
+const FASTEST = 24;
 
 /**
  * Where the ball's drawn: where it is, and as far off that as it still has
@@ -110,11 +112,12 @@ export class SoftBall {
     } else if (this.handed) {
       this.handed = false;
       this.meeting = true;
-      this.quick = OVER;
       for (let i = 0; i < 3; i++) {
         o[i] = was[i] + going[i] * dt - now[i];
         v[i] = 0;
       }
+      // (a long way off, it's thrown, not shot: a spring from rest is quickest at the way there is to go × quick / e)
+      this.quick = Math.min(OVER, (FASTEST * Math.E) / Math.max(1e-3, this.off));
     } else if (this.still) this.still = false;
     else if (dt > 0) {
       const e = Math.exp(-this.quick * dt);

@@ -1,17 +1,23 @@
+/* The ball and the hands, on the volleyball court: played by a bot at the keys and
+   drawn as the scene draws everyone, every touch is on the hands (or the
+   forearms) that make it, whoever's they are and however few frames there are
+   to do it in; the ball sinks in and comes out with no kink in its way; and
+   nobody jolts on the way there. It once turned round in the air half a metre from your arms. */
 import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import '../venues';
 import { arena } from '../arena';
 import { balls } from '../ballPhysics';
-import { clearTouches, strikeOf, touchOf } from '../contact';
+import { clearTouches, platform, strikeOf } from '../contact';
 import { people, stepCrowd } from '../crowdSim';
 import { stepHoopers } from '../hoopers';
 import { lawnCourts } from '../lawn';
 import { initialPlayer } from '../runner';
 import { sim } from '../sim';
 import { endVolley, joinVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyStats } from '../volleyGame';
+import { GIVE, SOONEST, SoftBall, arrive, goWith, onBall, whenToMeet, type Off } from '../volleyTouch';
 import { groundAt } from '../world';
-import { drawn, forearmGap, palmGap } from './drawn';
+import { drawn, forearmGap, palmGap, type Drawn } from './drawn';
 import { restoreRandom, seedRandom } from './seeded';
 import { afterFrame, botFrame, makeBot } from './volleyBot';
 import { yourFigure } from './yourFigure';
@@ -24,12 +30,13 @@ afterEach(() => {
   sim.rate = 1;
 });
 
-type Hit = { you: boolean; kind: string; pose: string; rel: number; dist: number; stretch: number; gaps: number[]; d: string };
+/** A touch: whose, what with, how far the ball was off it (m) as it was made */
+type Hit = { you: boolean; how: 'forearms' | 'fingers' | 'palm' | 'wall'; gap: number; said: string };
+/** What a match came to: the touches; how much anything's speed changed from one frame to the next (m/s); your swings shown again */
+type Seen = { hits: Hit[]; hips: number[]; replays: number[] };
 
-const sm: { p: THREE.Vector3[]; dt: number; tag: string; rp: boolean }[] = [];
-const jolts: [string, number, number, string][] = [];
-
-function watch(seed: number, secs: number, DT = 1 / 60): Hit[] {
+/** `secs` of a match at `fps`, everyone drawn every frame */
+function play(seed: number, secs: number, fps: number): Seen {
   seedRandom(seed);
   people.length = 0;
   balls.length = 0;
@@ -41,98 +48,228 @@ function watch(seed: number, secs: number, DT = 1 / 60): Hit[] {
   Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
   startVolley(x0, z0);
   arena.early = true;
-  const bot = makeBot(x0, z0, seed);
+  const bot = makeBot(x0, z0, seed, true);
   const fig = yourFigure();
-  const hits: Hit[] = [];
-  sm.length = 0;
-  const open: { h: Hit; w: ReturnType<typeof volleyInside.players>[number]; left: number }[] = [];
+  const seen: Seen = { hits: [], hips: [], replays: [] };
   const b3 = new THREE.Vector3();
-  const trace: string[] = [];
-  const past = new Map<unknown, number[]>();
-  for (let t = 0; t < secs; t += DT) {
-    const dt = DT * sim.rate;
+  const hip = new THREE.Vector3();
+  const was: THREE.Vector3[] = [];
+  let again = Infinity;
+  for (let t = 0; t < secs; t += 1 / fps) {
+    const dt = sim.rate / fps;
     sim.time += dt;
-    const me = botFrame(bot, dt);
     arena.poseT += dt;
     if (arena.puppet?.done) arena.puppet = null;
+    const me = botFrame(bot, dt);
+    // (watched to the end, whatever the bot presses)
+    if (volley.replay) me.hit = me.alt = false;
     Object.assign(s, { x: bot.x, z: bot.z });
     const n0 = volleyStats.touches;
     stepVolley(dt, me);
-    if (volley.phase === 'over') rematchVolley();
     afterFrame(bot, dt);
+    if (volley.phase === 'over') rematchVolley();
     stepCrowd(dt, s, () => true);
     stepHoopers(dt);
     const b = volley.ball!;
     b3.set(b.x, b.y, b.z);
-    fig.draw({ ...me, x: bot.x, z: bot.z }, dt);
-    if (process.env.SMOOTH) {
-      const hip = fig.rig.body.getWorldPosition(new THREE.Vector3());
-      sm.push({ p: [fig.palm[0].clone(), fig.palm[1].clone(), hip, b3.clone()], dt, tag: `${arena.pose} ${arena.poseT.toFixed(2)} ${volley.phase} air ${me.airborne ? 1 : 0} w ${arena.touch.w.toFixed(2)} ${arena.touch.how} rp ${volley.replay ? 1 : 0} t ${volleyStats.touches}`, rp: volley.replay });
-      const n = sm.length;
-      if (n > 2 && !sm[n - 1].rp && !sm[n - 3].rp) for (let k = 0; k < 4; k++) {
-        const v1 = sm[n - 2].p[k].clone().sub(sm[n - 3].p[k]).divideScalar(sm[n - 2].dt);
-        const v2 = sm[n - 1].p[k].clone().sub(sm[n - 2].p[k]).divideScalar(sm[n - 1].dt);
-        jolts.push([['handL', 'handR', 'hips', 'ball'][k], v2.clone().sub(v1).length(), v2.length(), `${seed}@${t.toFixed(2)} was [${sm[n - 2].tag}] now [${sm[n - 1].tag}] dv ${v2.sub(v1).toArray().map((x) => x.toFixed(1)).join()}`]);
+    const p = volley.replay ? arena.puppet : null;
+    fig.draw(p ? { ...me, x: p.x, y: p.y, z: p.z, vx: 0, vz: 0, facing: p.facing, airborne: p.airborne } : { ...me, x: bot.x, z: bot.z }, dt);
+    const theirs = volleyInside.players().map((w) => (w ? drawn(w, sim.time, dt) : null));
+    if (volley.replay) {
+      // (nearest it as it's struck: the middle of the swing, slowed)
+      if (arena.pose === 'spike' && Math.abs(arena.poseT) < 0.03) again = Math.min(again, Math.abs(fig.offPalm(1, b3, b.r)));
+      else if (arena.poseT > 0.1 && again < Infinity) {
+        seen.replays.push(again);
+        again = Infinity;
       }
+      was.length = 0;
+      continue;
     }
-    const f = volleyInside.flight()!;
-    const gapOf = (w: (typeof open)[number]['w'], kind: string, d: ReturnType<typeof drawn> | null) => {
-      const flat = kind === 'pass' || kind === 'bump';
-      if (!w) return flat ? fig.offArms(b3, b.r) : kind === 'fingers' ? Math.max(fig.offPalm(0, b3, b.r), fig.offPalm(1, b3, b.r)) : fig.offPalm(1, b3, b.r);
-      if (kind === 'wall') return Math.min(palmGap(d!, 0, b3, b.r), palmGap(d!, 1, b3, b.r));
-      return flat ? forearmGap(d!, b3, b.r) : kind === 'fingers' ? Math.max(palmGap(d!, 0, b3, b.r), palmGap(d!, 1, b3, b.r)) : palmGap(d!, 1, b3, b.r);
-    };
-    trace.push(`T elb ${fig.rig.elbow[0].rotation.x.toFixed(2)} sho ${fig.rig.shoulder[0].rotation.x.toFixed(2)} ${arena.pose} ${arena.poseT.toFixed(3)} w ${arena.touch.w.toFixed(2)} nudge ${arena.nudge.x.toFixed(2)},${arena.nudge.z.toFixed(2)} me ${bot.x.toFixed(2)},${bot.z.toFixed(2)} v ${bot.vx.toFixed(1)},${bot.vz.toFixed(1)} pull ${volley.pull.vx.toFixed(1)},${volley.pull.vz.toFixed(1)} touch ${arena.touch.x.toFixed(2)},${arena.touch.y.toFixed(2)},${arena.touch.z.toFixed(2)} ball ${b.x.toFixed(2)},${b.y.toFixed(2)},${b.z.toFixed(2)} sh ${fig.shoulder.x.toFixed(2)},${fig.shoulder.y.toFixed(2)},${fig.shoulder.z.toFixed(2)} root ${fig.rig.root.position.x.toFixed(2)},${fig.rig.root.position.z.toFixed(2)}`);
-    const ds = volleyInside.players().map((w) => (w ? drawn(w, sim.time, dt) : null));
-    const hit = volleyStats.touches > n0 ? f.by : -1;
-    volleyInside.players().forEach((w, i) => {
-      for (const kind of ['bump', 'fingers', 'palm', 'wall']) {
-        const k = `${i}${kind}`;
-        const a = past.get(k) ?? [];
-        a.push(w || kind !== 'wall' ? gapOf(w, kind, ds[i]) : Math.min(fig.offPalm(0, b3, b.r), fig.offPalm(1, b3, b.r)));
-        if (a.length > 6) a.shift();
-        past.set(k, a);
-      }
-      if (i === hit) {
-        const a = w ? strikeOf(w) : null;
-        const pose = w ? w.play!.move : arena.pose;
-        const kind = f.kind === 'block' ? 'wall' : w ? (a ? ({ forearms: 'bump', fingers: 'fingers', palm: 'palm', wall: 'wall' } as Record<string, string>)[a.kind] ?? 'palm' : 'palm') : pose === 'bump' || pose === 'dive' ? 'bump' : pose === 'set' ? 'fingers' : pose === 'block' ? 'wall' : 'palm';
-        const [x, y, z] = w ? [w.x, w.y + w.hop, w.z] : [bot.x, bot.y, bot.z];
-        const h: Hit = { you: !w, kind, pose, rel: b.y - y, dist: Math.hypot(b.x - x, b.z - z), stretch: 0, gaps: [...past.get(`${i}${kind}`)!], d: w ? `size ${w.look.size.toFixed(2)}` : `elb ${fig.rig.elbow[0].rotation.x.toFixed(2)},${fig.rig.elbow[1].rotation.x.toFixed(2)} sho ${fig.rig.shoulder[0].rotation.x.toFixed(2)},${fig.rig.shoulder[1].rotation.x.toFixed(2)} ahead ${(-(b.x - bot.x) * Math.sin(bot.facing) - (b.z - bot.z) * Math.cos(bot.facing)).toFixed(2)} side ${((b.x - bot.x) * Math.cos(bot.facing) - (b.z - bot.z) * Math.sin(bot.facing)).toFixed(2)} v ${Math.hypot(bot.vx, bot.vz).toFixed(1)} tw ${fig.rig.spine.rotation.y.toFixed(2)} sh ${(fig.shoulder.y - y).toFixed(2)} nudge ${Math.hypot(arena.nudge.x, arena.nudge.z).toFixed(2)} stoop ${arena.stoop.toFixed(2)} ${volley.banner?.text ?? ''} w ${arena.touch.w.toFixed(2)}` };
-        hits.push(h);
-        if (w && kind === 'fingers' && process.env.TR) {
-          const d = ds[i]!;
-          const c = Math.cos(w.yaw), sn = Math.sin(w.yaw);
-          const rel = (p: THREE.Vector3) => { const dx = p.x - b.x, dz = p.z - b.z; return `${(dx * c - dz * sn).toFixed(2)},${(p.y - b.y).toFixed(2)},${(dx * sn + dz * c).toFixed(2)}`; };
-          const tc = touchOf(w)!;
-          h.d += ` L ${rel(d.palm[0])} R ${rel(d.palm[1])} body ${rel(new THREE.Vector3(w.x, w.y, w.z))} tch ${tc.kind} w ${tc.w.toFixed(2)} dy ${(tc.y - b.y).toFixed(3)} dxz ${Math.hypot(tc.x - b.x, tc.z - b.z).toFixed(3)} lift ${d.pose.lift.toFixed(2)} lean ${d.pose.lean.toFixed(2)} bend ${(d.pose.bend ?? 0).toFixed(2)} mt ${w.play!.t.toFixed(3)}`;
-        }
-        open.push({ h, w, left: 8 });
-        if (!w && process.env.TRACE && kind === 'bump') console.log('TRACE\n' + trace.slice(-10).join('\n'));
-      }
-    });
-    if (process.env.TRACE) for (const o of open) if (!o.w && o.left < 8 && o.h.kind === 'bump') console.log(`+${8 - o.left} ${trace[trace.length - 1]}`);
-    for (const o of open) {
-      if (o.left < 8) o.h.gaps.push(past.get(`${o.w ? volleyInside.players().indexOf(o.w) : volleyInside.you()}${o.h.kind}`)!.slice(-1)[0]);
-      o.left--;
-    }
-    for (let k = open.length - 1; k >= 0; k--) if (open[k].left <= 0) open.splice(k, 1);
+    fig.rig.body.getWorldPosition(hip);
+    was.push(hip.clone());
+    if (was.length > 3) was.shift();
+    // (off the ground, and on it again, is a jolt; that's jumping)
+    if (was.length === 3 && !me.airborne && bot.vy === 0) {
+      const [a, m, z] = was;
+      seen.hips.push(z.clone().sub(m).sub(m.clone().sub(a)).length() / dt);
+    } else if (me.airborne) was.length = 0;
+    if (volleyStats.touches === n0) continue;
+    const i = volleyInside.flight()!.by;
+    const w = volleyInside.players()[i];
+    const how: Hit['how'] = w ? ((strikeOf(w)?.kind as Hit['how']) ?? 'palm') : arena.pose === 'bump' || arena.pose === 'dive' ? 'forearms' : arena.pose === 'set' ? 'fingers' : arena.pose === 'block' ? 'wall' : 'palm';
+    // (a fault's no touch: called as it's made)
+    if (volley.phase !== 'rally') continue;
+    seen.hits.push({ you: !w, how, gap: gapOf(how, b3, b.r, w ? theirs[i] : null, fig), said: `${w ? 'theirs' : 'yours'}: ${how}, seed ${seed} at ${t.toFixed(2)}` });
   }
   fig.dispose();
-  return hits;
+  endVolley();
+  return seen;
 }
 
+function gapOf(how: Hit['how'], c: THREE.Vector3, r: number, d: Drawn | null, you: ReturnType<typeof yourFigure>): number {
+  const palm = (i: 0 | 1) => (d ? palmGap(d, i, c, r) : you.offPalm(i, c, r));
+  if (how === 'forearms') return d ? forearmGap(d, c, r) : you.offArms(c, r);
+  if (how === 'fingers') return Math.max(palm(0), palm(1));
+  return how === 'wall' ? Math.min(palm(0), palm(1)) : palm(1);
+}
+
+const at = (a: number[], q: number) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * q))];
+
 describe('the ball and the hands', () => {
-  it('measures', () => {
-    const all: Hit[] = [];
-    for (const seed of (process.env.SEEDS ?? '1,2,3').split(',').map(Number)) all.push(...watch(seed, Number(process.env.SECS ?? 60), 1 / Number(process.env.FPS ?? 60)));
-    all.sort((a, b) => Number(b.you) - Number(a.you) || a.kind.localeCompare(b.kind) || a.pose.localeCompare(b.pose));
-    const say = all.map((h) => `${h.you ? 'YOU' : 'npc'} ${h.kind.padEnd(7)} ${h.pose.padEnd(8)} rel ${h.rel.toFixed(2)} dist ${h.dist.toFixed(2)} | ${h.gaps.map((g, i) => (i === 5 ? `[${g.toFixed(2)}]` : g.toFixed(2))).join(' ')} | ${h.d}`);
-    console.log(say.join('\n'));
-    for (const k of ['handL', 'handR', 'hips', 'ball']) {
-      const a = jolts.filter((x) => x[0] === k && !(process.env.NOSPIKE && /spike -?0\.[01]|serve/.test(x[3]))).sort((x, y) => y[1] - x[1]);
-      if (a.length) console.log(`J ${k} p50 ${a[Math.floor(a.length / 2)][1].toFixed(2)} p95 ${a[Math.floor(a.length * 0.05)][1].toFixed(2)} p99 ${a[Math.floor(a.length * 0.01)][1].toFixed(2)}\n` + a.slice(0, Number(process.env.TOPN ?? 14)).map((x) => `J   ${x[1].toFixed(1)} v ${x[2].toFixed(1)} ${x[3]}`).join('\n'));
+  for (const [fps, seeds, secs] of [
+    [60, [1, 2, 3, 4], 60],
+    [30, [5, 6], 60],
+    [144, [7, 8], 45],
+  ] as const) {
+    it(`at ${fps} frames a second: on it, every touch`, () => {
+      const all = seeds.map((seed) => play(seed, secs, fps));
+      const hits = all.flatMap((s) => s.hits);
+      const say = (a: Hit[]) => a.map((h) => `${h.said}: ${(h.gap * 100).toFixed(0)} cm`).join('\n');
+      for (const you of [true, false]) {
+        const mine = hits.filter((h) => h.you === you);
+        expect(mine.length).toBeGreaterThan(you ? 8 : 15);
+        const off = mine.map((h) => Math.abs(h.gap));
+        // (a couple of centimetres, as a rule; hardly ever a hand's thickness)
+        expect(at(off, 0.5), say(mine)).toBeLessThan(0.035);
+        expect(at(off, 0.9), say(mine)).toBeLessThan(0.1);
+        // (and never a ball played off thin air)
+        const worst = mine.filter((h) => h.gap > (h.how === 'wall' ? 0.3 : 0.25));
+        expect(worst.length, say(worst)).toBe(0);
+      }
+      // (your weight goes to it smoothly: a step, never a jerk)
+      const hips = all.flatMap((s) => s.hips);
+      expect(at(hips, 0.99)).toBeLessThan(2.4 * Math.max(1, 60 / fps));
+    }, 60000);
+  }
+
+  it('shown again, slowed, your hand is on it as you hit it', () => {
+    const again = [1, 2, 3, 4].flatMap((seed) => play(seed, 60, 60).replays);
+    expect(again.length).toBeGreaterThan(1);
+    expect(at(again, 0.5)).toBeLessThan(0.05);
+    expect(Math.max(...again)).toBeLessThan(0.12);
+  }, 60000);
+});
+
+describe('the instant it is in them', () => {
+  const DT = 1 / 60;
+
+  it('the ball sinks in as far as each touch gives, and is off again: no kink, and it ends up where it is', () => {
+    for (const kind of ['set', 'pass', 'spike'] as const) {
+      const b = new SoftBall();
+      const [vin, vout] = kind === 'spike' ? [-2, -24] : [-6, 7];
+      let y = 2;
+      const show: number[] = [];
+      const real: number[] = [];
+      let sunk = 0;
+      for (let k = -20; k < 60; k++) {
+        if (k === 0) b.struck(0, vin - vout, 0, GIVE[kind]);
+        else y += (k < 0 ? vin : vout) * DT;
+        const p = { x: 0, y, z: 0 };
+        b.draw(p, DT);
+        show.push(p.y);
+        real.push(y);
+        sunk = Math.max(sunk, Math.abs(p.y - y));
+      }
+      // (never far off where it really is, and right there as it's struck)
+      expect(sunk, kind).toBeLessThan(GIVE[kind][1] + 0.01);
+      expect(show[20], kind).toBeCloseTo(real[20], 9);
+      expect(show[59], kind).toBeCloseTo(real[59], 2);
+      if (kind === 'set') {
+        // (turned round over a few frames, not between two)
+        const v = show.slice(1).map((q, i) => (q - show[i]) / DT);
+        const most = Math.max(...v.slice(1).map((q, i) => Math.abs(q - v[i])));
+        expect(most).toBeLessThan(0.62 * (vout - vin));
+      }
     }
-    expect(all.length).toBeGreaterThan(10);
-  }, 200000);
+  });
+
+  it('one pair of hands to another: from where it was, as it was going, to where it is', () => {
+    const b = new SoftBall();
+    const at0 = { x: 0, y: 1, z: 0 };
+    for (let k = 0; k < 10; k++) b.draw({ ...at0 }, DT);
+    b.hand();
+    let last = at0;
+    for (let k = 0; k < 60; k++) {
+      const p = { x: 0.5, y: 1.4, z: 0.2 };
+      b.draw(p, DT);
+      expect(Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z)).toBeLessThan(0.1);
+      last = p;
+    }
+    expect(Math.hypot(last.x - 0.5, last.y - 1.4, last.z - 0.2)).toBeLessThan(0.002);
+    // (said a frame or two before it's so: the same)
+    b.hand();
+    b.draw({ x: 0.5, y: 1.4, z: 0.2 }, DT);
+    const p = { x: 0, y: 1, z: 0 };
+    b.draw(p, DT);
+    expect(Math.hypot(p.x - 0.5, p.y - 1.4, p.z - 0.2)).toBeLessThan(0.1);
+  });
+
+  it('there on the dot: from anywhere, however it was going, and stopped', () => {
+    const out = [0, 0];
+    for (const [x0, v0, T] of [
+      [0, 0, 0.3],
+      [0.4, -3, 0.2],
+      [-0.2, 4, 0.12],
+    ]) {
+      let [x, v] = [x0, v0];
+      for (let left = T; left > 1e-9; left -= 1 / 240) {
+        arrive(x, v, 1, left, 1 / 240, out);
+        expect(Math.abs(out[0] - x)).toBeLessThan(0.07);
+        [x, v] = out;
+      }
+      expect(x).toBeCloseTo(1, 9);
+      expect(v).toBe(0);
+    }
+  });
+
+  it('a press is for the best moment there is, that your hands can get to', () => {
+    // dropping straight down in front of you, at 6 m/s from 2 m
+    const drop = (t: number, out: Off) => {
+      out.dist = 0.55;
+      out.rel = 2 - 6 * t;
+      out.ok = out.rel > 0.15;
+    };
+    // (waits till it's down to where the arms are)
+    expect(2 - 6 * whenToMeet(drop, 0.95, 0.6, 0.05, 0.35)).toBeCloseTo(0.95, 1);
+    // (pressed late: as soon as they can be there, not before)
+    const late = (t: number, out: Off) => drop(t + 0.2, out);
+    expect(whenToMeet(late, 0.95, 0.6, 0.08, 0.35)).toBeGreaterThan(0.06);
+    expect(whenToMeet(late, 0.95, 0.6, 0.08, 0.35)).toBeLessThan(0.12);
+    // (one that only gets further away: now)
+    const going = (t: number, out: Off) => Object.assign(out, { dist: 0.6 + 9 * t, rel: 0.95, ok: 0.6 + 9 * t < 1.6 });
+    expect(whenToMeet(going, 0.95, 0.6, 0, 0.35)).toBe(SOONEST);
+    // (looked at frame after frame, it's the same moment)
+    const moments = [0, 1, 2, 3, 4].map((k) => k / 60 + whenToMeet((t, out) => drop(t + k / 60, out), 0.95, 0.6, 0, 0.35, 0, k / 60));
+    for (const m of moments) expect(m).toBeCloseTo(moments[0], 9);
+  });
+
+  it('they are on it a while, go with it as far as arms go, and let go', () => {
+    for (const how of ['bump', 'set', 'palm'] as const) {
+      expect(onBall(how, 0)).toBe(1);
+      expect(onBall(how, 0.3)).toBe(0);
+      const out = [0, 0, 0];
+      goWith(how, [0, 1, 0], { x: 0, y: 1, z: 0 }, out);
+      expect(out).toEqual([0, 1, 0]);
+      goWith(how, [0, 1, 0], { x: 0, y: 6, z: 0 }, out);
+      expect(out[1] - 1).toBeGreaterThan(0.1);
+      expect(out[1] - 1).toBeLessThan(0.31);
+    }
+  });
+
+  it('the platform: two straight arms side by side, the ball on the flat of them', () => {
+    const hands = [0, 0, 0];
+    for (const [y, z] of [
+      [0.95, 0.5],
+      [0.7, 0.45],
+      [1.25, 0.55],
+    ]) {
+      platform(0, 1.2, 0, 0, y, z, 0.105, 0.6, hands);
+      expect(Math.hypot(hands[0], hands[1] - 1.2, hands[2])).toBeCloseTo(0.6 * 0.985, 6);
+      // (how far the ball's middle is off the line of the arms: its radius and the arm's half thickness; and it's on top)
+      const l = Math.hypot(hands[1] - 1.2, hands[2]);
+      const [uy, uz] = [(hands[1] - 1.2) / l, hands[2] / l];
+      const off = (y - 1.2) * uz - z * uy;
+      expect(off).toBeCloseTo(0.14, 6);
+    }
+  });
 });
