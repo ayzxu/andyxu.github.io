@@ -1129,13 +1129,25 @@
 }
 
 /* a penalty shootout: the broadcast's graphics, in this look's lettering */
-:root[data-theme="modern"] :is(.campus-pen-bug, .campus-pen-title, .campus-pen-strip, .campus-pen-card, .campus-pen-call, .campus-pen-now) {
+:root[data-theme="modern"] :is(.campus-pen-bug, .campus-pen-title, .campus-pen-strip, .campus-pen-card, .campus-pen-call, .campus-pen-now, .campus-dunk-bug, .campus-dunk-lane, .campus-dunk-doing, .campus-dunk-cards, .campus-dunk-board, .campus-dunk-pick, .campus-dunk-final) {
   font-family: var(--m-font);
 }
 
 :root[data-theme="modern"] :is(.campus-pen-bug, .campus-pen-title, .campus-pen-strip, .campus-pen-card) {
   border-radius: 8px;
   overflow: hidden;
+}
+
+:root[data-theme="modern"] .campus-content:not(.is-touch) .campus-dunk-bug {
+  top: calc(var(--m-titlebar-h) + 48px);
+}
+
+:root[data-theme="modern"] .campus-content:fullscreen:not(.is-touch) .campus-dunk-bug {
+  top: 48px;
+}
+
+:root[data-theme="modern"] .campus-dunk-bug {
+  border-radius: 8px;
 }
 
 :root[data-theme="modern"] .campus-content:not(.is-touch) .campus-pen-bug {

@@ -28,10 +28,10 @@ describe('the controls panel', () => {
   it('lists what you can be doing down the side, the one you are doing picked and marked', () => {
     const html = draw({ now: 'hoops' });
     // (every section is in the page, only the one picked shown)
-    expect(html.match(/role="tab"/g)).toHaveLength(19);
+    expect(html.match(/role="tab"/g)).toHaveLength(20);
     expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-selected="true"[^>]*><span>2-on-2<\/span><em>now<\/em>/);
-    expect(html.match(/role="tabpanel"[^>]*hidden=""/g)).toHaveLength(18);
+    expect(html.match(/role="tabpanel"[^>]*hidden=""/g)).toHaveLength(19);
   });
 
   it('has no full screen button where the browser can’t, as on an iPhone', () => {

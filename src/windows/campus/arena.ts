@@ -56,11 +56,14 @@ export type ArenaPose =
   | 'save'
   | 'soar'
   | 'rue'
+  /** bent double, the hands on the knees and the head well down: somebody's coming over (the dunk contest) */
+  | 'duck'
   /** and the rest of how a footballer carries on (celebrate.ts) */
   | Party;
 
-/** Hanging off the rim: how far the hands are over the feet */
+/** Hanging off the rim: how far the hands are over the feet; and by the elbows, how far the rim is */
 export const HANG_REACH = 2.12;
+export const HOOK_REACH = 1.42;
 
 /** How long into a pass, and a lob, the ball leaves your hands (seconds):
     the arms are out at full reach by then (runner.ts poseArena) */
@@ -124,6 +127,8 @@ export const arena = {
   face: null as number | null,
   /** a racket in your hand */
   racket: false,
+  /** how big your figure is (1: 1.76 m tall), as the scene has it: how far up it reaches */
+  size: 1,
   /** the dunk going down (how the arms go) */
   dunk: 'power' as DunkId,
   /** the hand the ball's bounced with (1 right, −1 left); the ball's height
@@ -132,6 +137,11 @@ export const arena = {
   hand: 1 as 1 | -1,
   bounce: 1,
   cross: -1,
+  /** in a dunk: the ball's gone out of your hands; and how much each is on it yet (left, right), if it's to be met in the air (null: they've had it all along) */
+  lost: false,
+  reach: null as [number, number] | null,
+  /** a game indoors (the dunk contest): nothing of the campus is drawn, or in the camera's way */
+  indoors: false,
   /** where your hands are (left, right), as the scene last drew them, and
       when (the game's clock): the ball held goes where they are */
   hands: [
@@ -203,6 +213,9 @@ export function touchYou(x: number, y: number, z: number, w: number, racket: boo
 /** Hand you back to the ordinary camera and legs */
 export function leaveArena() {
   arena.on = false;
+  arena.lost = false;
+  arena.reach = null;
+  arena.indoors = false;
   arena.flight = null;
   arena.pose = 'none';
   arena.shake = 0;

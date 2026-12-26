@@ -3,7 +3,7 @@
    for a moment), crossovers that take the ball away from a defender, and
    swipes that work better from the side the ball's on. */
 import { afterAll, describe, expect, it } from 'vitest';
-import { armsAt, bodyAt, CONTACT, dunkFlight, DUNKS, FEET, LIFT, nextPackage, PACKAGES, pickDunk, type DunkId } from '../dunks';
+import { armsAt, bodyAt, CONTACT, dunkFlight, DUNKS, FEET, LIFT, nextPackage, OUT, PACKAGES, pickDunk, type DunkId } from '../dunks';
 import { endMatch, match, TARGET, toWorld, type YouInput } from '../hoopsGame';
 import { arena, flightAt, HANG_REACH, POSE_FOR, setPose } from '../arena';
 import { placeHeldBall } from '../dribble';
@@ -139,9 +139,11 @@ describe('the way to the rim', () => {
         // the feet where the hands are over the rim as it goes down, and
         // hardly any higher on the way (it was over the backboard, off a long one)
         const [x, y] = flightAt(f, f.T * CONTACT);
-        expect(y).toBeCloseTo(rim[1] - FEET, 2);
-        expect(x).toBeGreaterThan(0.4);
-        expect(x).toBeLessThan(0.6);
+        // (each where its own finish wants it: higher to get an elbow in, further off to throw it)
+        expect(y).toBeCloseTo(rim[1] - FEET + (DUNKS[id].rise ?? 0), 2);
+        const out = DUNKS[id].out ?? OUT;
+        expect(x).toBeGreaterThan(Math.min(out, dist) - 0.15);
+        expect(x).toBeLessThan(out + 0.1);
         expect(top - y).toBeLessThan(0.45);
         expect(f.T).toBeLessThan(1.05);
       }

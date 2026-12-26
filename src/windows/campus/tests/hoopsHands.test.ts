@@ -114,7 +114,8 @@ describe('the ball and the hands, in a game', () => {
     for (const [k, a] of Object.entries(off)) {
       if (a.length < 20) continue;
       expect(at(a, 0.5), `${k}\n${say}`).toBeLessThan(k === 'you dribble' || k === 'you pass' ? 0.12 : 0.06);
-      expect(at(a, 0.9), `${k}\n${say}`).toBeLessThan(k.startsWith('you d') || k.endsWith('pass') ? 0.4 : 0.3);
+      // (a lob's a pass: both can be thrown straight out of a dribble, the ball still on its way up off the floor)
+      expect(at(a, 0.9), `${k}\n${say}`).toBeLessThan(k.startsWith('you d') || k.endsWith('pass') || k.endsWith('lob') ? 0.4 : 0.3);
     }
   });
 

@@ -3,7 +3,7 @@
    Not quicker, stronger or luckier than anyone's allowed to be: the bodies and the
    rules are the ones you've got. They see the open man, hit where you aren't, get
    back to where they should be, and hardly ever give one away. What each game makes of it is in the game
-   (hoopsGame.ts, volleyGame.ts, spikeballGame.ts, tennisGame.ts, penalty.ts,
+   (hoopsGame.ts and the dunk contest's contestJudge.ts, volleyGame.ts, spikeballGame.ts, tennisGame.ts, penalty.ts,
    and the chess's andyBot.worker.ts); here's only whether it's on, for which, and
    whether you've ever beaten it. It's read as a match begins and kept to the end of it.
    With other people in a game it's off: whoever's page plays the computer's, everyone's got to

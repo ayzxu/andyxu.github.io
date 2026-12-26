@@ -150,6 +150,15 @@ export const TECH: TechGroup[] = [
         from: 'hoopsGame.ts, dunks.ts, replay.ts',
       },
       {
+        id: 'dunk',
+        title: 'A slam dunk contest, and fifty dunks',
+        what: 'The NBA’s rules, five judges, a full house, and an SUV to jump over. Eastbays, underboths, the scorpion, a 720.',
+        how: 'A dunk is written down as the ball’s way round the body and whose hand has it. The arms are bent to go with it, so between the legs is between the legs, and tests check that the ball goes round you and not through. The whole attempt is worked out from its clock, so a replay is the same sum asked again from another camera.',
+        try: 'C by a hoop.',
+        go: '__dunk',
+        from: 'dunkMoves.ts, dunkRig.ts, contest.ts, DunkHall.tsx',
+      },
+      {
         id: 'penalty',
         title: 'A shootout in a full stadium',
         what: 'Five penalties each, then sudden death, filmed like a cup final: timed finishes, chips, celebrations and slow-motion replays.',

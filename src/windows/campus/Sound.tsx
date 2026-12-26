@@ -14,7 +14,8 @@ import * as THREE from 'three';
 import { Synth, level, param, type Voice } from './audio';
 import { CrowdNoise } from './crowdNoise';
 import { stands } from './stands';
-import { sfxQueue, squeakFor, type SfxEvent, type SfxKind } from './sfx';
+import { arena } from './arena';
+import { sfxQueue, squeakFor, YOUR_FEET, type SfxEvent, type SfxKind } from './sfx';
 import { cars, BUS, type Car } from './trafficSim';
 import { jack } from './carjack';
 import { match } from './hoopsGame';
@@ -515,6 +516,9 @@ class Soundscape {
     this.fans?.update(t);
 
     /* what happened since last frame */
+    // (in a hall, none of what's going on outside it)
+    const inside = arena.indoors;
+    if (inside) for (let i = sfxQueue.length - 1; i >= 0; i--) if (!sfxQueue[i].inside && !YOUR_FEET.has(sfxQueue[i].kind)) sfxQueue.splice(i, 1);
     for (let i = 0; i < sfxQueue.length && i < 16; i++) this.play(sfxQueue[i]);
     sfxQueue.length = 0;
 
@@ -546,14 +550,14 @@ class Soundscape {
     w.gust = clamp(w.gust + (this.synth.rand() - 0.5) * dt * 1.6, 0.6, 1.4);
     const rush = smooth(this.camSpeed, 3, 40);
     const breeze = 0.025 + 0.07 * smooth(height, 15, 220);
-    level(w.voice, (breeze + rush * RUSH_LOUD) * w.gust, t, 0.12);
+    level(w.voice, inside ? 0 : (breeze + rush * RUSH_LOUD) * w.gust, t, 0.12);
     param(w.band.frequency, 260 + this.camSpeed * 16 + (w.gust - 1) * 120, t, 0.1);
-    level(w.whistleGain, smooth(this.camSpeed, 18, 45) * WHISTLE_LOUD, t, 0.2);
+    level(w.whistleGain, inside ? 0 : smooth(this.camSpeed, 18, 45) * WHISTLE_LOUD, t, 0.2);
     param(w.whistle.frequency, 700 + this.camSpeed * 18 * w.gust, t, 0.15);
 
     /* the city's hum, the crickets at night, birds by day (not up in the air) */
-    const low = 1 - smooth(height, 30, 120);
-    level(this.hum, 0.05 * (1 - night * 0.4), t, 0.5);
+    const low = inside ? 0 : 1 - smooth(height, 30, 120);
+    level(this.hum, inside ? 0 : 0.05 * (1 - night * 0.4), t, 0.5);
     level(this.night.out, night * night * 0.028 * low, t, 0.8);
     this.birdIn -= dt;
     if (this.birdIn <= 0) {
@@ -679,7 +683,7 @@ class Soundscape {
     const near: Car[] = [];
     for (const c of cars) {
       // (yours has its own engine; one left parked is switched off)
-      if (c.far > 55 || c.driven || c.parked) continue;
+      if (c.far > 55 || c.driven || c.parked || arena.indoors) continue;
       near.push(c);
     }
     near.sort((a, b) => a.far - b.far);

@@ -6,6 +6,7 @@ import { SHOT_SPIN } from '../ballPhysics';
 import { touchOf } from '../contact';
 import { match, toWorld } from '../hoopsGame';
 import { motionClock } from '../npcMotion';
+import { sim } from '../sim';
 import { DT, restoreRandom, startBotGame, stepBot, type Bot } from './hoopsBot';
 
 afterAll(restoreRandom);
@@ -176,8 +177,10 @@ describe('2-on-2: the ball’s spin', () => {
         const b = match.ball!;
         const q = b.q.clone();
         const was = b.held;
+        // (by the world's clock: it's still picking up again a moment after a dunk's slow motion)
+        const rate = sim.rate;
         stepBot(bot);
-        const turned = 2 * Math.acos(Math.min(1, Math.abs(q.dot(b.q)))) / DT;
+        const turned = 2 * Math.acos(Math.min(1, Math.abs(q.dot(b.q)))) / (DT * (sim.rate + rate) / 2);
         if (match.phase !== 'live') {
           flight = match.flight;
           still = 0;

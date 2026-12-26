@@ -46,6 +46,7 @@ export type MapPlace = {
 
 const PINS: Record<ActivityId, string> = {
   __hoops: '🏀',
+  __dunk: '🏆',
   __tennis: '🎾',
   __volley: '🏐',
   __spike: '🟡',
