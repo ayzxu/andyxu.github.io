@@ -47,7 +47,7 @@ import {
 } from './world';
 import { carAt, outOfCars } from './trafficSim';
 import { bumpPeople, outOfPeople, stopBy } from './crowdSim';
-import { standsFirm } from './hoopsGame';
+import { comingToYou, match, replayHas, standsFirm, yourBall } from './hoopsGame';
 import { lookAround, mount } from './falls';
 import { footing, stepBody, stepFeet } from './onFoot';
 import { cadenceAt } from './gait';
@@ -93,9 +93,10 @@ import { mapBlips } from './campusMap';
 import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
 import { Guide } from './GuideScene';
 import { arena, flightAt, flightDown, flightOut, HANG_REACH } from './arena';
-import { armsAt, bodyAt, GRAB, slamAt, turnAt } from './dunks';
+import { bodyAt, turnAt } from './dunks';
 import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
-import { makeGrip, putHands } from './yourHands';
+import { ballInYourHands, handsOut } from './yourBall';
+import { dunkHands, makeGrip, putHands } from './yourHands';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
@@ -1966,50 +1967,12 @@ function Runner({
       } else if (legsOn.on) offSteps(rig, legsOn);
       // a hand or the racket put on what the game says you're touching
       putHands(rig, grip.current, s, dt);
-      // a dunk: the hand (or both) carried over the rim with the ball and
-      // down through it, and on the rim after
-      if (f?.dunk) {
-        const { rim, ax, az } = f.dunk;
-        const at = slamAt(f.hang ? 0.92 : Math.min(f.dunk.hold ? 0.92 : 1, f.t / f.T));
-        const has = armsAt(arena.dunk, f.hang ? 1 : f.t / f.T).ball;
-        // (hanging, the other hand comes up to it too)
-        const two = f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0;
-        if (at.w > 0) {
-          rig.root.updateMatrixWorld(true);
-          // (across the body, from the right shoulder to the left)
-          rig.shoulder[0].getWorldPosition(hipsAt);
-          rig.shoulder[1].getWorldPosition(elbowAt);
-          const l = Math.hypot(hipsAt.x - elbowAt.x, hipsAt.z - elbowAt.z) || 1;
-          const lx = (hipsAt.x - elbowAt.x) / l;
-          const lz = (hipsAt.z - elbowAt.z) / l;
-          for (let i = 0; i < 2; i++) {
-            const side = i === 0 ? 1 : -1;
-            const its = has === 'both' || (has === 'left') === (side === 1);
-            if (!its && !two) continue;
-            // (both: one either side of it)
-            const apart = side * GRAB.apart * (has === 'both' || !its ? 1 : two);
-            const out = at.palm[0];
-            reachRig(rig.shoulder[i], rig.elbow[i], side, -rig.hands[i].position.y, hipsAt.set(rim[0] + ax * out + lx * apart, rim[1] + at.palm[1] - (has === 'both' ? at.over * 0.06 : 0), rim[2] + az * out + lz * apart), its ? at.w : two);
-          }
-        }
-      }
-      // where your hands are now: the ball you're holding goes there
-      rig.root.updateMatrixWorld(true);
-      for (let i = 0; i < 2; i++) {
-        rig.hands[i].getWorldPosition(hipsAt);
-        const h = arena.hands[i];
-        h[0] = hipsAt.x;
-        h[1] = hipsAt.y;
-        h[2] = hipsAt.z;
-        // (and the way the forearm points, out to it from the elbow)
-        rig.elbow[i].getWorldPosition(elbowAt);
-        const a = arena.arms[i];
-        const l = hipsAt.distanceTo(elbowAt) || 1;
-        a[0] = (hipsAt.x - elbowAt.x) / l;
-        a[1] = (hipsAt.y - elbowAt.y) / l;
-        a[2] = (hipsAt.z - elbowAt.z) / l;
-      }
-      arena.handsAt = performance.now();
+      // (a dunk: carried over the rim with the ball, and down through it)
+      if (f?.dunk) dunkHands(rig, f);
+      // where your hands are now, and the ball you're holding in them, them on it
+      const has = yourBall() ?? (replayHas() === -2 ? match.ball : null);
+      if (has) ballInYourHands(rig, has, s, dt, match.replay);
+      else handsOut(rig, comingToYou(s.x, s.y, s.z), s, dt);
     } else if (flow.live) {
       resetFlow(flow);
       if (legsOn.on) offSteps(rig, legsOn);
@@ -2099,7 +2062,6 @@ function fitNear(cam: THREE.PerspectiveCamera, fov: number): number {
   return nearFor(cam.position, camSide.forward, camSide.right, camSide.up, fov, cam.aspect, top === null ? solidAt : (x, y, z) => solidAt(x, y, z) || (y < (surfaceAt(x, z) ?? -1e6)) !== under);
 }
 const hipsAt = new THREE.Vector3();
-const elbowAt = new THREE.Vector3();
 const wheelYaw = new THREE.Quaternion();
 const seatTurn = new THREE.Quaternion();
 const wheelAxle = new THREE.Vector3();

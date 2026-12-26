@@ -10,8 +10,9 @@
    over your forehead, or with the palm behind it. */
 
 import * as THREE from 'three';
-import { arena } from './arena';
+import { arena, type ArenaFlight } from './arena';
 import { ELBOWS_OUT, platform, reachRig } from './contact';
+import { GRAB, armsAt, slamAt } from './dunks';
 
 /** The joints of the scene's figure this needs (runner.ts Rig) */
 type RigArms = { root: THREE.Object3D; shoulder: THREE.Object3D[]; elbow: THREE.Object3D[]; hands: THREE.Object3D[]; racket: THREE.Object3D };
@@ -110,4 +111,44 @@ export function putHands(rig: RigArms, g: Grip, s: { x: number; y: number; z: nu
     // (no elbow the wrong way)
     if (tch.exact) rig.elbow[i].rotation.x = Math.min(0, rig.elbow[i].rotation.x);
   }
+}
+
+/** A dunk: the hand (or both) carried over the rim with the ball and down
+    through it, and on the rim after (the root's where the flight has it) */
+export function dunkHands(rig: RigArms, f: ArenaFlight) {
+  const { rim, ax, az } = f.dunk!;
+  const at = slamAt(f.hang ? 0.92 : Math.min(f.dunk!.hold ? 0.92 : 1, f.t / f.T));
+  if (at.w <= 0) return;
+  const has = armsAt(arena.dunk, f.hang ? 1 : f.t / f.T).ball;
+  // (hanging, the other hand comes up to it too)
+  const two = f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0;
+  rig.root.updateMatrixWorld(true);
+  // (across the body, from the right shoulder to the left)
+  rig.shoulder[0].getWorldPosition(l);
+  rig.shoulder[1].getWorldPosition(r);
+  const d = Math.hypot(l.x - r.x, l.z - r.z) || 1;
+  const lx = (l.x - r.x) / d;
+  const lz = (l.z - r.z) / d;
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? 1 : -1;
+    const its = has === 'both' || (has === 'left') === (side === 1);
+    if (!its && !two) continue;
+    // (both: one either side of it)
+    const apart = side * GRAB.apart * (has === 'both' || !its ? 1 : two);
+    const out = at.palm[0];
+    to.set(rim[0] + ax * out + lx * apart, rim[1] + at.palm[1] - (has === 'both' ? at.over * 0.06 : 0), rim[2] + az * out + lz * apart);
+    reachRig(rig.shoulder[i], rig.elbow[i], side, -rig.hands[i].position.y, to, its ? at.w : two, 0, true);
+  }
+}
+
+/** Where your hands are now, for the ball you're holding (dribble.ts): the palms, and the way each forearm points, out to it from the elbow */
+export function sayHands(rig: Omit<RigArms, 'racket'>) {
+  rig.root.updateMatrixWorld(true);
+  for (let i = 0; i < 2; i++) {
+    rig.hands[i].getWorldPosition(l);
+    rig.elbow[i].getWorldPosition(r);
+    l.toArray(arena.hands[i]);
+    l.sub(r).normalize().toArray(arena.arms[i]);
+  }
+  arena.handsAt = performance.now();
 }

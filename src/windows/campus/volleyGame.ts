@@ -56,7 +56,8 @@ import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './field
 import { LAWN_END, LAWN_LEAD } from './lawnMoves';
 import { SPRAWL_REACH, SPRAWL_RUN } from './sprawl';
 import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
-import { GIVE, SOONEST, SoftBall, arrive, goWith, onBall, whenToMeet, type Hold, type Off } from './volleyTouch';
+import { SoftBall } from './softBall';
+import { GIVE, SOONEST, arrive, goWith, legsOnly, onBall, whenToMeet, type Hold, type Off } from './volleyTouch';
 import { clearShow, hitBall, hitNet, punchIn, show, squashAt, stepShow, throwUp, timed, type Timing } from './volleyShow';
 import { heldBy } from './npcMotion';
 import { makeReplay, noReplays } from './replay';
@@ -447,6 +448,8 @@ const DIVE_SLIDE = 0.4;
 /** how high off the grass a dive has the ball (m: its middle) */
 const DIVE_AT = 0.36;
 const DIVE_DOWN = 1.0;
+/** and how long it takes to be off your feet and going (s) */
+const FLINGS = 0.08;
 /** a spike this well met (0…1) is hammered: how fast (m/s), how much of its
     fall it keeps off the grass (and the most it goes up at, m/s), how slow the world goes as it's struck, for
     how long (real seconds), and how much less often it's dug or stuffed */
@@ -610,6 +613,8 @@ const S = {
   due: 9,
   /** how long your hands have been on their way out to one that's yours (s) */
   readying: 0,
+  /** and since when they've been going out for the touch it looks like being (the game's clock) */
+  antAt: 0,
   /** where your hands were last asked to be (world), and when (the game's clock) */
   aim: [0, 0, 0] as [number, number, number],
   aimT: -9,
@@ -632,6 +637,8 @@ const S = {
   diveX: 0,
   diveZ: 0,
   diveV: 0,
+  /** how long it was from going to getting there (s) */
+  diveT: 0,
   /** a hammered spike's slow motion: real seconds since it was struck (−1: none); and how slow it's to be (−1: it's on its way back) */
   slamT: -1,
   slowed: -1,
@@ -674,6 +681,13 @@ const S = {
   /** leant (or a step taken) toward the ball (m, world), and how fast that's
       changing; what's asked of it this frame, if it is, and how soon (s; −1: in its own time) */
   lean: { x: 0, z: 0, vx: 0, vz: 0, wx: 0, wz: 0, asked: false, due: -1 },
+  /** how fast it went last frame (m/s: x, z) */
+  leant: [0, 0],
+  /** and where that can't get you to it in time: the ball drawn that much
+      nearer your hands as it comes (m, world), how fast that's changing, how much it'll be */
+  bend: { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 },
+  /** this frame's length (s) */
+  dt: 0,
   /** and down for it, into the knees (m), the same */
   stoop: { x: 0, v: 0, w: 0, due: -1 },
   /** you, in the frame (this frame) */
@@ -752,6 +766,8 @@ const N = {
   /** where the ones who are elsewhere were last heard to be */
   got: [null, null, null, null] as (Got | null)[],
   told: 0,
+  /** where you're drawn, and how fast that's moving (in the frame) */
+  at: { u: 0, v: 0, vu: 0, vv: 0 },
   /** touches so far this rally (so two at once are settled the same on both pages), and how it stood before the last */
   n: 0,
   before: { poss: 0 as Team, touches: 0, last: -1, lastTeam: 0 as Team, long: 0 },
@@ -838,6 +854,15 @@ export function volleyWho(who: VolleyNet['who'], runs: boolean, names: string[] 
 function tellThem(dt: number, you: LawnYou) {
   if (!net) return;
   const e = court.end;
+  // where you're drawn (a step to the ball and all), and how fast that's going, however you're got there
+  const at = N.at;
+  const [mu, mv] = toLocal(you.x + S.lean.x, you.z + S.lean.z);
+  const went = Math.hypot(mu - at.u, mv - at.v);
+  const keep = went > 1 ? 0 : Math.exp(-dt / 0.05);
+  at.vu = went > 1 ? 0 : ((mu - at.u) / dt) * (1 - keep) + at.vu * keep;
+  at.vv = went > 1 ? 0 : ((mv - at.v) / dt) * (1 - keep) + at.vv * keep;
+  at.u = mu;
+  at.v = mv;
   const f = S.f!;
   if (N.flew) {
     const { i, kind } = N.flew;
@@ -871,8 +896,7 @@ function tellThem(dt: number, you: LawnYou) {
     if (elsewhere(i)) continue;
     if (i === S.you) {
       const move = AS_MOVE[arena.pose] ?? (MOVES.includes(arena.pose as Move) ? (arena.pose as Move) : 'none');
-      const [vu, vv] = toLocal(you.x + you.vx, you.z + you.vz);
-      d.push(known(i), S.yu * e, S.yv * e, you.facing + Math.PI, you.up, MOVES.indexOf(move), move === 'spike' ? arena.poseT + SPIKE_HIT : arena.poseT, (vu - S.yu) * e, (vv - S.yv) * e);
+      d.push(known(i), at.u * e, at.v * e, you.facing + Math.PI, you.up, MOVES.indexOf(move), move === 'spike' ? arena.poseT + SPIKE_HIT : arena.poseT, at.vu * e, at.vv * e);
     } else {
       const sl = S.slots[i];
       const w = sl.w;
@@ -1000,11 +1024,14 @@ function stepElsewhere(i: number, dt: number) {
   const p = w.play!;
   g.age += dt;
   g.t += dt;
-  const on = Math.min(g.age, 0.25);
+  // (on the way they were going, a little: less and less, the longer it is since they were heard from)
+  const on = CARRIES * (1 - Math.exp(-g.age / CARRIES));
   const [x, z] = toWorld(g.u + g.vu * on, g.v + g.vv * on);
   const dx = x - w.home[0];
   const dz = z - w.home[1];
-  const k = Math.hypot(dx, dz) > 4 ? 1 : 1 - Math.exp(-13 * dt);
+  // (a good way behind them, it's made up at a run: they don't jump there)
+  const far = Math.hypot(dx, dz);
+  const k = far > 9 ? 1 : Math.min(1 - Math.exp(-13 * dt), (Math.max(CATCH_UP, 1.3 * Math.hypot(g.vu, g.vv)) * dt) / Math.max(far, 1e-6));
   w.home[0] += dx * k;
   w.home[1] += dz * k;
   if (dt > 0 && k < 1) {
@@ -1027,6 +1054,10 @@ function stepElsewhere(i: number, dt: number) {
   }
   followThrough(w, dt);
 }
+
+/** how long somebody's way is taken to go on for, unheard (s); and the fastest they're brought to where they are (m/s) */
+const CARRIES = 0.18;
+const CATCH_UP = 6.5;
 
 /** One who's elsewhere, serving: the ball in their hands, and up out of them */
 function serveElsewhere(dt: number, i: number) {
@@ -1214,6 +1245,8 @@ export function startVolley(x: number, z: number, as = -1) {
   arena.nudge.x = arena.nudge.z = 0;
   Object.assign(S.lean, { x: 0, z: 0, vx: 0, vz: 0, wx: 0, wz: 0, asked: false });
   Object.assign(S.stoop, { x: 0, v: 0, w: 0 });
+  Object.assign(S.bend, { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 });
+  S.leant.fill(0);
   S.meet = null;
   S.touchT = -1;
   arena.cam.fov = 50;
@@ -1433,8 +1466,8 @@ function serveSpot(i: number): [number, number] {
 
 /* --- Keeping you in ------------------------------------------------------------------------------- */
 
-/** the most you're moved back to where you serve from in a frame (m) */
-const BACK_IN = 0.12;
+/** how fast you're moved back to where you serve from (m/s) */
+const BACK_IN = 3.2;
 
 /**
  * Where you're allowed to be: never over (or under) the net, not far off
@@ -1452,9 +1485,10 @@ export function volleyKeep(x: number, z: number): [number, number] | null {
     // (gone up after a high one: over the line, once you're off the ground)
     if (S.toss?.high) ku = clamp(u, -HU - 3.5, S.me?.airborne ? -HU + 1.6 : -HU);
     else if (S.toss && S.tossAt) [ku, kv] = S.tossAt;
-    // (walked back into it, not put there from one frame to the next)
+    // (walked back into it, however many frames there are to do it in: not put there)
     const by = Math.hypot(ku - u, kv - v);
-    if (by > BACK_IN) [ku, kv] = [u + ((ku - u) / by) * BACK_IN, v + ((kv - v) / by) * BACK_IN];
+    const most = BACK_IN * S.dt;
+    if (by > most) [ku, kv] = [u + ((ku - u) / by) * most, v + ((kv - v) / by) * most];
   }
   if (Math.abs(ku - u) < 1e-6 && Math.abs(kv - v) < 1e-6) return null;
   return toWorld(ku, kv);
@@ -1469,6 +1503,7 @@ export function stepVolley(dt: number, you: LawnYou) {
   const f = S.f;
   if (!c || !f || S.slots.length < 4 || dt <= 0) return;
   dt = Math.min(dt, net ? 0.12 : 0.05);
+  S.dt = dt;
   const far = Math.hypot(you.x - c.x, you.z - c.z);
   if (volley.on && far > 45 && !volley.placeYou) {
     endVolley();
@@ -1633,6 +1668,7 @@ export function stepVolley(dt: number, you: LawnYou) {
     // (with the ball as it's drawn: giving, and on its way off them)
     handsOnTouch(S.clock, you.x, you.z);
     handsOnBlock(S.clock);
+    makeRoom(you, dt);
     stepLean(dt, S.dive <= 0);
     offIt(arena.pose === 'spike' && arena.poseT > -0.5 && (f.live || !!S.toss));
   }
@@ -2688,6 +2724,9 @@ function drawBall(dt: number) {
   const b = volley.ball;
   if (!b) return;
   soft.draw(b, dt);
+  b.x += S.bend.x;
+  b.y += S.bend.y;
+  b.z += S.bend.z;
   stepSpin(dt);
   // pressed flat as it's struck, and out again; drawn out along its way while it's hammered
   const q = (b.squash ??= { k: 0, x: 0, y: 1, z: 0 });
@@ -3976,14 +4015,15 @@ function goMeet(you: LawnYou, n: number, alt: boolean, ago: number, auto: boolea
   const most = auto ? 0.4 : HANG - ago;
   const out = S.ant === (hold === 'palm' ? 'spike' : hold);
   // (your hands there waiting for it, it's played as it gets to them, however late you press)
-  const soonest = out && S.readying >= READY_IN && step < 0.1 ? 0 : SOONEST;
+  const soonest = out && S.readying >= READY_IN && S.clock - S.antAt >= READY_IN && step < 0.1 ? 0 : SOONEST;
   let need = Math.max(out ? soonest : 0.1, step / 5);
-  let t = whenToMeet(look, at, ARM_ROOM[hold], need, Math.max(need, most), soonest, f.t);
+  const had = Math.hypot(S.lean.x, S.lean.z);
+  let t = whenToMeet(look, at, ARM_ROOM[hold], need, Math.max(need, most), soonest, f.t, had);
   if (drawn) {
     const [x, y, z] = ballIn(t);
     const [a, b] = arena.hands;
     need = Math.max(need, Math.min(0.14, (Math.hypot((a[0] + b[0]) / 2 - x, (a[1] + b[1]) / 2 - y, (a[2] + b[2]) / 2 - z) - 0.15) / 7));
-    t = whenToMeet(look, at, ARM_ROOM[hold], need, Math.max(need, most), soonest, f.t);
+    t = whenToMeet(look, at, ARM_ROOM[hold], need, Math.max(need, most), soonest, f.t, had);
   }
   look(t, there);
   // (pressed late, it's how late you were that counts, not how long your arms took over it)
@@ -4038,8 +4078,9 @@ function onItsWay(you: LawnYou, right = false) {
 }
 /** how long after a press it can still be for a ball that's on its way down to you (s) */
 const HANG = 0.48;
-/** a pass higher over your feet than this is made overhead (m) */
+/** a pass higher over your feet than this is made overhead (m); and a set let drop this low isn't one any more */
 const HIGH_PASS = 1.45;
+const PAST_SET = 1.35;
 
 /** On its way to your hands: true till it's been played (or it's gone somewhere else, and there's nothing to wait for) */
 function stepMeet(you: LawnYou): boolean {
@@ -4134,7 +4175,11 @@ function anticipate(you: LawnYou, dt: number) {
         // (one to go up for: down into it, the arms thrown back behind, till you go)
         move = 'spike';
         loading = true;
-      } else if (S.cueKind !== 'spike' || S.press) move = S.press ? (S.press.alt ? 'set' : 'bump') : S.next.n === 2 ? 'set' : 'bump';
+      } else if (S.cueKind !== 'spike' || S.press) {
+        move = S.press ? (S.press.alt ? 'set' : 'bump') : S.next.n === 2 ? 'set' : 'bump';
+        // (left till it's down past your face, it's the forearms or nothing: down for it now, not when you press)
+        if (move === 'set' && !S.press && f.vh < 0 && f.h < you.y - court.y + PAST_SET) move = 'bump';
+      }
       if (move) {
         const at = you.y - court.y + MEET[move];
         const g = G + f.dip;
@@ -4221,6 +4266,7 @@ function anticipate(you: LawnYou, dt: number) {
     setPose(want, lead);
     S.poseT = -lead;
     S.ant = want;
+    S.antAt = S.clock;
   }
   // (and your hands to where it's going to be)
   if (left < READY) {
@@ -4342,6 +4388,12 @@ function handsOn(how: Hold, x: number, y: number, z: number, w: number, mx: numb
       if (aloft && due >= 0) S.stoop.w = Math.min(S.stoop.w, S.stoop.x);
     }
   }
+  // (and if that's further than you can step in the time, it's coming that bit nearer: stepLean)
+  if (leans && left >= 0 && !volley.replay) {
+    x += S.bend.wx;
+    y += S.bend.wy;
+    z += S.bend.wz;
+  }
   S.aim[0] = x;
   S.aim[1] = y;
   S.aim[2] = z;
@@ -4389,10 +4441,13 @@ function handsOnTouch(t: number, mx: number, mz: number, again = false) {
 const withIt = [0, 0, 0];
 
 /** The lean eased to what's asked of it this frame (nothing, if nothing did;
-    or, `settles`, left where it's got to, and you brought up to it) */
+    or, `settles`, left where it's got to, and you brought up to it). It's a
+    step, and goes no faster than one: what's left of the way to a ball you
+    were late for is the ball's (`bend`), which comes that bit nearer your hands */
 function stepLean(dt: number, settles = false) {
   const l = S.lean;
   const s = S.stoop;
+  const c = S.bend;
   const w = 17;
   const e = Math.exp(-w * dt);
   // (there by the time it's played, when that's known; otherwise in its own time)
@@ -4405,38 +4460,151 @@ function stepLean(dt: number, settles = false) {
     }
   };
   go(s.x, s.v, s.w, s.due);
-  [s.x, s.v] = gone;
+  s.v = clamp(gone[1], -DROPS, DROPS);
+  s.x += clamp(gone[0] - s.x, -DROPS * dt, DROPS * dt);
+  // (and one too low to be down for in time is up in your arms that bit sooner)
+  c.wy = l.asked && l.due >= 0 ? clamp(s.w - s.x - DROPS * 0.7 * l.due, 0, BENDS) : 0;
   s.w = 0;
   arena.stoop = s.x;
-  if (!l.asked && settles) {
+  const me = S.me;
+  const aloft = !!me?.airborne;
+  const [x0, z0] = [l.x, l.z];
+  const landed = !l.asked && settles;
+  if (landed) {
     // (touch made: a step you've taken's a step taken. You're where it's got you
-    // to, not slid back to where you were: your place is moved to under you)
+    // to, not slid back to where you were: your place is moved to under you, at a walk)
     const slow = Math.exp(-14 * dt);
-    const k = 1 - Math.exp(-9 * dt);
-    for (const [p, v] of [['x', 'vx'], ['z', 'vz']] as const) {
+    for (const [p, v] of LEAN_AXES) {
       l[p] += l[v] * dt;
       l[v] *= slow;
-      if (Math.abs(l[p]) < 0.002) l[p] = 0;
-      const by = l[p] * k;
-      l[p] -= by;
-      volley.pull[v] += by / dt;
     }
-    arena.nudge.x = l.x;
-    arena.nudge.z = l.z;
-    return;
+  } else
+    for (const [p, v, to] of LEAN_AXES) {
+      go(l[p], l[v], l[to], l.due);
+      [l[p], l[v]] = gone;
+    }
+  // (no faster than you could step: on the run, no faster than you run flat out)
+  const step = leaned;
+  step[0] = l.x - x0;
+  step[1] = l.z - z0;
+  const running = me && !volley.replay ? Math.hypot(me.vx + volley.pull.vx, me.vz + volley.pull.vz) : 0;
+  legsOnly(step, S.leant, aloft ? DRIFTS : clamp(FLAT_OUT - running, STEPS * 0.36, STEPS), QUICK, dt);
+  const held = Math.hypot(l.x - x0 - step[0], l.z - z0 - step[1]) > 1e-4;
+  l.x = x0 + step[0];
+  l.z = z0 + step[1];
+  if (held) [l.vx, l.vz] = S.leant;
+  if (me && !volley.replay) keepOff(l);
+  // how much of the way that leaves, by when it's there: the ball's to come
+  if (l.asked && l.due >= 0) {
+    const gx = l.wx - l.x;
+    const gz = l.wz - l.z;
+    const d = Math.hypot(gx, gz);
+    const short = Math.min(BENDS, Math.max(0, d - (aloft ? DRIFTS : STEPS) * 0.7 * l.due));
+    c.wx = d > 1e-6 ? (-gx / d) * short : 0;
+    c.wz = d > 1e-6 ? (-gz / d) * short : 0;
+  } else c.wx = c.wz = 0;
+  const [bx, by, bz] = [c.x, c.y, c.z];
+  for (const [p, v, to] of BEND_AXES) {
+    if (l.asked && l.due >= 0) arrive(c[p], c[v], c[to], l.due, dt, gone);
+    else {
+      const k = 9;
+      const j = c[v] + k * c[p];
+      gone[0] = (c[p] + j * dt) * Math.exp(-k * dt);
+      gone[1] = (c[v] - j * k * dt) * Math.exp(-k * dt);
+    }
+    [c[p], c[v]] = gone;
   }
-  for (const [k, vk, wk] of LEAN_AXES) {
-    go(l[k], l[vk], l[wk], l.due);
-    [l[k], l[vk]] = gone;
+  const far = Math.hypot(c.x - bx, c.y - by, c.z - bz);
+  if (far > VEERS * dt) {
+    const k = (VEERS * dt) / far;
+    c.x = bx + (c.x - bx) * k;
+    c.y = by + (c.y - by) * k;
+    c.z = bz + (c.z - bz) * k;
+    for (const [, v] of BEND_AXES) c[v] = clamp(c[v], -VEERS, VEERS);
   }
-  l.wx = l.wz = 0;
-  l.asked = false;
+  if (landed) {
+    const d = Math.hypot(l.x, l.z);
+    if (d < 0.002) l.x = l.z = 0;
+    else {
+      const k = Math.min(1 - Math.exp(-6 * dt), (CATCHES_UP * dt) / d);
+      for (const [p, , , pull] of LEAN_AXES) {
+        volley.pull[pull] += (l[p] * k) / dt;
+        l[p] -= l[p] * k;
+      }
+    }
+  } else {
+    l.wx = l.wz = 0;
+    l.asked = false;
+  }
   arena.nudge.x = l.x;
   arena.nudge.z = l.z;
 }
+const leaned = [0, 0];
+/** how fast you step to a ball, and off the ground how fast you can be made to drift to one (m/s); how fast you go
+    altogether, at a run; how quickly a step's begun and ended (m/s²); how fast you get down for one, or up (m/s) */
+const STEPS = 4.4;
+const DRIFTS = 2.6;
+const FLAT_OUT = 7.4;
+const QUICK = 60;
+const DROPS = 2.6;
+/** how much nearer you the ball's brought (m), and how fast (m/s); and how fast your place comes to be under you after (m/s) */
+const BENDS = 0.4;
+const VEERS = 6;
+const CATCHES_UP = 1.8;
+
+/** A step to the ball doesn't put you through the net, nor through your partner */
+function keepOff(l: { x: number; z: number }) {
+  const me = S.me!;
+  const [u, v] = toLocal(me.x + l.x, me.z + l.z);
+  let [ku, kv] = [Math.min(u, Math.max(-0.3, S.yu)), v];
+  const w = S.slots[partner(S.you)]?.w;
+  if (w && !w.hop) {
+    const [wu, wv] = toLocal(w.x, w.z);
+    const d = Math.hypot(ku - wu, kv - wv);
+    const own = Math.hypot(S.yu - wu, S.yv - wv);
+    // (as near as you're stood anyway, and no nearer)
+    const least = Math.min(ELBOW, own);
+    if (d < least && d > 1e-3) {
+      ku = wu + ((ku - wu) / d) * least;
+      kv = wv + ((kv - wv) / d) * least;
+    }
+  }
+  if (ku === u && kv === v) return;
+  const [x, z] = toWorld(ku, kv);
+  l.x = x - me.x;
+  l.z = z - me.z;
+}
+/** how near the two of you get (m, middle to middle) */
+const ELBOW = 0.62;
+
+/** You and your partner, not in the same place: whichever of you isn't playing it makes room */
+function makeRoom(you: LawnYou, dt: number) {
+  const sl = S.slots[partner(S.you)];
+  const w = sl?.w;
+  if (!w || S.you < 0 || elsewhere(partner(S.you)) || sprawled(w) || knocked(w) || S.dive > 0) return;
+  const dx = w.x - you.x - S.lean.x;
+  const dz = w.z - you.z - S.lean.z;
+  const d = Math.hypot(dx, dz);
+  if (d >= ELBOW + 0.25 || Math.abs(w.y + w.hop - you.y) > 1) return;
+  const [ux, uz] = d > 0.02 ? [dx / d, dz / d] : [Math.cos(you.facing), -Math.sin(you.facing)];
+  const k = 3.2 * clamp((ELBOW + 0.25 - d) / 0.35, 0, 1);
+  // (theirs to play, or up in the air at it: it's you that gives way)
+  if ((sl.plan && !sl.plan.done) || w.hop > 0.03 || !free(w)) {
+    volley.pull.vx -= ux * k;
+    volley.pull.vz -= uz * k;
+  } else {
+    w.home[0] += ux * k * dt;
+    w.home[1] += uz * k * dt;
+  }
+}
 const gone = [0, 0];
 const LEAN_AXES = [
+  ['x', 'vx', 'wx', 'vx'],
+  ['z', 'vz', 'wz', 'vz'],
+] as const;
+const BEND_AXES = [
   ['x', 'vx', 'wx'],
+  ['y', 'vy', 'wy'],
   ['z', 'vz', 'wz'],
 ] as const;
 
@@ -4451,9 +4619,9 @@ function strike(pose: ArenaPose) {
 /** The ball's just been played by you, this way, here */
 function onIt(pose: ArenaPose) {
   const b = volley.ball!;
-  S.touchAt[0] = b.x;
-  S.touchAt[1] = b.y;
-  S.touchAt[2] = b.z;
+  S.touchAt[0] = b.x + S.bend.x;
+  S.touchAt[1] = b.y + S.bend.y;
+  S.touchAt[2] = b.z + S.bend.z;
   S.touchT = S.clock;
   S.touchHow = holdFor(pose);
 }
@@ -4512,6 +4680,7 @@ function goDive(you: LawnYou, n: number, dist: number) {
   // (yours: your partner leaves it to you)
   S.slots[partner(S.you)].plan = null;
   S.dive = DIVE_DOWN + T;
+  S.diveT = T;
   S.diveTo.at = f.t + T;
   S.diveTo.gen = f.gen;
   S.diveTo.n = n;
@@ -4766,8 +4935,10 @@ function updateCue(you: LawnYou) {
   if (S.dive > DIVE_DOWN - DIVE_SLIDE) {
     // diving: flung at it, and along the grass till it's run out
     const k = Math.min(1, (S.dive - (DIVE_DOWN - DIVE_SLIDE)) / DIVE_SLIDE);
-    volley.pull.vx = S.diveX * S.diveV * k;
-    volley.pull.vz = S.diveZ * S.diveV * k;
+    // (off your legs from however fast they had you going: that's in it, not on top of it)
+    const go = smooth(clamp((DIVE_DOWN + S.diveT - S.dive) / FLINGS, 0, 1));
+    volley.pull.vx = (S.diveX * S.diveV * k - you.vx) * go;
+    volley.pull.vz = (S.diveZ * S.diveV * k - you.vz) * go;
   } else if (mine && !you.airborne && S.dive <= 0) {
     // (to where it's played from: a pass's platform is out in front of you)
     const [sx, sz] = toWorld(S.standAt[0], S.standAt[1]);
@@ -5101,6 +5272,16 @@ function endReplay() {
   if (!volley.replay) return;
   S.camSnap = true;
   volley.replay = false;
+  // (they've been playing on while you watched: as the view cuts back, they're where they are)
+  for (const [i, sl] of S.slots.entries()) {
+    const g = N.got[i];
+    const w = sl.w;
+    if (!net || !w || !g || !elsewhere(i) || knocked(w)) continue;
+    const [x, z] = toWorld(g.u, g.v);
+    w.x = w.home[0] = x;
+    w.z = w.home[1] = z;
+    sl.vel.vx = sl.vel.vz = 0;
+  }
   changed();
 }
 

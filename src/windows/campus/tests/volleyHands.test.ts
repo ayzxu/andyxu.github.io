@@ -14,11 +14,12 @@ import { stepHoopers } from '../hoopers';
 import { lawnCourts } from '../lawn';
 import { initialPlayer } from '../runner';
 import { sim } from '../sim';
-import { endVolley, joinVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyStats } from '../volleyGame';
-import { GIVE, SOONEST, SoftBall, arrive, goWith, onBall, whenToMeet, type Off } from '../volleyTouch';
+import { endVolley, joinVolley, rematchVolley, startVolley, stepVolley, volley, volleyInside, volleyKeep, volleyStats } from '../volleyGame';
+import { SoftBall } from '../softBall';
+import { GIVE, SOONEST, arrive, goWith, legsOnly, onBall, whenToMeet, type Off } from '../volleyTouch';
 import { groundAt } from '../world';
 import { drawn, forearmGap, palmGap, type Drawn } from './drawn';
-import { restoreRandom, seedRandom } from './seeded';
+import { mulberry, restoreRandom, seedRandom } from './seeded';
 import { afterFrame, botFrame, makeBot } from './volleyBot';
 import { yourFigure } from './yourFigure';
 
@@ -33,10 +34,10 @@ afterEach(() => {
 /** A touch: whose, what with, how far the ball was off it (m) as it was made */
 type Hit = { you: boolean; how: 'forearms' | 'fingers' | 'palm' | 'wall'; gap: number; said: string };
 /** What a match came to: the touches; how much anything's speed changed from one frame to the next (m/s); your swings shown again */
-type Seen = { hits: Hit[]; hips: number[]; replays: number[]; /** the least your other hand was off it, going up to hit it (m) */ other: number };
+type Seen = { hits: Hit[]; hips: number[]; /** the fastest your body went anywhere, on your feet and flat out (m/s); how far over the net it got (m), and how near your partner (m) */ fast: number; flung: number; over: number; near: number; replays: number[]; /** the least your other hand was off it, going up to hit it (m) */ other: number };
 
 /** `secs` of a match at `fps`, everyone drawn every frame */
-function play(seed: number, secs: number, fps: number): Seen {
+function play(seed: number, secs: number, fps: number, uneven = false, masher = false): Seen {
   seedRandom(seed);
   people.length = 0;
   balls.length = 0;
@@ -48,15 +49,19 @@ function play(seed: number, secs: number, fps: number): Seen {
   Object.assign(s, { x: x0, z: z0, y: groundAt(x0, z0) });
   startVolley(x0, z0);
   arena.early = true;
-  const bot = makeBot(x0, z0, seed, true);
+  const bot = makeBot(x0, z0, seed, true, masher);
   const fig = yourFigure();
-  const seen: Seen = { hits: [], hips: [], replays: [], other: 9 };
+  const seen: Seen = { hits: [], hips: [], fast: 0, flung: 0, over: -9, near: 9, replays: [], other: 9 };
+  const hitch = mulberry(seed + 99);
   const b3 = new THREE.Vector3();
   const hip = new THREE.Vector3();
   const was: THREE.Vector3[] = [];
   let again = Infinity;
+  let last: [number, number] | null = null;
   for (let t = 0; t < secs; t += 1 / fps) {
-    const dt = sim.rate / fps;
+    // (`uneven`: a frame dropped here and there, as they are)
+    const dt = Math.min(0.05, (sim.rate / fps) * (!uneven ? 1 : hitch() < 0.03 ? 2 + hitch() * 2 : 0.85 + hitch() * 0.3));
+    const put = !!volley.placeYou;
     sim.time += dt;
     arena.poseT += dt;
     if (arena.puppet?.done) arena.puppet = null;
@@ -67,6 +72,8 @@ function play(seed: number, secs: number, fps: number): Seen {
     const n0 = volleyStats.touches;
     stepVolley(dt, me);
     afterFrame(bot, dt);
+    const keep = volleyKeep(bot.x, bot.z);
+    if (keep) [bot.x, bot.z] = keep;
     if (volley.phase === 'over') rematchVolley();
     stepCrowd(dt, s, () => true);
     stepHoopers(dt);
@@ -83,8 +90,19 @@ function play(seed: number, secs: number, fps: number): Seen {
         again = Infinity;
       }
       was.length = 0;
+      last = null;
       continue;
     }
+    fig.rig.body.getWorldPosition(hip);
+    if (last && !put) {
+      const v = Math.hypot(hip.x - last[0], hip.z - last[1]) / dt;
+      if (volley.down) seen.flung = Math.max(seen.flung, v);
+      else seen.fast = Math.max(seen.fast, v);
+    }
+    last = [hip.x, hip.z];
+    seen.over = Math.max(seen.over, volleyInside.local(hip.x, hip.z)[0]);
+    const mate = volleyInside.players()[1]!;
+    if (!mate.hop && !me.airborne) seen.near = Math.min(seen.near, Math.hypot(hip.x - mate.x, hip.z - mate.z));
     if (arena.pose === 'spike' && arena.poseT > -0.5 && arena.poseT < 0) seen.other = Math.min(seen.other, fig.offPalm(0, b3, b.r));
     fig.rig.body.getWorldPosition(hip);
     was.push(hip.clone());
@@ -144,6 +162,24 @@ describe('the ball and the hands', () => {
       expect(at(hips, 0.99)).toBeLessThan(2.4 * Math.max(1, 60 / fps));
     }, 60000);
   }
+
+  it('and you got there on your legs: never slid there, through the net or into your partner', () => {
+    // (it once put you a metre along in a frame, to have your hands on it in time. Frames dropped, buttons mashed)
+    for (const [seed, fps, masher] of [
+      [1, 60, false],
+      [3, 60, true],
+      [4, 60, false],
+      [6, 60, true],
+      [13, 30, false],
+    ] as const) {
+      const s = play(seed, 75, fps, true, masher);
+      const said = `seed ${seed}: on your feet ${s.fast.toFixed(1)} m/s, flat out ${s.flung.toFixed(1)}, over the net ${s.over.toFixed(2)}, off your partner ${s.near.toFixed(2)}`;
+      expect(s.fast, said).toBeLessThan(10);
+      expect(s.flung, said).toBeLessThan(11);
+      expect(s.over, said).toBeLessThan(-0.1);
+      expect(s.near, said).toBeGreaterThan(0.3);
+    }
+  }, 60000);
 
   it('shown again, slowed, your hand is on it as you hit it', () => {
     const again = [1, 2, 3, 4].flatMap((seed) => play(seed, 60, 60).replays);
@@ -223,6 +259,24 @@ describe('the instant it is in them', () => {
       expect(x).toBeCloseTo(1, 9);
       expect(v).toBe(0);
     }
+  });
+
+  it('a step is a step, however late it is asked for', () => {
+    const was = [0, 0];
+    let x = 0;
+    for (let k = 0; k < 30; k++) {
+      const by = [1 - x, 0];
+      legsOnly(by, was, 4.4, 60, DT);
+      // (up to it over a few frames, and no faster)
+      expect(by[0] / DT).toBeLessThanOrEqual(Math.min(4.4, (k + 1) * 60 * DT) + 1e-9);
+      x += by[0];
+    }
+    expect(x).toBeGreaterThan(0.9);
+    // (and one that's nothing out of the ordinary is let alone)
+    const by = [0.01, 0.02];
+    legsOnly(by, [0.6, 1.2], 4.4, 60, DT);
+    expect(by[0]).toBeCloseTo(0.01, 9);
+    expect(by[1]).toBeCloseTo(0.02, 9);
   });
 
   it('a press is for the best moment there is, that your hands can get to', () => {

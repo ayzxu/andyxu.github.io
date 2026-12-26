@@ -654,10 +654,10 @@ const rigLimb: Limb = { rx: 0, rz: 0, bend: 0, end: 0 };
  * right) bent so a point `tip` metres down the forearm from the elbow (the
  * palm, or a racket's face) is at the world point `target`, `weight` of
  * the way from where the pose had it (`ahead`: the elbow out in front, see
- * ELBOWS_OUT). The figure's matrices must be up to date (and are left stale:
+ * ELBOWS_OUT; `over`: see reach). The figure's matrices must be up to date (and are left stale:
  * update them after).
  */
-export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 1 | -1, tip: number, target: THREE.Vector3, weight: number, ahead = 0) {
+export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 1 | -1, tip: number, target: THREE.Vector3, weight: number, ahead = 0, over = false) {
   if (weight <= 0 || !shoulder.parent) return;
   shoulder.parent.worldToLocal(v3.copy(target));
   rigArms.sx = Math.abs(shoulder.position.x);
@@ -669,7 +669,7 @@ export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 
   rigLimb.rz = shoulder.rotation.z;
   rigLimb.bend = elbow.rotation.x;
   rigLimb.end = elbow.rotation.z;
-  reach(rigLimb, side, rigArms, v3.x, v3.y, v3.z, weight, ahead);
+  reach(rigLimb, side, rigArms, v3.x, v3.y, v3.z, weight, ahead, over);
   // (worked out for an arm that isn't turned about its own length, as a
   // run's is: so it's turned back as the hand gets there)
   shoulder.rotation.set(rigLimb.rx, shoulder.rotation.y * (1 - Math.min(1, weight)), rigLimb.rz);
