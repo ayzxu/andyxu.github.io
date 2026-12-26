@@ -95,6 +95,7 @@ import { Guide } from './GuideScene';
 import { arena, flightAt, flightDown, flightOut, HANG_REACH } from './arena';
 import { armsAt, bodyAt, GRAB, slamAt, turnAt } from './dunks';
 import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
+import { makeGrip, putHands } from './yourHands';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
 import { paintCanvas, type FencePaint } from './fencePaint';
@@ -1582,7 +1583,7 @@ function Runner({
   const doing = useMemo(() => makeBodyFlow(rig), [rig]);
   const throws = useRef({ n: 0, t: 9 });
   // the hand a game has on something, how much, and where you were
-  const grip = useRef({ w: 0, hand: -1 as 1 | -1 | 0, racket: false, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0 });
+  const grip = useRef(makeGrip());
   const drift = useRef(0);
   const flowIn = useMemo<FlowIn>(() => ({ pose: 'none', poseT: 0, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: 0 }), []);
   // footprints in the snow, and the clock they fade by
@@ -1920,6 +1921,7 @@ function Runner({
       flowIn.airborne = s.airborne;
       flowIn.y = s.y;
       flowIn.dt = dt;
+      flowIn.runsOn = arena.steps;
       flowPose(rig, flow, flowIn);
       if (f) {
         const k = Math.min(1, f.t / f.T);
@@ -1956,52 +1958,14 @@ function Runner({
         // going by a foot can't take a step, and both are left behind and brought up again together)
         rig.root.position.x += arena.nudge.x;
         rig.root.position.z += arena.nudge.z;
-        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, arena.pose === 'spike' ? arena.poseT : null, dt, (x, z) => standAt(x, z, feet).y);
+        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, arena.pose === 'spike' ? arena.poseT : null, dt, (x, z) => standAt(x, z, feet).y, arena.stoop, arena.square);
         const ft = legsOn.feet;
         // (the arms swing with these feet, not the run's)
         anim.current.phase = (Math.PI * 2 * (ft.phase + 0.25)) % (Math.PI * 2);
         stepped.current = ft.run;
       } else if (legsOn.on) offSteps(rig, legsOn);
       // a hand or the racket put on what the game says you're touching
-      const tch = arena.touch;
-      const g = grip.current;
-      const on = tch.w > 0 && performance.now() - tch.at < 150;
-      // (a palm comes to what it holds, and any hand lets go, over a few
-      // frames; a racket's swing at a ball has its own time)
-      // (on the volleyball court it's quicker: a hard-hit ball's there and gone)
-      const quick = dt / (arena.steps ? 0.07 : 0.12);
-      const go = g.w <= 0 || (on && (tch.hand !== g.hand || tch.racket !== g.racket)) ? 0 : g.w;
-      // (and a hand whipped through a ball is on it, and gone)
-      const off = go - dt / (tch.quick ? 0.03 : 0.12);
-      g.w = on ? (tch.racket || tch.quick ? Math.max(tch.w, off) : THREE.MathUtils.clamp(tch.w, off, go + quick)) : Math.max(0, off);
-      if (on) {
-        g.hand = tch.hand;
-        g.racket = tch.racket;
-        // (what's in your hand goes with you: asked for last frame, so as far on as you've come since)
-        const [mx, my, mz] = tch.racket ? [0, 0, 0] : [s.x - g.sx, s.y - g.sy, s.z - g.sz];
-        const near = Math.hypot(mx, my, mz) < 0.6 ? 1 : 0;
-        g.x = tch.x + mx * near;
-        g.y = tch.y + my * near;
-        g.z = tch.z + mz * near;
-      } else {
-        g.x += s.x - g.sx;
-        g.y += s.y - g.sy;
-        g.z += s.z - g.sz;
-      }
-      g.sx = s.x;
-      g.sy = s.y;
-      g.sz = s.z;
-      if (g.w > 0) {
-        rig.root.updateMatrixWorld(true);
-        for (let i = 0; i < 2; i++) {
-          const side = i === 0 ? 1 : -1;
-          if (g.hand === -side) continue;
-          const tip = g.racket ? 0.31 - rig.racket.position.y : -rig.hands[i].position.y;
-          // (both: a hand's width apart, either side of it)
-          const apart = g.hand === 0 ? -side * tch.apart : 0;
-          reachRig(rig.shoulder[i], rig.elbow[i], side, tip, hipsAt.set(g.x + Math.cos(s.facing) * apart, g.y, g.z - Math.sin(s.facing) * apart), g.w * g.w * (3 - 2 * g.w));
-        }
-      }
+      putHands(rig, grip.current, s, dt);
       // a dunk: the hand (or both) carried over the rim with the ball and
       // down through it, and on the rim after
       if (f?.dunk) {

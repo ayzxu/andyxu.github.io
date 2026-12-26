@@ -22,7 +22,7 @@ import { placeHeldBall } from './dribble';
 import { stepTennis, tennis, tennisCourtNear, tennisInput, tennisKeep } from './tennisGame';
 import { lawnInput } from './lawn';
 import { spike, spikeKeep, spikeNear, stepSpike, type LawnYou } from './spikeballGame';
-import { stepVolley, volley, volleyKeep, volleyNear } from './volleyGame';
+import { stepVolley, volley, volleyInHand, volleyKeep, volleyNear } from './volleyGame';
 import { courtNear, endMatch, hoopsBody, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
 import { clearedAt } from './keepOff';
 import { penalty, penaltyNear } from './penalty';
@@ -269,6 +269,82 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
   const nearCourt = useRef<NearCourt>(null);
   const tmp = useMemo(() => ({ m: new THREE.Matrix4(), p: new THREE.Vector3(), s: new THREE.Vector3(), n: { basket: 0, soccer: 0, tennis: 0, volley: 0, spike: 0 } as Record<BallKind, number> }), []);
 
+  /* The lawn games: grass volleyball on the Cut and spikeball beside it play
+     on without you; joined, F (a click, the Hit button) is the main touch,
+     Q (a right click, Set or Smash) the second, and Space jumps as ever.
+     They have their frame once you've moved and before you're posed for it
+     (Runner, in CampusScene.tsx), so your hands go to where the ball is, not
+     where it was, and a push toward it is on your legs the frame it's given. */
+  useFrame((_, delta) => {
+    const s = player.current;
+    if (!s || sim.paused) return;
+    const dt = stepOf(delta);
+    const walking = s.mode === 'walk';
+    const lawnOn = (volley.on || spike.on) && walking;
+    if (lawnOn) arena.early = true;
+    const st = volley.on ? volley : spike.on ? spike : null;
+    if (st && lawnOn && st.placeYou) {
+      const at = st.placeYou;
+      st.placeYou = null;
+      if (Math.hypot(at.x - s.x, at.z - s.z) > 1.5) arena.cut = true;
+      Object.assign(s, { x: at.x, z: at.z, vx: 0, vz: 0, speed: 0 });
+      s.y = floorAt(at.x, at.z, s.y + 1).y;
+    }
+    const k = (code: string) => (s.keys.has(code) ? 1 : 0);
+    const floor = floorAt(s.x, s.z, s.y + 0.3).y;
+    const you = LAWN_YOU;
+    you.x = s.x;
+    you.y = s.y;
+    you.z = s.z;
+    you.vx = s.vx;
+    you.vz = s.vz;
+    you.up = walking ? Math.max(0, s.y - floor) : 0;
+    you.airborne = walking && s.airborne;
+    you.facing = s.facing;
+    you.hit = lawnOn && s.throwAsk;
+    you.alt = lawnOn && lawnInput.alt;
+    you.hitHeld = lawnOn && (s.keys.has('KeyF') || s.keys.has('Mouse0'));
+    you.aimX = lawnOn ? Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)) : 0;
+    you.aimY = lawnOn ? Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)) : 0;
+    // (the one you're in gets your presses; the other plays on by itself,
+    // seeing you only as someone standing there)
+    const by = Object.assign(LAWN_BY, you);
+    by.hit = by.alt = by.hitHeld = false;
+    stepVolley(dt, volley.on ? you : by);
+    stepSpike(dt, spike.on ? you : by);
+    lawnInput.alt = false;
+    if (st && lawnOn) {
+      s.throwAsk = false;
+      // drawn gently toward the ring that's yours (spikeball's pull is a velocity
+      // your stride eases to, so you're walked there, legs and all)
+      if (st === spike) {
+        s.vx += st.pull.vx * Math.min(1, dt * 11);
+        s.vz += st.pull.vz * Math.min(1, dt * 11);
+      } else {
+        s.x += st.pull.vx * dt;
+        s.z += st.pull.vz * dt;
+      }
+      // between volleyball points, keys left alone: jogged back to your place (on your own legs)
+      if (volley.on && (volley.lead.vx || volley.lead.vz)) {
+        s.vx = volley.lead.vx;
+        s.vz = volley.lead.vz;
+      }
+      const keep = volley.on ? volleyKeep(s.x, s.z) : spikeKeep(s.x, s.z);
+      if (keep) {
+        const dx = keep[0] - s.x;
+        const dz = keep[1] - s.z;
+        const d = Math.hypot(dx, dz);
+        const into = d > 1e-6 ? (s.vx * dx + s.vz * dz) / d : 0;
+        if (into < 0) {
+          s.vx -= (into * dx) / d;
+          s.vz -= (into * dz) / d;
+        }
+        s.x = keep[0];
+        s.z = keep[1];
+      }
+    }
+  }, -0.5);
+
   useFrame((_, delta) => {
     const s = player.current;
     if (!s || sim.paused) return;
@@ -362,74 +438,6 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         }
         s.x = keep[0];
         s.z = keep[1];
-      }
-    }
-
-    /* the lawn games: grass volleyball on the Cut and spikeball beside it play
-       on without you; joined, F (a click, the Hit button) is the main touch,
-       Q (a right click, Set or Smash) the second, and Space jumps as ever */
-    {
-      const lawnOn = (volley.on || spike.on) && walking;
-      const st = volley.on ? volley : spike.on ? spike : null;
-      if (st && lawnOn && st.placeYou) {
-        const at = st.placeYou;
-        st.placeYou = null;
-        if (Math.hypot(at.x - s.x, at.z - s.z) > 1.5) arena.cut = true;
-        Object.assign(s, { x: at.x, z: at.z, vx: 0, vz: 0, speed: 0 });
-        s.y = floorAt(at.x, at.z, s.y + 1).y;
-      }
-      const k = (code: string) => (s.keys.has(code) ? 1 : 0);
-      const floor = floorAt(s.x, s.z, s.y + 0.3).y;
-      const you = LAWN_YOU;
-      you.x = s.x;
-      you.y = s.y;
-      you.z = s.z;
-      you.vx = s.vx;
-      you.vz = s.vz;
-      you.up = walking ? Math.max(0, s.y - floor) : 0;
-      you.airborne = walking && s.airborne;
-      you.facing = s.facing;
-      you.hit = lawnOn && s.throwAsk;
-      you.alt = lawnOn && lawnInput.alt;
-      you.hitHeld = lawnOn && (s.keys.has('KeyF') || s.keys.has('Mouse0'));
-      you.aimX = lawnOn ? Math.max(-1, Math.min(1, k('KeyD') + k('ArrowRight') - k('KeyA') - k('ArrowLeft') + s.joy.x)) : 0;
-      you.aimY = lawnOn ? Math.max(-1, Math.min(1, k('KeyW') + k('ArrowUp') - k('KeyS') - k('ArrowDown') - s.joy.y)) : 0;
-      // (the one you're in gets your presses; the other plays on by itself,
-      // seeing you only as someone standing there)
-      const by = Object.assign(LAWN_BY, you);
-      by.hit = by.alt = by.hitHeld = false;
-      stepVolley(dt, volley.on ? you : by);
-      stepSpike(dt, spike.on ? you : by);
-      lawnInput.alt = false;
-      if (st && lawnOn) {
-        s.throwAsk = false;
-        // drawn gently toward the ring that's yours (spikeball's pull is a velocity
-        // your stride eases to, so you're walked there, legs and all)
-        if (st === spike) {
-          s.vx += st.pull.vx * Math.min(1, dt * 11);
-          s.vz += st.pull.vz * Math.min(1, dt * 11);
-        } else {
-          s.x += st.pull.vx * dt;
-          s.z += st.pull.vz * dt;
-        }
-        // between volleyball points, keys left alone: jogged back to your place (on your own legs)
-        if (volley.on && (volley.lead.vx || volley.lead.vz)) {
-          s.vx = volley.lead.vx;
-          s.vz = volley.lead.vz;
-        }
-        const keep = volley.on ? volleyKeep(s.x, s.z) : spikeKeep(s.x, s.z);
-        if (keep) {
-          const dx = keep[0] - s.x;
-          const dz = keep[1] - s.z;
-          const d = Math.hypot(dx, dz);
-          const into = d > 1e-6 ? (s.vx * dx + s.vz * dz) / d : 0;
-          if (into < 0) {
-            s.vx -= (into * dx) / d;
-            s.vz -= (into * dz) / d;
-          }
-          s.x = keep[0];
-          s.z = keep[1];
-        }
       }
     }
 
@@ -611,6 +619,8 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
         match.shoved = null;
       }
     }
+
+    volleyInHand();
 
     /* the games, then every loose ball */
     stepGames(dt, { x: me.x, z: me.z, holding: mine });
