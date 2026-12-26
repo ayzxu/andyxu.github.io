@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HardTag, HardToggle } from './HardToggle';
-import { choose, contest, contestStats, contestVersion, dunkerNow, faceNow, GOES, lane, needed, nudge, pressDir, subscribeContest, totalNow, type Dunker } from './contest';
+import { choose, contest, contestStats, contestVersion, dunkerNow, faceNow, GOES, lane, needed, nudge, pressDir, pressedAt, subscribeContest, totalNow, type Dunker } from './contest';
 import { feedOf, feedsFor, propOf, propsFor, starsOf, type Plan } from './contestJudge';
 import { CursorFree } from './CursorFree';
 import { wayOf, type Dir } from './contestDunk';
@@ -324,6 +324,17 @@ export function DunkHud({ touch, onPress, onLift, onAgain, onPractice, onLeave, 
     const t = window.setInterval(() => tick((n) => n + 1), 120);
     return () => window.clearInterval(t);
   }, [faces]);
+  // (when each press was really made: it's judged by that)
+  useEffect(() => {
+    const note = (e: Event) => {
+      if (!(e as KeyboardEvent).repeat) pressedAt(e.timeStamp);
+    };
+    const kinds = ['keydown', 'keyup', 'pointerdown', 'pointerup'] as const;
+    for (const k of kinds) window.addEventListener(k, note, true);
+    return () => {
+      for (const k of kinds) window.removeEventListener(k, note, true);
+    };
+  }, []);
   if (!contest.on) return null;
   const { phase, round, practice, banner, timing, replay, go, cards, shown, score, winner, plan, view } = contest;
   const d = dunkerNow();

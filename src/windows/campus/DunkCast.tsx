@@ -13,7 +13,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { arena } from './arena';
 import { SIZE } from './ballPhysics';
 import { ballTexture } from './ballSkins';
-import { contest, dunkerNow, stage, stepContest, endContest, subscribeContest, takeDir, type Actor } from './contest';
+import { contest, dunkerNow, stage, stepContest, endContest, pressedAgo, subscribeContest, takeDir, type Actor } from './contest';
 import { atHall, headingIn, type Hall } from './contestDunk';
 import { RIVALS } from './contestJudge';
 import { cupMesh } from './cup';
@@ -35,7 +35,7 @@ export function ContestStep({ player }: { player: React.RefObject<PlayerState> }
     }
     if (sim.paused) return;
     const k = (code: string) => s.keys.has(code);
-    stepContest(delta, { press: s.throwAsk, hold: k('Space') || k('Enter') || k('KeyF') || k('Mouse0'), dir: takeDir() });
+    stepContest(delta, { press: s.throwAsk, hold: k('Space') || k('Enter') || k('KeyF') || k('Mouse0'), dir: takeDir(), ago: pressedAgo(performance.now()) });
     s.throwAsk = false;
   }, -3);
   return null;

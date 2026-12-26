@@ -446,6 +446,28 @@ describe('the contest', () => {
       endContest();
     }
   });
+  it('a press is judged by when it was made, however slow the page is to hear of it', () => {
+    upWith({ dunk: 'windmill' });
+    // two frames late in being heard of, at fifteen a second
+    while (next().in > -0.05) stepContest(1 / 60, { press: false, hold: false });
+    const late = -next().in;
+    stepContest(1 / 60, { press: false, hold: false, dir: 'down', ago: late + 1 / 60 });
+    expect(contest.marks[1]!.grade).toBe('perfect');
+    expect(Math.abs(contest.marks[1]!.off)).toBeLessThan(0.012);
+  });
+  it('the button held down a moment too soon still runs them in; tapped too soon, or held since the last thing, it doesn’t', () => {
+    startContest(court(), true);
+    stepContest(DT, { press: true, hold: true });
+    for (let i = 0; i < 40; i++) stepContest(DT, { press: false, hold: true });
+    expect(contest.phase).toBe('run');
+    endContest();
+    startContest(court(), true);
+    stepContest(DT, { press: true, hold: true });
+    for (let i = 0; i < 60; i++) stepContest(DT, { press: false, hold: false });
+    expect(contest.phase).toBe('pick');
+    for (let i = 0; i < 60; i++) stepContest(DT, { press: false, hold: true });
+    expect(contest.phase).toBe('pick');
+  });
   it('an arrow pressed twice isn’t the slam gone wrong; and a slam that’s off is off the iron', () => {
     upWith({ dunk: 'tomahawk' });
     at(0, { dir: 'up' });

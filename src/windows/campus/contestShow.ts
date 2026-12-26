@@ -116,7 +116,8 @@ export function shotOn(c: Scene): Shot {
       const [ss, sd] = c.spot;
       const far = (3.7 - 0.16 * Math.min(4, c.t)) * room;
       const k = ease(c.t / 1.7);
-      return { at: [ss + fs * far - fd * 0.8, 1.1, sd + fd * far + fs * 0.8], look: [lerp(ws, ss, 0.25), lerp(1.12, 1.28, k) + wy * 0.6, lerp(wd, sd, 0.25)], fov: lerp(46, 38, k) };
+      // (this side of the judges' table)
+      return { at: [clamp(ss + fs * far - fd * 0.8, -7, 6.9), 1.1, sd + fd * far + fs * 0.8], look: [lerp(ws, ss, 0.25), lerp(1.12, 1.28, k) + wy * 0.6, lerp(wd, sd, 0.25)], fov: lerp(46, 38, k) };
     }
     case 'judges': {
       const mid = TABLE.from + TABLE.gap * 2;

@@ -131,6 +131,7 @@ const bent = new THREE.Quaternion();
 const local = new THREE.Vector3();
 const was = new THREE.Vector3();
 const turn = new THREE.Vector3();
+const turned = new THREE.Vector3();
 /** how fast an elbow swings round the line from the shoulder to the hand (rad/s); where each rig's were, and when; and the time it is, if it's a dunk's */
 const SWIVEL = 15;
 const elbows = new WeakMap<Rig, { pole: [THREE.Vector3, THREE.Vector3]; at: [number, number] }>();
@@ -145,10 +146,10 @@ const ramp = (a: number, b: number, t: number) => {
  * the way from how it was, the elbow where an elbow would be for it: down
  * and out for something in front, out to the side for something behind the
  * back, up and forward for something behind the head. `hooked`: over the
- * top of the rim, the forearm hung down inside it. The figure's matrices
- * must be up to date.
+ * top of the rim, the forearm hung down inside it; `way`: the elbow out
+ * this way, whatever it's for (from the shoulder, on the body). The figure's matrices must be up to date.
  */
-export function armTo(rig: Rig, i: 0 | 1, target: THREE.Vector3, w: number, hooked = 0) {
+export function armTo(rig: Rig, i: 0 | 1, target: THREE.Vector3, w: number, hooked = 0, way: THREE.Vector3 | null = null) {
   if (w <= 0) return;
   const sh = rig.shoulder[i];
   const el = rig.elbow[i];
@@ -175,6 +176,7 @@ export function armTo(rig: Rig, i: 0 | 1, target: THREE.Vector3, w: number, hook
   pole.lerp(up.set(side * 0.5, 0.25, 1), over);
   pole.lerp(up.set(side, 0.1, -0.45), behind);
   if (hooked > 0) pole.lerp(up.set(side * 0.15, 1, 0.25), hooked);
+  if (way) pole.copy(way);
   pole.addScaledVector(along, -pole.dot(along));
   if (pole.lengthSq() < 1e-4) pole.set(side, 0, 0).addScaledVector(along, -side * along.x);
   pole.normalize();
@@ -182,7 +184,8 @@ export function armTo(rig: Rig, i: 0 | 1, target: THREE.Vector3, w: number, hook
   if (clock.on) {
     let m = elbows.get(rig);
     if (!m) elbows.set(rig, (m = { pole: [new THREE.Vector3(), new THREE.Vector3()], at: [-9, -9] }));
-    const dt = clock.t - m.at[i];
+    // (onto the rim's the same move, however the clock has it)
+    const dt = clock.hung > 0 && clock.t - m.at[i] > 0.05 ? 0.02 : clock.t - m.at[i];
     if (dt >= 0 && dt < 0.09) {
       const p = m.pole[i].addScaledVector(along, -m.pole[i].dot(along));
       if (p.lengthSq() > 1e-4) {
@@ -252,7 +255,8 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
   for (const i of [0, 1] as const) {
     const side = i === 0 ? 1 : -1;
     const late = m.second && i === 0 ? SECOND : 0;
-    const s = byTheRim(finish, hang > 0 ? 0.92 : k - late);
+    // (hanging there: from however far down through it they'd got, on down to where they stay)
+    const s = byTheRim(finish, clock.hung > 0 ? CONTACT + 0.03 + 0.09 * ramp(0, 0.14, clock.hung) : hang > 0 ? 0.92 : k - late);
     const both = hold === 'both' && !m.second;
     const its = (m.second ? 1 : grips[i]) * (on ? on[i] : 1);
     const ball = m.second && i === 0 ? second : ballAt;
@@ -328,31 +332,49 @@ export function graspFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: 
 
 /** How fast a hand goes, over and above the body it's on (m/s), when it's nobody's idea that it should */
 const QUICK = 15;
-const steadied = new WeakMap<Rig, { at: [THREE.Vector3, THREE.Vector3]; live: boolean }>();
+const steadied = new WeakMap<Rig, { at: [THREE.Vector3, THREE.Vector3]; out: [THREE.Vector3, THREE.Vector3]; live: boolean }>();
+const elbowOut = new THREE.Vector3();
+const line = new THREE.Vector3();
 /**
- * The hands as they've ended up, kept from being somewhere else altogether
+ * The hands (and the elbows) as they've ended up, kept from being somewhere else altogether
  * from one frame to the next (let go of a rim with the arm down through it,
  * or handed over to another pose): they get there as fast as a hand goes.
  * Last of all, once everything else has had its say; `dt` 0 or less: afresh.
  */
 export function steadyHands(rig: Rig, dt: number) {
   let s = steadied.get(rig);
-  if (!s) steadied.set(rig, (s = { at: [new THREE.Vector3(), new THREE.Vector3()], live: false }));
+  if (!s) steadied.set(rig, (s = { at: [new THREE.Vector3(), new THREE.Vector3()], out: [new THREE.Vector3(), new THREE.Vector3()], live: false }));
   rig.root.updateMatrixWorld(true);
   for (const i of [0, 1] as const) {
     // (as the body has them: its own flying and spinning isn't theirs)
     rig.spine.worldToLocal(rig.hands[i].getWorldPosition(palm));
+    // which way the elbow's out from the line between the shoulder and the hand
+    const sh = rig.shoulder[i];
+    elbowOut.copy(rig.elbow[i].position).applyQuaternion(sh.quaternion);
+    let put = false;
     if (s.live && dt > 0) {
       const most = QUICK * dt;
       const far = palm.distanceTo(s.at[i]);
       if (far > most && far < 2) {
         palm.lerpVectors(s.at[i], palm, most / far);
-        s.at[i].copy(palm);
-        armTo(rig, i, rig.spine.localToWorld(palm), 1);
-        continue;
+        put = true;
+      }
+      line.copy(palm).sub(sh.position).normalize();
+      const [p, q] = [turned.copy(s.out[i]), elbowOut];
+      for (const o of [p, q]) o.addScaledVector(line, -o.dot(line));
+      if (p.lengthSq() > 1e-5 && q.lengthSq() > 1e-5) {
+        p.normalize();
+        q.normalize();
+        const by_ = Math.atan2(turn.crossVectors(p, q).dot(line), p.dot(q));
+        if (Math.abs(by_) > SWIVEL * 1.25 * dt) {
+          q.copy(p).applyAxisAngle(line, Math.sign(by_) * SWIVEL * 1.25 * dt);
+          put = true;
+        }
       }
     }
     s.at[i].copy(palm);
+    s.out[i].copy(elbowOut);
+    if (put) armTo(rig, i, rig.spine.localToWorld(palm), 1, 0, elbowOut);
   }
   s.live = dt > 0;
   rig.root.updateMatrixWorld(true);

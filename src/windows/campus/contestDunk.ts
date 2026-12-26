@@ -463,8 +463,9 @@ export function walkOff(a: Attempt, t: number, glad: boolean): { x: number; z: n
   const l = momentAt(a, landTime(a) + 1e-4);
   const from = l.facing;
   const along = headingIn(a.hall, 1, -0.14);
-  // (with something as wide as a car there, out past the end of it)
-  const wide = propOf(a.plan.prop).broad > 1.5;
+  // (with something big there, out past the end of it)
+  const p = propOf(a.plan.prop);
+  const wide = p.broad > 1.2 || p.half > 0.5;
   const out = wide ? headingIn(a.hall, 0.94, 0.34) : headingIn(a.hall, 0.62, 0.78);
   const turn = (x: number, y: number, k: number) => x + Math.atan2(Math.sin(y - x), Math.cos(y - x)) * ease01(k);
   const [go, top, stop] = glad ? [0.34, wide ? 3 : 2.5, WALKED] : [0.62, wide ? 2.2 : 1.35, WALKED + 0.35];

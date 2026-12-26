@@ -263,6 +263,8 @@ const now = {
   moodT: 0,
   /** stood there bouncing it, before they go (s) */
   idle: 0,
+  /** the button went down too early to count, and hasn't come up */
+  eager: false,
   /** which shot it is, as of the last frame; and where whoever's up was */
   shot: '',
   at0: [0, 0] as [number, number],
@@ -357,6 +359,7 @@ function fresh() {
 }
 function to(phase: Phase) {
   contest.phase = phase;
+  now.eager = false;
   contest.t = 0;
   contest.replay = phase === 'replay';
   if (phase !== 'after') contest.timing = null;
@@ -425,10 +428,16 @@ export type ContestYou = {
   hold: boolean;
   /** an arrow just pressed */
   dir?: Dir | null;
+  /** how long ago that was, or the button was let go of (real s): a press is judged by when it was made, not by the frame that hears of it */
+  ago?: number;
 };
 /** An arrow (or one of the pad's), for the next frame */
 let asked: Dir | null = null;
 export const pressDir = (d: Dir) => void (asked = d);
+let touched = -1;
+/** A key or a finger's just gone down, or up (its event's time, ms) */
+export const pressedAt = (ms: number) => void (touched = ms);
+export const pressedAgo = (now: number) => (touched < 0 ? 0 : clamp((now - touched) / 1000, 0, 0.1));
 export function takeDir(): Dir | null {
   const d = asked;
   asked = null;
@@ -443,6 +452,9 @@ export function contestButton(): string {
   return 'Skip';
 }
 
+/** no press counts for this long after something new comes up (s): it was for what was there before */
+const SOON = 0.35;
+
 /** `real`: seconds of real time */
 export function stepContest(real: number, inp: ContestYou) {
   if (!contest.on || !(real > 0)) return;
@@ -454,7 +466,11 @@ export function stepContest(real: number, inp: ContestYou) {
   }
   contest.t += real;
   const d = dunkerNow();
-  const skip = inp.press && contest.t > 0.35;
+  // (pressed before there was time to have meant it, and still down: they mean it)
+  if (inp.press) now.eager = contest.t <= SOON;
+  else if (!inp.hold) now.eager = false;
+  const skip = (inp.press || now.eager) && contest.t > SOON;
+  if (skip) now.eager = false;
   let rate = 1;
   switch (contest.phase) {
     case 'intro':
@@ -645,16 +661,16 @@ function jump(t: number) {
 }
 
 /** a press, at this moment (`dir`: an arrow; null: the button), for whichever's next */
-function press(a: Attempt, dir: Dir | null) {
+function press(a: Attempt, dir: Dir | null, ago = 0) {
   if (a.off === null) {
     // (not in the first step or two)
-    if (!dir && now.clock > 0.45) jump(now.clock);
+    if (!dir && now.clock > 0.45) jump(now.clock - ago);
     return;
   }
   const i = contest.marks.findIndex((m) => !m);
   if (i < 0) return;
   const b = contest.beats[i];
-  const off = -realBetween(a, now.clock, b.at);
+  const off = -realBetween(a, now.clock, b.at) - ago;
   if (Math.abs(off) > TIMING.hopeless) return;
   // (an arrow's nothing to do with the slam: the last of them pressed twice isn't it gone wrong)
   if (b.kind === 'slam' && dir) return;
@@ -668,6 +684,9 @@ function press(a: Attempt, dir: Dir | null) {
   } else if (contest.grip <= 0) a.lost = { k: Math.min(k + 0.02, CONTACT - 0.03), how: 'slip' };
 }
 
+/** (a press that was made in time, and is only heard of the frame after, is still in time: s) */
+const LATE = 0.03;
+
 function stepRun(real: number, inp: ContestYou, d: Dunker): number {
   const a = now.at!;
   const rate = rateAt(a, now.clock);
@@ -677,13 +696,13 @@ function stepRun(real: number, inp: ContestYou, d: Dunker): number {
     // up as the button's let go of; or, if it was only a tap that set you off, pressed again
     const let_ = now.held && !inp.hold && was > 0.5;
     if (a.off === null) {
-      if (inp.press || let_) press(a, null);
+      if (inp.press || let_) press(a, null, inp.ago);
       else if (runAt(a, now.clock)[0] <= lastChance(a)) {
         balk();
         return 1;
       }
-    } else if (inp.dir) press(a, inp.dir);
-    else if (inp.press) press(a, null);
+    } else if (inp.dir) press(a, inp.dir, inp.ago);
+    else if (inp.press) press(a, null, inp.ago);
   } else {
     if (a.off === null) {
       if (now.clock >= a.due + now.off[0] * 0.5) jump(now.clock);
@@ -696,7 +715,7 @@ function stepRun(real: number, inp: ContestYou, d: Dunker): number {
   // one gone by without a press: it's gone out of their hands (or off the iron, if that was the slam)
   if (a.off !== null && !a.lost)
     contest.beats.forEach((b, i) => {
-      if (!i || contest.marks[i] || realBetween(a, b.at, now.clock) < TIMING.near * sharp(contest.plan, contest.hard)) return;
+      if (!i || contest.marks[i] || realBetween(a, b.at, now.clock) < TIMING.near * sharp(contest.plan, contest.hard) + LATE) return;
       mark(i, 9, 'miss');
       const k = (now.clock - a.off!) / a.flight!.T;
       a.lost = b.kind === 'slam' ? { k: CONTACT - 0.015, how: 'rim' } : { k: Math.min(k, CONTACT - 0.03), how: 'slip' };
