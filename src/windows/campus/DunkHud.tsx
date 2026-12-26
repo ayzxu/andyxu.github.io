@@ -9,9 +9,11 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HardTag, HardToggle } from './HardToggle';
-import { choose, contest, contestStats, contestVersion, dunkerNow, faceNow, GOES, lane, needed, nudge, subscribeContest, totalNow, type Dunker } from './contest';
+import { choose, contest, contestStats, contestVersion, dunkerNow, faceNow, GOES, lane, needed, nudge, pressDir, subscribeContest, totalNow, type Dunker } from './contest';
 import { feedOf, feedsFor, propOf, propsFor, starsOf, type Plan } from './contestJudge';
 import { CursorFree } from './CursorFree';
+import { wayOf, type Dir } from './contestDunk';
+import { moveOf } from './dunkMoves';
 import { DUNKS, type DunkGroup, type DunkId } from './dunks';
 import { ReplayTag } from './ReplayTag';
 
@@ -44,6 +46,26 @@ const ROWS: { what: keyof Plan; label: string }[] = [
 ];
 
 const clockOf = (s: number) => `${Math.floor(Math.ceil(s) / 60)}:${String(Math.ceil(s) % 60).padStart(2, '0')}`;
+
+/** An arrow (one of the presses), turned its way */
+const Arrow = ({ dir }: { dir: Dir }) => (
+  <svg className="campus-dunk-arrow" data-dir={dir} viewBox="0 0 24 24" aria-hidden>
+    <path d="M12 3.2 21 13h-5v7.6H8V13H3z" />
+  </svg>
+);
+const WAY_WORD: Record<Dir, string> = { up: 'up', down: 'down', left: 'left', right: 'right' };
+/** What it takes: each arrow in turn, and the slam */
+function Combo({ dunk }: { dunk: DunkId }) {
+  const ways = moveOf(dunk).beats.map((b) => wayOf(b[1]));
+  return (
+    <span className="campus-dunk-combo" role="img" aria-label={`Press ${ways.map((w) => WAY_WORD[w]).join(', ')}, then slam`}>
+      {ways.map((w, i) => (
+        <Arrow key={i} dir={w} />
+      ))}
+      <b>Slam</b>
+    </span>
+  );
+}
 
 function Stars({ n }: { n: number }) {
   return (
@@ -78,6 +100,7 @@ const PACE = 250;
 function Lane() {
   const track = useRef<HTMLDivElement>(null);
   const word = useRef<HTMLParagraphElement>(null);
+  const grip = useRef<HTMLSpanElement>(null);
   const beats = contest.beats;
   useEffect(() => {
     let frame = 0;
@@ -89,6 +112,10 @@ function Lane() {
       const all = lane();
       const pace = Math.min(PACE, el.clientWidth * 0.42);
       let next = true;
+      if (grip.current) {
+        grip.current.style.transform = `scaleX(${contest.grip.toFixed(3)})`;
+        grip.current.dataset.low = contest.grip < 0.45 ? 'yes' : '';
+      }
       // (what the next of them is: over the lane, where nothing runs into it)
       const said = all.find((b) => !b.mark)?.beat.word ?? '';
       if (word.current && word.current.textContent !== said) word.current.textContent = said;
@@ -113,9 +140,12 @@ function Lane() {
       <span className="campus-dunk-ring" />
       {beats.map((b, i) => (
         <span key={i} className="campus-dunk-note" data-note data-kind={b.kind}>
-          <i />
+          <i>{b.dir && <Arrow dir={b.dir} />}</i>
         </span>
       ))}
+      <span className="campus-dunk-grip">
+        <span ref={grip} />
+      </span>
     </div>
     </>
   );
@@ -214,6 +244,7 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
               {said[what][0]}
               {what === 'dunk' && d.by && <em>{d.by}</em>}
             </b>
+            {what === 'dunk' && <Combo dunk={plan.dunk} />}
             <i data-more={(!touch && row !== i) || undefined}>{what === 'dunk' && seen.dunks.includes(plan.dunk) ? 'Been done tonight: the judges won’t be surprised.' : said[what][1]}</i>
           </span>
           <button type="button" className="mac-button" aria-label={`Next ${label.toLowerCase()}`} aria-disabled={some[what] < 2 || undefined} onClick={() => nudge(what, 1)}>
@@ -244,7 +275,31 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
           </button>
         )}
       </footer>}
-      {!open && <p>{touch ? 'Hold Run in, and let go at the green to jump' : 'Hold Space to run in, let go at the green to jump'}</p>}
+      {!open && <p>{touch ? 'Hold Run in, let go at the green to jump, then the arrows' : 'Hold Space to run in, let go at the green, then the arrows in time'}</p>}
+    </div>
+  );
+}
+
+/** On a phone: the arrows, under the left thumb */
+function Pad() {
+  return (
+    <div className="campus-dunk-pad" onPointerDown={(e) => e.stopPropagation()}>
+      {(['up', 'left', 'right', 'down'] as const).map((dir) => (
+        <button
+          key={dir}
+          type="button"
+          className="mac-button"
+          style={{ gridArea: dir }}
+          aria-label={dir}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            pressDir(dir);
+          }}
+        >
+          <Arrow dir={dir} />
+        </button>
+      ))}
     </div>
   );
 }
@@ -253,8 +308,10 @@ function Picker({ touch, onPress, onLift }: Pick<Props, 'touch' | 'onPress' | 'o
 function cue(touch: boolean): string {
   const { phase, marks } = contest;
   if (phase !== 'run' || !dunkerNow().you) return '';
-  if (!marks[0]) return 'Let go as Jump reaches the ring';
-  return marks.some((m) => !m) ? (touch ? 'Tap as each reaches the ring' : 'Space as each reaches the ring') : '';
+  if (!marks[0]) return 'Let go at the green to jump';
+  const next = contest.beats[marks.findIndex((m) => !m)];
+  if (!next) return touch ? 'Hold on to hang there' : '';
+  return next.kind === 'slam' ? (touch ? 'Slam as it reaches the ring' : 'Space as it reaches the ring') : 'That arrow, as it reaches the ring';
 }
 
 export function DunkHud({ touch, onPress, onLift, onAgain, onPractice, onLeave, onCursor }: Props) {
@@ -320,6 +377,7 @@ export function DunkHud({ touch, onPress, onLift, onAgain, onPractice, onLeave, 
         </p>
       )}
       {phase === 'run' && d.you && <Lane />}
+      {phase === 'run' && d.you && touch && <Pad />}
       {phase === 'pick' && d.you && <Picker touch={touch} onPress={onPress} onLift={onLift} />}
       {now && <p className="campus-pen-now campus-dunk-now">{now}</p>}
       {replay && (

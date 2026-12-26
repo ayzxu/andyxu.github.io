@@ -124,7 +124,7 @@ export function merits(p: Performed): Record<Taste, number> {
   const fresh = 1 - (1 - d.fresh) * (1 - prop.fresh * 0.75) * (1 - feedOf(p.feed).fresh * 0.6);
   return {
     execution: clamp(p.clean - 0.06 * (p.go - 1), 0, 1),
-    difficulty: 1 - Math.exp(-hardness(p) / 4.3),
+    difficulty: 1 - Math.exp(-hardness(p) / 5.4),
     // (they've seen that one)
     originality: clamp(fresh * (p.seen.dunks.includes(p.dunk) ? 0.15 : 1) - (p.prop !== 'none' && p.seen.props.includes(p.prop) ? 0.2 : 0), 0, 1),
     power: clamp(d.power * 0.65 + p.slam * 0.35, 0, 1),
@@ -147,7 +147,7 @@ export function judged(p: Performed, luck: () => number = Math.random): number[]
       all += w;
     }
     // (a plain slam done well's a 42, a good eastbay a 47: the last few points are for something nobody's seen)
-    const q = clamp((sum / all - 0.36) / 0.5, 0, 1);
+    const q = clamp((sum / all - 0.39) / 0.55, 0, 1);
     return clamp(Math.round(LEAST + (BEST - LEAST) * q + (luck() - 0.5) * 0.9), LEAST, BEST);
   });
 }
@@ -180,7 +180,7 @@ export const RIVALS: Rival[] = [
     name: 'ZEKE HALLORAN', about: 'Power. Six foot nine of it.', number: 50, nerve: 0.86, touch: 0.8, dares: 0.35,
     dunks: ['backscratch', 'windmill2', 'doublePump', 'eyeLevel', 'honeydip', 'doubleElbow', 'windmillHoney', 'reverseDoubleElbow', 'scratch360'],
     props: ['none', 'friend', 'bike', 'suv'], feeds: ['dribble', 'glass', 'bounce'],
-    look: { build: 'm', skin: '#6b4329', hair: '#17120f', style: 'crop', top: '#1b1c22', shorts: '#1b1c22', trim: '#f2c14a' },
+    look: { build: 'm', skin: '#6b4329', hair: '#17120f', style: 'crop', top: '#e6a417', shorts: '#e6a417', trim: '#1b1c22' },
   },
   {
     name: 'JUNO PARK', about: 'Spins. All of them.', number: 7, nerve: 0.8, touch: 0.9, dares: 0.6,
@@ -223,7 +223,7 @@ export function chooses(r: Rival, seen: Performed['seen'], o: { final: boolean; 
   if (o.last && o.go === 2) return o.last;
   const unseen = r.dunks.filter((d) => !seen.dunks.includes(d));
   const list = unseen.length ? unseen : r.dunks;
-  const want = clamp(2.7 + 3.6 * r.dares + (o.final ? 1.5 : 0) + (o.need !== undefined ? (o.need - 47) * 0.9 : 0) - (o.go >= 3 ? 3.5 : 0), 2, 13);
+  const want = clamp(4.5 + 3.9 * r.dares + (o.final ? 1.4 : 0) + (o.need !== undefined ? (o.need - 46.5) * 1.1 : 0) - (o.go >= 3 ? 3 : 0), 3, 13.5);
   let best: Plan | null = null;
   let far = Infinity;
   for (let i = 0; i < 14; i++) {
@@ -240,9 +240,9 @@ export function chooses(r: Rival, seen: Performed['seen'], o: { final: boolean; 
 
 /** How far off each thing they do is (s; + late): the take-off, the parts, the slam. `miss`: which one's gone wrong, if any */
 export function attempts(r: Rival, p: Plan, n: number, go: number, rnd: () => number = Math.random): { off: number[]; miss: number } {
-  const made = clamp(r.nerve + 0.13 * (go - 1) - 0.035 * Math.max(0, hardness(p) - 5), 0.3, 0.97);
+  const made = clamp(r.nerve + 0.13 * (go - 1) - 0.026 * Math.max(0, hardness(p) - 6), 0.3, 0.97);
   const bell = () => rnd() + rnd() + rnd() - 1.5;
-  const off = Array.from({ length: n }, () => bell() * 0.13 * (1.35 - r.touch));
+  const off = Array.from({ length: n }, () => bell() * 0.11 * (1.3 - r.touch));
   // (it's the hard part that goes: any of the tricks, or the slam)
   return { off, miss: rnd() < made ? -1 : 1 + Math.floor(rnd() * (n - 1)) };
 }

@@ -64,8 +64,10 @@ import { endSpike, rematchSpike, spike, spikeNear, startSpike, subscribeSpike } 
 import { SpikeHud } from './SpikeHud';
 import { endPenalties, penalty, penaltyButton, penaltyNear, rematchPenalties, startPenalties, subscribePenalty } from './penalty';
 import { PenaltyHud } from './PenaltyHud';
-import { againContest, contest, contestButton, endContest, startContest, steerPick, subscribeContest } from './contest';
+import { againContest, contest, stage, contestButton, endContest, startContest, steerPick, subscribeContest } from './contest';
 import { DunkHud } from './DunkHud';
+import { Curtain } from './Curtain';
+import { drawCurtain } from './fade';
 import { NextPanel } from './NextPanel';
 import { ChatButton, ChatLayer } from './ChatLayer';
 import { chat, onMet, openChat } from './chat';
@@ -1304,10 +1306,21 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     setJetOn(false);
     s.keys.clear();
     s.throwAsk = false;
-    startContest(h, practice);
     setPanel(null);
     setTourAt(null);
     focusView();
+    toHall(() => startContest(h, practice));
+  };
+  /** Into the hall (or round again) behind a curtain: it's up when everyone's there, and it starts then */
+  const toHall = (start: () => void) => {
+    drawCurtain(
+      () => {
+        start();
+        contest.held = true;
+      },
+      () => !contest.on || stage.drawn > 5,
+      () => (contest.held = false),
+    );
   };
   /** It's your turn on court: whatever you were at, on foot now */
   const readyToPlay = () => {
@@ -1388,6 +1401,15 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   };
   standRef.current = { standUp, gotNext, full: () => canFull && toggleFull() };
   const leaveHoops = () => {
+    if (contest.on) {
+      // (back out onto the court, the way you came in)
+      drawCurtain(() => {
+        endContest();
+        focusView();
+        backToView();
+      });
+      return;
+    }
     endMatch();
     endTennis();
     endVolley();
@@ -1949,14 +1971,14 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         case 'ArrowDown':
         case 'KeyS':
           e.preventDefault();
-          steerPick(0, e.code === 'ArrowUp' || e.code === 'KeyW' ? -1 : 1);
+          if (!e.repeat || contest.phase === 'pick') steerPick(0, e.code === 'ArrowUp' || e.code === 'KeyW' ? -1 : 1);
           return;
         case 'ArrowLeft':
         case 'KeyA':
         case 'ArrowRight':
         case 'KeyD':
           e.preventDefault();
-          steerPick(e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1, 0);
+          if (!e.repeat || contest.phase === 'pick') steerPick(e.code === 'ArrowLeft' || e.code === 'KeyA' ? -1 : 1, 0);
           return;
         case 'KeyB':
           if (!e.repeat) leaveHoops();
@@ -3449,7 +3471,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         {playingSpike && !shooting && <SpikeHud touch={touch} onRematch={again(rematchSpike)} onAgain={spikeAgain} asked={spikeAsked()} onLeave={leaveHoops} onOver={freeCursor} />}
         {takingPenalties && !shooting && <PenaltyHud touch={touch} onPress={pressPenalty} onLift={liftPenalty} onRematch={again(rematchPenalties)} onComputer={again(playComputer)} onNext={backInLine} onLeave={leaveHoops} onOver={freeCursor} />}
 
-        {dunking && !shooting && <DunkHud touch={touch} onPress={pressDunk} onLift={liftPenalty} onAgain={again(againContest)} onPractice={() => startDunks(true)} onLeave={leaveHoops} onCursor={freeCursor} />}
+        {dunking && !shooting && <DunkHud touch={touch} onPress={pressDunk} onLift={liftPenalty} onAgain={again(() => toHall(againContest))} onPractice={() => startDunks(true)} onLeave={leaveHoops} onCursor={freeCursor} />}
+        <Curtain />
 
         {mode === 'walk' && jetOn && !panel && !shooting && (
           <div
@@ -3684,6 +3707,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     </button>
                   </>
                 ) : dunking ? (
+                  // (the arrows are across from it: DunkPad)
                   dunkDoes && (
                     <button type="button" className="mac-button campus-pad-main" {...holdKey('KeyF', () => (player.current.throwAsk = true))}>
                       {dunkDoes}

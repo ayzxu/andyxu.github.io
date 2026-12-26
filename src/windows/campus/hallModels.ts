@@ -614,7 +614,7 @@ export function buildProps(): Built<{ show: (id: PropId) => void; bar: THREE.Obj
   };
   add('bike', parked('sport'));
   add('car', parked('razorbill'));
-  add('suv', wagon(k, '#dfe3e8', 1.72, 4.7));
+  add('suv', wagon(k, '#233a63', 1.72, 4.7));
   add('sunroof', wagon(k, '#f2a81a', 1.48, 4.4, true));
   let shown: PropId = 'none';
   return {

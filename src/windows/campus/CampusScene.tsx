@@ -74,7 +74,7 @@ import { comeOff, headOf, heap, stepThrown, stood, throwOff, thrownBody, type Th
 import { buildOfRig, keepOut, lieRig, stanceOfRig } from './fallRig';
 import { flowBody, freshBody, makeBodyFlow, noteBody } from './bodyFlow';
 import { flowCamera, makeCameraFlow } from './cameraFlow';
-import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, sizeOf, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { freshPose, animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, sizeOf, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
@@ -93,7 +93,7 @@ import { mapBlips } from './campusMap';
 import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
 import { Guide } from './GuideScene';
 import { arena, flightAt, flightDown, flightOut } from './arena';
-import { graspFlight, seatFlight } from './dunkRig';
+import { graspFlight, plantFoot, seatFlight, steadyHands } from './dunkRig';
 import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
 import { ballInYourHands, handsOut } from './yourBall';
 import { makeGrip, putHands, sayHands } from './yourHands';
@@ -1620,6 +1620,7 @@ function Runner({
   const onBack = useRef({ jet: 0, pack: closet.pack ? 1 : 0 });
   const swing = useRef(jetSwing());
   const jetWas = useRef({ on: false, along: 0, across: 0, vy: 0 });
+  const leapt = useRef(0);
   const anim = useRef<RunnerAnim>({ phase: 0, time: 0, air: 0, bank: 0 });
   // in a game: easing from one pose into the next, landings in the knees
   const flow = useMemo(() => makeFlow(), []);
@@ -1858,12 +1859,23 @@ function Runner({
     // (in a game, the stride eased between speeds: see poseFlow)
     // (turning round while they're still going the old way, the feet only go
     // as fast as they're going forward)
+    const pup = arena.on && s.mode === 'walk' ? arena.puppet : null;
+    const stayed = leapt.current === arena.leapt;
+    if (!stayed) {
+      // (put somewhere else altogether: nothing to ease from)
+      leapt.current = arena.leapt;
+      resetFlow(flow);
+      freshPose(rig);
+      freshBody(doing);
+      Object.assign(anim.current, { pace: undefined, swing: undefined, limbs: undefined, feet: undefined, was: undefined, push: 0, air: s.airborne ? 1 : 0 });
+    }
     const forward = view === 'eyes' ? 1 : Math.max(0.25, Math.cos(s.facing - Math.atan2(-s.vx, -s.vz)));
     const gait = s.mode !== 'walk' ? 0 : arena.on ? gaitSpeed(flow, s.speed, dt) : s.speed < 0.05 ? s.speed : s.speed * forward;
     anim.current.loose = !arena.on;
     // (a game's landings are poseFlow's)
     anim.current.give = arena.on ? 0 : 1;
     // (stepping into the wheel's car, its floor's under you)
+    anim.current.kept = pup?.stride ?? null;
     animateRunner(rig, anim.current, gait, s.airborne, s.turnRate, dt, onWheel ? () => feet : (x, z) => standAt(x, z, feet).y);
     poseThrow(rig, s.throwT);
     // a punch or a kick: over the run, turned and tipped as it has you, and your feet still on the ground
@@ -2015,6 +2027,8 @@ function Runner({
       }
       // (up off the floor, onto the rim, off it again: from where you were)
       flowRoot(rig, flow, f, dt);
+      // (the foot you're going up off, where it came down)
+      if (pup?.plant) plantFoot(rig, 0, pup.plant.at, s.y, pup.plant.w);
       // the volleyball: your feet where you put them, your weight into it, your eyes on the ball
       if (arena.steps) {
         // (in its own time, reduced motion or not: `still` is for the view and the scenery. With no time
@@ -2039,6 +2053,7 @@ function Runner({
         graspFlight(rig, f, arena.dunk, s.x, s.y, s.z, s.facing, arena.size, arena.reach, match.replay ? undefined : has?.shift);
         sayHands(rig);
       }
+      if (pup) steadyHands(rig, stayed ? dt : 0);
     } else if (flow.live) {
       resetFlow(flow);
       if (legsOn.on) offSteps(rig, legsOn);
@@ -2283,7 +2298,7 @@ function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
   const now = performance.now();
   const fresh = arenaLast < 0 || now - arenaLast > 250;
   arenaLast = now;
-  arenaCut = arena.cut || fresh;
+  arenaCut = arena.cut || fresh || arena.tight;
   // (indoors, there's none of the campus to be in the way)
   follow(arenaFollow, arena.cam, dt, arenaCut, arena.indoors ? nothing : solidAt, arenaFloor);
   arena.cut = false;

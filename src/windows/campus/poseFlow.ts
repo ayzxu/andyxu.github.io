@@ -117,6 +117,8 @@ export function blendTime(to: string): number {
     case 'backhand':
     case 'serve':
       return 0.09;
+    case 'landed':
+      return 0.13;
     case 'ballUp':
     case 'dunk':
     case 'hold':
@@ -181,6 +183,9 @@ export function crouchFor(pose: string, t: number, bounce: number): number {
       return 0.12;
     case 'charge':
       return 0.2;
+    // (off a rim, out of the lights: right down into it, and up out of it)
+    case 'landed':
+      return 0.5 * (1 - smooth(0.1, 0.62, t));
     case 'bump':
       return 0.32 * (1 - smooth(0.1, 0.4, t));
     case 'set':
@@ -221,10 +226,13 @@ export type PoseFlow = {
   /** the whole body: the flight it was on, where it was drawn, and what's
       carried over when the flight changed */
   flight: object | null;
+  scripted: boolean;
   rootLive: boolean;
   root: Float32Array;
   rootOff: Float32Array;
   rootAge: number;
+  /** how fast it was going (m/s: a flight worked out from the clock carries straight on from the run) */
+  rootV: Float32Array;
   /** the volleyball's: one move run on into the next, still going as it was (footwork.ts) */
   carry: Carry;
 };
@@ -249,10 +257,12 @@ export function makeFlow(): PoseFlow {
     land: Infinity,
     hard: 0,
     flight: null,
+    scripted: false,
     rootLive: false,
     root: new Float32Array(5),
     rootOff: new Float32Array(5),
     rootAge: Infinity,
+    rootV: new Float32Array(3),
     carry: new Carry(CHANNELS),
   };
 }
@@ -263,7 +273,9 @@ export function resetFlow(f: PoseFlow) {
   f.carry.reset();
   f.rootLive = false;
   f.flight = null;
+  f.scripted = false;
   f.rootAge = Infinity;
+  f.rootV.fill(0);
   f.land = Infinity;
   f.crouch = 0;
   f.gaitLive = false;
@@ -427,6 +439,8 @@ export function flowPose(rig: Rig, f: PoseFlow, inp: FlowIn) {
     // (up again before it's over: it still runs out, rather than snap)
     f.land += dt;
   }
+  // (off a rim, the knees take it at the speed it comes: down at once, and slower and slower)
+  if (inp.pose === 'landed') land = Math.max(land, 0.86 * (1 - (1 - clamp01(inp.poseT / 0.13)) ** 2) * (1 - smooth(0.16, 0.62, inp.poseT)));
   crouch(rig, Math.max(f.crouch * f.ground, land));
 }
 
@@ -466,14 +480,18 @@ const ROOT_FAR = 1.6;
  * it's on has changed (taken off, onto the rim, dropped off it), ease
  * the body over from where it was drawn.
  */
-export function flowRoot(rig: Rig, f: PoseFlow, flight: object | null, dt: number) {
+export function flowRoot(rig: Rig, f: PoseFlow, on: { of?: object } | null, dt: number) {
+  // (one worked out afresh each frame says which it is: it's the same one all the way)
+  const flight = on?.of ?? on;
   const p = rig.root.position;
   const r = rig.root.rotation;
   if (flight !== f.flight) {
     if (f.rootLive) {
-      const dx = f.root[0] - p.x;
-      const dy = f.root[1] - p.y;
-      const dz = f.root[2] - p.z;
+      // (from where they'd have got to this frame, not where they were the last: or it's a hitch in the stride)
+      const own = !!on?.of || f.scripted;
+      const dx = f.root[0] + (own ? f.rootV[0] * dt : 0) - p.x;
+      const dy = f.root[1] + (own ? f.rootV[1] * dt : 0) - p.y;
+      const dz = f.root[2] + (own ? f.rootV[2] * dt : 0) - p.z;
       if (Math.hypot(dx, dy, dz) < ROOT_FAR) {
         f.rootOff[0] = dx;
         f.rootOff[1] = dy;
@@ -484,6 +502,7 @@ export function flowRoot(rig: Rig, f: PoseFlow, flight: object | null, dt: numbe
       }
     }
     f.flight = flight;
+    f.scripted = !!on?.of;
   }
   if (f.rootAge < ROOT_T) {
     const w = 1 - smooth(0, 1, f.rootAge / ROOT_T);
@@ -496,6 +515,11 @@ export function flowRoot(rig: Rig, f: PoseFlow, flight: object | null, dt: numbe
     r.x += f.rootOff[3] * w;
     r.z += f.rootOff[4] * w;
     f.rootAge += dt;
+  }
+  if (f.rootLive && dt > 0) {
+    f.rootV[0] = (p.x - f.root[0]) / dt;
+    f.rootV[1] = (p.y - f.root[1]) / dt;
+    f.rootV[2] = (p.z - f.root[2]) / dt;
   }
   f.rootLive = true;
   f.root[0] = p.x;

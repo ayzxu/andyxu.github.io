@@ -6331,6 +6331,22 @@ button.chess-move-san.current {
   color: #ffe3a6;
 }
 
+/* a fade to black and back, over everything in the window but its own title bar */
+.campus-curtain {
+  position: absolute;
+  z-index: 40;
+  inset: 0;
+  background: #000000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity ease-in-out;
+}
+
+.campus-curtain:is([data-drawn="closing"], [data-drawn="shut"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* the presses, on their way to the ring */
 .campus-dunk-lane {
   position: absolute;
@@ -6391,6 +6407,84 @@ button.chess-move-san.current {
   pointer-events: none;
 }
 
+.campus-dunk-note[data-kind="trick"] i {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin: 0 3px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #11151c;
+}
+
+.campus-dunk-arrow {
+  width: 26px;
+  height: 26px;
+  fill: currentcolor;
+}
+
+.campus-dunk-arrow[data-dir="right"] {
+  transform: rotate(90deg);
+}
+
+.campus-dunk-arrow[data-dir="down"] {
+  transform: rotate(180deg);
+}
+
+.campus-dunk-arrow[data-dir="left"] {
+  transform: rotate(-90deg);
+}
+
+/* what a dunk takes, where it's chosen */
+.campus-dunk-combo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin: 2px 0;
+}
+
+.campus-dunk-combo .campus-dunk-arrow {
+  width: 17px;
+  height: 17px;
+  padding: 2px;
+  border-radius: 5px;
+  background: #14161c;
+  color: #ffffff;
+}
+
+.campus-dunk-combo b {
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #c41230;
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 1.1;
+}
+
+/* how much hold of the ball there's left, along the bottom of the lane */
+.campus-dunk-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 5px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.campus-dunk-grip > span {
+  display: block;
+  height: 100%;
+  background: #ff8a3a;
+  transform-origin: left;
+  transition: transform 0.18s ease-out;
+}
+
+.campus-dunk-grip > span[data-low="yes"] {
+  background: #ff3b30;
+}
+
 .campus-dunk-note[data-kind="jump"] i {
   background: #1fd07a;
 }
@@ -6415,7 +6509,7 @@ button.chess-move-san.current {
   background: #5dffb0;
 }
 
-.campus-dunk-note:is([data-grade="off"], [data-grade="miss"]) i {
+.campus-dunk-note:is([data-grade="off"], [data-grade="wrong"], [data-grade="miss"]) i {
   background: #ff5a4a;
 }
 
@@ -6602,23 +6696,63 @@ button.chess-move-san.current {
   font-size: 16px;
 }
 
+/* (the arrows under the left thumb, the button under the right, and what's to be pressed over the two of them) */
+.campus-dunk-pad {
+  position: absolute;
+  z-index: 3;
+  bottom: 26px;
+  left: 12px;
+  display: grid;
+  grid-template-areas: ". up ." "left . right" ". down .";
+  gap: 2px;
+}
+
+.campus-dunk-pad .mac-button {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border-radius: 18px;
+  touch-action: none;
+}
+
+.campus-dunk-pad .campus-dunk-arrow {
+  width: 30px;
+  height: 30px;
+}
+
 .is-touch .campus-dunk-lane {
-  bottom: 118px;
+  bottom: 218px;
 }
 
 .is-touch .campus-dunk-word {
-  bottom: 186px;
+  bottom: 286px;
 }
 
 .is-touch .campus-dunk-timing {
-  bottom: 226px;
+  bottom: 322px;
 }
 
 .is-touch .campus-dunk-now {
-  bottom: 30px;
-  left: 16px;
-  max-width: calc(100% - 130px);
-  transform: none;
+  top: 100px;
+  bottom: auto;
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  .is-touch .campus-dunk-lane {
+    bottom: 22px;
+    width: calc(100% - 420px);
+  }
+
+  .is-touch .campus-dunk-word {
+    bottom: 88px;
+    left: 212px;
+  }
+
+  .is-touch .campus-dunk-timing {
+    bottom: 120px;
+  }
 }
 
 .is-touch .campus-dunk-cards {

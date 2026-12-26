@@ -2,13 +2,14 @@
    night of it, start to finish. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { arena } from '../arena';
-import { againContest, choose, contest, contestButton, contestNow, contestStats, dunkerNow, endContest, GOES, jumpGrade, lane, needed, nudge, stage, startContest, stepContest, theirSize, TIMING, totalNow, type ContestYou } from '../contest';
-import { attempt, atHall, ballAt, beatsOf, clearance, GOOD, goUp, inHall, landTime, lastChance, loose, momentAt, propAt, rateAt, REACH, realBetween, RIM, runAt, slamTime, type Attempt, type Hall } from '../contestDunk';
+import { againContest, choose, contest, HARD_GAP, sharp, contestButton, contestNow, contestStats, dunkerNow, endContest, GOES, jumpGrade, lane, needed, nudge, stage, startContest, stepContest, theirSize, TIMING, totalNow, type ContestYou } from '../contest';
+import { attempt, atHall, ballAt, beatsOf, clearance, GAP, GOOD, goUp, inHall, landTime, lastChance, loose, momentAt, propAt, rateAt, REACH, realBetween, RIM, runAt, slamTime, type Attempt, type Hall } from '../contestDunk';
 import { attempts, averaged, chooses, feedsFor, hardened, hardness, judged, JUDGES, merits, possible, PROPS, propsFor, propOf, RIVALS, starsOf, totalOf, type FeedId, type Performed, type Plan } from '../contestJudge';
 import { setHard } from '../hardMode';
 import { DUNKS, type DunkId } from '../dunks';
 import { shotOn, type View } from '../contestShow';
 import { sim } from '../sim';
+import { slowing } from '../slowing';
 import { stands } from '../stands';
 import { HOOPS } from '../venues';
 import { mulberry, restoreRandom } from './hoopsBot';
@@ -44,13 +45,17 @@ describe('the judges', () => {
           }
         }
   });
-  it('a plain one done well is a 42, a good eastbay a 47, and a fifty is something to see', () => {
+  it('a plain one done well is a 42, a good eastbay a 46, and a fifty is something to see', () => {
     const s = (p: Plan, clean = 1) => averaged(judged(did(p, clean), even));
     expect(s(plan('power'))).toBeLessThan(43.5);
-    expect(s(plan('betweenLegs'))).toBeGreaterThan(46);
-    expect(s(plan('betweenLegs'))).toBeLessThan(48.5);
-    expect(s(plan('underboth360', 'car', 'bounce'))).toBe(50);
-    expect(s(plan('spin720'))).toBeGreaterThan(49);
+    expect(s(plan('betweenLegs'))).toBeGreaterThan(45);
+    expect(s(plan('betweenLegs'))).toBeLessThan(47);
+    // (nothing on its own's a fifty, however hard)
+    for (const d of ALL) expect(s(plan(d)), d).toBeLessThan(49.5);
+    expect(s(plan('spin720'))).toBeGreaterThan(47.5);
+    // (it takes the hardest there is, over the hardest there is, dead on, right up in the lights)
+    const top = averaged(judged(did(plan('scorpion360', 'sunroof'), 1, { high: 2.5 }), () => 1));
+    expect(top).toBeGreaterThanOrEqual(49.8);
   });
   it('cleaner is better, harder is better, and another go or the same thing twice is worse', () => {
     const s = (p: Performed) => averaged(judged(p, even));
@@ -219,17 +224,26 @@ describe('a go at one', () => {
       expect(HALL.y + RIM - m.y).toBeCloseTo(below, 2);
     }
   });
-  it('there’s near enough half a second between one press and the next', () => {
+  it('the presses come in an even rhythm, no slower than it has to be, and it all but stops as it goes down', () => {
     for (const dunk of ALL) {
       const a = good(plan(dunk));
       const b = beatsOf(a);
       expect(b[0].kind).toBe('jump');
       expect(b[b.length - 1].kind).toBe('slam');
-      for (let i = 1; i < b.length; i++) expect(realBetween(a, b[i - 1].at, b[i].at), `${dunk} ${i}`).toBeGreaterThan(0.36);
-      for (let t = 0; t < landTime(a); t += 0.02) {
-        expect(rateAt(a, t)).toBeGreaterThan(0.15);
-        expect(rateAt(a, t)).toBeLessThanOrEqual(1);
-      }
+      for (let i = 1; i < b.length; i++) expect(realBetween(a, b[i - 1].at, b[i].at), `${dunk} ${i}`).toBeGreaterThan(0.33);
+      const gaps = b.slice(2).map((x, i) => realBetween(a, b[i + 1].at, x.at));
+      expect(Math.min(...gaps), dunk).toBeLessThan(0.56);
+      expect(Math.max(...gaps) / Math.min(...gaps), dunk).toBeLessThan(1.45);
+      // at full speed all the way in; one speed in the air
+      for (let t = 0; t < a.due; t += 0.05) expect(rateAt(a, t)).toBe(1);
+      const T = a.flight!.T;
+      const air = rateAt(a, a.off! + 0.2 * T);
+      expect(air).toBeGreaterThan(0.35);
+      for (let k = 0.2; k < 0.79; k += 0.05) expect(rateAt(a, a.off! + k * T)).toBeCloseTo(air, 6);
+      expect(rateAt(a, slamTime(a) + 0.004)).toBeLessThan(0.2);
+      expect(rateAt(a, landTime(a))).toBeGreaterThan(0.6);
+      // every trick's an arrow; the jump and the slam aren't
+      b.forEach((x) => expect(!!x.dir, `${dunk} ${x.word}`).toBe(x.kind === 'trick'));
     }
   });
   it('a ball let go of bounces lower and lower, and stays on the floor', () => {
@@ -256,7 +270,7 @@ describe('the cameras', () => {
     for (const view of views)
       for (const aspect of [0.46, 1.6, 2.2])
         for (const [d, y, run, up] of [[12, 0, 0, 0], [5, 0, 1, 0], [2, 1.6, 1, 0.6], [0.5, 1.4, 1, 1]]) {
-          const s = shotOn({ view, t: 1, aspect, angle: 0.44, who: [d * 0.4, y, d], way: [0, 1], ball: [0, 2, d], run, up, broad: 2.3 });
+          const s = shotOn({ view, t: 1, aspect, angle: 0.44, who: [d * 0.4, y, d], way: [0, 1], ball: [0, 2, d], run, up, broad: 2.3, high: 1.7, mark: 4.4, spot: [2.6, 0.5], out: [0.62, 0.78] });
           for (const n of [...s.at, ...s.look, s.fov]) expect(Number.isFinite(n)).toBe(true);
           expect(s.at[1], view).toBeGreaterThan(0.3);
           expect(s.fov).toBeGreaterThan(18);
@@ -288,7 +302,10 @@ function play(off: number | null, until: () => boolean, most = 400) {
         inp.hold = down;
       } else if (off !== null) {
         const n = lane().find((b) => !b.mark);
-        if (n && n.in < -off + DT / 2) inp.press = true;
+        if (n && n.in < -off + DT / 2) {
+          if (n.beat.dir) inp.dir = n.beat.dir;
+          else inp.press = true;
+        }
       }
     } else if (contest.phase !== 'intro' && contest.phase !== 'faces' && contest.t > 1 && !you) inp.press = Math.random() < 0.05;
     stepContest(DT, inp);
@@ -377,9 +394,15 @@ describe('the contest', () => {
       endContest();
       return s;
     };
-    const s = [0, 0.09, 0.15].map(worth);
+    const s = [0, 0.04].map(worth);
     expect(s[0]).toBeGreaterThan(s[1]);
-    expect(s[1]).toBeGreaterThan(s[2]);
+    // nearly, and nearly, and nearly: it's out of your hands
+    startContest(court(), true);
+    choose({ dunk: 'eastbay360' });
+    play(0.09, () => contest.phase === 'after');
+    expect(contest.made).toBe(false);
+    expect(contest.grip).toBe(0);
+    endContest();
     startContest(court(), true);
     play(0, () => contest.phase === 'run' && contestNow().at!.off !== null);
     stepContest(DT, { press: true, hold: false });
@@ -388,6 +411,154 @@ describe('the contest', () => {
     expect(jumpGrade(-GOOD + 0.01)).toBe('good');
     expect(jumpGrade(REACH - 0.01)).toBe('near');
     expect(TIMING.perfect).toBeLessThan(TIMING.good);
+  });
+
+  /** up at the mark, dead on, over whatever's asked for */
+  const upWith = (p: Partial<Plan>, early = 0) => {
+    startContest(court(), true);
+    choose(p);
+    const a = () => contestNow().at!;
+    play(0, () => contest.phase === 'run');
+    for (let i = 0; i < 600 && a().off === null && contest.phase === 'run'; i++) stepContest(DT, { press: false, hold: runAt(a(), contestNow().clock)[0] > a().mark + early });
+  };
+  const next = () => lane().find((b) => !b.mark)!;
+  /** on to the next press, and do this */
+  const at = (off: number, inp: Partial<ContestYou>) => {
+    for (let i = 0; i < 300 && next().in > -off + DT / 2; i++) stepContest(DT, { press: false, hold: false });
+    stepContest(DT, { press: false, hold: false, ...inp });
+  };
+
+  it('an arrow’s for the part it’s for: the wrong one, or just the button, and it’s slipping', () => {
+    for (const wrong of [{ dir: 'left' }, { press: true }] as Partial<ContestYou>[]) {
+      upWith({ dunk: 'windmill' });
+      expect(contest.grip).toBeGreaterThan(0.85);
+      expect(next().beat.dir).toBe('down');
+      at(0, wrong);
+      expect(contest.marks[1]!.grade).toBe('wrong');
+      const left = contest.grip;
+      expect(left).toBeLessThan(0.45);
+      // a good one steadies it a little; another like that and it's gone
+      at(0, wrong);
+      expect(contest.grip).toBe(0);
+      play(null, () => contest.phase === 'after');
+      expect(contest.made).toBe(false);
+      expect(contestNow().at!.lost!.how).toBe('slip');
+      endContest();
+    }
+  });
+  it('an arrow pressed twice isn’t the slam gone wrong; and a slam that’s off is off the iron', () => {
+    upWith({ dunk: 'tomahawk' });
+    at(0, { dir: 'up' });
+    expect(next().beat.kind).toBe('slam');
+    at(-0.12, { dir: 'up' });
+    expect(contest.marks[2]).toBeNull();
+    at(0, { press: true });
+    expect(contest.marks[2]!.grade).toBe('perfect');
+    play(null, () => contest.phase === 'after');
+    expect(contest.made).toBe(true);
+    endContest();
+    upWith({ dunk: 'tomahawk' });
+    at(0, { dir: 'up' });
+    at(-0.18, { press: true });
+    expect(contest.marks[2]!.grade).toBe('off');
+    play(null, () => contest.phase === 'after');
+    expect(contest.made).toBe(false);
+    expect(contestNow().at!.lost!.how).toBe('rim');
+  });
+  it('gone up from the wrong place, a car’s still in the way: it’s caught, and the ball’s gone', () => {
+    upWith({ dunk: 'windmill', prop: 'car' }, -0.75);
+    expect(contestNow().at!.lost!.how).toBe('clip');
+    expect(stage.propHit).toBe(-1);
+    play(null, () => contest.phase === 'after');
+    expect(stage.propHit).toBeGreaterThan(0);
+    expect(contest.made).toBe(false);
+    expect(contest.banner!.text).toMatch(/sports car/i);
+    endContest();
+    upWith({ dunk: 'windmill', prop: 'car' });
+    expect(contestNow().at!.lost).toBeNull();
+  });
+  it('the harder the dunk, the nearer it has to be; and hard mode’s nearer still, and quicker', () => {
+    expect(sharp(plan('power'), false)).toBeGreaterThan(sharp(plan('spin720', 'car'), false) + 0.3);
+    expect(sharp(plan('windmill'), true)).toBeLessThan(sharp(plan('windmill'), false));
+    expect(HARD_GAP).toBeLessThan(GAP);
+    setHard('hoops', true);
+    startContest(court());
+    play(0, () => contest.phase === 'run');
+    expect(contestNow().at!.gap).toBe(HARD_GAP);
+    setHard('hoops', false);
+  });
+
+  it('nobody’s anywhere but where they’d have got to, unless it’s a cut; and each new face is one', () => {
+    startContest(court());
+    let was: number[] | null = null;
+    let cam: number[] | null = null;
+    let leapt = arena.leapt;
+    let shots = 0;
+    let shot = '';
+    play(0.02, () => {
+      if (!arena.puppet) return false;
+      const p = arena.puppet;
+      const c = arena.cam;
+      const cut = arena.cut;
+      arena.cut = false;
+      const now = [p.x, p.y, p.z];
+      const see = [c.x, c.y, c.z];
+      if (was && arena.leapt === leapt) expect(Math.hypot(now[0] - was[0], now[1] - was[1], now[2] - was[2]), `${contest.phase} ${contest.t.toFixed(2)}`).toBeLessThan(0.25);
+      // (a camera moves as something on a dolly could, or it's another shot)
+      if (cam && !cut) expect(Math.hypot(see[0] - cam[0], see[1] - cam[1], see[2] - cam[2]) / DT, `${contest.phase} ${contest.view} ${contest.t.toFixed(2)}`).toBeLessThan(20);
+      const is = `${contest.phase} ${contest.phase === 'faces' ? Math.floor(contest.t / 1.7) : contest.turn}`;
+      if ((contest.phase === 'faces' || contest.phase === 'ready') && is !== shot) {
+        expect(cut, is).toBe(true);
+        shots++;
+      }
+      shot = is;
+      was = now;
+      cam = see;
+      leapt = arena.leapt;
+      return contest.nth > 0;
+    });
+    expect(shots).toBeGreaterThan(5);
+  });
+  it('down again, they go round and off, not through what they’ve jumped, and a leap for joy leaves the floor', () => {
+    let high = 0;
+    for (let i = 0; i < 12; i++) {
+      Math.random = mulberry(30 + i);
+      startContest(court(), true);
+      choose({ dunk: i % 2 ? 'windmill' : 'reverse', prop: i % 3 ? 'suv' : 'none' });
+      play(0.005, () => contest.phase === 'after');
+      expect(contest.made).toBe(true);
+      const from = inHall(stage.hall!, arena.puppet!.x, arena.puppet!.z);
+      play(0, () => {
+        if (contest.phase !== 'after') return true;
+        const [s, d] = inHall(stage.hall!, arena.puppet!.x, arena.puppet!.z);
+        const p = propOf(contest.plan.prop);
+        if (p.half && Math.abs(s) < p.broad) expect(d).toBeLessThan(propAt(p) - p.half - 0.2);
+        high = Math.max(high, arena.puppet!.y - stage.hall!.y);
+        return false;
+      });
+      const [s, d] = inHall(stage.hall!, contestNow().at!.rim[0], contestNow().at!.rim[2]);
+      expect(Math.hypot(from[0] - s, from[1] - d)).toBeLessThan(1.2);
+      endContest();
+    }
+    expect(high).toBeGreaterThan(0.2);
+  });
+  it('held behind the curtain, it’s all there and nothing’s begun', () => {
+    startContest(court());
+    contest.held = true;
+    for (let i = 0; i < 120; i++) stepContest(DT, { press: true, hold: false });
+    expect(contest.phase).toBe('intro');
+    expect(contest.t).toBe(0);
+    expect(arena.puppet).not.toBeNull();
+    contest.held = false;
+    stepContest(DT, { press: false, hold: false });
+    expect(contest.t).toBeGreaterThan(0);
+  });
+  it('how fast the world goes is the contest’s to say, for as long as it’s on', () => {
+    expect(slowing()).toBe(false);
+    startContest(court());
+    expect(slowing()).toBe(true);
+    endContest();
+    expect(slowing()).toBe(false);
   });
 
   it('never let go of, you pull out of it, and that’s not one of your goes', () => {

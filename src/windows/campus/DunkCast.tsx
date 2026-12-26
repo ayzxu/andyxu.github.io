@@ -13,15 +13,15 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { arena } from './arena';
 import { SIZE } from './ballPhysics';
 import { ballTexture } from './ballSkins';
-import { contest, stage, stepContest, endContest, subscribeContest, type Actor } from './contest';
+import { contest, dunkerNow, stage, stepContest, endContest, subscribeContest, takeDir, type Actor } from './contest';
 import { atHall, headingIn, type Hall } from './contestDunk';
 import { RIVALS } from './contestJudge';
 import { cupMesh } from './cup';
-import { armTo, graspFlight, seatFlight } from './dunkRig';
+import { armTo, graspFlight, plantFoot, seatFlight, steadyHands } from './dunkRig';
 import { HumanCrowd, loadHumans, withHair, type HumanModel, type HumanSet } from './humans';
 import { theirHoops, type Kit } from './kits';
-import { flowPose, flowRoot, makeFlow, type FlowIn, type PoseFlow } from './poseFlow';
-import { animateRunner, buildRunner, fitRig, poseArena, poseFigure, sizeOf, type FigureRest, type PlayerState, type Rig, type RunnerAnim } from './runner';
+import { flowPose, flowRoot, gaitSpeed, makeFlow, resetFlow, type FlowIn, type PoseFlow } from './poseFlow';
+import { animateRunner, buildRunner, fitRig, freshPose, poseArena, poseFigure, sizeOf, type FigureRest, type PlayerState, type Rig, type RunnerAnim } from './runner';
 import { sim } from './sim';
 
 /** The contest's clock, in real time: before everything else (it says how fast the world goes) */
@@ -35,7 +35,7 @@ export function ContestStep({ player }: { player: React.RefObject<PlayerState> }
     }
     if (sim.paused) return;
     const k = (code: string) => s.keys.has(code);
-    stepContest(delta, { press: s.throwAsk, hold: k('Space') || k('Enter') || k('KeyF') || k('Mouse0') });
+    stepContest(delta, { press: s.throwAsk, hold: k('Space') || k('Enter') || k('KeyF') || k('Mouse0'), dir: takeDir() });
     s.throwAsk = false;
   }, -3);
   return null;
@@ -136,7 +136,7 @@ function furniture(hall: Hall, all: Sitter[]) {
   return { root, dispose: () => (made.forEach((o) => o.dispose()), [seat, lens, dark, black].forEach((d) => d.dispose())) };
 }
 
-type Player = { actor: Actor; rig: Rig; rest: FigureRest; model: number; anim: RunnerAnim; flow: PoseFlow; flowIn: FlowIn; size: number };
+type Player = { actor: Actor; rig: Rig; rest: FigureRest; model: number; anim: RunnerAnim; flow: PoseFlow; flowIn: FlowIn; size: number; leapt: number; was: [number, number] };
 
 export function DunkCast() {
   const cast = useSyncExternalStore(subscribeContest, () => stage.cast);
@@ -223,7 +223,7 @@ function Cast({ cast, people }: { cast: Actor[]; people: HumanSet | null }) {
       // (nothing on their backs, or in their hands)
       for (const o of [...rig.pack, ...rig.straps, rig.jet, rig.racket, ...rig.wings]) o.visible = false;
       human.colours(row, new THREE.Color(l.skin), new THREE.Color(l.hairColour), new THREE.Color(l.top), new THREE.Color(l.bottom), l.heavy ?? 0.2, l.kit);
-      return { actor, rig, rest, model: which[row], anim: { phase: 0, time: row * 3.1, air: 0, bank: 0 }, flow: makeFlow(), flowIn: { pose: 'none', poseT: 0, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: 0 }, size: sizeOf(rig) };
+      return { actor, rig, rest, model: which[row], anim: { phase: 0, time: row * 3.1, air: 0, bank: 0 }, flow: makeFlow(), flowIn: { pose: 'none', poseT: 0, hand: 1, cross: -1, bounce: 1, airborne: false, y: 0, dt: 0 }, size: sizeOf(rig), leapt: -1, was: [0, 0] };
     });
     front.forEach((p, i) => {
       const rig = buildRunner();
@@ -267,6 +267,7 @@ function Cast({ cast, people }: { cast: Actor[]; people: HumanSet | null }) {
       });
       still.forEach((model, i) => human.draw(model, 1, players.length + i));
       human.end();
+      stage.drawn++;
     }
     kit.balls.forEach((m, i) => {
       const b = stage.balls[i];
@@ -305,7 +306,21 @@ function pose(p: Player, dt: number) {
   rig.root.position.set(a.x, a.y, a.z);
   rig.root.rotation.set(0, a.facing + Math.PI, 0);
   anim.give = 0;
-  animateRunner(rig, anim, a.speed, a.air, 0, dt, () => a.y);
+  // (put somewhere else altogether: nothing to ease from. Whoever's by the side isn't, unless it was them)
+  let fresh = false;
+  if (p.leapt !== stage.leapt) {
+    const up = a.kind === 'dunker' && dunkerNow()?.id === a.n;
+    if (p.leapt < 0 || up || a.kind === 'friend' || Math.hypot(a.x - p.was[0], a.z - p.was[1]) > 0.5) {
+      fresh = true;
+      resetFlow(flow);
+      freshPose(rig);
+      Object.assign(anim, { pace: undefined, swing: undefined, limbs: undefined, feet: undefined, was: undefined, push: 0, air: a.air ? 1 : 0 });
+    }
+    p.leapt = stage.leapt;
+  }
+  p.was = [a.x, a.z];
+  anim.kept = a.stride;
+  animateRunner(rig, anim, gaitSpeed(flow, a.speed, dt), a.air, 0, dt, () => a.y);
   rig.elbow[0].rotation.z = rig.elbow[1].rotation.z = 0;
   rig.elbow[0].rotation.y = rig.elbow[1].rotation.y = 0;
   rig.wrist[0] = rig.wrist[1] = 0;
@@ -315,7 +330,9 @@ function pose(p: Player, dt: number) {
   flowPose(rig, flow, flowIn);
   if (f) seatFlight(rig, f, a.dunk, a.x, a.y, a.z, a.facing, p.size);
   flowRoot(rig, flow, f, dt);
+  if (a.plant) plantFoot(rig, 0, a.plant.at, a.y, a.plant.w);
   if (f && !a.lost) graspFlight(rig, f, a.dunk, a.x, a.y, a.z, a.facing, p.size, f.hang ? null : a.hands);
+  if (a.kind === 'dunker') steadyHands(rig, fresh ? 0 : dt);
   rig.root.updateMatrixWorld(true);
   // a ball held up for somebody, a hand either side of it; or a card
   if (a.holds || a.up > 0.02) {
