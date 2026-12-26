@@ -98,6 +98,8 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
   let youPoseT = 0;
   let youPose = arena.pose;
   let lastBall = { x: match.ball!.x, y: match.ball!.y, z: match.ball!.z };
+  // (and where it was drawn)
+  let lastSeen = { ...lastBall };
   let lastFacing = 0;
   let replaying = false;
   let t = 0;
@@ -186,10 +188,10 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
         flag(t, 'ball sat on the rim');
         rimT = -1e9;
       }
-      // a ball in a hand that jumps a long way in a frame
+      // a ball in a hand that jumps a long way in a frame (as it's drawn)
       if (match.holder && holder === match.holder) {
-        const jump = Math.hypot(b.x - lastBall.x, b.y - lastBall.y, b.z - lastBall.z);
-        if (jump > 1.2) {
+        const jump = Math.hypot(b.x + (b.shift?.[0] ?? 0) - lastSeen.x, b.y + (b.shift?.[1] ?? 0) - lastSeen.y, b.z + (b.shift?.[2] ?? 0) - lastSeen.z);
+        if (jump > 0.6) {
           bump('held ball jumps');
           bump(`held ball jumps: ${match.holder === 'you' ? 'you' : 'npc'} t${match.t < 0.1 ? '<0.1' : '>0.1'} held ${match.held.toFixed(1)}`);
         }
@@ -216,6 +218,7 @@ export function auditGame(court: number, seed: number, seconds = 900, opts: { fr
     }
     lastFacing = bot.s.facing;
     lastBall = { x: b.x, y: b.y, z: b.z };
+    lastSeen = { x: b.x + (b.shift?.[0] ?? 0), y: b.y + (b.shift?.[1] ?? 0), z: b.z + (b.shift?.[2] ?? 0) };
 
     // who has it: steals, boards, ping-pong
     if (match.holder !== holder) {

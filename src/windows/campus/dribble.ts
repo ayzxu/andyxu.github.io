@@ -1,23 +1,36 @@
 /* dribble — the ball in your hands in the 2-on-2, put where your hands
    are. The scene poses your arms (runner.ts poseArena) and says where the
    palms ended up (arena.hands); this puts the ball there: between them
-   held in both, on top of one held in one (a tomahawk, a windmill), or
-   bounced along under one, the hand riding with the ball at the top of
-   each bounce. A crossover takes it low across in front from one hand to
-   the other in a single bounce. Before the scene has drawn you (and in the
-   tests, with no scene) it falls back to the old fixed spots. */
+   held in both, on top of one held in one (a tomahawk, a windmill, a shot
+   on its way out), or bounced along under one. A crossover takes it low
+   across in front from one hand to the other in a single bounce. How it's
+   had is said too (`dribbleState.how`), for yourBall.ts to put the hands on
+   it where it's drawn. Before the scene has drawn you (and in the tests,
+   with no scene) it falls back to the old fixed spots. */
 
 import { arena } from './arena';
 import { armsAt, byRim, slamAt } from './dunks';
 import { floorAt } from './world';
 import { sfx } from './sfx';
 import { turnHeld, type Ball } from './ballPhysics';
+import { Scoop, SoftBall } from './softBall';
 
 export type Holder = { x: number; y: number; z: number; vx: number; vz: number; facing: number; airborne: boolean };
 
+/** How you have it: in both hands (at the chest, or up to shoot), in one, bounced,
+    on its way across to the other hand, or against the hip up in the air with it */
+export type Had = 'both' | 'shot' | 'left' | 'right' | 'bounce' | 'cross' | 'hip';
+
 /** The dribble's own clock: the bounce's phase, and where a crossover's
-    from-hand was (from you) */
-export const dribbleState = { phase: Math.PI / 2, from: [0, 0, 0] as [number, number, number] };
+    from-hand was (from you). How you had the ball when it was last put in your hands, how
+    high the bounce goes (the ball's middle at the top of it) and the floor's
+    under it; and whether that's been done already this frame */
+export const dribbleState = { phase: Math.PI / 2, from: [0, 0, 0] as [number, number, number], how: 'both' as Had, top: 1, floor: 0, done: false, /** and it's been eased to where it's drawn */ eased: false };
+
+/** The game's ball as it's drawn: brought round, not put, from one pair of hands to the next (softBall.ts) */
+export const softHeld = new SoftBall();
+/** and picked up out of a bounce, whoever's it is */
+export const scoop = new Scoop();
 
 /** One bounce of a crossover, seconds */
 const CROSS = 0.3;
@@ -32,6 +45,9 @@ export function gripOf(): 'both' | 'left' | 'right' | null {
     case 'lob':
     case 'pass':
       return 'both';
+    // (a shot still on its way out: up on the shooting hand)
+    case 'release':
+      return 'right';
     case 'dunk': {
       const f = arena.flight;
       return armsAt(arena.dunk, f && !f.hang ? f.t / f.T : 1).ball;
@@ -52,6 +68,11 @@ export function crossOver(x: number, z: number) {
 }
 
 export function placeHeldBall(b: Ball, s: Holder, dt: number) {
+  // (by yourBall.ts, as you were posed: once a frame)
+  if (dribbleState.done) {
+    dribbleState.done = false;
+    return;
+  }
   const bounced = place(b, s, dt);
   turnHeld(b, dt, bounced, -Math.sin(s.facing), -Math.cos(s.facing), Math.hypot(s.vx, s.vz));
 }
@@ -74,6 +95,7 @@ function place(b: Ball, s: Holder, dt: number): boolean {
   b.vz = s.vz;
   b.vy = 0;
   if (grip) {
+    dribbleState.how = grip === 'both' && arena.pose === 'ballUp' ? 'shot' : grip;
     if (!fresh) {
       // (no hands drawn yet) over the head going up, at the chest otherwise
       const up = arena.pose === 'ballUp' || arena.pose === 'dunk';
@@ -114,6 +136,10 @@ function place(b: Ball, s: Holder, dt: number): boolean {
   }
 
   /* bounced along, in step with how fast you go */
+  // (from the top of a bounce, up in the hand, whenever it's begun)
+  const was = dribbleState.how;
+  if (was !== 'bounce' && was !== 'cross') dribbleState.phase = Math.PI / 2;
+  dribbleState.how = s.airborne ? 'hip' : arena.cross >= 0 ? 'cross' : 'bounce';
   const sp = Math.hypot(s.vx, s.vz);
   if (!fresh) {
     const bounced = sp > 0.6 && !s.airborne;
@@ -146,7 +172,7 @@ function place(b: Ball, s: Holder, dt: number): boolean {
   }
   if (arena.cross >= 0) {
     // low across in front, one bounce, hand to hand
-    const was = arena.cross;
+    const before = arena.cross;
     arena.cross = Math.min(1, arena.cross + dt / CROSS);
     const u = arena.cross;
     const to = arena.hand === 1 ? hr : hl;
@@ -159,7 +185,9 @@ function place(b: Ball, s: Holder, dt: number): boolean {
     b.z = z;
     b.y = fl + Math.abs(Math.cos(Math.PI * u)) * Math.max(0, top - fl);
     arena.bounce = Math.abs(Math.cos(Math.PI * u));
-    if (was < 0.5 && u >= 0.5) sfx('hoopsBounce', x, b.y, z, 0.5);
+    dribbleState.top = Math.max(fl, top);
+    dribbleState.floor = fl;
+    if (before < 0.5 && u >= 0.5) sfx('hoopsBounce', x, b.y, z, 0.5);
     if (u >= 1) {
       arena.cross = -1;
       dribbleState.phase = Math.PI / 2;
@@ -183,6 +211,8 @@ function place(b: Ball, s: Holder, dt: number): boolean {
   b.x = x;
   b.z = z;
   b.y = fl + k * Math.max(0, top - fl);
+  dribbleState.top = Math.max(fl, top);
+  dribbleState.floor = fl;
   if (Math.sign(before) !== Math.sign(Math.sin(dribbleState.phase))) sfx('hoopsBounce', x, b.y, z, 0.45);
   return true;
 }

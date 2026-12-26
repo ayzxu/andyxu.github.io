@@ -15,6 +15,8 @@ export type GiveOf = readonly [quick: number, most: number];
 /** One pair of hands to another (picked up, tossed, dropped): how quickly it's all theirs (per second), and the most of its speed it's carried on at (m/s) */
 const OVER = 17;
 const FLUNG = 9;
+/** the fastest it goes on into them at (m/s) */
+const CARRIED = 14;
 /** and the fastest it crosses to them (m/s) */
 const FASTEST = 24;
 
@@ -29,6 +31,7 @@ export class SoftBall {
   private readonly v = [0, 0, 0];
   private quick = OVER;
   private over = OVER;
+  private flung = FLUNG;
   /** where it was drawn, and how fast that was going */
   private readonly was = [0, 0, 0];
   private readonly going = [0, 0, 0];
@@ -50,10 +53,12 @@ export class SoftBall {
     this.going.fill(0);
   }
 
-  /** It's somebody else's from this frame, wherever that puts it: eased over, still going as it was (this quickly, per second) */
-  hand(quick = OVER) {
+  /** It's somebody else's from this frame, wherever that puts it: eased over, still going as it was
+      (this quickly, per second; and at no more than `flung`, m/s, against how they're going: taken softly) */
+  hand(quick = OVER, flung = FLUNG) {
     this.handed = true;
     this.over = quick;
+    this.flung = flung;
     this.still = false;
     this.since = 0;
   }
@@ -71,18 +76,22 @@ export class SoftBall {
     this.still = true;
   }
 
-  /** The ball where it is, `b`, moved to where it's drawn */
-  draw(b: { x: number; y: number; z: number }, dt: number) {
+  /** The ball where it is, `b`, moved to where it's drawn (`y`: just as high as this, eased only along the ground) */
+  draw(b: { x: number; y: number; z: number }, dt: number, y = NaN) {
     const { o, v, was, going, own } = this;
     now[0] = b.x;
     now[1] = b.y;
     now[2] = b.z;
     this.since += dt;
-    if (this.live && !this.handed && this.since < 0.12 && Math.hypot(now[0] - own[0], now[1] - own[1], now[2] - own[2]) > 0.08 + 12 * dt) this.handed = true;
+    if (this.live && !this.handed && this.since < 0.12 && Math.hypot(now[0] - own[0], now[1] - own[1], now[2] - own[2]) > 0.08 + 12 * dt) {
+      // (once: hands that go on moving with it aren't another pair)
+      this.handed = true;
+      this.since = 9;
+    }
     if (this.meeting && !this.handed && dt > 0) {
       // (still going as it was, against how it's being taken)
       this.meeting = false;
-      for (let i = 0; i < 3; i++) v[i] = clamp(going[i] - (now[i] - own[i]) / dt, -FLUNG, FLUNG);
+      for (let i = 0; i < 3; i++) v[i] = clamp(going[i] - (now[i] - own[i]) / dt, -this.flung, this.flung);
     }
     if (!this.live) {
       this.live = true;
@@ -91,7 +100,10 @@ export class SoftBall {
     } else if (this.handed) {
       this.handed = false;
       this.meeting = true;
+      // (one still being hurried to the last pair of hands isn't flung on at that)
+      const k = Math.min(1, CARRIED / Math.max(1e-3, Math.hypot(going[0], going[1], going[2])));
       for (let i = 0; i < 3; i++) {
+        going[i] *= k;
         o[i] = was[i] + going[i] * dt - now[i];
         v[i] = 0;
       }
@@ -109,6 +121,10 @@ export class SoftBall {
     own[0] = now[0];
     own[1] = now[1];
     own[2] = now[2];
+    if (y === y) {
+      o[1] = y - now[1];
+      v[1] = 0;
+    }
     b.x += o[0];
     b.y += o[1];
     b.z += o[2];
@@ -135,6 +151,19 @@ export class SoftBall {
     this.was[2] = b.z;
   }
 
+  /** How high it was drawn (m), and how fast it was going up (m/s) */
+  get height(): number {
+    return this.was[1];
+  }
+  get rising(): number {
+    return this.going[1];
+  }
+
+  /** How far that is from (x, y, z) (m) */
+  from(x: number, y: number, z: number): number {
+    return Math.hypot(x - this.was[0], y - this.was[1], z - this.was[2]);
+  }
+
   /** How far off where it is it's drawn (m) */
   get off(): number {
     return Math.hypot(this.o[0], this.o[1], this.o[2]);
@@ -142,3 +171,42 @@ export class SoftBall {
 }
 
 const now = [0, 0, 0];
+
+/** The least a ball picked up out of a bounce goes at (m/s), and how high off the floor (its middle) your hands can get to it as it is (m) */
+const SCOOPS = 9;
+const PICKED = 0.22;
+
+/**
+ * A dribble picked up. Whenever it's asked for, the ball's somewhere in its
+ * bounce, and nobody plucks it off the floor: a low one finishes going down,
+ * comes back up, and that's when it's in the hands. How high it is, till then.
+ */
+export class Scoop {
+  on = false;
+  private y = 0;
+  private v = 0;
+  private top = 0;
+
+  /** From `y`, going up at `vy`: up to `top` in no more than `within` seconds */
+  start(y: number, vy: number, floor: number, top: number, within: number) {
+    this.on = y < Math.min(top - 0.08, floor + PICKED);
+    if (!this.on) return;
+    this.y = Math.max(y, floor);
+    this.top = top;
+    const up = vy > 0;
+    const far = (up ? 0 : this.y - floor) + top - (up ? this.y : floor);
+    this.v = Math.max(SCOOPS, far / within) * (up ? 1 : -1);
+  }
+
+  /** (`top` goes up with whoever's going up with it) */
+  step(dt: number, floor: number, top: number): number {
+    this.y += this.v * dt + (this.v > 0 ? Math.max(0, top - this.top) : 0);
+    this.top = top;
+    if (this.y < floor) {
+      this.y = 2 * floor - this.y;
+      this.v = Math.abs(this.v);
+    }
+    if (this.v > 0 && this.y >= top) this.on = false;
+    return this.y;
+  }
+}

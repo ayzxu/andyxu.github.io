@@ -338,13 +338,15 @@ describe('the ball in their hands, through a real game', () => {
           const palmTo = (side: 1 | -1, up = b.r) => {
             palmOf(side === 1 ? o.armL : o.armR, side, ARMS, at);
             const [x, y, z] = toWorld(w, o, w.look.size, at);
-            return Math.hypot(x - b.x, y - (b.y + up), z - b.z);
+            // (the ball as it's drawn: brought round to them, not put there)
+            const [ox, oy, oz] = b.shift ?? [0, 0, 0];
+            return Math.hypot(x - b.x - ox, y - (b.y + oy + up), z - b.z - oz);
           };
           if (mo.land === 0) lands++;
           if (mo.give === 0) gives++;
           if (w.react !== 0 || mo.k < 1) continue;
-          // gathering a shot: both hands on it
-          if (mo.move === 'shoot' && b.held === w) {
+          // gathering a shot: both hands on it (once it's back up off the floor, picked up out of the dribble)
+          if (mo.move === 'shoot' && b.held === w && p.t > 0.2) {
             gathers++;
             worstGather = Math.max(worstGather, palmTo(1, 0), palmTo(-1, 0));
           }
@@ -410,7 +412,8 @@ describe('the ball in their hands, not floating by them', () => {
             ...([1, -1] as const).map((side) => {
               palmOf(side === 1 ? o.armL : o.armR, side, ARMS, at);
               const [x, y, z] = toWorld(w, o, w.look.size, at);
-              return Math.hypot(x - b.x, y - b.y, z - b.z) - b.r;
+              const [ox, oy, oz] = b.shift ?? [0, 0, 0];
+              return Math.hypot(x - b.x - ox, y - b.y - oy, z - b.z - oz) - b.r;
             }),
           );
           // (once it's settled in: a slam's first beat gathers it up)

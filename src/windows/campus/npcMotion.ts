@@ -128,7 +128,12 @@ export type Motion = {
   incoming: Ball | null;
   had: boolean;
   give: number;
+  /** each hand (left, right): how much it's on a ball (0 … 1), where that is
+      (on the body) and where on it the hand is */
+  on: [OnBall, OnBall];
 };
+type OnBall = { w: number; c: number[]; o: number[]; asked: number; to: number[] };
+const offBall = (): OnBall => ({ w: 0, c: [0, 0, 0], o: [0, 0, 0], asked: -1, to: [0, 0, 0] });
 
 const states = new WeakMap<Person, Motion>();
 export const motionClock = { frame: 0 };
@@ -211,6 +216,7 @@ export function trackMotion(w: Person, dt: number, held: Ball | null, incoming: 
       runFace: false,
       ball: null,
       incoming: null,
+      on: [offBall(), offBall()],
       had: false,
       give: -1,
     };
@@ -387,9 +393,10 @@ export function palmOf(l: Limb, side: 1 | -1, arms: Arms, out: number[]): number
 /**
  * The arm (left, side 1, or right, −1) that puts its palm at (tx, ty, tz) on
  * the body, or as near as it reaches, the elbow down, out and back a little
- * as elbows go: mixed in `weight` of the way from the arm it had.
+ * as elbows go: mixed in `weight` of the way from the arm it had (the short
+ * way round, `over` the back if that's it: a dunk's wind-up).
  */
-export function reach(l: Limb, side: 1 | -1, arms: Arms, tx: number, ty: number, tz: number, weight = 1, ahead = 0) {
+export function reach(l: Limb, side: 1 | -1, arms: Arms, tx: number, ty: number, tz: number, weight = 1, ahead = 0, over = false) {
   if (weight <= 0) return;
   const U = arms.upper;
   const F = arms.fore + PALM;
@@ -450,7 +457,7 @@ export function reach(l: Limb, side: 1 | -1, arms: Arms, tx: number, ty: number,
   const bend = Math.atan2(-fz, -fy);
   const k = clamp(weight, 0, 1);
   // (round to the new swing the way a shoulder goes: up past the front of them, never over the back)
-  l.rx += swingTo(l.rx, rx) * k;
+  l.rx += (over ? wrap(rx - l.rx) : swingTo(l.rx, rx)) * k;
   l.rz += (rz - l.rz) * k;
   l.bend += wrap(bend - l.bend) * k;
   l.end += (end - l.end) * k;
@@ -573,8 +580,65 @@ export function holdHeld(w: Person, o: PoseLike, size: number, arms: Arms): bool
   return true;
 }
 
-/** The hands on the ball (or out for it) */
-function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arms, again = false) {
+/** Whose hands are being put where (handsOnBall), and the middle of what they're going to (on the body) */
+let of: Motion;
+const mid = [0, 0, 0];
+/** a hand (left 1, right −1) asked to be at (x, y, z), `k` of the way */
+function ask(side: 1 | -1, x: number, y: number, z: number, k: number) {
+  const h = of.on[side === 1 ? 0 : 1];
+  h.asked = k;
+  h.to[0] = x - mid[0];
+  h.to[1] = y - mid[1];
+  h.to[2] = z - mid[2];
+}
+/** both, on a ball in them: as holdBall, but asked */
+function askBoth(bx: number, by: number, bz: number, r: number, shot: boolean) {
+  const s = r * 0.95 + 0.01;
+  ask(1, bx + s, by + (shot ? 0.02 : 0), bz - r * 0.25, 1);
+  if (shot) ask(-1, bx - r * 0.3, by - r * 0.75, bz - r * 0.6, 1);
+  else ask(-1, bx - s, by, bz - r * 0.25, 1);
+}
+/** how long a hand takes to be on it, and off it (s); how quickly it moves round it (per second) */
+const HAND_ON = 0.1;
+const HAND_OFF = 0.13;
+const ROUND = 20;
+
+/**
+ * The hands on the ball (or out for it). Which hand's on it, and where on it,
+ * changes in an instant (a dribble picked up, a shot gathered); a hand
+ * doesn't: it goes there, and round it, and comes off it, in a tenth of a second.
+ */
+function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arms, dt: number, again = false, snap = false) {
+  of = st;
+  st.on[0].asked = st.on[1].asked = -1;
+  mid.fill(0);
+  handsFor(w, st, o, size, arms, again);
+  for (const side of [1, -1] as const) {
+    const h = st.on[side === 1 ? 0 : 1];
+    const asked = h.asked >= 0;
+    if (!again) {
+      const want = asked ? h.asked : 0;
+      if (snap) h.w = want;
+      const go = h.w > 0 && !snap ? 1 - Math.exp(-ROUND * dt) : 1;
+      h.w = h.w < want ? Math.min(want, h.w + dt / HAND_ON) : Math.max(want, h.w - dt / HAND_OFF);
+      if (asked) for (let i = 0; i < 3; i++) h.o[i] += (h.to[i] - h.o[i]) * go;
+    }
+    if (asked || mid.some((q) => q !== 0)) for (let i = 0; i < 3; i++) h.c[i] = mid[i];
+    // (one behind them's reached for beside them, or overhead: a shoulder doesn't go back there. A dunk's wind-up does its own)
+    const z = h.c[2] + h.o[2];
+    if (h.w > 0) reach(side === 1 ? o.armL : o.armR, side, arms, h.c[0] + h.o[0], h.c[1] + h.o[1], st.move === 'dunk' ? z : Math.max(z, arms.sz - 0.1), ease(h.w), 0, st.move === 'dunk' && w.play!.t > 0.2);
+  }
+}
+
+/** the middle of it, for the hands to go with */
+function keep(c: number[]) {
+  mid[0] = c[0];
+  mid[1] = c[1];
+  mid[2] = c[2];
+}
+
+/** Where they ought to be */
+function handsFor(w: Person, st: Motion, o: PoseLike, size: number, arms: Arms, again: boolean) {
   const p = w.play!;
   const move = st.move;
   if (move === 'hang') return;
@@ -592,13 +656,15 @@ function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arm
     const has = armsAt(p.style ?? 'power', k).ball;
     onBody(w, st, o, size, px, py, pz, at);
     const [bx, by, bz] = at;
-    if (has !== 'right') reach(o.armL, 1, arms, bx + (has === 'both' ? GRAB.apart : 0), by, bz, s.w);
-    if (has !== 'left') reach(o.armR, -1, arms, bx - (has === 'both' ? GRAB.apart : 0), by, bz, s.w);
+    keep(at);
+    if (has !== 'right') ask(1, bx + (has === 'both' ? GRAB.apart : 0), by, bz, s.w);
+    if (has !== 'left') ask(-1, bx - (has === 'both' ? GRAB.apart : 0), by, bz, s.w);
     return;
   }
   if (b) {
-    onBody(w, st, o, size, b.x, b.y, b.z, at);
+    onBody(w, st, o, size, b.x + (b.shift?.[0] ?? 0), b.y + (b.shift?.[1] ?? 0), b.z + (b.shift?.[2] ?? 0), at);
     const [bx, by, bz] = at;
+    keep(at);
     const r = b.r / size;
     if (move === 'dunk') {
       // the dunk's own swing of the arms, with the hand (or both) that has
@@ -607,18 +673,18 @@ function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arm
       const k = Math.min(1, p.t / NPC_DUNK);
       const has = armsAt(p.style ?? 'power', k).ball;
       const { over } = slamAt(k);
-      if (has === 'both') return holdBall(o, arms, bx, by + r * 0.5 * over, bz, r, false);
+      if (has === 'both') return askBoth(bx, by + r * 0.5 * over, bz, r, false);
       const side = has === 'left' ? 1 : -1;
       const sx = side * arms.sx - bx;
       const sy = arms.sy - by;
       const sz = arms.sz - bz;
       const l = Math.hypot(sx, sy, sz) || 1;
       const under = (r * 0.95 * (1 - over)) / l;
-      reach(has === 'left' ? o.armL : o.armR, side, arms, bx + sx * under, by + sy * under + r * 0.85 * over, bz + sz * under, 1);
+      ask(side, bx + sx * under, by + sy * under + r * 0.85 * over, bz + sz * under, 1);
       return;
     }
     // (up in the air with it, a board taken up high, say: in both hands)
-    if (move === 'dribble' && w.hop > 0.05) return holdBall(o, arms, bx, by, bz, r, false);
+    if (move === 'dribble' && w.hop > 0.05) return askBoth(bx, by, bz, r, false);
     if (move === 'dribble') {
       // the hand rides the top of each bounce (and waits for it, no lower
       // than the hip, the rest of the way)
@@ -627,16 +693,14 @@ function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arm
       const c = p.cross ?? -1;
       const hand = p.hand ?? 1;
       // (right hand: the arm on the −x side)
-      const ballArm = hand === 1 ? o.armR : o.armL;
-      const other = hand === 1 ? o.armL : o.armR;
       const side: 1 | -1 = hand === 1 ? -1 : 1;
       const top = by + r + 0.015;
       if (c >= 0) {
         // across in front: the old hand pushes it off, the new one takes it
         const u = Math.min(1, c);
-        reach(ballArm, side, arms, bx, Math.max(top, low - 0.12), bz, 1 - ease(u / 0.45));
-        reach(other, -side as 1 | -1, arms, bx, Math.max(top, low - 0.12), bz, ease((u - 0.4) / 0.45));
-      } else reach(ballArm, side, arms, bx, Math.max(top, low), bz - 0.02, 1);
+        ask(side, bx, Math.max(top, low - 0.12), bz, 1 - ease(u / 0.45));
+        ask(-side as 1 | -1, bx, Math.max(top, low - 0.12), bz, ease((u - 0.4) / 0.45));
+      } else ask(side, bx, Math.max(top, low), bz - 0.02, 1);
       return;
     }
     if (move === 'pass' && p.t > 0.12) return;
@@ -647,16 +711,19 @@ function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arm
     const over = by - (arms.sy + (arms.upper + arms.fore) * 0.85);
     if (shot && over > 0) {
       if (!again) o.lift += Math.min(0.14, over);
-      onBody(w, st, o, size, b.x, b.y, b.z, at);
-      return holdBall(o, arms, at[0], at[1], at[2], r, true);
+      onBody(w, st, o, size, b.x + (b.shift?.[0] ?? 0), b.y + (b.shift?.[1] ?? 0), b.z + (b.shift?.[2] ?? 0), at);
+      keep(at);
+      return askBoth(at[0], at[1], at[2], r, true);
     }
-    holdBall(o, arms, bx, by, bz, r, shot);
+    // (one still down by the floor's waited for, not stretched for)
+    const low = 0.68 - o.lift - w.hop / size;
+    askBoth(bx, Math.max(by, low), bz, r, shot);
     return;
   }
   const inc = st.incoming;
   if (inc) {
     // a pass on its way: both hands out to meet it, the nearer it gets
-    onBody(w, st, o, size, inc.x, inc.y, inc.z, at);
+    onBody(w, st, o, size, inc.x + (inc.shift?.[0] ?? 0), inc.y + (inc.shift?.[1] ?? 0), inc.z + (inc.shift?.[2] ?? 0), at);
     const [bx, by, bz] = at;
     const d = Math.hypot(bx, by - 1.2, bz - 0.2);
     const wgt = ease((4.4 - d) / 2.8) * clamp((bz + 0.3) / 0.6, 0, 1);
@@ -667,8 +734,11 @@ function handsOnBall(w: Person, st: Motion, o: PoseLike, size: number, arms: Arm
     const cx = (bx / l) * out;
     const cy = 1.25 + ((by - 1.25) / l) * out;
     const cz = Math.max(0.2, (bz / l) * out);
-    reach(o.armL, 1, arms, cx + 0.13, cy, cz, wgt);
-    reach(o.armR, -1, arms, cx - 0.13, cy, cz, wgt);
+    mid[0] = cx;
+    mid[1] = cy;
+    mid[2] = cz;
+    ask(1, cx + 0.13, cy, cz, wgt);
+    ask(-1, cx - 0.13, cy, cz, wgt);
   }
 }
 
@@ -695,7 +765,7 @@ export function finishPose(w: Person, o: PoseLike, dt: number, size: number, arm
       sink(o, a * (w.gait > 0.15 ? 0.45 : 1));
     }
     if (st.give >= 0) sink(o, 0.3 * Math.sin(Math.PI * clamp(st.give / GIVE_T, 0, 1)));
-    handsOnBall(w, st, o, size, arms);
+    handsOnBall(w, st, o, size, arms, dt, false, snap);
   }
 
   // the crossfade
@@ -720,7 +790,7 @@ export function finishPose(w: Person, o: PoseLike, dt: number, size: number, arm
     load(o, st.shown);
     // (the ball in their hands all through it: the arms put back on it,
     // not left half way between the old pose and the new)
-    if (upright && st.ball) handsOnBall(w, st, o, size, arms, true);
+    if (upright && st.ball) handsOnBall(w, st, o, size, arms, dt, true);
   } else st.shown.set(target);
   return st;
 }

@@ -5,7 +5,7 @@
 
 import type { Ball } from './ballPhysics';
 import { benched, games } from './fieldPlay';
-import { checkPair, match, players } from './hoopsGame';
+import { checkPair, comingTo, match, players, replayHas } from './hoopsGame';
 import { tickMotion, trackMotion } from './npcMotion';
 
 export function stepHoopers(dt: number) {
@@ -18,8 +18,9 @@ export function stepHoopers(dt: number) {
     for (const w of players()) {
       if (!w.play) continue;
       // (once it's come back to them, till they pass it)
-      const held: Ball | null = b.held === w || (w === giver && b.held === 'script' && !!match.check?.got && !match.toss) ? b : null;
-      const incoming = !b.held && f?.kind === 'pass' && f.to === w ? b : null;
+      // (shown again: as they had it then)
+      const held: Ball | null = players()[replayHas()] === w || b.held === w || (w === giver && b.held === 'script' && !!match.check?.got && !match.toss) ? b : null;
+      const incoming = (!b.held && f?.kind === 'pass' && f.to === w) || comingTo(w) ? b : null;
       trackMotion(w, dt, held, incoming);
     }
   }
