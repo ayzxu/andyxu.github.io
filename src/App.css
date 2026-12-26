@@ -6089,6 +6089,11 @@ button.chess-move-san.current {
   padding: 8px 10px 22px;
 }
 
+/* (which goes over it, but under the whole list) */
+.is-touch:has(.campus-dunk-pick) .campus-touch-buttons {
+  z-index: 2;
+}
+
 .campus-panel.campus-dunk-pick[data-open] {
   z-index: 4;
 }
@@ -6100,6 +6105,21 @@ button.chess-move-san.current {
 
 .is-touch .campus-dunk-pick > p {
   display: none;
+}
+
+/* (held sideways: down the left, the basket and the button clear of it) */
+@media (max-height: 480px) and (orientation: landscape) {
+  .is-touch .campus-panel.campus-dunk-pick:not([data-open]) {
+    right: auto;
+    width: min(400px, 48%);
+    gap: 0;
+    padding: 4px 8px 16px;
+  }
+
+  .is-touch .campus-dunk-pick:not([data-open]) footer {
+    min-height: 0;
+    padding-right: 0;
+  }
 }
 
 .is-touch .campus-dunk-row:not(:first-of-type) > span i,
