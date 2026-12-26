@@ -260,13 +260,18 @@
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
+  /* (not merely see-through: that's a dozen blurs to work out again whenever
+     anything on the desktop moves) */
+  visibility: hidden;
   transform: translateX(-50%);
-  transition: opacity var(--m-dur-fast) var(--m-ease);
+  transition: opacity var(--m-dur-fast) var(--m-ease), visibility 0s var(--m-dur-fast);
 }
 
 :root[data-theme="modern"] .m-dock-btn:hover .m-dock-tip,
 :root[data-theme="modern"] .m-dock-btn:focus-visible .m-dock-tip {
   opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 /* One name at a time: keyboard focus outranks the pointer */

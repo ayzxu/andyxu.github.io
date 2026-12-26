@@ -2,15 +2,18 @@
    product shot: a dark void with a soft fall of light behind the machine,
    and the machine floating in it, its cable hanging down out of frame.
 
-   It's built as layers so App can move each one every frame without
-   repainting the others:
+   It's built as layers, each painted once, that App then only moves and
+   fades. Nothing here is redrawn from one frame to the next: the machine's
+   shading and the cable's coils are far too much to paint sixty times a
+   second while the page is still loading.
 
      room     → the soft fall of light behind the machine
-     machine  → the chassis, the plug, the dark screen glass and the bloom the
-                lit picture throws across the bezel (bobbed and rolled; the
-                bloom follows --screen-light, 0–1, set on an ancestor)
-     cable    → the cable, its afterglow, and the pulse of power that runs
-                along it (path rebuilt every frame from where the plug is)
+     machine  → the chassis, the plug and the dark screen glass (bobbed and
+                rolled)
+     bloom    → the light the lit picture throws across the bezel, riding the
+                machine
+     cable    → the cable (swung from the plug: lib/tether.ts), and over it its
+                afterglow and the pulse of power that runs along it
 
    The lit picture itself isn't drawn here: it's the live desktop, laid over
    the glass by App and moved by the same transforms.
@@ -20,12 +23,19 @@
 
 import type { ReactNode, RefObject } from 'react';
 import type { DeviceGeometry } from '../lib/startupGeometry';
+import type { TetherPath } from '../lib/tether';
 
 /** The layers App animates */
 export type SceneRig = {
   machine: RefObject<HTMLDivElement | null>;
-  cable: RefObject<SVGSVGElement | null>;
+  bloom: RefObject<HTMLDivElement | null>;
+  cable: RefObject<HTMLDivElement | null>;
+  glow: RefObject<SVGSVGElement | null>;
+  pulse: RefObject<HTMLElement | null>;
 };
+
+/** The pulse of light: its length along the cable, and across (scene units) */
+const PULSE = { long: 86, wide: 17 };
 
 export type StartupDeviceProps = {
   screen: 'off' | 'on';
@@ -34,6 +44,8 @@ export type StartupDeviceProps = {
   showPrompt?: boolean;
   /** Scene height in px — the camera maths is done in px, so no vh here */
   height: number;
+  /** The cable, as it hangs */
+  tether: TetherPath;
   rig: SceneRig;
 };
 
@@ -56,6 +68,7 @@ export default function StartupScene({
   onPowerClick,
   showPrompt = false,
   height,
+  tether,
   rig,
   geometry,
   chassis,
@@ -111,11 +124,6 @@ export default function StartupScene({
               <stop offset="70%" stopColor="#0c100d" />
               <stop offset="100%" stopColor="#050706" />
             </radialGradient>
-            <radialGradient id="screenBloom" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#dfe9ff" stopOpacity="0.55" />
-              <stop offset="45%" stopColor="#c9d6ee" stopOpacity="0.22" />
-              <stop offset="100%" stopColor="#9fb0c8" stopOpacity="0" />
-            </radialGradient>
             <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
               <rect width="4" height="1.4" fill="#000000" fillOpacity="0.22" />
             </pattern>
@@ -150,52 +158,44 @@ export default function StartupScene({
           <rect {...glassRect} fill="url(#scan)" opacity="0.5" />
 
           {children}
-
-          {/* Light thrown by the lit picture across the glass and bezel,
-              screen-blended so it only brightens */}
-          <ellipse
-            cx={cx}
-            cy={cy}
-            rx={glass.w * 0.82}
-            ry={glass.h * 0.9}
-            fill="url(#screenBloom)"
-            style={{ opacity: 'var(--screen-light, 0)', mixBlendMode: 'screen' }}
-          />
         </svg>
+        {/* Light thrown by the lit picture across the glass and bezel */}
+        <div
+          ref={rig.bloom}
+          className="scene-bloom"
+          style={{
+            left: pct(cx - glass.w * 0.82, viewW),
+            top: pct(cy - glass.h * 0.9, viewH),
+            width: pct(glass.w * 1.64, viewW),
+            height: pct(glass.h * 1.8, viewH),
+          }}
+        />
       </div>
 
-      {/* The cable: App sets every path's `d` each frame */}
-      <svg ref={rig.cable} className="scene-layer scene-cable" viewBox={viewBox} aria-hidden="true">
-        <defs>
-          <filter id="cableGlow" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="2.6" />
-          </filter>
-        </defs>
-        <path data-cable="edge" stroke={cable.edge} strokeWidth={cable.width + 1.6} />
-        <path data-cable="body" stroke={cable.body} strokeWidth={cable.width} />
-        <path
-          data-cable="glow"
-          stroke="#d7e5ff"
-          strokeWidth={cable.width + 4}
-          filter="url(#cableGlow)"
-          opacity="0"
+      {/* The cable hangs from the plug, and swings about it */}
+      <div
+        ref={rig.cable}
+        className="scene-layer scene-cable"
+        style={{ transformOrigin: `${pct(geometry.tether.port.x, viewW)} ${pct(geometry.tether.port.y, viewH)}` }}
+        aria-hidden="true"
+      >
+        <svg className="scene-layer" viewBox={viewBox}>
+          <path d={tether.d} stroke={cable.edge} strokeWidth={cable.width + 1.6} />
+          <path d={tether.d} stroke={cable.body} strokeWidth={cable.width} />
+        </svg>
+        <svg ref={rig.glow} className="scene-layer scene-cable-glow" viewBox={viewBox}>
+          {/* (soft-edged by being drawn wide and faint, then narrower: a blur
+              would cost more than the rest of the cable) */}
+          {[9, 5.5, 2.5].map((w) => (
+            <path key={w} d={tether.d} stroke="#d7e5ff" strokeOpacity="0.3" strokeWidth={cable.width + w} />
+          ))}
+        </svg>
+        <i
+          ref={rig.pulse}
+          className="scene-pulse"
+          style={{ width: pct(PULSE.long, viewW), height: pct(PULSE.wide, viewH) }}
         />
-        <path
-          data-cable="halo"
-          stroke="#cfe0ff"
-          strokeWidth={cable.width + 8}
-          strokeLinecap="round"
-          filter="url(#cableGlow)"
-          opacity="0"
-        />
-        <path
-          data-cable="core"
-          stroke="#ffffff"
-          strokeWidth={cable.width + 0.6}
-          strokeLinecap="round"
-          opacity="0"
-        />
-      </svg>
+      </div>
     </div>
   );
 }

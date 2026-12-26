@@ -128,17 +128,23 @@ async function bake(recipe: Recipe): Promise<ImageData> {
 
 let baked: Promise<Map<LogoId, ImageData>> | null = null;
 
-/** Every logo, baked once. One that fails to load is simply left out. */
+/** Let the page get on with a frame */
+const breathe = () => new Promise<void>((resolve) => setTimeout(resolve, 24));
+
+/** Every logo, baked once, a frame or so apart: each is a dozen ms of going
+    over its pixels. One that fails to load is simply left out. */
 export function loadLogos(): Promise<Map<LogoId, ImageData>> {
-  baked ??= Promise.all(
-    (Object.keys(RECIPES) as LogoId[]).map(async (id) => {
+  baked ??= (async () => {
+    const all = new Map<LogoId, ImageData>();
+    for (const id of Object.keys(RECIPES) as LogoId[]) {
       try {
-        return [id, await bake(RECIPES[id])] as const;
+        all.set(id, await bake(RECIPES[id]));
       } catch (error) {
         console.warn('Orbit:', error);
-        return null;
       }
-    }),
-  ).then((all) => new Map(all.filter((e) => e !== null)));
+      await breathe();
+    }
+    return all;
+  })();
   return baked;
 }

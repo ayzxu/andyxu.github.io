@@ -443,21 +443,34 @@ export type MeshAtlas = {
 };
 
 let atlas: MeshAtlas | null = null;
+const built: { id: MeshId; data: Float32Array }[] = [];
+
+/** Build the next mesh, if there are any still to do: a few ms each, for
+    whoever's got other things to be getting on with (Orbit.tsx). True when
+    they're all done. */
+export function buildMesh(): boolean {
+  const ids = Object.keys(BUILDERS) as MeshId[];
+  const id = ids[built.length];
+  if (id) {
+    const m = new Mesh();
+    BUILDERS[id](m);
+    built.push({ id, data: Float32Array.from(m.data) });
+  }
+  return built.length === ids.length;
+}
 
 /** Every mesh in one buffer, built the first time it's asked for */
 export function meshAtlas(): MeshAtlas {
   if (atlas) return atlas;
-  const all: number[][] = [];
+  while (!buildMesh());
   const ranges = {} as MeshAtlas['ranges'];
-  let first = 0;
-  for (const id of Object.keys(BUILDERS) as MeshId[]) {
-    const m = new Mesh();
-    BUILDERS[id](m);
-    const count = m.data.length / MESH_STRIDE;
-    ranges[id] = { first, count };
-    first += count;
-    all.push(m.data);
+  const data = new Float32Array(built.reduce((n, m) => n + m.data.length, 0));
+  let at = 0;
+  for (const m of built) {
+    ranges[m.id] = { first: at / MESH_STRIDE, count: m.data.length / MESH_STRIDE };
+    data.set(m.data, at);
+    at += m.data.length;
   }
-  atlas = { data: Float32Array.from(all.flat()), ranges };
+  atlas = { data, ranges };
   return atlas;
 }

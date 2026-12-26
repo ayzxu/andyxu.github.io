@@ -30,7 +30,7 @@
    jumps), and a hidden tab pauses it. Deep links and reduced-motion visitors
    start on the desktop. */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import './App.css';
 import Macintosh from './components/Macintosh';
@@ -51,22 +51,27 @@ import {
   hoverTransform,
   rasterTransform,
   rasterZoom,
-  screenCentre,
   stageTransform,
   type StartupLayout,
 } from './lib/startupGeometry';
 import {
   DESK_PAINT,
+  LEAN_FROM,
+  PACE_FRAMES,
   POWER_AT,
   WARM_START,
   WELCOME_TEXT,
   heldStep,
   introFrame,
+  isQuiet,
+  leanFor,
+  lowestFrame,
   type IntroFrame,
   type IntroMode,
+  type Lean,
   type OrbitMode,
 } from './lib/introTimeline';
-import { tetherPath } from './lib/tether';
+import { tetherPath, tetherSwing, type TetherPath } from './lib/tether';
 import type { OrbitBody } from './lib/orbitScene';
 
 type Phase = 'intro' | 'desktop' | 'shutdown' | 'exterior' | OrbitMode;
@@ -94,8 +99,12 @@ const MAX_STEP_MS = 48;
     after that it uses the fallback face for the whole shot (never a swap) */
 const TITLE_FONT = '450 64px "Geist Variable"';
 const TITLE_FONT_WAIT_MS = 900;
-/** Length of the pulse of light on the cable, as a share of the cable */
-const PULSE_SHARE = 0.09;
+/** Steps the scanlines and grain come in by: each repaints the whole desktop,
+    so not one for every frame of the landing */
+const DETAIL_STEPS = 6;
+/** For a moment behind the title card the machine's already there, too faint to
+    see: so it's painted then, not in the frame it first shows */
+const UNSEEN = 0.002;
 /** The film uncovers the desktop only once its photo is in and decoded, and
     it has been painting under the boot screen for a moment, so nothing dark
     ever shows through; it waits on the boot screen up to this long (real ms)
@@ -161,9 +170,12 @@ export default function App() {
   const restRef = useRef<HTMLSpanElement>(null);
   const caretRef = useRef<HTMLElement>(null);
   const machineRef = useRef<HTMLDivElement>(null);
-  const cableRef = useRef<SVGSVGElement>(null);
+  const bloomRef = useRef<HTMLDivElement>(null);
+  const cableRef = useRef<HTMLDivElement>(null);
+  const glowRef = useRef<SVGSVGElement>(null);
+  const pulseRef = useRef<HTMLElement>(null);
   const orbitRef = useRef<OrbitHandle>(null);
-  const [rig] = useState(() => ({ machine: machineRef, cable: cableRef }));
+  const [rig] = useState(() => ({ machine: machineRef, bloom: bloomRef, cable: cableRef, glow: glowRef, pulse: pulseRef }));
   /** The desktop's first photo has loaded and decoded (Desktop says so) */
   const pictureReady = useRef(false);
   const markPictureReady = useCallback(() => {
@@ -183,6 +195,9 @@ export default function App() {
   };
   const [layout, setLayout] = useState(() => computeStartupLayout(geometry, getViewport()));
   const layoutRef = useRef<StartupLayout>(layout);
+  const tether = useMemo(() => tetherPath(geometry.tether, lowestFrame(layout, geometry)), [geometry, layout]);
+  const tetherRef = useRef<TetherPath>(tether);
+  tetherRef.current = tether;
 
   /* GitHub Pages serves 404.html for unknown paths, so the SPA boots with the
      bogus URL still in the address bar — send it back to '/'. */
@@ -227,8 +242,19 @@ export default function App() {
     const mode: IntroMode =
       phase === 'shutdown' || phase === 'exterior' || inOrbit(phase) ? phase : film;
 
-    /** How far a skip has dissolved the things in orbit (0–1) */
+    // Reduced motion: the orbit moves are cuts, straight to their last frame.
+    const cut = inOrbit(phase) && prefersReducedMotion();
+    let t = cut ? Infinity : mode === 'warm' ? WARM_START : 0;
+    /** How far a skip has dissolved the things in orbit (0–1), or the
+        computer not keeping up has */
     let skipped = 0;
+    /** How long frames took behind the title card, and how long they've been
+        taking lately (ms) over how many; and what's been done about it */
+    const quiet: number[] = [];
+    let pace = 0;
+    let paced = 0;
+    let lean: Lean = 'no';
+    let odd = false;
 
     /** Write one frame of the film to the DOM. Elements that aren't mounted
         (yet, or any more) are simply skipped. */
@@ -236,37 +262,25 @@ export default function App() {
       const stage = stageRef.current;
       if (stage) {
         stage.style.transform = stageTransform(f.camera, lay);
-        stage.style.opacity = String(f.stageOpacity);
-        stage.style.setProperty('--screen-light', f.light.toFixed(3));
+        stage.style.opacity = String(mode === 'cold' && isQuiet(t) ? UNSEEN : f.stageOpacity);
       }
       if (machineRef.current) machineRef.current.style.transform = hoverTransform(f.hover, lay);
-      const cable = cableRef.current;
-      if (cable) {
-        const plug = hoverPoint(geometry.tether.port, f.hover, geometry);
-        const zoom = lay.pxPerUnit * Math.exp(f.camera.logScale);
-        const frameBottom =
-          geometry.glass.y +
-          geometry.glass.h / 2 +
-          (lay.vh - screenCentre(f.camera, lay).y) / zoom;
-        const { d, length } = tetherPath(geometry.tether, plug, f.sway, frameBottom);
-        const dash = length * PULSE_SHARE;
-        const pulseOn = f.pulse.strength > 0.001;
-        cable.querySelectorAll<SVGPathElement>('path[data-cable]').forEach((path) => {
-          const role = path.dataset.cable;
-          if (role === 'edge' || role === 'body') {
-            path.setAttribute('d', d);
-          } else if (role === 'glow') {
-            path.setAttribute('opacity', (0.32 * f.pulse.glow).toFixed(3));
-            if (f.pulse.glow > 0.001) path.setAttribute('d', d);
-          } else {
-            path.setAttribute('opacity', (role === 'halo' ? 0.4 : 1) * f.pulse.strength + '');
-            if (!pulseOn) return;
-            path.setAttribute('d', d);
-            // One dash the length of the pulse, centred `at` of the way down
-            path.setAttribute('stroke-dasharray', `${dash.toFixed(1)} ${(length + dash).toFixed(1)}`);
-            path.setAttribute('stroke-dashoffset', (dash / 2 - f.pulse.at * length).toFixed(1));
-          }
-        });
+      if (bloomRef.current) bloomRef.current.style.opacity = f.light.toFixed(3);
+      // (everything from here on is moved in the scene's own px)
+      const unit = lay.pxPerUnit;
+      if (cableRef.current) {
+        const swing = tetherSwing(geometry.tether, hoverPoint(geometry.tether.port, f.hover, geometry), f.sway);
+        cableRef.current.style.transform = `translate(${(swing.x * unit).toFixed(2)}px, ${(swing.y * unit).toFixed(2)}px) rotate(${swing.turn.toFixed(3)}deg)`;
+      }
+      if (glowRef.current) glowRef.current.style.opacity = (0.46 * f.pulse.glow).toFixed(3);
+      const pulse = pulseRef.current;
+      if (pulse) {
+        const lit = f.pulse.strength > 0.001;
+        pulse.style.opacity = lit ? f.pulse.strength.toFixed(3) : '0';
+        if (lit) {
+          const at = tetherRef.current.at(f.pulse.at);
+          pulse.style.transform = `translate(${(at.x * unit).toFixed(1)}px, ${(at.y * unit).toFixed(1)}px) translate(-50%, -50%) rotate(${at.angle.toFixed(3)}rad)`;
+        }
       }
       const title = titleRef.current;
       if (title) {
@@ -288,7 +302,7 @@ export default function App() {
           f.raster.shown && rasterZoom(f.camera, lay) >= HOLD_FROM_ZOOM,
         );
         screen.style.opacity = String(f.raster.opacity);
-        screen.style.setProperty('--fine-detail', f.fineDetail.toFixed(3));
+        screen.style.setProperty('--fine-detail', (Math.round(f.fineDetail * DETAIL_STEPS) / DETAIL_STEPS).toFixed(3));
       }
       if (desktopRef.current) {
         desktopRef.current.style.visibility = f.desktopPainted ? '' : 'hidden';
@@ -300,7 +314,8 @@ export default function App() {
         cover.style.opacity = String(f.cover);
         cover.style.visibility = f.cover > 0 ? '' : 'hidden';
       }
-      orbitRef.current?.paint(f, lay, ambient.current, skipped);
+      odd = !odd;
+      orbitRef.current?.paint(f, lay, ambient.current, skipped, lean === 'half' && odd);
       if (caretRef.current) caretRef.current.style.visibility = f.caret ? '' : 'hidden';
       if (typedRef.current && restRef.current && f.typed !== typedShown.current) {
         typedShown.current = f.typed;
@@ -309,9 +324,6 @@ export default function App() {
       }
     };
 
-    // Reduced motion: the orbit moves are cuts, straight to their last frame.
-    const cut = inOrbit(phase) && prefersReducedMotion();
-    let t = cut ? Infinity : mode === 'warm' ? WARM_START : 0;
     /** Real ms the desktop has been painting under the boot screen, and spent
         waiting for its picture */
     let paintedFor = 0;
@@ -366,10 +378,23 @@ export default function App() {
 
     const tick = (now: number) => {
       const dt = last === null ? 0 : Math.min(now - last, MAX_STEP_MS);
+      // (a tab that's been away isn't slow)
+      if (last !== null && now - last < 400 && running && skippable && lean !== 'none') {
+        if (t < LEAN_FROM) quiet.push(now - last);
+        else {
+          pace += (now - last - pace) / Math.min(PACE_FRAMES, ++paced);
+          if (paced >= PACE_FRAMES && quiet.length) {
+            // (the quicker of them: there's the odd hitch in there, loading)
+            const next = leanFor(lean, pace, quiet.sort((a, b) => a - b)[quiet.length >> 2] ?? 0);
+            if (next !== lean) paced = 0;
+            lean = next;
+          }
+        }
+      }
       ambient.current += dt;
       if (running) {
         rate += (targetRate - rate) * (1 - Math.exp(-dt / easeMs));
-        if (targetRate > playRate) skipped += (1 - skipped) * (1 - Math.exp(-dt / SKIP_DISSOLVE_MS));
+        if (targetRate > playRate || lean === 'none') skipped += (1 - skipped) * (1 - Math.exp(-dt / SKIP_DISSOLVE_MS));
         let step = dt * rate;
         if (t >= DESK_PAINT) paintedFor += dt;
         const ready = pictureReady.current && paintedFor >= PAINT_LEAD_MS;
@@ -399,7 +424,8 @@ export default function App() {
       if (running || finished) return;
       titleRef.current?.classList.toggle('intro-title--fallback', !titleFontLoaded);
       running = true;
-      setDesktopMounted(true);
+      // (a little at a time, between frames: the title's just coming up)
+      startTransition(() => setDesktopMounted(true));
     };
 
     let fontTimer = 0;
@@ -498,6 +524,7 @@ export default function App() {
               showPrompt={phase === 'exterior'}
               onPowerClick={phase === 'exterior' ? powerOn : undefined}
               height={layout.svgVh * layout.vh}
+              tether={tether}
               rig={rig}
             />
           </div>

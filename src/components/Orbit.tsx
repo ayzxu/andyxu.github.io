@@ -7,6 +7,9 @@
    the spiral is a pure function of how far the camera has got, so the two can
    never drift apart, however the film is skipped, paused or reversed.
 
+   They're the last thing to be got ready, a piece at a time between frames:
+   the page is still loading, and the title card's coming up.
+
    While the camera is standing back with the machine on, each thing also has
    an invisible button over it, stacked by depth so the machine hides what's
    behind it. There are no captions: names are for screen readers only. */
@@ -23,6 +26,7 @@ import {
 import type { IntroFrame } from '../lib/introTimeline';
 import { hoverPoint, type DeviceGeometry, type StartupLayout } from '../lib/startupGeometry';
 import { loadLogos } from '../lib/orbitLogos';
+import { buildMesh } from '../lib/orbitMeshes';
 import { OrbitRenderer, type OrbitDraw } from '../lib/orbitGL';
 import {
   IDENTITY,
@@ -40,9 +44,11 @@ import {
 } from '../lib/orbitScene';
 
 export type OrbitHandle = {
-  /** `skipped` (0–1) is how far a skip has dissolved everything in orbit:
-      sped up, the swirl would whip past in a strobe of dithered streaks. */
-  paint: (f: IntroFrame, layout: StartupLayout, ambient: number, skipped?: number) => void;
+  /** `gone` (0–1) is how far everything in orbit has been dissolved: by a
+      skip (sped up, the swirl would whip past in a strobe of dithered
+      streaks), or because the computer can't keep up. `spare`: let it go by
+      this time, drawn as it was a frame ago. */
+  paint: (f: IntroFrame, layout: StartupLayout, ambient: number, gone?: number, spare?: boolean) => void;
 };
 
 type OrbitProps = {
@@ -58,6 +64,8 @@ type OrbitProps = {
 };
 
 const TRACK_POINTS = 420;
+/** How long it takes to dissolve in, if it's late */
+const ARRIVE_MS = 350;
 /** The view drifts round slowly on its own (radians per ms) */
 const DRIFT = 0.000018;
 const YAW_PER_PX = 0.0052;
@@ -126,30 +134,66 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
   const { inner, outer, size, pitch, cell } = layout.orbit;
   const orbits = useMemo(() => ORBIT_BODIES.map((b) => bodyOrbit(b, inner, outer)), [inner, outer]);
 
-  const view = useRef({ yaw: START_YAW, tip: 0, spin: 0, clock: 0, rate: 1, last: -1, swirl: 0 });
+  const view = useRef({ yaw: START_YAW, tip: 0, spin: 0, clock: 0, rate: 1, last: -1, swirl: 0, shown: 0 });
   const lifts = useRef(ORBIT_BODIES.map(() => 0));
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   /** Set by a drag so the click that ends it isn't taken for a press */
   const dragged = useRef(false);
 
+  /** What each renderer needs to know of the layout (kept for when they're ready) */
+  const outfit = useRef<((r: OrbitRenderer) => void)[]>([]);
+
   /* Two contexts, one per canvas. Without WebGL2 there's simply nothing in
-     orbit; the film plays on. */
-  useLayoutEffect(() => {
+     orbit; the film plays on. Each step's a frame of its own, and the shaders
+     compile meanwhile. */
+  useEffect(() => {
     const made: OrbitRenderer[] = [];
-    try {
-      if (backRef.current) made.push(new OrbitRenderer(backRef.current, -1));
-      if (frontRef.current) made.push(new OrbitRenderer(frontRef.current, 1));
-    } catch (error) {
-      console.warn('Orbit: not drawn.', error);
-    }
-    renderers.current = made;
+    const add = (canvas: HTMLCanvasElement | null, side: 1 | -1) => () => {
+      if (canvas) made.push(new OrbitRenderer(canvas, side));
+      return true;
+    };
+    /** (true: on to the next) */
+    const steps: (() => boolean)[] = [
+      add(backRef.current, -1),
+      add(frontRef.current, 1),
+      buildMesh,
+      () => made.every((r) => r.ready),
+      ...[0, 1].map((i) => () => {
+        made[i]?.load();
+        if (made[i]) for (const f of outfit.current) f(made[i]);
+        return true;
+      }),
+      () => {
+        renderers.current = made;
+        view.current.shown = 0;
+        void loadLogos().then((logos) => {
+          if (gone) return;
+          for (const r of made) logos.forEach((image, id) => r.setLogo(id, image));
+        });
+        return true;
+      },
+    ];
     let gone = false;
-    loadLogos().then((logos) => {
-      if (gone) return;
-      for (const r of made) logos.forEach((image, id) => r.setLogo(id, image));
-    });
+    let frame = 0;
+    let timer = 0;
+    const next = () => {
+      try {
+        if (steps[0]()) steps.shift();
+      } catch (error) {
+        console.warn('Orbit: not drawn.', error);
+        return;
+      }
+      if (steps.length) wait();
+    };
+    // (after a frame's been painted, not before)
+    const wait = () => {
+      frame = requestAnimationFrame(() => (timer = window.setTimeout(next)));
+    };
+    wait();
     return () => {
       gone = true;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
       renderers.current = [];
       for (const r of made) r.dispose();
     };
@@ -157,7 +201,8 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
 
   useLayoutEffect(() => {
     const sky = skyDots(pitch);
-    for (const r of renderers.current) r.setSky(sky);
+    outfit.current[0] = (r) => r.setSky(sky);
+    renderers.current.forEach(outfit.current[0]);
   }, [pitch]);
 
   useLayoutEffect(() => {
@@ -171,11 +216,13 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
       }
     });
     const packed = Float32Array.from(data);
-    for (const r of renderers.current) r.setTracks(packed);
+    outfit.current[1] = (r) => r.setTracks(packed);
+    renderers.current.forEach(outfit.current[1]);
   }, [orbits]);
 
   useLayoutEffect(() => {
-    for (const r of renderers.current) r.resize(layout.vw, layout.vh, cell);
+    outfit.current[2] = (r) => r.resize(layout.vw, layout.vh, cell);
+    renderers.current.forEach(outfit.current[2]);
   }, [layout.vw, layout.vh, cell]);
 
   useEffect(() => {
@@ -192,8 +239,17 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
     return () => window.removeEventListener('keydown', onKey);
   }, [active, onReturn]);
 
+  /** Two see-through canvases the size of the window, with nothing on them,
+      are still two to lay over the picture on every frame of the dive */
+  const showing = useRef(true);
+  const show = (on: boolean) => {
+    if (on === showing.current) return;
+    showing.current = on;
+    for (const c of [backRef.current, frontRef.current]) if (c) c.style.visibility = on ? '' : 'hidden';
+  };
+
   useImperativeHandle(ref, () => ({
-    paint(f, lay, ambient, skipped = 0) {
+    paint(f, lay, ambient, gone = 0, spare = false) {
       const v = view.current;
       const dt = v.last < 0 ? 0 : ambient - v.last;
       v.last = ambient;
@@ -206,10 +262,29 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
         v.spin *= Math.exp(-dt / 260);
       }
 
+      // Ready later than it was wanted (a slow line, a link straight here):
+      // it dissolves in, rather than being there all at once
+      const { current: ready } = renderers;
+      // (and not while the title's fading up, or away)
+      if (v.shown === 0 && f.title.opacity > 0 && f.title.opacity < 0.98) return;
+      const first = ready.length > 0 && v.shown === 0;
+      if (ready.length) v.shown = Math.min(1, v.shown + Math.max(dt, 1) / ARRIVE_MS);
+      const there = (1 - gone) * (ready.length ? v.shown : 0);
+      // The first time, with nothing to see yet, everything's drawn too faint
+      // to show: a driver's last work on a shader is done when it's first used,
+      // and that's a hitch better had behind the title card
+      const appear = Math.max(first ? 1e-4 : 0, f.orbit.appear * there);
+
       const { swirl } = f.orbit;
       // Falling in, the past is behind (less swirl); flung out, it's ahead
       const past = swirl >= v.swirl ? -1 : 1;
       v.swirl = swirl;
+      if (!active && (spare || appear <= 0)) {
+        if (appear <= 0) for (const r of ready) r.wipe();
+        if (appear <= 0) show(false);
+        return;
+      }
+      show(true);
 
       const cam = orbitCamera(f.camera, lay);
       const tipped = pitch + v.tip;
@@ -279,10 +354,10 @@ const Orbit = forwardRef<OrbitHandle, OrbitProps>(function Orbit(
         hotIndex < 0 ? -8 : ORBIT_BODIES.findIndex((b) => b.out === ORBIT_BODIES[hotIndex].out);
       const zoomed = Math.exp(0.12 * (f.camera.logScale - lay.orbit.pose.logScale));
       const trailDots = Float32Array.from(trail);
-      for (const r of renderers.current) {
+      for (const r of ready) {
         r.draw(cam, viewRotation(v.yaw, tipped), IDENTITY, draws, trailDots, {
-          appear: f.orbit.appear * (1 - skipped),
-          tracks: f.orbit.tracks * (1 - skipped),
+          appear,
+          tracks: Math.max(first ? 1e-4 : 0, f.orbit.tracks * there),
           bright,
           focal: Math.max(lay.vw, lay.vh) * 0.78 * zoomed,
           reach: lay.orbit.outer,
