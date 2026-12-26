@@ -39,6 +39,7 @@ import { LEAP, partyAt, partyFrame, type Party } from './celebrate';
 import { strikeWeight, touch, untouch } from './contact';
 import { Act, SHIRTS, people, type Person } from './crowdSim';
 import { player, setMove, yawTo } from './fieldPlay';
+import { beatHard, isHard } from './hardMode';
 import { goalLocal, goalWorld, goals, hitGoal, type Goal, type InGoal } from './goal';
 import { claimArea, releaseArea } from './keepOff';
 import { PACE, bodyLine, diveAt, stanceAt, type Dive, type Stance } from './keeping';
@@ -170,6 +171,9 @@ export const penalty = {
   way: '' as '' | '←' | '→',
   /** you've gone the right way for it */
   onto: false,
+  /** they're good (hardMode.ts), and that's you having beaten them (for the first time?) */
+  hard: false,
+  beat: null as 'first' | 'again' | null,
   /** the friend it's against (none: the computer) */
   rival: null as Rival | null,
   /** waiting for them to be set; their connection's gone, for now; or they've gone for good; and you've asked for another */
@@ -332,25 +336,50 @@ export function shotOf(aim: { s: number; y: number }, power: number, how: Struck
   return sentTo(s, y, speed, 0.32 + 0.4 * over);
 }
 
+/* Hard mode (hardMode.ts). The keeper's a good one: sees it sooner, gets further, and
+   remembers. Put three the same way and they're waiting for the fourth; go left, right, left,
+   and they've noticed that too. So mix them up, and hit them properly: nobody gets to
+   one timed right into the corner. The takers hardly miss, hit it harder and in the corners, and don't give it away till late;
+   they still like the bigger side, and can still be put off. */
+const PRO = { read: 0.12, reach: [2.8, 3.1], near: 0.4, dive: 0.37, tell: 0.5, slow: 0.92 } as const;
+
+/** How much better (or worse) a guess at `way` they've got from the ways you've been before (−1, 0, 1: the last, last) */
+export function habit(before: readonly number[], way: number): number {
+  const n = before.length;
+  if (!n) return 0;
+  // how often you've gone where you went the time before, or the other way
+  let same = 1;
+  for (let i = 1; i < n; i++) if (before[i] === before[i - 1]) same++;
+  const again = (same - 0.5 + (n > 2 ? 0 : 0.25)) / n;
+  // and which way you like
+  const here = before.filter((w) => w === way).length / n;
+  const last = before[n - 1];
+  const guess = (way === last ? again : 1 - again) * 0.6 + here * 0.4;
+  return Math.max(-0.16, Math.min(0.36, (guess - 0.5) * 1.1 * Math.min(1, n / 3)));
+}
+
 /** What the keeper does about it: which way, how far, and when (seconds
     from the strike). Better the more kicks you've had; and with a soft one
     to watch, they mostly get it right. A chip (`chips` so far) they've
     mostly gone for already, till they've seen one or two. */
-export function keeperPlan(shot: { s: number; y: number; T: number }, round: number, chips = 0): { dive: Dive; at: number } {
+export function keeperPlan(shot: { s: number; y: number; T: number }, round: number, chips = 0, pro: readonly number[] | null = null): { dive: Dive; at: number } {
   const way = shot.s > 0.8 ? 1 : shot.s < -0.8 ? -1 : 0;
   let read = Math.min(0.94, 0.36 + 0.02 * Math.min(round - 1, 6) + Math.max(0, shot.T - 0.44) * 2.2);
+  // (hard mode: they see it off your foot sooner, and they've been watching where you put them)
+  if (pro) read = Math.min(0.94, read + PRO.read + habit(pro, way));
   if (chips) read = Math.min(0.85, 0.22 + 0.24 * (chips - 1) + (way ? 0.3 : 0));
   const right = Math.random() < read;
-  const reach = Math.min(3.05, rand(2.45, 2.95) + 0.03 * round);
+  const reach = pro ? Math.min(3.15, rand(PRO.reach[0], PRO.reach[1]) + 0.03 * round) : Math.min(3.05, rand(2.45, 2.95) + 0.03 * round);
+  const near = pro ? PRO.near : 1;
   let to: -1 | 0 | 1 = way;
   if (!right) {
     // the other side, mostly; now and then they stand still
     const others = ([-1, 0, 1] as const).filter((x) => x !== way);
     to = Math.random() < 0.16 && way ? 0 : way ? (-way as -1 | 1) : others[Math.random() < 0.5 ? 0 : 1];
   }
-  const T = 0.42;
-  const hs = right ? (way ? way * clamp(Math.abs(shot.s) + off() * 0.24, 0.9, reach) : clamp(shot.s, -0.75, 0.75)) : to * rand(1.7, 2.35);
-  const hy = right ? clamp(shot.y + off() * 0.26, 0.16, 2.35) : to ? rand(0.3, 1.7) : 1.2;
+  const T = pro ? PRO.dive : 0.42;
+  const hs = right ? (way ? way * clamp(Math.abs(shot.s) + off() * 0.24 * near, 0.9, reach) : clamp(shot.s, -0.75, 0.75)) : to * rand(1.7, 2.35);
+  const hy = right ? clamp(shot.y + off() * 0.26 * near, 0.16, 2.35) : to ? rand(0.3, 1.7) : 1.2;
   // to be there with it, if they can; a guess goes a touch early
   const at = right ? Math.max(rand(-0.055, 0.02), shot.T - T - rand(0.01, 0.06)) : rand(-0.05, 0.1);
   return { dive: { from: 0, way: to, hs, hy, T, rise: 1.75 }, at };
@@ -360,7 +389,8 @@ export function keeperPlan(shot: { s: number; y: number; T: number }, round: num
     `seen`: the way you've gone already (they put it the other); `lean`:
     how far along the line you're stood (they like the bigger side); and
     `fuss`: how much you've put them off (0 … 1) */
-export function theirShot(round: number, seen: -1 | 0 | 1 = 0, lean = 0, fuss = 0): Shot {
+export function theirShot(round: number, seen: -1 | 0 | 1 = 0, lean = 0, fuss = 0, pro = false): Shot {
+  if (pro) return proShot(seen, lean, fuss);
   const r = Math.random();
   let way = r < 0.43 ? -1 : r < 0.86 ? 1 : 0;
   if (seen && Math.random() < 0.82) way = -seen;
@@ -376,6 +406,21 @@ export function theirShot(round: number, seen: -1 | 0 | 1 = 0, lean = 0, fuss = 
   return sentTo(s, y, rand(16, lerp(18.5, 22.5, keen)), y > 2.3 ? 0.75 : 0.32);
 }
 
+/** Hard mode: in a corner, hard, and hardly ever off target */
+function proShot(seen: -1 | 0 | 1, lean: number, fuss: number): Shot {
+  const r = Math.random();
+  let way = r < 0.46 ? -1 : r < 0.92 ? 1 : 0;
+  if (seen && Math.random() < 0.95) way = -seen;
+  else if (Math.abs(lean) > 0.25 && Math.random() < 0.8) way = -Math.sign(lean);
+  let s = way ? way * rand(2.2, 3.35) : rand(-0.5, 0.5);
+  let y = Math.random() < 0.55 ? rand(0.15, 0.6) : rand(1.3, 2.2);
+  if (Math.random() < 0.025 + 0.12 * fuss) {
+    if (Math.random() < 0.5 || !way) y = rand(2.4, 3.0);
+    else s = way * rand(3.6, 4.1);
+  }
+  return sentTo(s, y, rand(19, 24), y > 2.3 ? 0.75 : 0.36);
+}
+
 /** Your dive: `way` across the goal, `lift` up (1) or down (−1) or level,
     with this long till it's there (s) */
 export function yourDive(from: number, way: -1 | 1, lift: number, left = 0.4): Dive {
@@ -386,6 +431,8 @@ export function yourDive(from: number, way: -1 | 1, lift: number, left = 0.4): D
     it, but not the top corner; and from high or low, if you said (m) */
 const LEVEL = 1.0;
 const HELP = { level: 0.88, said: 0.6, reach: YOUR_REACH };
+/** hard mode: less of it. A low one or a high one you've to say so, and one right in the corner you've to be on your way to already */
+const HARD_HELP = { level: 0.45, said: 0.42, reach: 2.7 };
 
 /** The hands to the ball, if they've gone the right way for it (you say
     which way; they're a keeper's hands) */
@@ -485,6 +532,15 @@ const now = {
 };
 /** the kicks chipped so far (a keeper learns) */
 let chips = 0;
+/** and which ways you've been going (−1, 0, 1), for a keeper who's been watching */
+const beenTo: number[] = [];
+/** Afresh: nothing seen of you yet, and as good as you've asked for */
+function afresh() {
+  chips = 0;
+  beenTo.length = 0;
+  penalty.hard = !penalty.rival && isHard('penalty');
+  penalty.beat = null;
+}
 /** the game's own clock, for the replay (s) */
 let clock = 0;
 /** Where you are, for the scene: across, out, which way round, off the ground, tipped over */
@@ -633,7 +689,7 @@ function start(g: Goal, rival: Rival | null) {
   arena.yaw = heading(g, 0, -1);
   clearStands(true);
   tape.drop();
-  chips = 0;
+  afresh();
   clock = 0;
   Object.assign(penalty, { kicks: { you: [], them: [] }, winner: null, cup: false, replay: false, waiting: false, away: false, left: false, asked: false, hurry: -1 });
   open();
@@ -692,7 +748,7 @@ export function rematchPenalties() {
     return;
   }
   Object.assign(penalty, { kicks: { you: [], them: [] }, winner: null, cup: false });
-  chips = 0;
+  afresh();
   clearStands(true);
   begin('you');
   say('Again', 'big');
@@ -961,7 +1017,8 @@ function stepYourKick(dt: number, inp: PenaltyYou) {
         now.shot = shotOf(a, penalty.power ?? 0.22, { chip: penalty.chip, stutter: now.stutter > 0.05, luck: now.luck });
         if (penalty.chip) chips++;
         if (!now.dive && !penalty.rival) {
-          const plan = keeperPlan(now.shot, penalty.kicks.you.length + 1, penalty.chip ? chips : 0);
+          const plan = keeperPlan(now.shot, penalty.kicks.you.length + 1, penalty.chip ? chips : 0, penalty.hard ? beenTo : null);
+          beenTo.push(now.shot.s > 0.8 ? 1 : now.shot.s < -0.8 ? -1 : 0);
           now.dive = plan.dive;
           now.at = plan.at;
           now.dive.from = now.line;
@@ -1026,11 +1083,11 @@ function stepTheirKick(dt: number, inp: PenaltyYou) {
   } else if (penalty.phase === 'run' || penalty.phase === 'flight') now.clock += dt;
   if (penalty.phase === 'run') {
     // they've made up their mind by now, unless you've shown them yours
-    if (!now.shot && !r && now.clock > -0.42) now.shot = theirShot(penalty.kicks.them.length + 1, 0, now.line, clamp(now.fuss / 2, 0, 1));
+    if (!now.shot && !r && now.clock > -0.42) now.shot = theirShot(penalty.kicks.them.length + 1, 0, now.line, clamp(now.fuss / 2, 0, 1), penalty.hard);
     const u = clamp(1 + now.clock / THEIR_RUN, 0, 1);
     const k = stride(u);
     // (and their run bends to it: the tell)
-    const to = now.shot ? clamp(now.shot.s, -3, 3) * ease((now.clock + 0.42) / 0.3) : 0;
+    const to = now.shot ? clamp(now.shot.s, -3, 3) * ease((now.clock + 0.42) / 0.3) * (penalty.hard ? PRO.tell : 1) : 0;
     const was = [w.home[0], w.home[1]];
     put(w, TAKE_S(k, to), TAKE_D(k, to), to * 0.8, 0);
     them[0] = TAKE_S(k, to);
@@ -1057,7 +1114,7 @@ function goalie(way: -1 | 0 | 1, up: number) {
       now.dive = yourDive(now.line, way, up, left);
       now.at = now.clock;
       now.waving = -1;
-      handsTo(now.dive, shot, penalty.rival ? DUEL_HELP : HELP);
+      handsTo(now.dive, shot, penalty.rival ? DUEL_HELP : penalty.hard ? HARD_HELP : HELP);
       penalty.onto = Math.sign(shot.s - now.line) === way;
       tellDive(shot);
       const g = penalty.goal!;
@@ -1076,7 +1133,7 @@ function goalie(way: -1 | 0 | 1, up: number) {
     const to = up > 0 ? 1.95 : 0.3;
     if (d.said === to) return;
     d.said = d.hy = to;
-    handsTo(d, shot, penalty.rival ? DUEL_HELP : HELP);
+    handsTo(d, shot, penalty.rival ? DUEL_HELP : penalty.hard ? HARD_HELP : HELP);
     tellDive(shot);
   }
 }
@@ -1265,11 +1322,12 @@ function strike() {
   } else if (!mine) {
     // (on its way to you: where it's going, and a moment to go and get it)
     const round = penalty.kicks.them.length + 1;
-    sim.rate = lerp(SLOW[0], SLOW[1], clamp((round - 1) / (SLOW[2] - 1), 0, 1));
+    // (hard mode: hardly slowed at all, and nothing said about it)
+    sim.rate = penalty.hard ? PRO.slow : lerp(SLOW[0], SLOW[1], clamp((round - 1) / (SLOW[2] - 1), 0, 1));
     penalty.mark = { s: shot.s, y: clamp(shot.y, R, GOAL.height + 1.2) };
     // (one that's straight at you is yours already)
     penalty.onto = Math.abs(shot.s - now.line) <= AT_YOU;
-    penalty.way = round <= 2 && Math.abs(shot.s - now.line) > AT_YOU ? (shot.s > now.line ? '←' : '→') : '';
+    penalty.way = round <= 2 && !penalty.hard && Math.abs(shot.s - now.line) > AT_YOU ? (shot.s > now.line ? '←' : '→') : '';
   }
   stands.flash = Math.max(stands.flash, 0.8);
   changed();
@@ -1465,6 +1523,7 @@ function finish(winner: Side | null) {
   penalty.phase = 'over';
   penalty.t = 0;
   penalty.cup = winner === 'you';
+  if (penalty.hard && winner === 'you') penalty.beat = beatHard('penalty') ? 'first' : 'again';
   penalty.hot = 0;
   penalty.ring = -1;
   if (winner) {

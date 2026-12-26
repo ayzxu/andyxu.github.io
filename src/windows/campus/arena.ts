@@ -44,6 +44,8 @@ export type ArenaPose =
   | 'spike'
   | 'slap'
   | 'dive'
+  /** knocked onto your back by one that's been hammered down at you (sprawl.ts) */
+  | 'floored'
   /** and after a point: a fist pumped, a few claps, bent over with the hands on the knees */
   | 'pump'
   | 'clap'

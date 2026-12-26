@@ -4,7 +4,7 @@
    go. On a phone, the buttons' names stand in for the keys. */
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { demoAt, endGuide, guide, nextStep, nudge, STEPS, stuck, subscribeGuide } from './guide';
+import { demoAt, endGuide, guide, nextStep, nudge, STEPS, stuck, stepAt, subscribeGuide } from './guide';
 import { groundAt } from './world';
 import type { PlayerState } from './runner';
 
@@ -30,7 +30,7 @@ export function GuideCard({ player, touch, onTour, onDone }: Props) {
     let frame = 0;
     const tick = () => {
       frame = requestAnimationFrame(tick);
-      const step = STEPS[guide.at];
+      const step = stepAt(guide.at);
       const down = new Set(demoAt(step.id, guide.demoT).pressed);
       const list = touch ? step.touch : step.keys;
       caps.current?.querySelectorAll('kbd').forEach((k, i) => {
@@ -49,7 +49,7 @@ export function GuideCard({ player, touch, onTour, onDone }: Props) {
   }, [player, touch]);
 
   if (!guide.on || guide.paused) return null;
-  const step = STEPS[guide.at];
+  const step = stepAt(guide.at);
   const cheering = guide.cheer > 0;
   const keys = touch ? step.touch : step.keys;
   const move = MOVES.findIndex((m) => m.id === step.id);

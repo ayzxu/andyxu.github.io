@@ -6,7 +6,7 @@
    The engine runs in a Web Worker (see useAndyBot); this component owns the game
    state, the board interaction (drag + click-to-move), the move list and result. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Chess, type Move, type Square } from 'chess.js';
 import { playChessSound, type ChessSound } from '../lib/sounds';
 import { Chessboard } from 'react-chessboard';
@@ -29,6 +29,8 @@ import {
   shareOrDownloadCard,
 } from '../lib/chessCard';
 import { chessLive, publishChess } from '../lib/chessLive';
+import { HardToggle, HardWon } from './campus/HardToggle';
+import { beatHard, hardVersion, isHard, subscribeHard } from './campus/hardMode';
 import { isEditable, keyAction, plyLabel, shownPly, stepView, type ReplayAction } from '../chess/replay';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -307,6 +309,12 @@ export default function ChessWindow() {
   const { requestMove, requestAnalysis, thinking, analyzing } = useAndyBot();
   const paint = useSettings().theme === 'modern' ? MODERN_PAINT : CLASSIC_PAINT;
 
+  /* Hard mode, on or off from move to move; it's beaten if it was on for every one of his */
+  useSyncExternalStore(subscribeHard, hardVersion);
+  const hard = isHard('chess');
+  const hardAllRef = useRef(true);
+  const [beat, setBeat] = useState<'first' | 'again' | null>(null);
+
   const [userColor, setUserColor] = useState<UserColor>('white');
   const [fen, setFen] = useState(START_FEN);
   // the campus's chess table shows this game (unless you're sat at it, playing another)
@@ -357,6 +365,7 @@ export default function ChessWindow() {
     if (g.isGameOver()) {
       const outcome = outcomeOf(g, userColor);
       setStatus({ kind: 'over', text: resultText(g, userColor), outcome });
+      if (outcome === 'user' && hardAllRef.current) setBeat(beatHard('chess') ? 'first' : 'again');
       setReaction({ mood: 'idle', line: say(END_LINE[outcome]) });
     }
   }, [userColor]);
@@ -400,10 +409,12 @@ export default function ChessWindow() {
     const lastMove = last
       ? { to: last.to, capture: last.flags.includes('c') || last.flags.includes('e') }
       : undefined;
+    const hardNow = isHard('chess');
+    hardAllRef.current &&= hardNow;
     try {
       // The whole game, so Andy can see (and steer for or around) repetitions.
       const uci = verbose.map((m) => m.from + m.to + (m.promotion ?? ''));
-      const res = await requestMove(g.fen(), lastMove, uci);
+      const res = await requestMove(g.fen(), lastMove, uci, hardNow);
       if (myGameId !== gameIdRef.current) return; // game was reset mid-think
       if (!res) {
         setEngineError(true);
@@ -437,13 +448,15 @@ export default function ChessWindow() {
       prevEvalRef.current = null;
       bookRef.current = 'none';
       spokeRef.current = false;
+      hardAllRef.current = isHard('chess') || color === 'white';
+      setBeat(null);
       // As Black the greeting comes with Andy's opening move instead.
       setReaction(color === 'white' ? { mood: 'idle', line: say('greeting') } : null);
       playChessSound('game-start');
       // If the user takes Black, Andy (White) opens.
       if (color === 'black') {
         const myGameId = gameIdRef.current;
-        requestMove(gameRef.current.fen())
+        requestMove(gameRef.current.fen(), undefined, undefined, isHard('chess'))
           .then((res) => {
             if (myGameId !== gameIdRef.current) return;
             if (!res) {
@@ -861,7 +874,7 @@ export default function ChessWindow() {
     <div className="chess-app" ref={rootRef}>
       <div className="chess-app-head">
         <div className="win-sub">Andy Chess Bot</div>
-        <div className="win-meta">Plays like Andy · ~1900 chess.com rapid</div>
+        <div className="win-meta">{hard ? 'Hard mode · Andy on his best day' : 'Plays like Andy · ~1900 chess.com rapid'}</div>
       </div>
 
       <div className="chess-app-body">
@@ -964,7 +977,9 @@ export default function ChessWindow() {
             >
               New Game
             </button>
+            <HardToggle game="chess" />
           </div>
+          <HardWon beat={beat} />
 
           {status.kind === 'over' && (
             <div className="chess-review">
@@ -1100,6 +1115,11 @@ export default function ChessWindow() {
           the reply, sometimes it really calculates, depending on the position, and
           it leans toward the kinds of moves I like. Its mistakes come from that gap:
           moves that look fine at a glance but lose to a quiet reply.
+        </p>
+        <p>
+          Hard mode is me on the best day I&apos;ve ever had: three moves in five,
+          the bot skips all that, looks twice as deep and plays exactly what it
+          finds. The other two it plays as usual. That&apos;s your chance.
         </p>
         <p>
           Every one of those weights is fitted to my real games. Stockfish graded

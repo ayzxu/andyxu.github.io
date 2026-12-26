@@ -15,6 +15,7 @@ import { SPIKE_TO, spike, spikeVersion, subscribeSpike } from './spikeballGame';
 import { TouchHint } from './TouchHint';
 
 import { CursorFree } from './CursorFree';
+import { HardTag, HardToggle, HardWon } from './HardToggle';
 
 type Props = { touch: boolean; onRematch: () => void; /** with other people: another, when everyone's asked */ onAgain: () => void; asked: boolean; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
@@ -64,6 +65,7 @@ export function SpikeHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: 
         </div>
         <div className="campus-hoops-mid" data-side={phase === 'rally' ? side : undefined}>
           <small>{mid}</small>
+          {phase !== 'rally' && <HardTag on={spike.hard} />}
         </div>
         <div className="campus-hoops-team" data-side="them" data-ball={!usServe && !over}>
           <b data-point={!over && gamePoint(score.them, score.us)}>{score.them}</b>
@@ -88,6 +90,7 @@ export function SpikeHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: 
           <span className="campus-hoops-final-score">
             {score.us} – {score.them}
           </span>
+          <HardWon beat={spike.beat} />
           <div className="campus-race-buttons">
             <button type="button" className="mac-button default" aria-disabled={(together && asked) || undefined} onClick={together ? onAgain : onRematch}>
               {together && asked ? 'Waiting for the others…' : 'Rematch'}
@@ -96,6 +99,7 @@ export function SpikeHud({ touch, onRematch, onAgain, asked, onLeave, onOver }: 
               Done
             </button>
           </div>
+          {!together && <HardToggle game="spike" />}
         </div>
       )}
       {!over &&

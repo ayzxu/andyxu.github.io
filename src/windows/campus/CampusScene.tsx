@@ -149,6 +149,10 @@ import { stepTrial, trial, trialInput } from './trialState';
 import { leaveCar, carToTake, carView, jack, stepLeft } from './carjack';
 import { CarDamage } from './CarDamage';
 import { shake, stepBlasts } from './blasts';
+import { brawl, brawlPush, stepBrawl } from './brawl';
+import { BrawlFx } from './BrawlFx';
+import { poseBlow, yourBlow } from './brawlPose';
+import { Fists } from './fists';
 import {
   barkColour,
   isConifer,
@@ -372,6 +376,7 @@ export default function CampusScene({
       <LawnProps />
       <CampusLife player={player} />
       <Snowballs player={player} />
+      <BrawlFx player={player} />
       <Trial />
       <Pushers player={player} />
       <FieldGoal />
@@ -1595,6 +1600,10 @@ function Runner({
   const trails = useMemo(() => [new WingTrail(), new WingTrail()], []);
   useEffect(() => () => trails.forEach((t) => t.dispose()), [trails]);
   const { camera } = useThree();
+  // your hands closed, for when you're throwing them
+  const fists = useMemo(() => new Fists(), []);
+  useEffect(() => () => fists.dispose(), [fists]);
+  useEffect(() => fists.colour(closet.skin), [fists, closet.skin]);
   // a move of yours at the chess table: the reach out to the board
   const seatMood = useRef(seated());
   const pondered = useRef(0);
@@ -1816,6 +1825,23 @@ function Runner({
     // (stepping into the wheel's car, its floor's under you)
     animateRunner(rig, anim.current, gait, s.airborne, s.turnRate, dt, onWheel ? () => feet : (x, z) => standAt(x, z, feet).y);
     poseThrow(rig, s.throwT);
+    // a punch or a kick: over the run, turned and tipped as it has you, and your feet still on the ground
+    rig.fist[0] = rig.fist[1] = 0;
+    const blow = s.mode === 'walk' && !arena.on ? yourBlow(s.speed) : null;
+    if (blow) {
+      const at = poseBlow(rig, blow.blow, blow.t, s.speed, s.airborne, view === 'eyes' ? s.pitch : 0, view === 'eyes');
+      rig.root.rotation.set(at.tip, s.facing + Math.PI + at.turn, at.roll, 'YXZ');
+      if (at.tip) {
+        hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
+        rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
+      }
+      if (!s.airborne) {
+        rig.root.updateMatrixWorld(true);
+        let low = Infinity;
+        for (const sole of rig.soles) low = Math.min(low, sole.getWorldPosition(hipsAt).y);
+        rig.body.position.y += feet - low;
+      }
+    }
     // (another throw, before the arm's back from the last one or not: up from where it is)
     if (s.throwT < throws.current.t) throws.current.n++;
     throws.current.t = s.throwT;
@@ -1959,7 +1985,7 @@ function Runner({
         // going by a foot can't take a step, and both are left behind and brought up again together)
         rig.root.position.x += arena.nudge.x;
         rig.root.position.z += arena.nudge.z;
-        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' ? arena.poseT : null, arena.pose === 'spike' ? arena.poseT : null, dt, (x, z) => standAt(x, z, feet).y, arena.stoop, arena.square);
+        yourLegsTo(rig, legsOn, rig.root.position.x, rig.root.position.z, s.facing, s.airborne, flow.crouch, arena.eyes, arena.pose === 'dive' || arena.pose === 'floored' ? arena.poseT : null, arena.pose === 'spike' ? arena.poseT : null, dt, (x, z) => standAt(x, z, feet).y, arena.stoop, arena.square, arena.pose === 'floored');
         const ft = legsOn.feet;
         // (the arms swing with these feet, not the run's)
         anim.current.phase = (Math.PI * 2 * (ft.phase + 0.25)) % (Math.PI * 2);
@@ -1978,8 +2004,8 @@ function Runner({
       if (legsOn.on) offSteps(rig, legsOn);
       grip.current.w = 0;
     }
-    const what = arena.on ? 'court' : fieldGoal.phase !== 'off' ? (fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter' ? 'line up' : 'kick') : `walk ${throws.current.n}`;
-    posed(what, doing.key.startsWith('walk') && what.startsWith('walk') ? 0.075 : doing.key === 'table' || doing.key === 'wheel' ? 0.4 : 0.26);
+    const what = blow ? `blow ${brawl.n}` : arena.on ? 'court' : fieldGoal.phase !== 'off' ? (fieldGoal.phase === 'aim' || fieldGoal.phase === 'meter' ? 'line up' : 'kick') : `walk ${throws.current.n}`;
+    posed(what, blow ? 0.06 : doing.key.startsWith('blow') ? 0.3 : doing.key.startsWith('walk') && what.startsWith('walk') ? 0.075 : doing.key === 'table' || doing.key === 'wheel' ? 0.4 : 0.26);
     if (doing.on && !s.airborne) keepOffFloor(rig, (x, z) => standAt(x, z, feet).y);
     if (s.throwT < 0.3) {
       // (where your throwing hand is, for the snowball in it)
@@ -2021,21 +2047,31 @@ function Runner({
     if (!figure) return;
     const { human, rest } = figure;
     human.begin();
+    let seen = false;
     if (rig.root.visible) {
       rig.root.updateMatrixWorld(true);
       poseFigure(rig, rest, human, 0);
       human.draw(0, 0, 0);
+      seen = true;
+    } else if (view === 'eyes' && player.current?.mode === 'walk' && !arena.on && yourBlow(player.current.speed)) {
+      // (your own fists, and your foot going out in front of you)
+      rig.root.updateMatrixWorld(true);
+      poseFigure(rig, rest, human, 0);
+      human.draw(0, 1, 0);
+      seen = true;
     } else if (skateEyes.on) {
       // (posed, though it's not there to be seen: noteHead's brought it up to date)
       poseFigure(rig, rest, human, 0);
       human.draw(0, 1, 0);
     }
     human.end();
+    fists.draw(rig, rest.fore, seen);
   });
 
   return (
     <>
       <primitive object={rig.root} />
+      <primitive object={fists.root} />
       <primitive object={prints.mesh} />
       <primitive object={trails[0].mesh} />
       <primitive object={trails[1].mesh} />
@@ -2610,6 +2646,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
     const bobbing = graphics.bobbing && !reducedMotion;
     s.lookIdle = s.lookDX || s.lookDY ? 0 : s.lookIdle + dt;
     s.throwT += dt;
+    stepBrawl(s, dt, s.mode === 'walk' && !arena.on && !s.seat && !s.swim && !s.thrown && !s.glide.on && !topple.on && !aboard() && !photo.on && fieldGoal.phase === 'off');
     /** degrees to widen the view by, for speed */
     let kick = 0;
     // the wings fold away off your feet, or with the jetpack off
@@ -2862,7 +2899,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         // (on the volleyball court your feet are really put down: no harder
         // off the mark, or to a stop, than they can get under you)
         // (a dive's not a step: thrown at it, and along the grass)
-        const hard = inArena && arena.steps && !s.airborne && arena.pose !== 'dive' ? LEGS * dt : Infinity;
+        const hard = inArena && arena.steps && !s.airborne && arena.pose !== 'dive' && arena.pose !== 'floored' ? LEGS * dt : Infinity;
         const a = Math.hypot(ax, az);
         if (a > hard) {
           ax *= hard / a;
@@ -2870,6 +2907,13 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         }
         s.vx += ax;
         s.vz += az;
+        // (throwing a punch, or a kick: stepping into it, and not running at the same time)
+        const into = s.airborne ? null : brawlPush(s);
+        if (into) {
+          const k = Math.min(1, dt * 26);
+          s.vx += (into.vx + askX * into.keep - s.vx) * k;
+          s.vz += (into.vz + askZ * into.keep - s.vz) * k;
+        }
       }
       // strafing in the air speeds you up: swapping sides each hop the most
       hop.gaining = false;
@@ -2928,7 +2972,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       // barging into someone running knocks them aside (flat out, over),
       // and slows you
       const pace = Math.hypot(s.vx, s.vz);
-      if (pace > 3.5 && !thrown && bumpPeople(s.x, s.z, BODY + 0.04, s.y, s.vx, s.vz, pace > 9, 'you', inArena ? standsFirm : undefined)) {
+      if (pace > 3.5 && !thrown && !brawl.on && bumpPeople(s.x, s.z, BODY + 0.04, s.y, s.vx, s.vz, pace > 9, 'you', inArena ? standsFirm : undefined)) {
         s.vx *= 0.7;
         s.vz *= 0.7;
       }
@@ -2959,6 +3003,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
       else if (inArena) {
         if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), turns, gathers, most);
       } else if (eyes && over.current.key === 'walk eyes' && !over.current.on) s.facing = s.yaw;
+      else if (brawl.on && !thrown) s.facing += wrap(brawl.face - s.facing) * Math.min(1, dt * 28);
       else if (eyes || s.throwT < 0.3) turnTo(s.yaw, 18);
       else if (s.airborne) {
         if (s.speed > 0.35) turnTo(Math.atan2(-s.vx, -s.vz), 11);
@@ -3080,7 +3125,7 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         ? 0
         : gl.on
         ? THREE.MathUtils.clamp((gl.speed - 12) * 0.42, 0, 22) + gl.boost * 6
-        : THREE.MathUtils.smoothstep(s.speed, RUN, SPRINT) * 9 + jet.thrust * 4 + THREE.MathUtils.clamp((s.speed - SPRINT) * 0.45, 0, 20);
+        : THREE.MathUtils.smoothstep(s.speed, RUN, SPRINT) * 9 - brawl.punch * 7 + jet.thrust * 4 + THREE.MathUtils.clamp((s.speed - SPRINT) * 0.45, 0, 20);
     } else if (riding) {
       syncRider(s);
       const r = s.ride;

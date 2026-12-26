@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { CursorFree } from './CursorFree';
+import { HardTag, HardToggle, HardWon } from './HardToggle';
 import { YOU_KIT, nameOn } from './kits';
 import { KICKS, PERFECT, SWEET, goalsOf, matchKick, penalty, penaltyButton, penaltyStats, penaltyVersion, roundOf, subscribePenalty, type Kick } from './penalty';
 import { ReplayTag } from './ReplayTag';
@@ -141,6 +142,7 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onNe
             <b>{them_}</b>
           </div>
           <small>{decider === 'win' ? (mine ? 'Score to win it' : 'Save it or it’s over') : decider === 'must' ? (mine ? 'You have to score' : 'Save it to win') : round > KICKS ? 'Sudden death' : `Round ${round} of ${KICKS}`}</small>
+          <HardTag on={penalty.hard} />
         </div>
       ) : null}
       {strip && (
@@ -226,6 +228,7 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onNe
           <span className="campus-hoops-final-score">
             {you} – {them}
           </span>
+          <HardWon beat={penalty.beat} />
           <span className="campus-pen-record">
             {s.scored} of {s.taken} scored · {s.saved} of {s.faced} saved · won {s.won} of {s.played}
           </span>
@@ -253,6 +256,7 @@ export function PenaltyHud({ touch, onPress, onLift, onRematch, onComputer, onNe
               Done
             </button>
           </div>
+          {!rival && <HardToggle game="penalty" />}
         </div>
       )}
     </>

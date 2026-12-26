@@ -47,7 +47,9 @@ function each(o: PoseLike, f: (v: number, i: number) => number) {
 }
 
 /** How long the going over takes (s) */
-const timeFor = (was: State, react: Act, move: string) => {
+const timeFor = (was: State, react: Act, move: string, rocked: boolean) => {
+  // (a punch: there and then)
+  if (rocked) return 0.045;
   // (caught off guard, or going over: quick; a hit at a ball, quicker)
   if (react === Act.Knocked || react === Act.Down) return 0.1;
   if (react === Act.Dodge || react === Act.Stagger) return 0.14;
@@ -85,7 +87,7 @@ export function easePose(w: Person, o: PoseLike, dt: number, down = 0) {
       const left = 1 - st.k * st.k * (3 - 2 * st.k);
       for (let i = 0; i < N; i++) st.off[i] = st.was[i] + st.off[i] * left - now[i];
       st.k = 0;
-      st.T = timeFor(st, w.react, move);
+      st.T = timeFor(st, w.react, move, w.react === Act.Stagger && !!w.rocked);
     }
   }
   st.frame = motionClock.frame;

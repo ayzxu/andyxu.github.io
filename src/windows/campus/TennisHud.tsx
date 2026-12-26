@@ -9,6 +9,7 @@ import { GAMES, pointsText, subscribeTennis, tennis, tennisVersion } from './ten
 import { TouchHint } from './TouchHint';
 
 import { CursorFree } from './CursorFree';
+import { HardTag, HardToggle, HardWon } from './HardToggle';
 
 type Props = { touch: boolean; onRematch: () => void; /** with somebody else: another, when you've both asked */ onAgain: () => void; asked: boolean; onLeave: () => void; /** the result's up, with its buttons: the cursor's wanted */ onOver?: () => void };
 
@@ -61,6 +62,7 @@ export function TennisHud({ touch, onRematch, onAgain, asked, onLeave, onOver }:
         </div>
         <div className="campus-hoops-mid">
           <small>{phase === 'over' ? `to ${GAMES}` : pointsText()}</small>
+          <HardTag on={tennis.hard} />
         </div>
         <div className="campus-hoops-team" data-side="them" data-ball={server === 'them' && phase !== 'over'}>
           <b>{games.them}</b>
@@ -86,6 +88,7 @@ export function TennisHud({ touch, onRematch, onAgain, asked, onLeave, onOver }:
           <span className="campus-hoops-final-score">
             {games.you} – {games.them}
           </span>
+          <HardWon beat={tennis.beat} />
           <div className="campus-race-buttons">
             <button type="button" className="mac-button default" aria-disabled={(together && asked) || undefined} onClick={together ? onAgain : onRematch}>
               {together && asked ? `Waiting for ${name}…` : 'Rematch'}
@@ -94,6 +97,7 @@ export function TennisHud({ touch, onRematch, onAgain, asked, onLeave, onOver }:
               Done
             </button>
           </div>
+          {!together && <HardToggle game="tennis" />}
         </div>
       )}
       {phase !== 'over' &&

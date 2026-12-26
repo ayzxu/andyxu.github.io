@@ -26,11 +26,11 @@ import {
 } from './core/position';
 import { Searcher } from './core/search';
 import {
-  SEARCH_NODES,
   contextFeatures,
   decide,
   habitFeatures,
   sampleDecision,
+  SEARCH_NODES,
   type HumanModel,
 } from './human/model';
 
@@ -86,7 +86,22 @@ export type ChooseOptions = {
   history?: string[];
   /** engine budget override (tests, calibration) */
   nodes?: number;
+  /** hard mode: him on the best day he's ever had */
+  hard?: boolean;
 };
+
+/* Hard mode. Still his openings and his pace, but he plays what he finds when he
+   really looks, and looks twice as deep: nothing on instinct, nothing because it's the
+   sort of move he likes. Not every time, though. The rest he plays the way he
+   usually would, and that's your chance. (It takes about four games in five off
+   his usual self.) */
+export const HARD_NODES = 500_000;
+/** and no longer than this (ms): inside the pause he makes anyway, mostly, on anything but the slowest phone */
+const HARD_MS = 3200;
+/** how often he slips back into playing the way he usually does */
+const HARD_SLIP = 0.4;
+/** how often he goes his own way once he's past the first few moves, against how often he would */
+const HARD_DEVIATES = 0.4;
 
 export function chooseMove(
   fen: string,
@@ -143,7 +158,7 @@ export function chooseMove(
   // --- 1. Opening book ---------------------------------------------------
   // The first few moves always come from the book; after that he sometimes
   // leaves it anyway, which keeps games from all looking alike.
-  if (moveNumber < BOOK_FIXED_MOVES || rng() > profile.bookDeviation) {
+  if (moveNumber < BOOK_FIXED_MOVES || rng() > profile.bookDeviation * (opts.hard ? HARD_DEVIATES : 1)) {
     const bm = pickBookMove(chess, book, rng);
     if (bm) {
       const delay = humanThinkMs(profile.timing, thinkCtx('book', bm, 0, false), rng);
@@ -154,7 +169,19 @@ export function chooseMove(
   // --- 2. Engine + humanizer ---------------------------------------------
   const { pos, searcher } = getEngine();
   loadPosition(pos, fen, opts.history);
-  const analysis = searcher.analyzeRoot({ depth: 64, nodes: opts.nodes ?? SEARCH_NODES });
+  if (opts.hard && legal.length > 1 && rng() >= HARD_SLIP) {
+    const best = searcher.think({ depth: 64, nodes: opts.nodes ?? HARD_NODES, ms: HARD_MS });
+    const [from, to] = [sqName(moveFrom(best.move)), sqName(moveTo(best.move))];
+    const js = legal.find((m) => m.from === from && m.to === to);
+    if (js) {
+      const pieces = (fen.split(' ')[0].match(/[nbrq]/gi) ?? []).length;
+      const delay = humanThinkMs(profile.timing, thinkCtx('search', js, 0.4, pieces <= 5), rng);
+      return finish(from, to, movePromo(best.move) ? PROMO[movePromo(best.move)] : undefined, 'best', best.score, delay);
+    }
+  }
+  // (on hard, slipping: no deeper than he ever looks)
+  const usual = opts.nodes === undefined ? SEARCH_NODES : opts.hard ? (opts.nodes * SEARCH_NODES) / HARD_NODES : opts.nodes;
+  const analysis = searcher.analyzeRoot({ depth: 64, nodes: usual });
 
   const ply = (moveNumber - 1) * 2 + (pos.side === 1 ? 1 : 0);
   const ctx = {

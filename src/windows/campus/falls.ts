@@ -243,14 +243,18 @@ function begin(w: Person, s: PlayerState, t: number, sk: Skeleton | null, size: 
   const doll = letGo(buildOf(sk), size, standing(w, t, sk, size), w.vx * 0.15, 0, w.vz * 0.15, w.seed);
   const top = heightOf(s, hit.by);
   const floor = w.y;
-  const lift = hit.by === 'door' ? 3.6 : Math.min(3.2, 0.7 + speed * 0.075);
+  const lift = hit.up ? hit.up : hit.by === 'door' ? 3.6 : Math.min(3.2, 0.7 + speed * 0.075);
   for (let i = 0; i < doll.bodies.length; i++) {
     const b = doll.bodies[i];
     const y = b.y - floor;
     let k = 0.75;
     if (hit.by === 'ride' || hit.by === 'car') k = 0.92 - 0.62 * smooth(top - 0.25, top + 0.4, y);
     else if (hit.by === 'you') k = 0.3 + 0.55 * smooth(0.6, 1.3, y);
-    push(doll, i, hit.vx * k, lift * (0.75 + 0.5 * k), hit.vz * k);
+    // (kicked in the chest: all of them goes, and the arms and legs come along after)
+    if (hit.by === 'kick') {
+      const trail = i === Part.Hips || i === Part.Chest || i === Part.Head ? 1 : 0.72;
+      push(doll, i, hit.vx * trail, lift * (0.8 + 0.2 * trail), hit.vz * trail);
+    } else push(doll, i, hit.vx * k, lift * (0.75 + 0.5 * k), hit.vz * k);
   }
   // never dead straight: off the side a little, and turned
   const side = (w.seed * 7.3) % 1 < 0.5 ? -1 : 1;
@@ -258,7 +262,10 @@ function begin(w: Person, s: PlayerState, t: number, sk: Skeleton | null, size: 
   const turn = (hit.by === 'door' ? 5 : 0.6 + speed * 0.05) * side;
   // (pulled out of a car, or run into by someone on foot: knocked over, not cut open)
   if (hit.by === 'ride' || hit.by === 'car') wound(doll, hit.vx * 1.4, hit.vz * 1.4);
-  tumble(doll, hit.by === 'door' ? (hit.vz / n) * 4 : 0, turn, hit.by === 'door' ? (-hit.vx / n) * 4 : 0);
+  // (over backwards, for a kick)
+  if (hit.by === 'kick') wound(doll, hit.vx * 0.8, hit.vz * 0.8);
+  const over = hit.by === 'door' ? 4 : hit.by === 'kick' ? 5.5 : 0;
+  tumble(doll, (hit.vz / n) * over, turn, (-hit.vx / n) * over);
   return { doll, now: stance(), weight: 1, ridden: 0, jolted: 0 };
 }
 
@@ -324,6 +331,20 @@ export function stepFalls(dt: number, t: number, s: PlayerState, lookOf: (w: Per
       w.reactT = 0;
     }
   }
+}
+
+/** Somebody still in the air, or on their way down, hit again: off they go afresh */
+export function shove(w: Person, vx: number, vy: number, vz: number) {
+  const d = w.limp?.doll;
+  if (!d) return;
+  wake(d);
+  const h = d.bodies[0];
+  // (as fast as that, whatever they were doing)
+  const [ax, ay, az] = [vx - h.vx, vy - h.vy, vz - h.vz];
+  for (let i = 0; i < d.bodies.length; i++) push(d, i, ax, ay, az);
+  tumble(d, (vz / 10) * 3, 0, (-vx / 10) * 3);
+  w.react = Act.Knocked;
+  w.reactT = 0;
 }
 
 /** The person goes where their body goes */

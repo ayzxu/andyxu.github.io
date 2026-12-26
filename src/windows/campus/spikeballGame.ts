@@ -84,6 +84,7 @@ import { Act, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { balls, flyBall, gripBall, gripFlat, makeBall, quirk, rollBall, spinAlong, stillBall, turnBall, type Ball } from './ballPhysics';
 import { free, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
+import { beatHard, isHard } from './hardMode';
 import { LAWN_END, LAWN_LEAD, SPIKE_HIT } from './lawnMoves';
 import { arena, leaveArena, setPose, type ArenaPose } from './arena';
 import { claimArea, releaseArea } from './keepOff';
@@ -148,6 +149,10 @@ const THROW_MAX = 6.2;
     aims anywhere about two in five (half the points), and one that mashes the buttons none (a point in six or so,
     mostly their own mistakes). */
 export const AI = { smash: [11.5, 13.6], cut: 1.6, dig: [1.3, 0.6, 0.45], mateDig: [0.55, 0.7], err: [0.09, 0.18] };
+/** and the two across from you in hard mode (hardMode.ts): they see it sooner, hit it harder and put it where nobody is,
+    and get to most of what isn't hit well. `reads`: how long before they're off after one (s); `sure`: how much of
+    their chance they keep of one you've timed right; `dink`: how often they drop one short, when you're both back for it */
+const PRO = { smash: [12.4, 14.5], cut: 1.6, dig: [1.4, 0.6, 0.36], err: [0.05, 0.12], reads: [0.15, 0.27], sure: 0.74, dink: 0.3, serve: [0.8, 1] };
 /** how hard everyone's serves are (m/s), mistimed to perfect */
 export const SERVE = [6.8, 8.4];
 /** the cut your aim puts on a smash, held all the way left or right (radians it turns off the net) */
@@ -269,6 +274,9 @@ export const spike = {
   side: 'them' as 'us' | 'them',
   banner: null as { id: number; text: string; tone: Tone } | null,
   winner: null as 'us' | 'them' | null,
+  /** the two across from you know what they're doing (hardMode.ts), and that's you having beaten them (for the first time?) */
+  hard: false,
+  beat: null as 'first' | 'again' | null,
   /** with other people in it (spikeNet.ts) */
   together: false,
   mate: '',
@@ -613,6 +621,9 @@ export function rematchSpike() {
 }
 
 function newMatch(server: number) {
+  // (as you've asked for it; with other people, everyone's the same)
+  spike.hard = spike.on && !net && isHard('spike');
+  spike.beat = null;
   g.score = [0, 0];
   g.winner = -1;
   g.server = server;
@@ -1290,8 +1301,9 @@ function touch(k: number, kind: 'pop' | 'set' | 'smash', o: Touch): boolean {
       }
     } else {
       spin = aimAway(k, P);
-      speed = Math.random() < 0.1 ? DINK : rand(AI.smash[0], AI.smash[1]);
-      err = rand(AI.err[0], AI.err[1]) + o.stretch * 0.08;
+      const K = pro(k) ? PRO : AI;
+      speed = Math.random() < (pro(k) ? (bothBack() ? PRO.dink : 0) : 0.1) ? DINK : rand(K.smash[0], K.smash[1]);
+      err = rand(K.err[0], K.err[1]) + o.stretch * 0.08;
     }
     launchSmash(P, speed, spin, err, posOf(k));
     spinOff('smash');
@@ -1460,6 +1472,11 @@ function launchPop(P: { x: number; y: number; z: number }, tx: number, tz: numbe
   g.fly = { x: P.x, y: P.y, z: P.z, vx: ((tx - P.x) / t) * k, vy: up * k, vz: ((tz - P.z) / t) * k, spin: 0 };
 }
 
+/** One of the two across from you, in hard mode */
+const pro = (k: number) => spike.hard && spike.on && k >= 2;
+/** The two of you, both well away from the net */
+const bothBack = () => [0, 1].every((j) => Math.hypot(posOf(j)[0] - g.cx, posOf(j)[1] - g.cz) > 2.7);
+
 /** Their smash's cut: which way off the net leaves it furthest from
     whoever's defending (they get it right more often than not) */
 function aimAway(k: number, P: { x: number; z: number }): number {
@@ -1470,7 +1487,7 @@ function aimAway(k: number, P: { x: number; z: number }): number {
   uz /= ud;
   const other = 1 - teamOf(k);
   const cuts = [-AI.cut, -AI.cut / 2, 0, AI.cut / 2, AI.cut];
-  if (Math.random() < 0.35) return pick(cuts) + rand(-0.1, 0.1);
+  if (Math.random() < (pro(k) ? 0.06 : 0.35)) return pick(cuts) + rand(-0.1, 0.1);
   let best = 0;
   let bs = -Infinity;
   for (const s of cuts) {
@@ -1483,7 +1500,7 @@ function aimAway(k: number, P: { x: number; z: number }): number {
       const [px, pz] = posOf(j);
       near = Math.min(near, Math.hypot(px - x, pz - z));
     }
-    const score = near + rand(0, 0.6);
+    const score = near + rand(0, pro(k) ? 0.15 : 0.6);
     if (score > bs) {
       bs = score;
       best = s;
@@ -1533,7 +1550,7 @@ function replan() {
     // (a beat to read it; longer if they're down on the grass after a dive; and getting up to speed)
     const mate = helps(k);
     // (you: a person's beat to see it, and your stride to get going)
-    const react = you ? 0.25 : (mate ? 0.18 : rand(0.2, 0.36)) + Math.max(0, g.dive[k]);
+    const react = you ? 0.25 : (mate ? 0.18 : pro(k) ? rand(PRO.reads[0], PRO.reads[1]) : rand(0.2, 0.36)) + Math.max(0, g.dive[k]);
     const speed = you ? RUN : mate ? MATE_RUN : NPC_RUN;
     const spin = you ? 0.15 : speed / (2 * ACCEL);
     const reach = you ? 0.8 : mate ? 0.6 : 0.45;
@@ -1575,11 +1592,12 @@ function replan() {
   if (g.netHits === 0 && !coming) p = m > -0.1 ? (g.popQ >= 0 && g.popQ < 0.55 ? 0.7 : 0.985) : 0.3;
   else if (helps(k)) p = clamp(AI.mateDig[0] + AI.mateDig[1] * m, 0.1, 0.97);
   else {
-    p = clamp(AI.dig[0] + AI.dig[1] * m - AI.dig[2] * Math.max(0, run - 0.6), 0.1, 0.97);
+    const dig = pro(k) ? PRO.dig : AI.dig;
+    p = clamp(dig[0] + dig[1] * m - dig[2] * Math.max(0, run - 0.6), 0.1, 0.97);
     // your smash: mistimed, it's a gift (slow and easy to read, they're on it); timed right,
     // much harder to get to than its speed alone makes it
     const q = g.smashQ;
-    if (q >= 0 && teamOf(k) !== teamOf(g.smashBy)) p = q < 0.55 ? Math.max(p, 0.96) : q > 0.95 ? p * 0.7 : p;
+    if (q >= 0 && teamOf(k) !== teamOf(g.smashBy)) p = q < 0.55 ? Math.max(p, 0.96) : q > 0.95 ? p * (pro(k) ? PRO.sure : 0.7) : p;
   }
   const get = you || Math.random() < p;
   const t = (i + 1) * FRAME;
@@ -1593,7 +1611,7 @@ function replan() {
     t,
     T: t,
     get,
-    react: you ? 0 : rand(0.18, 0.34) + (get ? 0 : 0.25),
+    react: you ? 0 : (pro(k) ? rand(PRO.reads[0], PRO.reads[1]) : rand(0.18, 0.34)) + (get ? 0 : 0.25),
     ox: Math.cos(ma) * miss,
     oz: Math.sin(ma) * miss,
     lunged: false,
@@ -1691,6 +1709,7 @@ export function startSpikeNet(n: Net, game: number) {
   net = n;
   g.turn = 0;
   spike.together = true;
+  spike.hard = false;
   spike.placeYou = { x, z };
   g.camA = a;
   placeCamera(0, { x, z, y: g.you.y, up: 0 });
@@ -2201,6 +2220,7 @@ export function stepSpike(dt: number, you: LawnYou) {
           spike.phase = 'over';
           g.t = 0;
           spike.winner = g.winner === 0 ? 'us' : 'them';
+          if (spike.hard && g.winner === 0) spike.beat = beatHard('spike') ? 'first' : 'again';
           if (spike.on) {
             sfx('buzzer', g.cx, g.gy + 2, g.cz);
             if (g.winner === 0) sfx('cheer', g.npc[0].x, g.npc[0].y + 1.6, g.npc[0].z, 1.3);
@@ -2528,7 +2548,7 @@ function stepServe(dt: number, you: LawnYou) {
     }
     return;
   }
-  if (toss.vh < -1.4) serve(k, rand(0.55, 1), rand(-0.6, 0.6), rand(-0.5, 0.6));
+  if (toss.vh < -1.4) serve(k, pro(k) ? rand(PRO.serve[0], PRO.serve[1]) : rand(0.55, 1), (pro(k) ? 1.5 : 1) * rand(-0.6, 0.6), rand(-0.5, 0.6));
 }
 
 const ALL = [0, 1, 2, 3];

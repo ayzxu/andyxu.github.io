@@ -52,6 +52,9 @@ import {
   type FencePattern,
 } from './fencePaint';
 import { sim } from './sim';
+import { HardToggle } from './HardToggle';
+import { snowOut } from './snowy';
+import { hardVersion, isHard, setHard, subscribeHard } from './hardMode';
 import { courtNear, endMatch, match, matchInput, rematch, startMatch, subscribeMatch } from './hoopsGame';
 import { HoopsHud } from './HoopsHud';
 import { endTennis, rematchTennis, startTennis, subscribeTennis, tennis, tennisCourtNear, tennisInput } from './tennisGame';
@@ -146,7 +149,7 @@ import { TechPanel } from './TechPanel';
 import { promptsOf } from './prompts';
 import { CursorFree } from './CursorFree';
 import { BOTTOM_COLOURS, BUILD_LABEL, DEFAULT_CLOSET, FITS, HAIR_COLOURS, HAIR_LABEL, SKIN_TONES, TOP_COLOURS, fitsFor, loadCloset, saveCloset, type Build, type Closet, type Fit, type Hair, type Swatch } from './closet';
-import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, STEPS, subscribeGuide } from './guide';
+import { endGuide, guide, guideSeen, pauseGuide, resetGuide, startGuide, stepAt, STEPS, subscribeGuide } from './guide';
 import { GuideCard } from './GuideCard';
 import { CAR_BLURB, isCarBody } from './sportsCars';
 import { carSpot, fits } from './carPark';
@@ -618,8 +621,16 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     [],
   );
   const [nearCourt, setNearCourt] = useState<NearCourt>(null);
+  // whether there's snow to throw: a click's a snowball, or a punch
+  const [snowy, setSnowy] = useState(false);
+  useEffect(() => {
+    const id = window.setInterval(() => setSnowy(snowOut()), 400);
+    return () => window.clearInterval(id);
+  }, []);
   /** where you'd be in line for a game with whoever's here: the court you're by, or the chess table */
   const courtHere: Court | null = nearCourt ?? (nearChess ? 'chess' : null);
+  useSyncExternalStore(subscribeHard, hardVersion);
+  const hardHere = !!courtHere && isHard(courtHere);
   const hooping = useSyncExternalStore(subscribeMatch, () => match.on);
   const playingTennis = useSyncExternalStore(subscribeTennis, () => tennis.on);
   const toppling = useSyncExternalStore(subscribeTopple, () => topple.on);
@@ -679,7 +690,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const root = useRef<HTMLDivElement>(null);
   /** Kit's guide to the controls: on, and the move she's showing (none while she cheers) */
   const guideOn = useSyncExternalStore(subscribeGuide, () => guide.on && !guide.paused);
-  const guideMove = useSyncExternalStore(subscribeGuide, () => (guide.on && !guide.paused && guide.cheer <= 0 ? STEPS[guide.at].id : null));
+  const guideMove = useSyncExternalStore(subscribeGuide, () => (guide.on && !guide.paused && guide.cheer <= 0 ? stepAt(guide.at).id : null));
 
   /** places out beyond the campus, a group a world, once they've loaded */
   const farPlaces = useSyncExternalStore(subscribeOutskirts, outskirtPlaces);
@@ -1966,7 +1977,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         // held, F keeps throwing snowballs; in a 2-on-2 it's held for a
         // shot, and the key's repeats aren't more presses (or a swipe or a
         // shove, with F still down, would go straight up for a shot)
-        if (!e.repeat || !match.on) s.throwAsk = true;
+        // (nor's a punch: that's one a press)
+        if (!e.repeat || (!match.on && snowOut())) s.throwAsk = true;
         s.keys.add('KeyF');
         return;
       case 'KeyG':
@@ -2001,6 +2013,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
         return;
       case 'KeyX':
         if (!e.repeat && guide.on) endGuide();
+        // (by a court: how good the ones you'll play are)
+        else if (!e.repeat && courtHere && !inGame && mode === 'walk') setHard(courtHere, !isHard(courtHere));
         return;
     }
     if (!MOVE_KEYS.has(e.code)) return;
@@ -2011,7 +2025,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
   const onKeyUp = (e: React.KeyboardEvent) => player.current.keys.delete(e.code);
   const onBlur = () => player.current.keys.clear();
 
-  /* --- Clicks: into the view to lock the pointer (then a click throws);
+  /* --- Clicks: into the view to lock the pointer (then a click throws, a snowball or a punch);
      on touch, or where the pointer can't be locked, drag to look ---------- */
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
@@ -2180,10 +2194,10 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
             nearCar && race === 'off' && !inGame ? 'E take the car' : nearWheel && race === 'off' && !inGame && !toppling ? 'E ride the Ferris wheel' : '',
             nearPark && !nearCar && race === 'off' && !inGame ? 'E get on a skateboard' : '',
             jetOn && !inGame ? 'Shift in the air to glide' : '',
-            inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}${hasLine(nearCourt) ? ` · N got next` : ''}` : '',
+            inGame ? 'B leave the game' : nearCourt && race === 'off' ? `B play ${COURT_NAME[nearCourt]}${hardHere ? ' on hard' : ''} · X hard mode ${hardHere ? 'off' : 'on'}${hasLine(nearCourt) ? ` · N got next` : ''}` : '',
             nearField && kicking === 'off' && race === 'off' && !inGame ? 'K kick a field goal' : '',
             nearTrack && !toppling && race === 'off' && !inGame ? `${keyLabel(TOPPLE_KEY)} run Tartan Topple` : '',
-            nearChess && !inGame ? `C play chess${!nearCourt && hasLine('chess') ? ' · N got next' : ''}` : '',
+            nearChess && !inGame ? `C play chess${!nearCourt ? `${hardHere ? ' on hard' : ''} · X hard mode ${hardHere ? 'off' : 'on'}${hasLine('chess') ? ' · N got next' : ''}` : ''}` : '',
             loose,
             helpKey,
             esc,
@@ -2336,6 +2350,8 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       {cap('KeyN')}
     </button>
   );
+  /** how good they are, for the court you're by */
+  const hardButton = mode === 'walk' && race === 'off' && !inGame && !toppling && courtHere && <HardToggle key="hard" game={courtHere} short={touch} cap={cap('KeyX')} />;
   const chessButton = mode === 'walk' && nearChess && (
     <button type="button" className="mac-button" onClick={playChess}>
       Play chess
@@ -2485,7 +2501,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
     </>
   );
   // (these stay out of the menu)
-  const here = (touch ? [boardButton, launchButton, paintButton, !onFerris && wheelButton, !inGame && gameButton, nextButton, chessButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton] : [launchButton, paintButton, takeCarButton, wheelButton, boardButton, gameButton, nextButton, chessButton, kickButton, toppleButton, race !== 'off' && raceButton, mode === 'fly' && flyButton])
+  const here = (touch ? [boardButton, launchButton, paintButton, !onFerris && wheelButton, !inGame && gameButton, nextButton, chessButton, hardButton, kicking === 'off' && kickButton, !toppling && toppleButton, mode === 'fly' && flyButton] : [launchButton, paintButton, takeCarButton, wheelButton, boardButton, gameButton, nextButton, chessButton, hardButton, kickButton, toppleButton, race !== 'off' && raceButton, mode === 'fly' && flyButton])
     .filter(Boolean)
     .map((b, i) => <Fragment key={i}>{b}</Fragment>);
   const helpButton = (
@@ -2529,7 +2545,7 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
       aria-roledescription="3D campus"
       aria-label={
         mode === 'walk'
-          ? 'Carnegie Mellon campus. Click to look around with the mouse; Tab gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F to throw a snowball (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block; by a soccer goal it starts a penalty shootout: the arrow keys aim, Space runs up, and Space again in the green shoots), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, Y to swap your ride for the next, M for the map, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, ` to switch the look between 1984 and today, I to mute. H opens the controls page with every key; O puts the view in full screen.'
+          ? `Carnegie Mellon campus. Click to look around with the mouse; Tab gives the cursor back. Run with W A S D or the arrow keys, hold Shift to sprint, Space to jump (hold it and swap between A and D in the air to bunny hop, faster with every hop), F or a click to ${snowy ? 'throw a snowball' : 'punch: three quick ones end in a kick'} (by a basketball court, B starts a 2-on-2: hold F and let go in the green to shoot, Q to pass, F on defence to steal, Space to block; by a soccer goal it starts a penalty shootout: the arrow keys aim, Space runs up, and Space again in the green shoots), E to ride (or, beside a car on the road, to take it), J for the jetpack (in the air with it on, Shift opens its wings to glide: look down to dive, up to climb, Space to boost), G for the garage, Y to swap your ride for the next, M for the map, U for the closet (your clothes, hair and colours), V to switch between the view from behind and first person, P for photo mode, \` to switch the look between 1984 and today, I to mute. H opens the controls page with every key; O puts the view in full screen.`
           : mode === 'ride'
             ? `Carnegie Mellon campus, ${inCar ? 'driving a car you took' : 'riding'}. W to go, S to brake, A and D to steer; hold Shift while steering to drift and let go to boost.${sporty ? ' Hold N for the turbo.' : ''} E to ${inCar ? 'get out' : 'get off'}. H for the controls, O for full screen.`
             : 'Carnegie Mellon campus, flyover. Move the mouse to turn and climb; scroll to come closer. H for the controls, O for full screen.'
@@ -3501,16 +3517,18 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     <button type="button" className="mac-button campus-pad-main" aria-label={wheelPhase === 'call' ? 'Walk away' : 'Get off the wheel'} onClick={getOffWheel}>
                       Exit
                     </button>
-                    <button
-                      type="button"
-                      className="mac-button"
-                      onPointerDown={(e) => {
-                        e.preventDefault();
-                        player.current.throwAsk = true;
-                      }}
-                    >
-                      Throw
-                    </button>
+                    {snowy && (
+                      <button
+                        type="button"
+                        className="mac-button"
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          player.current.throwAsk = true;
+                        }}
+                      >
+                        Throw
+                      </button>
+                    )}
                   </>
                 ) : playingTennis ? (
                   <>
@@ -3651,13 +3669,13 @@ export default function CampusWindow({ onOpenWindow }: { onOpenWindow?: (id: Win
                     </button>
                     <button
                       type="button"
-                      className={`mac-button${wants('Throw')}`}
+                      className={`mac-button${wants(snowy ? 'Throw' : 'Punch')}`}
                       onPointerDown={(e) => {
                         e.preventDefault();
                         player.current.throwAsk = true;
                       }}
                     >
-                      Throw
+                      {snowy ? 'Throw' : 'Punch'}
                     </button>
                     {jetOn && (
                       <button

@@ -44,7 +44,7 @@
    VolleyHud.tsx the score. Plain numbers, no THREE, so it all runs in the
    tests. */
 
-import { Act, people, SHIRTS, type Person } from './crowdSim';
+import { Act, cryOut, knockPerson, people, SHIRTS, type Person } from './crowdSim';
 import { groundAt } from './world';
 import { pitchLocal, pitchWorld } from './pitches';
 import { inPatch, lawnCourts, VOLLEY, volleyNetAt, type LawnCourt } from './lawn';
@@ -53,8 +53,9 @@ import { isSeat, within } from './duelProtocol';
 import { SPIKE_AIR, SPIKE_HIT } from './lawnBody';
 import { openTo, smooth01, turnBody, type Turning } from './volleyBits';
 import { free, holdAt, LIFE_T, player, setMove, yawTo, type Move } from './fieldPlay';
+import { beatHard, isHard } from './hardMode';
 import { LAWN_END, LAWN_LEAD } from './lawnMoves';
-import { SPRAWL_REACH, SPRAWL_RUN } from './sprawl';
+import { FLOORED, SPRAWL_REACH, SPRAWL_RUN } from './sprawl';
 import { arena, leaveArena, setPose, touchYou, type ArenaPose } from './arena';
 import { SoftBall } from './softBall';
 import { GIVE, SOONEST, arrive, goWith, legsOnly, onBall, whenToMeet, type Hold, type Off } from './volleyTouch';
@@ -397,6 +398,10 @@ type Skill = {
 const MATE: Skill = { pass: 0.32, shank: 0.02, set: 0.18, badSet: 0.02, miss: 0.06, spike: [15, 18.5], dig: [0.9, 0.06, 0.3], fault: 0.05, block: 0.15, tip: 0.1, leave: 0.95, stuff: [0.35, 0.55], dive: 0.85, leap: 0.25 };
 /** the two across the net when you play: beatable */
 const THEM: Skill = { pass: 0.6, shank: 0.07, set: 0.35, badSet: 0.06, miss: 0.09, spike: [14.5, 18.5], dig: [1.5, 0.06, 0.35], fault: 0.08, block: 0.4, tip: 0.15, leave: 0.88, stuff: [0.3, 0.58], dive: 0.45, leap: 0.35 };
+/** and in hard mode (hardMode.ts): they pass to where it's wanted, set it on the hitter's hand, get a hand to
+    most of what isn't hit well, and there's nearly always somebody up in front of you. (A hammered spike,
+    a tip in behind the block, a ball off the edge of their hands, and a long rally still get the better of them) */
+const PRO: Skill = { pass: 0.24, shank: 0.012, set: 0.13, badSet: 0.006, miss: 0.035, spike: [18.5, 23], dig: [1.95, 0.05, 0.7], fault: 0.03, block: 0.95, tip: 0.2, leave: 0.98, stuff: [0.5, 0.42], dive: 0.95, leap: 0.65 };
 /** the four on their own: a fair pickup game */
 const PICKUP: Skill = { pass: 0.5, shank: 0.06, set: 0.3, badSet: 0.05, miss: 0.12, spike: [13, 17], dig: [0.95, 0.06, 0.25], fault: 0.07, block: 0.35, tip: 0.15, leave: 0.9, stuff: [0.3, 0.55], dive: 0.7, leap: 0.3 };
 
@@ -455,10 +460,11 @@ const FLINGS = 0.08;
     how long (real seconds), and how much less often it's dug or stuffed */
 const PERFECT = 0.9;
 const SLAM_SPEED = 30;
-const SLAM_BOUNCE = 0.82;
-const SLAM_UP = 10.6;
-/** how much of its speed over the ground it keeps off that bounce (it goes straight up, not away) */
-const SLAM_CARRY = 0.03;
+const SLAM_BOUNCE = 0.64;
+const SLAM_UP = 9;
+/** how much of its speed over the ground it keeps off that bounce: as much as of
+    its fall, so it's off the grass at about the slant it came down on, and away */
+const SLAM_CARRY = 0.62;
 /** straight down, just the other side of the net: how clear of the tape it
     goes (m). Hit this hard, from this high, it's as good as a straight line
     from your hand to the grass */
@@ -505,6 +511,9 @@ type Volley = {
   them: string;
   placeYou: { x: number; z: number } | null;
   /** with other people (volleyNet.ts) */
+  /** the two across from you know what they're doing (hardMode.ts), and that's you having beaten them (for the first time?) */
+  hard: boolean;
+  beat: 'first' | 'again' | null;
   together: boolean;
   /** where the ball will come down (or be best met) and whose it is: a
       ring on the grass (y: the grass there) that tightens as `t` (seconds
@@ -547,6 +556,8 @@ export const volley: Volley = {
   mate: '',
   them: '',
   placeYou: null,
+  hard: false,
+  beat: null,
   together: false,
   cue: null,
   prompt: '',
@@ -560,7 +571,7 @@ export const volley: Volley = {
 };
 
 /** Counts, for the tests (and curiosity) */
-export const volleyStats = { touches: 0, points: 0, rallies: 0, spikes: 0, kills: 0, blocks: 0, aces: 0, faults: 0, yourTouches: 0, yourSpikes: 0, autos: 0, dives: 0, slams: 0 };
+export const volleyStats = { touches: 0, points: 0, rallies: 0, spikes: 0, kills: 0, blocks: 0, aces: 0, faults: 0, yourTouches: 0, yourSpikes: 0, autos: 0, dives: 0, slams: 0, dunks: 0 };
 
 /** A toss for a jump serve: from where (world x, z) to where it's to be hit,
     and how long it takes to come down to there (s) */
@@ -637,6 +648,9 @@ const S = {
   diveX: 0,
   diveZ: 0,
   diveV: 0,
+  /** you're not diving but on your back: one's been hammered down at your feet. And whoever's about to be, and when (s), which way */
+  floored: false,
+  dunk: null as null | { who: number; in: number; du: number; dv: number; hard: boolean },
   /** how long it was from going to getting there (s) */
   diveT: 0,
   /** a hammered spike's slow motion: real seconds since it was struck (−1: none); and how slow it's to be (−1: it's on its way back) */
@@ -701,6 +715,8 @@ const S = {
   cueFrom: 0,
   camFov: 0,
   sinceCheck: 0,
+  /** hard mode: what they make of you, going up to hit one (since when, whether they're right, and where they think it's going) */
+  read: null as { t: number; right: boolean; u: number; v: number; set: boolean } | null,
   /** your hands up at the net this frame */
   youBlock: false,
   /** between points: who has the ball in their hands (a slot, −1 nobody),
@@ -797,6 +813,7 @@ export function startVolleyNet(n: VolleyNet, g: number, game: number) {
   called();
   dressed();
   volley.together = true;
+  volley.hard = false;
   const [sx, sz] = toWorld(-5.4, S.slots[k].lane * 2);
   volley.placeYou = { x: sx, z: sz };
   volleyMatch(game);
@@ -1103,7 +1120,9 @@ function grade(text: string, tone: 'good' | 'info' | 'bad') {
   changed();
 }
 
-const skillOf = (i: number): Skill => (!volley.on ? PICKUP : S.slots[i].team === 0 ? MATE : THEM);
+const skillOf = (i: number): Skill => (!volley.on ? PICKUP : S.slots[i].team === 0 ? MATE : volley.hard ? PRO : THEM);
+/** One of the two across from you, in hard mode */
+const pro = (i: number) => volley.on && volley.hard && S.slots[i].team === 1;
 const partner = (i: number) => (i < 2 ? 1 - i : 5 - i);
 /** (one of the two across the net by their own name, not the pair's) */
 const nameOf = (i: number) => (i === S.you ? 'you' : S.slots[i].team === 0 ? volley.mate : volley.them.split(' & ')[i - 2] ?? volley.them);
@@ -1257,6 +1276,8 @@ export function startVolley(x: number, z: number, as = -1) {
   S.camSnap = true;
   S.myT = 9;
   S.dive = 0;
+  S.floored = false;
+  S.dunk = null;
   S.diveTo.at = -1;
   volley.down = false;
   endSlam();
@@ -1307,6 +1328,8 @@ export function endVolley() {
   volley.pull.vx = volley.pull.vz = 0;
   volley.lead.vx = volley.lead.vz = 0;
   S.dive = 0;
+  S.floored = false;
+  S.dunk = null;
   S.ran = 0;
   S.diveTo.at = -1;
   volley.down = false;
@@ -1328,6 +1351,9 @@ export function rematchVolley() {
 }
 
 function newMatch(serveTeam: Team) {
+  // (as you've asked for it; with other people, everyone's the same)
+  volley.hard = volley.on && !net && isHard('volley');
+  volley.beat = null;
   S.score = [0, 0];
   S.winner = -1;
   S.serveTeam = serveTeam;
@@ -1545,6 +1571,10 @@ export function stepVolley(dt: number, you: LawnYou) {
     // down after a dive: no legs under you, and nothing you press counts, till you're up
     S.dive = Math.max(0, S.dive - dt);
     const down = S.dive > 0;
+    if (!down && S.floored) {
+      S.floored = false;
+      if (arena.pose === 'floored') setPose('none');
+    }
     if (down !== volley.down) {
       volley.down = down;
       changed();
@@ -1600,8 +1630,8 @@ export function stepVolley(dt: number, you: LawnYou) {
       S.youBlock = S.atNet && !!S.press && !(arena.pose === 'spike' && S.myT < SWUNG);
       stepFlight(dt);
       if (volley.phase !== 'rally') {
-        // (down: nobody stops dead for it)
-        stepBetween(dt);
+        // (down: nobody stops dead for it. The ball's been moved on already this frame)
+        stepBetween(dt, true);
         break;
       }
       if (f.gen !== S.planGen) replan();
@@ -1618,6 +1648,7 @@ export function stepVolley(dt: number, you: LawnYou) {
           volley.phase = 'over';
           S.t = 0;
           volley.winner = S.winner === 0 ? 'us' : 'them';
+          if (volley.hard && S.winner === 0) volley.beat = beatHard('volley') ? 'first' : 'again';
           const b = volley.ball!;
           sfx('buzzer', b.x, b.y + 2, b.z);
           sfx('cheer', b.x, b.y + 2, b.z, 1.3);
@@ -1646,6 +1677,7 @@ export function stepVolley(dt: number, you: LawnYou) {
       break;
   }
 
+  stepDunk(dt);
   if (net) for (let i = 0; i < 4; i++) if (elsewhere(i)) stepElsewhere(i, dt);
   for (const [i, sl] of S.slots.entries()) if (sl.w && !elsewhere(i)) {
     settle(sl.w);
@@ -1917,6 +1949,9 @@ function unbothered(w: Person, dt: number) {
   w.play!.t += dt;
   w.met = true;
   if (w.react === Act.Wave) w.react = Act.None;
+  // (dunked on: not down as long as somebody who's been run over, and straight back into it once they're up)
+  if (w.react === Act.Down) w.reactT += dt * 1.6;
+  else if (w.react === Act.Shake || w.react === Act.Flee) w.react = Act.None;
 }
 
 /** Pleased with it: arms up and a hop, a fist, or a few claps */
@@ -2091,7 +2126,7 @@ function stepServe(dt: number, you: LawnYou) {
   if (toss.vh < 0.25) {
     struck(w, 'palm', b.x, b.y, b.z, b.r, -1, b);
     const K = skillOf(i);
-    const q = rand(0.55, 1);
+    const q = pro(i) ? rand(0.82, 1) : rand(0.55, 1);
     const fault = Math.random() < K.fault ? pick(['net', 'long'] as const) : null;
     serveFrom(i, q, rand(-1, 1), rand(-0.6, 1), false, fault);
   }
@@ -2186,7 +2221,7 @@ function leapServe(dt: number, i: number) {
   struck(w, 'palm', px, py, pz, R, -1, b);
   const K = skillOf(i);
   const fault = Math.random() < K.fault * 1.7 ? pick(['net', 'long'] as const) : null;
-  serveFrom(i, rand(0.35, 1), rand(-1, 1), rand(-0.4, 1), true, fault);
+  serveFrom(i, pro(i) ? rand(0.7, 1) : rand(0.35, 1), rand(-1, 1), rand(-0.4, 1), true, fault);
 }
 
 /** Your high toss: run up under it, jump, and hit it as you would a set */
@@ -2359,7 +2394,7 @@ function yourServe(dt: number, you: LawnYou) {
  * serving next they turn and toss it, underarm (over the net if it has to
  * go), to whoever is; the others, after a moment, jog back to their places.
  */
-function stepBetween(dt: number) {
+function stepBetween(dt: number, flown = false) {
   const b = volley.ball!;
   b.held = 'script';
   for (const [i, sl] of S.slots.entries()) {
@@ -2389,8 +2424,9 @@ function stepBetween(dt: number) {
   if (S.lob.on) stepLob(dt);
   else if (S.hold >= 0) stepHolding(dt);
   else {
+    const f = S.f!;
     // loose: rolling to a stop, till someone's got it
-    stepFlight(dt);
+    if (!flown) stepFlight(dt);
     // (with others on it, nobody's sent for it: it's thrown back in)
     if (net) {
       if (S.t > 1.1 && (lobbable(S.server) || S.t > 3)) lobTo(S.server);
@@ -2399,7 +2435,9 @@ function stepBetween(dt: number) {
     if (S.fetch < 0 && S.t > 0.25) S.fetch = fetcher();
     if (S.fetch >= 0) fetching(dt);
     // (nobody could get to it: it's thrown back in from where it lies)
-    if (S.hold < 0 && !S.lob.on && S.t > 5 && lobbable(S.server)) {
+    // (or it's gone a long way: it's thrown back in, sooner)
+    const gone = Math.abs(f.u) > HU + 4 || Math.abs(f.v) > HV + 4;
+    if (S.hold < 0 && !S.lob.on && S.t > (gone ? 2.2 : 5) && lobbable(S.server)) {
       if (S.fetch >= 0) setMove(S.slots[S.fetch].w!, 'ready');
       S.fetch = -1;
       lobTo(S.server);
@@ -2727,6 +2765,8 @@ function drawBall(dt: number) {
   b.x += S.bend.x;
   b.y += S.bend.y;
   b.z += S.bend.z;
+  // (still catching up with itself as it gets to the grass: not down into it)
+  if (S.f && !S.f.live) b.y = Math.max(b.y, groundAt(b.x, b.z) + b.r);
   stepSpin(dt);
   // pressed flat as it's struck, and out again; drawn out along its way while it's hammered
   const q = (b.squash ??= { k: 0, x: 0, y: 1, z: 0 });
@@ -3116,6 +3156,7 @@ function landed() {
   const inside = Math.abs(f.u) <= HU + R && Math.abs(f.v) <= HV + R;
   if (inside) {
     const half: Team = f.u < 0 ? 0 : 1;
+    if (S.lastTeam !== half) dunkOn(half);
     const won = other(half);
     let why = 'In!';
     if (S.lastTeam === won) {
@@ -3135,6 +3176,73 @@ function landed() {
     } else why = f.netted ? 'Into the net' : f.kind === 'serve' ? 'Serve into the net' : 'Dropped';
     pointTo(won, why);
   } else pointTo(other(S.lastTeam), f.kind === 'serve' ? 'Serve out' : 'Out');
+}
+
+/** How near its way one's to go by to floor them (m on from where it hits, and either side): hammered; or
+    only hit hard (at least this fast, m/s), and right at their feet */
+const DUNKED = { on: 4.6, off: 2.3 };
+const AT_FEET = { on: 1.7, off: 0.9 };
+const AT_FEET_SPEED = 17.5;
+
+/**
+ * It's gone down untouched on `half`, hard: whoever it's come up past the
+ * nose of goes over backwards. The nearest of them to the way it's going, a
+ * moment on, as it gets to them. (With other people in it, everyone's page
+ * works out the same.)
+ */
+function dunkOn(half: Team) {
+  const f = S.f!;
+  if ((f.kind !== 'spike' && f.kind !== 'block') || (!f.slam && f.speed < AT_FEET_SPEED)) return;
+  const near = f.slam ? DUNKED : AT_FEET;
+  const sp = Math.hypot(f.vu, f.vv) || 1;
+  const [wu, wv] = [f.vu / sp, f.vv / sp];
+  let who = -1;
+  let best = Infinity;
+  for (const i of half === 0 ? [0, 1] : [2, 3]) {
+    const w = S.slots[i].w;
+    if (i === S.you ? S.dive > 0 : !w || knocked(w) || sprawled(w)) continue;
+    const [u, v] = i === S.you ? [S.yu, S.yv] : posOf(i);
+    const on = (u - f.u) * wu + (v - f.v) * wv;
+    const off = Math.abs((u - f.u) * wv - (v - f.v) * wu);
+    if (on < -0.7 || on > near.on || off > near.off || on + off >= best) continue;
+    best = on + off;
+    who = i;
+  }
+  if (who < 0) return;
+  S.dunk = { who, in: 0.03 + Math.max(0, best) / Math.max(6, sp), du: wu, dv: wv, hard: f.slam };
+}
+
+/** The moment it gets to them */
+function stepDunk(dt: number) {
+  const d = S.dunk;
+  if (!d || (d.in -= dt) > 0) return;
+  S.dunk = null;
+  const [x, z] = velXZ(d.du, d.dv);
+  volleyStats.dunks++;
+  if (d.who === S.you) {
+    if (!volley.on || S.dive > 0) return;
+    // (down, and nothing you press counts till you're up: as a dive has it)
+    S.dive = FLOORED;
+    S.diveTo.at = -1;
+    S.press = null;
+    S.diveX = x;
+    S.diveZ = z;
+    S.floored = true;
+    setPose('floored');
+    arena.shake = Math.max(arena.shake, 0.8);
+    say(pick(['Dunked on!', 'Put on your back!']), 'bad');
+    return;
+  }
+  const w = S.slots[d.who].w;
+  if (!w || knocked(w)) return;
+  S.slots[d.who].plan = null;
+  setMove(w, 'none');
+  knockPerson(w, x * 4.6, z * 4.6, true);
+  // (straight over backwards, not spun round)
+  w.vy = 2;
+  w.spinRate *= 0.2;
+  cryOut(w, 9);
+  if (d.hard && d.who > 1) say(pick(['Dunked on them!', 'Posterized!', 'Put them on the grass!']), 'good');
 }
 
 /** This many times over the net and it's a rally to talk about */
@@ -3282,8 +3390,11 @@ function tryBlock(bl: Hands): boolean {
   const roll = Math.random();
   if (roll < stuff) {
     const mine = bl.i === S.you;
-    // (yours goes straight down, hard: the roof)
-    send(a * (mine ? rand(0.8, 1.9) : rand(0.7, 2.6)), clamp(f.v + rand(-1.2, 1.2), -HV, HV), R, { T: mine ? rand(0.15, 0.19) : rand(0.35, 0.5), clear: 0.02 });
+    // (yours goes down hard, the roof: out from the net as well as down, and on
+    // along it the way it was going, so that's how it comes up off the grass too)
+    const T = mine ? rand(0.18, 0.23) : rand(0.35, 0.5);
+    const along = clamp(f.vv, -9, 9) * T * 0.8;
+    send(a * (mine ? rand(1.7, 3) : rand(0.7, 2.6)), clamp(f.v + (mine ? along + rand(-0.7, 0.7) : rand(-1.2, 1.2)), -HV, HV), R, { T, clear: 0.02 });
     // (straight down at them: as hard to dig as a spike)
     f.speed = Math.max(f.speed, 14);
     if (mine) {
@@ -3444,7 +3555,7 @@ function replan() {
   const choose = (i: number): Choice => {
     const [pu, pv] = posOf(i);
     const youAre = i === S.you;
-    const speed = youAre ? RUN : NPC_RUN;
+    const speed = youAre ? RUN : pro(i) ? PRO_RUN : NPC_RUN;
     const reach = youAre ? REACH * 0.8 : NPC_REACH;
     const acc = youAre ? 60 : BURST;
     if (n === 1) return { i, kind: 'pass', r: meet(pu, pv, speed, reach, s, ...PASS_H, 99, acc), win: PASS_H, net: 99 };
@@ -3501,11 +3612,13 @@ function replan() {
     if (n === 1 && goingOut && Math.random() < K.leave) kind = 'leave';
     let miss = !c.r.ok;
     // a first ball they'll only just not get to: they dive for it (it's not a leave)
-    const dive = miss && kind === 'pass' && c.r.short < DIVE && Math.random() < K.dive;
+    let dive = miss && kind === 'pass' && c.r.short < DIVE && Math.random() < K.dive;
     if (dive) miss = false;
     if (kind === 'pass' && hard) {
-      const p = f.kind === 'block' ? 0.3 : clamp(K.dig[0] - (f.speed - 10) * K.dig[1], K.dig[2], 0.95) * (f.slam ? SLAM_DIG : 1);
+      const p = f.kind === 'block' ? 0.3 : clamp(K.dig[0] - (f.speed - 10) * K.dig[1], K.dig[2], 0.95) * (f.slam ? (pro(who) ? PRO_SLAM : SLAM_DIG) : 1);
       if (Math.random() > p) miss = true;
+      // (hammered, and too quick for them: caught standing there, and about to be put on their back)
+      if (miss && f.slam) dive = false;
     }
     const [su, sv] = standFor(who, kind === 'leave' ? 'pass' : kind, k);
     if (dive) {
@@ -3531,7 +3644,7 @@ function replan() {
     const def = other(team);
     const d = side(def);
     if (n === 2) {
-      const skill = volley.on ? (def === 0 ? MATE : THEM) : PICKUP;
+      const skill = skillOf(across[0]);
       S.upNet = -1;
       if (Math.random() < skill.block) {
         let bd = Infinity;
@@ -3551,10 +3664,11 @@ function replan() {
     } else {
       const bi = S.upNet;
       if (bi >= 0) {
-        S.slots[bi].plan = { kind: 'block', at, u: d * 0.4, v, h, su: d * 0.36, sv: clamp(v + rand(-0.3, 0.3), -HV, HV), miss: false, dive: false, jumped: false, done: false };
+        S.slots[bi].plan = { kind: 'block', at, u: d * 0.4, v, h, su: d * 0.36, sv: clamp(v + (pro(bi) ? 0.3 : 1) * rand(-0.3, 0.3), -HV, HV), miss: false, dive: false, jumped: false, done: false };
         // the other one digs: back, toward the open side
         S.slots[partner(bi)].spot = [d * 5.6, clamp(-v * 0.5, -2.5, 2.5)];
       }
+      if (def === 1 && volley.on && volley.hard) readHit(across, u, v);
     }
   }
 }
@@ -3619,6 +3733,64 @@ function setCue(u: number, v: number, at: number, who: Who) {
 
 /* --- The players at it -------------------------------------------------------------------------- */
 
+/** Where the two of them wait for what's hit at them from (u, v): split either side of the way it's most
+    likely to come, and back as far as a ball hit from there at the net can be got down to */
+function readHit(across: number[], u: number, v: number) {
+  const d = side(1);
+  const up = S.upNet;
+  const back = across.filter((j) => j !== up);
+  if (back.length === 1) {
+    // (the one behind a block: the way it leaves open, across the court from where it's hit)
+    S.slots[back[0]].spot = [d * 5.4, clamp(-v * 0.75, -2.6, 2.6)];
+    return;
+  }
+  for (const j of back) S.slots[j].spot = [d * (5 + 0.12 * Math.abs(u)), clamp(S.slots[j].lane * 1.9 - v * 0.35, -3.2, 3.2)];
+}
+/**
+ * You're up to hit one, and they're watching you do it: whichever of them's
+ * nearer to where you look like putting it is on the way there, if they've read it (more
+ * often than not). Change your mind in the air and it's the wrong way.
+ */
+function readYou() {
+  const me = S.me;
+  const c = volley.cue;
+  if (!me?.airborne || S.dive > 0 || S.cueKind !== 'spike' || !c || c.who !== 'you') {
+    S.read = null;
+    return;
+  }
+  // (from how you're going up, a beat in: not the moment you leave the ground)
+  if (!S.read) S.read = { t: S.clock, right: Math.random() < PRO_READS, u: 0, v: 0, set: false };
+  const r = S.read;
+  if (S.clock - r.t < PRO_SEES) return;
+  if (!r.set) {
+    r.set = true;
+    const across = r.right ? me.aimX : -me.aimX;
+    r.u = clamp(4.5 + me.aimY * 2.8, 2.4, 7);
+    r.v = clamp(across * 3.3, -3.4, 3.4);
+  }
+  let best = -1;
+  let bd = Infinity;
+  for (const j of [2, 3]) {
+    if (j === S.upNet) continue;
+    const [u, v] = posOf(j);
+    const d = Math.hypot(u - r.u, v - r.v);
+    if (d < bd) {
+      bd = d;
+      best = j;
+    }
+  }
+  if (best < 0) return;
+  const [u, v] = posOf(best);
+  // (toward it, not onto it: there's still what you do)
+  S.slots[best].spot = [u + (r.u - u) * 0.8, v + (r.v - v) * 0.8];
+}
+const PRO_READS = 0.64;
+const PRO_SEES = 0.12;
+
+/** how fast the good ones run (m/s: you go at 6.2), and how much of their chance they keep of a hammered one */
+const PRO_RUN = 6;
+const PRO_SLAM = 0.7;
+
 /** Which part of them meets the ball, for each touch */
 const ARMS_FOR: Record<Touch, TouchKind> = { pass: 'forearms', set: 'fingers', spike: 'palm', tip: 'fingers', over: 'forearms', serve: 'palm', block: 'palm' };
 
@@ -3668,6 +3840,7 @@ function wall(w: Person, team: Team, hv: number) {
 
 function stepNpcs(dt: number) {
   const f = S.f!;
+  if (volley.hard) readYou();
   for (const [i, sl] of S.slots.entries()) {
     const w = sl.w;
     if (!w || i === S.you || elsewhere(i)) continue;
@@ -3720,7 +3893,7 @@ function stepNpcs(dt: number) {
           if (Math.hypot(mu - p.u, mv - p.v) > 0.8) look = toWorld(mu, mv);
         }
       }
-      walkTo(i, p.su, p.sv, p.miss ? 2.4 : NPC_RUN, dt, BURST, look);
+      walkTo(i, p.su, p.sv, p.miss ? 2.4 : pro(i) ? PRO_RUN : NPC_RUN, dt, BURST, look);
     }
     if (p.kind === 'spike' && !p.jumped && left <= TAKEOFF) {
       p.jumped = true;
@@ -3794,12 +3967,13 @@ function defenders(team: Team): [number, number][] {
 function openSpot(team: Team, deep = false): [number, number] {
   const a = -side(team);
   const ds = defenders(team);
+  const good = volley.on && volley.hard && team === 1;
   let best: [number, number] = [a * 6, 0];
   let bs = -Infinity;
   for (const u of deep ? [4.6, 6, 7.2] : [2.4, 4.5, 6.5, 7.2])
     for (const v of [-3.2, -1.6, 0, 1.6, 3.2]) {
       const near = Math.min(...ds.map(([du, dv]) => Math.hypot(a * u - du, v - dv)));
-      const score = near + Math.random() * 1.2;
+      const score = near + Math.random() * (good ? 0.35 : 1.2);
       if (score > bs) {
         bs = score;
         best = [a * u, v];
@@ -4790,7 +4964,7 @@ function steepest(tv: number): { u: number; T: number } {
  * for) it's a down ball: put over firmly, not hammered. Timed just right
  * (PERFECT) it is hammered: a straight line down, just the other side of the net
  * (left or right's yours still; it's as short as it goes), a slam (hard to
- * dig, through a block, straight up off the grass), the world slowed for a
+ * dig, through a block, high off the grass and away), the world slowed for a
  * beat as your hand goes through it.
  */
 function yourSpike(you: LawnYou, rel: number, stretch: number, standing = false) {
@@ -4891,6 +5065,11 @@ function yourFacing(you: LawnYou, dt: number) {
     arena.face = S.fiveYaw;
     return;
   }
+  if (S.floored) {
+    // (still facing where it came from)
+    arena.face = Math.atan2(S.diveX, S.diveZ);
+    return;
+  }
   if (S.dive > DIVE_DOWN - 0.6 && (S.diveX || S.diveZ)) {
     arena.face = Math.atan2(-S.diveX, -S.diveZ);
     return;
@@ -4932,7 +5111,12 @@ function updateCue(you: LawnYou) {
     c.go = mine && (S.cueKind === 'spike' ? left < 0.5 - SWING && left > 0.16 - SWING : left < 0.3 && left > -0.1);
   }
   volley.pull.vx = volley.pull.vz = 0;
-  if (S.dive > DIVE_DOWN - DIVE_SLIDE) {
+  if (S.floored) {
+    // knocked back off your feet, and no further than that takes you
+    const v = 3.4 * Math.max(0, 1 - (FLOORED - S.dive) / 0.5);
+    volley.pull.vx = S.diveX * v - you.vx;
+    volley.pull.vz = S.diveZ * v - you.vz;
+  } else if (S.dive > DIVE_DOWN - DIVE_SLIDE) {
     // diving: flung at it, and along the grass till it's run out
     const k = Math.min(1, (S.dive - (DIVE_DOWN - DIVE_SLIDE)) / DIVE_SLIDE);
     // (off your legs from however fast they had you going: that's in it, not on top of it)

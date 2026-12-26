@@ -37,6 +37,8 @@ type MoveRequest = {
   lastMove?: LastMoveInfo;
   /** the game so far, as UCI moves — lets the engine see repetitions */
   history?: string[];
+  /** hard mode: him on his best day (andyBot.ts) */
+  hard?: boolean;
 };
 type AnalyzeRequest = {
   type: 'analyze';
@@ -80,6 +82,7 @@ self.onmessage = (e: MessageEvent<WorkerRequest>) => {
     result = chooseMove(msg.fen, PROFILE, BOOK, MODEL, Math.random, {
       lastMove: msg.lastMove,
       history: msg.history,
+      hard: msg.hard,
     });
   } catch (err) {
     post({ type: 'error', id: msg.id, message: err instanceof Error ? err.message : String(err) });

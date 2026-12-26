@@ -8,8 +8,11 @@ import { floorAt, groundAt } from './world';
 /** The colour of a mark pressed into snow: its shadowed hollow */
 export const SNOW_MARK = '#7d8aa0';
 
+/** It's snowy out: snow lying, where you are (what there is to throw, or not: brawl.ts) */
+export const snowOut = () => SNOW.amount.value >= 0.3;
+
 export function onSnow(x: number, z: number, y: number): boolean {
-  if (SNOW.amount.value < 0.3) return false;
+  if (!snowOut()) return false;
   const ground = groundAt(x, z);
   return y - ground < 0.3 && floorAt(x, z).y - ground < 0.03;
 }
