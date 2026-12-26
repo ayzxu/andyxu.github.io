@@ -23,6 +23,8 @@ import type { Play } from './fieldPlay';
 import type { Busk } from './busking';
 import type { Aloft } from './wheelRiders';
 import type { Limp } from './falls';
+import type { Scrap } from './scrap';
+import { fighting } from './scrapList';
 import { anyClaimed, offTaken, onTaken, playersOnAreas } from './keepOff';
 import { cityWalks, underfoot, type CityRoute } from './cityWalks';
 import { newDog, type Dog } from './dogs';
@@ -83,7 +85,7 @@ export type Look = {
 };
 
 /** What someone's doing about you */
-export const Act = { None: 0, Dodge: 1, Stagger: 2, Flee: 3, Shake: 4, Wave: 5, Throw: 6, Knocked: 7, Down: 8, GetUp: 9 } as const;
+export const Act = { None: 0, Dodge: 1, Stagger: 2, Flee: 3, Shake: 4, Wave: 5, Throw: 6, Knocked: 7, Down: 8, GetUp: 9, /** hands up, and at you (scrap.ts) */ Fight: 10 } as const;
 export type Act = (typeof Act)[keyof typeof Act];
 
 export type Person = {
@@ -149,6 +151,8 @@ export type Person = {
   aloft?: Aloft;
   /** hit hard enough to go down, this frame: how fast by what (falls.ts lets go of them) */
   struck?: Struck | null;
+  /** been hit, and what they're doing about it (scrap.ts) */
+  scrap?: Scrap | null;
   /** rocked by a punch, while they're staggering from it: which way their head went, how hard (0 … 1), and from which way as they're stood */
   rocked?: { side: 1 | -1; hard: number; front: number } | null;
   /** a ragdoll, while they're one, and till they're up from it */
@@ -773,7 +777,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
           }
         }
         // a wave, now and then, as you pass
-        if (!w.met && d < WAVE_NEAR && w.react === Act.None) {
+        // (not in the middle of a fight, though)
+        if (!w.met && d < WAVE_NEAR && w.react === Act.None && !fighting()) {
           w.met = true;
           const facing = Math.sin(w.yaw) * -dx + Math.cos(w.yaw) * -dz > 0;
           if (facing && Math.random() < (w.kind === 'walk' ? 0.18 : 0.4)) {
@@ -792,6 +797,14 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
           if (w.reactT > 0.9) w.react = Act.None;
           break;
         case Act.Stagger:
+          // (they're not having that)
+          if (w.scrap?.angry) {
+            if (w.reactT > 0.42) {
+              w.react = Act.Fight;
+              w.reactT = 0;
+            }
+            break;
+          }
           if (w.reactT > 0.6) {
             // then: run off, shake a fist, or throw one back
             // (those standing about in a group hold their ground)
@@ -819,7 +832,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
           break;
         case Act.Down:
           w.fall = Math.min(1, w.fall + dt * 6);
-          if (w.reactT > LIE + w.seed) {
+          if (w.reactT > (w.scrap?.angry ? 1.2 : LIE) + w.seed) {
             w.react = Act.GetUp;
             w.reactT = 0;
           }
@@ -828,7 +841,8 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
           w.fall = Math.min(1, Math.max(0, 1 - w.reactT / GET_UP));
           if (w.reactT > GET_UP) {
             w.fall = 0;
-            w.react = w.kind === 'walk' && Math.random() < 0.6 ? Act.Flee : Act.Shake;
+            // (up, and back at you; or that's quite enough)
+            w.react = w.scrap?.angry ? Act.Fight : w.kind === 'walk' && (w.scrap?.beaten || Math.random() < 0.6) ? Act.Flee : Act.Shake;
             w.reactT = 0;
             w.thrown = false;
             if (w.react === Act.Flee && (px - w.x) * Math.sin(w.yaw) + (pz - w.z) * Math.cos(w.yaw) > 0) turnRound(net, w);
@@ -866,7 +880,7 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
 
     /* walking the path */
     // (sat down, they wave as they are: only the head comes round)
-    const facePlayer = w.react === Act.Shake || w.react === Act.Throw || (w.react === Act.Wave && w.kind !== 'sit');
+    const facePlayer = w.react === Act.Fight || w.react === Act.Shake || w.react === Act.Throw || (w.react === Act.Wave && w.kind !== 'sit');
     const flat = floored(w);
     if (w.kind === 'walk') {
       if (w.wait) {
@@ -951,7 +965,19 @@ export function stepCrowd(dt: number, s: PlayerState, unseen: (x: number, z: num
     const off = Math.hypot(w.ox, w.oz);
     // (not while their spot's on ground a game has taken: they wait off it)
     const held = taken && !playing.has(w) && onTaken(w.rx, w.rz, OFF_EDGE);
-    if (!flat && off > 1e-3 && !held) {
+    const scrapping = !!w.scrap && (w.react === Act.Fight || w.react === Act.Stagger);
+    if (scrapping) {
+      // (where their fight takes them, and not back where they belong till it's over)
+      const { vx, vz } = w.scrap!;
+      const nx = w.rx + w.ox + vx * dt;
+      const nz = w.rz + w.oz + vz * dt;
+      if (clearOfBuildings(nx, nz, 0.25, w.y)) {
+        w.ox += vx * dt;
+        w.oz += vz * dt;
+      }
+      // (a step into a punch, or back from one, isn't walking: that's fightBody.ts's)
+      w.gait = w.scrap!.mode === 'throw' || w.react === Act.Stagger ? 0 : Math.hypot(vx, vz);
+    } else if (!flat && off > 1e-3 && !held) {
       // (at a proper walk, easing up as they get there. A game's player
       // jogs back from far enough off that their game has stopped moving
       // them, fieldPlay's `free`; nearer than that it has them again, and

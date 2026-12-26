@@ -47,6 +47,8 @@ export type Pose = {
   twist?: number;
   side?: number;
   roll?: number;
+  /** turned further round than they're facing (scrap.ts) */
+  yaw?: number;
 };
 
 export const limb = (): Limb => ({ rx: 0, rz: 0, bend: 0, end: 0 });
@@ -104,7 +106,7 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
   out.turn = w.gaze;
   out.lean = 0;
   out.lift = 0;
-  out.bend = out.twist = out.side = out.roll = 0;
+  out.bend = out.twist = out.side = out.roll = out.yaw = 0;
   set(legL, 0, 0.03, 0.06, 0);
   set(legR, 0, -0.03, 0.06, 0);
   set(armL, 0.04, 0.08, -0.15, 0);
@@ -236,6 +238,8 @@ export function poseOf(w: Person, t: number, out: Pose, hipY = HIP[1], legs?: { 
       // caught off balance: the elbows come up and a little out, the weight
       // rocks back, and it all settles again (eased in and out of whatever
       // they were doing, not flung wide)
+      // (somebody who's been hit, and on their feet, has a body of their own for it: scrap.ts)
+      if (w.scrap) break;
       if (w.rocked && w.react === Act.Stagger) {
         // punched: the head's gone before the rest of them knows about it, the
         // shoulders after it, the arms flung up and out; and then a hand to where it hurts

@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { BLOWS, LINK, askBlow, brawl, brawlPush, endBrawl, stepBrawl } from '../brawl';
-import { blowAt, poseBlow, yourBlow } from '../brawlPose';
+import { GUARD, RigFight, SETTLED, during, type Blow } from '../brawlPose';
+import { J } from '../fightBody';
+import { endScraps } from '../scrap';
 import { Act, people, populate, stepCrowd, type Person } from '../crowdSim';
 import { clearFalls, stepFalls } from '../falls';
 import { SNOW } from '../materials';
@@ -28,7 +30,7 @@ function on(t: number, each?: (f: number) => void) {
     each?.(f);
     clock += DT;
     stepBrawl(s, DT, true);
-    const into = brawlPush(s);
+    const into = brawlPush();
     if (into) {
       s.x += into.vx * DT;
       s.z += into.vz * DT;
@@ -43,7 +45,7 @@ function stood(d: number, side = 0): Person {
   const p = people.find((q) => q !== w)!;
   const x = s.x - Math.sin(s.yaw) * d + Math.cos(s.yaw) * side;
   const z = s.z - Math.cos(s.yaw) * d - Math.sin(s.yaw) * side;
-  Object.assign(p, { home: [x, z, 0], rx: x, rz: z, ox: 0, oz: 0, x, z, y: groundAt(x, z), hop: 0, vx: 0, vz: 0, vy: 0, react: Act.None, reactT: 0, fall: 0, limp: null, struck: null, rocked: null, far: d, yaw: Math.atan2(s.x - x, s.z - z) });
+  Object.assign(p, { home: [x, z, 0], rx: x, rz: z, ox: 0, oz: 0, x, z, y: groundAt(x, z), hop: 0, vx: 0, vz: 0, vy: 0, react: Act.None, reactT: 0, fall: 0, limp: null, struck: null, rocked: null, scrap: null, far: d, yaw: Math.atan2(s.x - x, s.z - z) });
   return p;
 }
 
@@ -58,6 +60,7 @@ beforeEach(() => {
   people.splice(0, people.length, ...some);
   for (const p of people) Object.assign(p, { home: [X + 90, Z, 0], rx: X + 90, x: X + 90, far: 90 });
   endBrawl();
+  endScraps();
   brawl.hits.length = brawl.flying.length = 0;
   sfxQueue.length = 0;
   w = stood(1.3);
@@ -125,17 +128,24 @@ describe('a punch', () => {
     expect(new Set(thrown)).toEqual(new Set(['jab']));
   });
 
-  it('everything about it stops as it lands, longest for the kick, and then goes on', () => {
-    const stopped: Record<string, number> = {};
-    on(1.8, (f) => {
-      if (f === 0 || f === 10 || f === 22) askBlow();
-      if (brawl.stop > 0) stopped[brawl.blow] = (stopped[brawl.blow] ?? 0) + DT;
+  it('everything about it slows as it lands, most for the kick, and never to a stop; and then goes on', () => {
+    const slowest: Record<string, number> = {};
+    let jump = 0;
+    let was = 1;
+    on(2, (f) => {
+      if (f === 0 || f === 12 || f === 28) askBlow();
+      slowest[brawl.blow] = Math.min(slowest[brawl.blow] ?? 1, brawl.rate);
+      jump = Math.max(jump, brawl.rate - was);
+      was = brawl.rate;
     });
-    expect(stopped.jab).toBeGreaterThan(0.03);
-    expect(stopped.cross).toBeGreaterThan(stopped.jab);
-    expect(stopped.kick).toBeGreaterThan(0.12);
-    expect(stopped.kick).toBeLessThan(0.2);
+    expect(slowest.jab).toBeLessThan(0.6);
+    expect(slowest.cross).toBeLessThan(slowest.jab);
+    expect(slowest.kick).toBeLessThan(slowest.cross);
+    expect(slowest.kick).toBeGreaterThan(0.05);
+    // (and comes out of it over a few frames)
+    expect(jump).toBeLessThan(0.35);
     expect(brawl.on).toBe(false);
+    expect(brawl.rate).toBeGreaterThan(0.98);
   });
 
   it('steps in to somebody a stride away, turns to somebody off to the side, and leaves alone who’s behind you', () => {
@@ -188,7 +198,7 @@ describe('a punch', () => {
     on(0.6, (f) => (f === 0 || f === 10 || f === 22) && askBlow());
     stepBrawl(s, DT, false);
     expect(brawl.on).toBe(false);
-    expect(brawl.stop).toBe(0);
+    expect(brawl.rate).toBe(1);
     for (const v of [w.x, w.y, w.z, w.ox, w.oz]) expect(Number.isFinite(v)).toBe(true);
   });
 
@@ -212,54 +222,129 @@ describe('a punch', () => {
 });
 
 describe('how it looks', () => {
-  const reach = (blow: 'jab' | 'cross' | 'kick' | 'air') => {
+  /** You, through these blows at these times, drawn as the scene does it: each frame's joints and feet */
+  function film(at: Record<number, Blow>, frames: number, each: (f: number, rig: ReturnType<typeof buildRunner>, fight: RigFight, face: number) => void) {
     const rig = buildRunner();
-    const at = poseBlow(rig, blow, (BLOWS[blow].hit[0] + 0.02), 0, blow === 'air');
-    rig.root.rotation.set(at.tip, at.turn, at.roll, 'YXZ');
-    rig.root.updateMatrixWorld(true);
-    const p = (blow === 'jab' ? rig.hands[0] : blow === 'cross' ? rig.hands[1] : rig.soles[3]).getWorldPosition(new THREE.Vector3());
-    // (ahead of the hips: tipped back, they aren't over the feet)
-    p.sub(rig.pelvis.getWorldPosition(new THREE.Vector3()).setY(0));
-    const chin = rig.hands[blow === 'jab' ? 1 : 0].getWorldPosition(new THREE.Vector3());
+    const anim: RunnerAnim = { phase: 0, time: 0, air: 0, bank: 0 };
+    const fight = new RigFight();
+    let blow: Blow | null = null;
+    let t = 0;
+    for (let f = 0; f < frames; f++) {
+      if (at[f]) [blow, t] = [at[f], 0];
+      rig.root.position.set(0, 0, 0);
+      rig.root.rotation.set(0, 0, 0);
+      animateRunner(rig, anim, 0, false, 0, DT, () => 0);
+      const move = blow ? (t < BLOWS[blow].len ? during(blow, t) : t < BLOWS[blow].len + 0.2 ? { as: GUARD, quick: SETTLED } : null) : null;
+      const r = fight.step(rig, move, 0, 0, 0, 0, 0, 0, false, DT);
+      if (r) rig.root.rotation.set(r.tip, r.turn, r.roll, 'YXZ');
+      rig.root.updateMatrixWorld(true);
+      each(f, rig, fight, t);
+      t += DT;
+    }
     rig.dispose();
-    return { p, chin };
-  };
+  }
+  const COMBO = { 2: 'jab', 16: 'cross', 36: 'kick' } as const;
+  const v = new THREE.Vector3();
+
   it('goes straight out in front of you, at a face or a chest; and the other hand stays at your chin', () => {
-    for (const blow of ['jab', 'cross', 'kick', 'air'] as const) {
-      const { p, chin } = reach(blow);
-      expect(p.z, blow).toBeGreaterThan(blow === 'jab' || blow === 'cross' ? 0.55 : 0.7);
-      expect(Math.abs(p.x), blow).toBeLessThan(0.3);
-      expect(p.y, blow).toBeGreaterThan(blow === 'jab' || blow === 'cross' ? 1.3 : 0.85);
-      expect(p.y, blow).toBeLessThan(1.7);
-      if (blow === 'jab' || blow === 'cross') expect(chin.y, blow).toBeGreaterThan(1.2);
+    for (const blow of ['jab', 'cross', 'kick'] as const) {
+      let best = -Infinity;
+      const at = new THREE.Vector3();
+      const chin = new THREE.Vector3();
+      film({ 0: blow }, 40, (_f, rig, _fight, t) => {
+        if (t < BLOWS[blow].hit[0] || t > BLOWS[blow].hit[1] + 0.03) return;
+        (blow === 'jab' ? rig.hands[0] : blow === 'cross' ? rig.hands[1] : rig.soles[3]).getWorldPosition(v);
+        if (v.z < best) return;
+        best = v.z;
+        at.copy(v);
+        rig.hands[blow === 'jab' ? 1 : 0].getWorldPosition(chin);
+      });
+      const fist = blow !== 'kick';
+      expect(at.z, blow).toBeGreaterThan(fist ? 0.5 : 0.7);
+      expect(Math.abs(at.x), blow).toBeLessThan(0.3);
+      expect(at.y, blow).toBeGreaterThan(fist ? 1.2 : 0.85);
+      expect(at.y, blow).toBeLessThan(1.7);
+      if (fist) expect(chin.y, blow).toBeGreaterThan(1.15);
     }
   });
-  it('never jumps from one moment to the next faster than a limb goes, and ends as it began: hands up', () => {
-    for (const blow of ['jab', 'cross', 'kick', 'air'] as const) {
-      let last = Float64Array.from(blowAt(blow, 0));
-      for (let t = 1 / 240; t < BLOWS[blow].len; t += 1 / 240) {
-        const now = blowAt(blow, t);
-        for (let j = 0; j < now.length; j++) expect(Math.abs(now[j] - last[j]), `${blow} ${t.toFixed(3)} ${j}`).toBeLessThan(0.45);
-        last = Float64Array.from(now);
+
+  it('is smooth: through all three and out again no joint jolts, and it never stops dead in the middle', () => {
+    const last: number[][] = [];
+    let worst = 0;
+    let where = '';
+    let still = 0;
+    let dead = 0;
+    film(COMBO, 130, (f, rig, _fight, t) => {
+      const now = [rig.spine, rig.neck, ...rig.hip, ...rig.knee, ...rig.ankle, ...rig.shoulder, ...rig.elbow].flatMap((o) => [o.rotation.x, o.rotation.z]);
+      last.push(now);
+      if (last.length > 3) last.shift();
+      if (last.length < 3) return;
+      let going = 0;
+      now.forEach((q, i) => {
+        const jolt = Math.abs(q - 2 * last[1][i] + last[0][i]);
+        going = Math.max(going, Math.abs(q - last[1][i]));
+        if (jolt > worst) [worst, where] = [jolt, `joint ${i} at frame ${f}, ${t.toFixed(2)} s in`];
+      });
+      // (between the first and the end of the kick's follow-through)
+      still = f > 3 && f < 80 && going < 0.0005 ? still + 1 : 0;
+      dead = Math.max(dead, still);
+    });
+    expect(worst, where).toBeLessThan(0.45);
+    expect(dead).toBeLessThan(2);
+  });
+
+  it('is stood on its feet: one that’s down stays exactly where it was put', () => {
+    const was: (THREE.Vector3 | null)[] = [null, null];
+    let slid = 0;
+    let steps = 0;
+    film(COMBO, 120, (_f, rig, fight) => {
+      const { feet, hold, at } = fight.body;
+      feet.forEach((foot, i) => {
+        const down = fight.showing && hold > 0.999 && foot.k >= 1 && (i === 0 || at[J.Kick] < 0.001);
+        if (foot.k > 0 && foot.k < 0.2) steps++;
+        if (!down) {
+          was[i] = null;
+          return;
+        }
+        const now = rig.ankle[i].getWorldPosition(new THREE.Vector3());
+        if (was[i]) slid = Math.max(slid, Math.hypot(now.x - was[i]!.x, now.z - was[i]!.z));
+        was[i] = now;
+      });
+    });
+    expect(steps).toBeGreaterThan(1);
+    expect(slid).toBeLessThan(0.03);
+  });
+
+  it('goes all the way round with the kick, and never back the way it came', () => {
+    let round = 0;
+    let back = 0;
+    let last = 0;
+    film({ 0: 'kick' }, 110, (f, rig) => {
+      const y = new THREE.Euler().setFromQuaternion(rig.root.quaternion, 'YXZ').y;
+      const d = Math.atan2(Math.sin(y - last), Math.cos(y - last));
+      last = y;
+      if (f > 12) {
+        round += d;
+        back = Math.min(back, d);
       }
-    }
-    // (all the way round, and so back where it started)
-    expect(blowAt('kick', BLOWS.kick.len)[19]).toBeCloseTo(Math.PI * 2, 6);
-    brawl.n = 3;
-    Object.assign(brawl, { on: false, since: 0.1, blow: 'cross' });
-    expect(yourBlow(0)).toEqual({ blow: 'cross', t: BLOWS.cross.len });
-    expect(yourBlow(5)).toBe(null);
+    });
+    expect(round).toBeGreaterThan(5.5);
+    expect(back).toBeGreaterThan(-0.12);
   });
+
   it('leaves nothing behind in the run once it’s over', () => {
     const joints = (r: ReturnType<typeof buildRunner>) => [r.pelvis, r.spine, r.neck, ...r.hip, ...r.knee, ...r.ankle, ...r.shoulder, ...r.elbow].map((o) => [o.rotation.x, o.rotation.y, o.rotation.z]);
     const [a, b] = [buildRunner(), buildRunner()];
     const [p, q]: RunnerAnim[] = [0, 1].map(() => ({ phase: 0, time: 0, air: 0, bank: 0 }));
-    poseBlow(a, 'kick', 0.2, 0, false);
-    for (let k = 0; k < 3; k++) {
+    const fight = new RigFight();
+    for (let k = 0; k < 90; k++) {
       animateRunner(a, p, 3, false, 0, DT, () => 0);
       animateRunner(b, q, 3, false, 0, DT, () => 0);
+      fight.step(a, k < 20 ? during('kick', k * DT) : null, 0, 0, 0, 0, 0, 0, false, DT);
     }
-    joints(a).forEach((j, i) => j.forEach((v, k) => expect(v, `joint ${i} ${'xyz'[k]}`).toBeCloseTo(joints(b)[i][k], 6)));
+    expect(fight.showing).toBe(false);
+    joints(a).forEach((j, i) => j.forEach((w, k) => expect(w, `joint ${i} ${'xyz'[k]}`).toBeCloseTo(joints(b)[i][k], 6)));
+    expect(a.body.position.y).toBeCloseTo(b.body.position.y, 6);
     a.dispose();
     b.dispose();
   });

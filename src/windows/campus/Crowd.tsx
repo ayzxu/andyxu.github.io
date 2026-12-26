@@ -19,7 +19,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Act, GROUP_ROOM, palette, people, populate, stepCrowd, type Person } from './crowdSim';
 import { HumanCrowd, Joint, loadHumans, type HumanSet, type Skeleton } from './humans';
-import type { PlayerState } from './runner';
+import { TUCKED, type PlayerState } from './runner';
 import { sim, stepOf } from './sim';
 import { joinGames, PLAY_ROOM } from './fieldPlay';
 import { BUSK_ROOM, joinBuskers } from './busking';
@@ -66,6 +66,8 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 
 import { floorAt } from './world';
 import { easePose } from './poseEase';
+import { CrowdFists } from './fists';
+import { clenched, endScraps, scrapPose } from './scrap';
 import { CHEST, FORE, HIP, NECK, SHIN, SHOULDER, THIGH, UPPER, LYING, fallenTilt, finishPlayer, floorLimbs, limb, poseOf, rise, type Pose } from './crowdPose';
 
 function parts() {
@@ -186,6 +188,9 @@ export function Crowd({ player, walkers, near, still }: Props) {
       live = false;
     };
   }, []);
+  // the hands of anybody who's fighting, closed
+  const fists = useMemo(() => new CrowdFists(), []);
+  useEffect(() => () => fists.dispose(), [fists]);
   const pack = useMemo(() => new DogPack(kit.mat), [kit]);
   useEffect(() => () => pack.dispose(), [pack]);
   const about = useRef<THREE.Group>(null);
@@ -205,6 +210,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
     boardRiders();
     ready.current = true;
     return () => {
+      endScraps();
       clearFalls();
       clearStays();
       resetWalks();
@@ -343,6 +349,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
     const cleared = anyClaimed();
     if (cleared) playersOnAreas(tmp.ours);
     if (human) human.begin();
+    fists.begin();
     for (const list of EVERYONE) for (const w of list) {
       if (n >= kit.max) break;
       // (up with their car, before asking whether they're in view)
@@ -409,6 +416,16 @@ export function Crowd({ player, walkers, near, still }: Props) {
       if (!up) floorLimbs(pose, f, w.fallBack);
       // (from what they were doing into what they're doing now)
       if (!w.play && !w.busk) easePose(w, pose, dt, w.fall);
+      // (hands up, or just been hit: a body that goes about it properly)
+      if (w.scrap) {
+        const lg = tmp.legs;
+        lg.hx = sk ? sk.hip[0] : HIP[0];
+        lg.hy = sk ? sk.hip[1] : HIP[1];
+        lg.hz = sk ? sk.hip[2] : 0;
+        lg.thigh = sk ? sk.thigh : THIGH;
+        lg.shin = sk ? sk.shin : SHIN;
+        scrapPose(w, pose, dt, size, lg);
+      }
       if (!w.play && w.react === Act.Throw) {
         // (someone throwing a snowball back: where their hand is, for it to leave from)
         const a = tmp.arms;
@@ -439,7 +456,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
         const az = Math.cos(w.yaw + w.spin) * up.along * size;
         tmp.base.compose(tmp.v.set(w.x + gx + ax, w.y + w.hop + (up.lift + pose.lift * stood) * size, w.z + gz + az), tmp.q, tmp.sc.setScalar(size));
       } else {
-        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin, (w.aloft?.roll ?? w.play?.roll ?? 0) + (pose.roll ?? 0), 'YXZ');
+        tmp.e.set(fallenTilt(pose.lean, f, w.fallBack, slope), w.yaw + w.spin + (pose.yaw ?? 0), (w.aloft?.roll ?? w.play?.roll ?? 0) + (pose.roll ?? 0), 'YXZ');
         tmp.q.setFromEuler(tmp.e);
         tmp.base.compose(tmp.v.set(w.x + gx, w.y + w.hop + (pose.lift * (1 - f) + LYING * f) * size, w.z + gz), tmp.q, tmp.sc.setScalar(size));
       }
@@ -490,6 +507,11 @@ export function Crowd({ player, walkers, near, still }: Props) {
           hung(Part.ForeL + side, tmp.b, tmp.a, 0, -sk.upper, 0, l.bend, l.roll ?? 0, l.end);
           human.joint(row, Joint.ForeL + side, tmp.b, x, ay - sk.upper, az);
           joint(tmp.c, tmp.b, 0, -sk.fore, 0, -(l.wrist ?? 0), 0, 0);
+          // (closed: there's a fist drawn there instead)
+          if (w.scrap && clenched(w)) {
+            fists.put(side, tmp.c, skin);
+            tmp.c.scale(TUCKED);
+          }
           human.joint(row, Joint.HandL + side, tmp.c, x, ay - sk.upper - sk.fore, az);
           if (side === 1 && racket) put(kit.racket, held++, tmp.c, tmp.white);
           if (side === 1 && w.dog) holdLead(w.dog, tmp.c);
@@ -568,6 +590,7 @@ export function Crowd({ player, walkers, near, still }: Props) {
   return (
     <group ref={about}>
       <primitive object={pack.group} />
+      <primitive object={fists.root} />
       {shown.map((m) => (
         <primitive key={m.uuid} object={m} />
       ))}

@@ -1,6 +1,6 @@
-/* fists — your hands, closed. The figures' hands are all of a piece, fingers
-   out, and nobody punches like that: so while you've your hands up
-   (brawlPose.ts) it's these that are drawn on the ends of your arms. The back of a hand, four
+/* fists — hands, closed. The figures' hands are all of a piece, fingers
+   out, and nobody punches like that: so while anybody has their hands up
+   (brawlPose.ts, scrap.ts) it's these that are drawn on the ends of their arms. The back of a hand, four
    fingers folded over in front and back in under it, and a thumb across them. */
 
 import * as THREE from 'three';
@@ -51,6 +51,48 @@ function fistOf(palm: 1 | -1): THREE.BufferGeometry {
   const g = mergeGeometries(parts.map((p) => p.toNonIndexed()))!;
   parts.forEach((p) => p.dispose());
   return g;
+}
+
+/** Everybody else's: as many as there are people fighting */
+export class CrowdFists {
+  readonly root = new THREE.Group();
+  private readonly skin = new THREE.MeshStandardMaterial({ roughness: 0.62 });
+  private readonly sides: THREE.InstancedMesh[];
+
+  constructor(private readonly most = 12) {
+    this.sides = ([-1, 1] as const).map((palm) => {
+      const m = new THREE.InstancedMesh(fistOf(palm), this.skin, most);
+      m.frustumCulled = false;
+      m.castShadow = true;
+      m.count = 0;
+      m.setColorAt(0, new THREE.Color());
+      this.root.add(m);
+      return m;
+    });
+  }
+
+  begin() {
+    for (const m of this.sides) m.count = 0;
+  }
+
+  /** The left (0) or the right, where the hand is */
+  put(side: number, hand: THREE.Matrix4, skin: THREE.Color) {
+    const m = this.sides[side];
+    if (m.count >= this.most) return;
+    m.setMatrixAt(m.count, hand);
+    m.setColorAt(m.count, skin);
+    m.count++;
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }
+
+  dispose() {
+    this.sides.forEach((m) => {
+      m.geometry.dispose();
+      m.dispose();
+    });
+    this.skin.dispose();
+  }
 }
 
 const at = new THREE.Matrix4();

@@ -7,6 +7,7 @@ import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { BLOWS, brawl, type Hit } from './brawl';
+import { getCampusGraphics } from './graphics';
 import { Particles } from './particles';
 import type { PlayerState } from './runner';
 import { sim } from './sim';
@@ -85,8 +86,10 @@ export function BrawlFx({ player }: { player: React.RefObject<PlayerState> }) {
       root.add(star, ring);
       return { star, ring, age: 9, hit: null };
     });
-    const trails = [0, 1].map(() => new WingTrail({ n: 40, step: 0.04, life: 0.16, colour: '#ffe9c4', peak: 0.85 }));
-    return { starMap, ringMap, ringGeo, root, stars, trails, sparks: new Particles(160, 0.09, 7), puffs: new Particles(200, 0.26, -0.6), next: 0, clock: 0 };
+    const trails = [0, 1].map(() => new WingTrail({ n: 90, step: 0.02, life: 0.15, colour: '#fff1da', peak: 0.45, spread: 0.9 }));
+    // where each has been, the last few frames: the streak's a curve through them, not a line from one to the next
+    const been = [0, 1].map(() => ({ n: 0, p: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] }));
+    return { starMap, ringMap, ringGeo, root, stars, trails, been, sparks: new Particles(160, 0.09, 7), puffs: new Particles(200, 0.26, -0.6), next: 0, clock: 0 };
   }, []);
   useEffect(
     () => () => {
@@ -158,17 +161,32 @@ export function BrawlFx({ player }: { player: React.RefObject<PlayerState> }) {
     }
     // the streak: behind a fist (left, then right), or the foot
     const rig = yourself.rig;
-    const { on, blow, t, stop } = brawl;
+    const { on, blow, t } = brawl;
     const m = BLOWS[blow];
-    const swinging = on && !!rig && t > m.hit[0] - 0.055 && t < m.hit[1] + (blow === 'kick' ? 0.12 : 0.02) && stop <= 0;
+    // (not off the end of your own arm, in your own eyes)
+    const swinging = on && !!rig && getCampusGraphics().view !== 'eyes' && t > m.hit[0] - 0.07 && t < m.hit[1] + (blow === 'kick' ? 0.14 : 0.02);
     for (let i = 0; i < 2; i++) {
       const tr = fx.trails[i];
       const mine = swinging && (blow === 'jab' ? i === 0 : i === 1);
+      const { been } = fx;
       if (mine) {
+        const { p } = been[i];
         (blow === 'kick' || blow === 'air' ? rig!.soles[3] : rig!.hands[i]).getWorldPosition(tmp);
-        tr.push(tmp.x, tmp.y, tmp.z, 1, fx.clock);
-      }
-      tr.update(camera.position, blow === 'kick' || blow === 'air' ? 0.13 : 0.075, fx.clock);
+        const from = been[i].n++;
+        if (!from) p.forEach((q) => q.copy(tmp));
+        p.push(p.shift()!.copy(tmp));
+        // (Catmull and Rom's, through the middle two: a frame behind the hand)
+        const [a, b, c, d] = p;
+        const fade = Math.min(1, from / 3);
+        if (from > 1) {
+          for (let k = 1; k <= 8; k++) {
+            const u = k / 8;
+            const at = (q: 'x' | 'y' | 'z') => 0.5 * (2 * b[q] + (c[q] - a[q]) * u + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * u * u + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * u * u * u);
+            tr.push(at('x'), at('y'), at('z'), fade, fx.clock - dt * (2 - u));
+          }
+        }
+      } else been[i].n = 0;
+      tr.update(camera.position, blow === 'kick' || blow === 'air' ? 0.1 : 0.06, fx.clock);
     }
     fx.sparks.update(dt);
     fx.puffs.update(dt);
