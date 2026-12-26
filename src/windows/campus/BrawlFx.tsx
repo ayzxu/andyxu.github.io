@@ -6,7 +6,7 @@
 import { useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { BLOWS, brawl, type Hit } from './brawl';
+import { BLOWS, brawl, lastOf, type Hit } from './brawl';
 import { getCampusGraphics } from './graphics';
 import { Particles } from './particles';
 import type { PlayerState } from './runner';
@@ -156,22 +156,27 @@ export function BrawlFx({ player }: { player: React.RefObject<PlayerState> }) {
     for (const f of brawl.flying) {
       if (!f.w.limp || f.w.hop < 0.25 || f.t > 0.85) continue;
       const { x, y, z } = f.w.limp.now;
-      const some = Math.random() < dt * 60 ? 2 : 1;
-      for (let i = 0; i < some; i++) fx.puffs.emit(x + (Math.random() - 0.5) * 0.35, y + (Math.random() - 0.5) * 0.35, z + (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.5, 0.1, (Math.random() - 0.5) * 0.5, DUST, 0.3, 0.45 + Math.random() * 0.3);
+      // (as thick as they're going fast; and not in your face)
+      const b = f.w.limp.doll.bodies[0];
+      const near = Math.min(1, Math.max(0, (camera.position.distanceTo(tmp.set(x, y, z)) - 1.8) / 3.5));
+      const thick = Math.min(1, Math.hypot(b.vx, b.vy, b.vz) / 11);
+      const some = near && Math.random() < thick * dt * 80 ? 1 + +(Math.random() < thick) : 0;
+      for (let i = 0; i < some; i++) fx.puffs.emit(x + (Math.random() - 0.5) * 0.35, y + (Math.random() - 0.5) * 0.35, z + (Math.random() - 0.5) * 0.35, (Math.random() - 0.5) * 0.5, 0.1, (Math.random() - 0.5) * 0.5, DUST, 0.3 * near, 0.45 + Math.random() * 0.3);
     }
     // the streak: behind a fist (left, then right), or the foot
     const rig = yourself.rig;
     const { on, blow, t } = brawl;
     const m = BLOWS[blow];
+    const foot = !['jab', 'cross', 'rise'].includes(blow);
     // (not off the end of your own arm, in your own eyes)
-    const swinging = on && !!rig && getCampusGraphics().view !== 'eyes' && t > m.hit[0] - 0.07 && t < m.hit[1] + (blow === 'kick' ? 0.14 : 0.02);
+    const swinging = on && !!rig && getCampusGraphics().view !== 'eyes' && t > m.hit[0] - 0.07 && t < lastOf(blow) + (foot ? 0.1 : 0.02);
     for (let i = 0; i < 2; i++) {
       const tr = fx.trails[i];
       const mine = swinging && (blow === 'jab' ? i === 0 : i === 1);
       const { been } = fx;
       if (mine) {
         const { p } = been[i];
-        (blow === 'kick' || blow === 'air' ? rig!.soles[3] : rig!.hands[i]).getWorldPosition(tmp);
+        (foot ? rig!.soles[3] : rig!.hands[i]).getWorldPosition(tmp);
         const from = been[i].n++;
         if (!from) p.forEach((q) => q.copy(tmp));
         p.push(p.shift()!.copy(tmp));
@@ -186,7 +191,7 @@ export function BrawlFx({ player }: { player: React.RefObject<PlayerState> }) {
           }
         }
       } else been[i].n = 0;
-      tr.update(camera.position, blow === 'kick' || blow === 'air' ? 0.1 : 0.06, fx.clock);
+      tr.update(camera.position, foot ? 0.1 : 0.06, fx.clock);
     }
     fx.sparks.update(dt);
     fx.puffs.update(dt);

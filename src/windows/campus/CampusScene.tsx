@@ -152,7 +152,7 @@ import { stepTrial, trial, trialInput } from './trialState';
 import { leaveCar, carToTake, carView, jack, stepLeft } from './carjack';
 import { CarDamage } from './CarDamage';
 import { shake, stepBlasts } from './blasts';
-import { brawl, brawlPush, dazed, squaredUp, stepBrawl } from './brawl';
+import { brawl, brawlPush, dazed, pull, squaredUp, stepBrawl } from './brawl';
 import { BrawlFx } from './BrawlFx';
 import { GUARD, PITCHED, REELS, RigFight, SETTLED, during } from './brawlPose';
 import type { Drawing } from './fightBody';
@@ -1892,7 +1892,7 @@ function Runner({
       const at = fight.step(rig, yourMove(s), s.x, feet, s.z, s.facing + Math.PI, s.vx, s.vz, s.airborne || running(s), dt * brawl.rate, view === 'eyes' ? s.pitch : NaN);
       if (at) {
         rig.root.rotation.set(at.tip, s.facing + Math.PI + at.turn, at.roll, 'YXZ');
-        if (s.airborne && at.tip) {
+        if (at.tip && (s.airborne || Math.abs(at.tip) > 0.4)) {
           // (in the air, over about the hips)
           hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
           rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
@@ -3114,11 +3114,12 @@ function Walker({ player, graphics, spec: garageSpec, reducedMotion, onPlace, on
         s.onDeck = floor.deck;
       } else if (s.airborne) {
         if (!gliding) {
-          s.vy -= GRAVITY * dt;
+          // (in the middle of a fight up there, you hang about a bit)
+          s.vy -= GRAVITY * dt * (jet.equipped ? 1 : pull());
           if (jet.equipped) s.vy = Math.max(s.vy, -20);
         }
         const was = s.y;
-        s.y += s.vy * dt;
+        s.y += s.vy * dt * (brawl.on ? brawl.rate : 1);
         // head first into a backboard from under it: a bonk, and back down
         if (s.vy > 0 && boardPush(s.x, s.z, BODY, s.y) && !boardPush(s.x, s.z, BODY, was)) {
           s.y = was;

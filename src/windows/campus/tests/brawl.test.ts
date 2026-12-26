@@ -178,22 +178,6 @@ describe('a punch', () => {
     expect(brawl.hits.length).toBe(3);
   });
 
-  it('in the air it’s a flying kick, over as you land', () => {
-    Object.assign(s, { airborne: true, vy: 4 });
-    askBlow();
-    on(0.2);
-    expect(brawl.blow).toBe('air');
-    expect(brawl.hits.length).toBe(1);
-    on(0.3);
-    expect(w.hop).toBeGreaterThan(0.5);
-    endBrawl();
-    askBlow();
-    on(0.1);
-    s.airborne = false;
-    on(0.05);
-    expect(brawl.on).toBe(false);
-  });
-
   it('stops the moment you’re doing something else, and nobody’s left hanging', () => {
     on(0.6, (f) => (f === 0 || f === 10 || f === 22) && askBlow());
     stepBrawl(s, DT, false);
@@ -291,6 +275,46 @@ describe('how it looks', () => {
     });
     expect(worst, where).toBeLessThan(0.45);
     expect(dead).toBeLessThan(2);
+  });
+
+  it('and so are the spinning ones, and the ones in the air: round, or over, at a pace, and never a jerk', () => {
+    for (const blow of ['whirl', 'sweep', 'rise', 'nair', 'fair', 'bair', 'uair', 'dair'] as const) {
+      const rig = buildRunner();
+      const fight = new RigFight();
+      const last: number[][] = [];
+      let worst = 0;
+      let where = '';
+      let quickest = 0;
+      let turned = 0;
+      let was: number[] | null = null;
+      const off = blow !== 'sweep';
+      for (let f = 0; f < 75; f++) {
+        const t = f * DT;
+        rig.root.rotation.set(0, 0, 0);
+        const r = fight.step(rig, t < BLOWS[blow].len ? during(blow, t) : t < BLOWS[blow].len + 0.25 ? { as: GUARD, quick: SETTLED } : null, 0, 0, 0, 0, 0, 0, off, DT);
+        const now = [rig.spine, rig.neck, ...rig.hip, ...rig.knee, ...rig.shoulder, ...rig.elbow].flatMap((o) => [o.rotation.x, o.rotation.z]);
+        last.push(now);
+        if (last.length > 3) last.shift();
+        if (last.length === 3 && f > 3) {
+          now.forEach((q, i) => {
+            const jolt = Math.abs(q - 2 * last[1][i] + last[0][i]);
+            if (jolt > worst) [worst, where] = [jolt, `${blow}: joint ${i} at ${t.toFixed(2)}`];
+          });
+        }
+        const at = r ? [r.turn, r.tip] : [0, 0];
+        if (was) {
+          const d = at.map((v, i) => Math.atan2(Math.sin(v - was![i]), Math.cos(v - was![i])));
+          quickest = Math.max(quickest, Math.abs(d[0]), Math.abs(d[1]));
+          turned += d[0] + d[1];
+        }
+        was = at;
+      }
+      rig.dispose();
+      expect(worst, where).toBeLessThan(0.45);
+      expect(quickest, blow).toBeLessThan(0.6);
+      // (whole turns, and back facing the way you were)
+      expect(Math.abs(turned / (Math.PI * 2)), blow).toBeCloseTo(blow === 'whirl' ? 2 : ['sweep', 'rise', 'nair', 'uair'].includes(blow) ? 1 : 0, 0);
+    }
   });
 
   it('is stood on its feet: one that’s down stays exactly where it was put', () => {

@@ -81,6 +81,8 @@ const LIFT = 0.055;
 const SOFT = 0.9;
 const STRAIGHT = 0.985;
 /** Quicker round than the arms, the hips lead a blow; the head comes after */
+/** What can go all the way round (or over), and is back where it started */
+const ROUND = [J.Turn, J.Tip] as const;
 const LEADS: Partial<Record<J, number>> = { [J.Turn]: 1.12, [J.Twist]: 1.06, [J.Nod]: 0.85, [J.Look]: 0.85, [J.Low]: 0.9, [J.Side]: 0.9 };
 
 class Foot {
@@ -142,8 +144,10 @@ export class FightBody {
     if (dt <= 0) return;
     const { at, going } = this;
     // (gone all the way round, in a kick: on from there, and never back the way it came)
-    const round = at[J.Turn] - d.j[J.Turn];
-    if (Math.abs(round) > Math.PI) at[J.Turn] -= Math.PI * 2 * Math.round(round / (Math.PI * 2));
+    for (const i of ROUND) {
+      const round = at[i] - d.j[i];
+      if (Math.abs(round) > Math.PI) at[i] -= Math.PI * 2 * Math.round(round / (Math.PI * 2));
+    }
     // (a leg that's about to be taken off the ground: from where it's stood)
     if (at[J.Kick] < 0.03) this.lift(J.HipR, this.legs[1]);
     if (at[J.Fly] < 0.03) this.lift(J.HipL, this.legs[0]);
