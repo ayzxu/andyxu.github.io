@@ -57,8 +57,9 @@ export type ArenaPose =
   /** and the rest of how a footballer carries on (celebrate.ts) */
   | Party;
 
-/** Hanging off the rim: how far the hands are over the feet */
+/** Hanging off the rim: how far the hands are over the feet; and by the elbows, how far the rim is */
 export const HANG_REACH = 2.12;
+export const HOOK_REACH = 1.42;
 
 /** How long into a pass, and a lob, the ball leaves your hands (seconds):
     the arms are out at full reach by then (runner.ts poseArena) */
@@ -122,6 +123,8 @@ export const arena = {
   face: null as number | null,
   /** a racket in your hand */
   racket: false,
+  /** how big your figure is (1: 1.76 m tall), as the scene has it: how far up it reaches */
+  size: 1,
   /** the dunk going down (how the arms go) */
   dunk: 'power' as DunkId,
   /** the hand the ball's bounced with (1 right, −1 left); the ball's height

@@ -74,7 +74,7 @@ import { comeOff, headOf, heap, stepThrown, stood, throwOff, thrownBody, type Th
 import { buildOfRig, keepOut, lieRig, stanceOfRig } from './fallRig';
 import { flowBody, freshBody, makeBodyFlow, noteBody } from './bodyFlow';
 import { flowCamera, makeCameraFlow } from './cameraFlow';
-import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
+import { animateRunner, buildRunner, fitRig, keepOffFloor, kickBody, poseFigure, poseBoarding, poseRider, poseAloft, poseArena, poseGlider, poseJet, jetSwing, stepJetSwing, JET_TIP, poseThrow, poseThrown, SEAT_HIPS, sizeOf, wear, type FigureRest, type PlayerState, type RunnerAnim, type Rig } from './runner';
 import { playChessSound, type ChessSound } from '../../lib/sounds';
 import { SEAT_FOV, TOP as CHESS_TOP_Y, seatView, stepTable, tablePlay } from './chessPlay';
 import { poseAtTable, seated } from './chessSeat';
@@ -92,8 +92,9 @@ import { ChatPlaces } from './ChatPlaces';
 import { mapBlips } from './campusMap';
 import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
 import { Guide } from './GuideScene';
-import { arena, flightAt, flightDown, flightOut, HANG_REACH } from './arena';
-import { armsAt, bodyAt, GRAB, slamAt, turnAt } from './dunks';
+import { arena, flightAt, flightDown, flightOut, HANG_REACH, HOOK_REACH } from './arena';
+import { armsAt, GRAB, slamAt } from './dunks';
+import { flightPlace, handDunk, hooked, inAir, seatDunk } from './dunkRig';
 import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
@@ -1890,6 +1891,7 @@ function Runner({
       rig.root.position.x -= hipsAt.x;
       rig.root.position.z -= hipsAt.z;
     }
+    arena.size = sizeOf(rig);
     // a game on a court: the racket, the arms, and a dunk's spin and flip
     rig.racket.visible = arena.on && arena.racket;
     // (a reach's turn of the forearm, contact.ts, is only ever this frame's)
@@ -1923,17 +1925,22 @@ function Runner({
       flowPose(rig, flow, flowIn);
       if (f) {
         const k = Math.min(1, f.t / f.T);
-        const turn = f.hang ? 0 : f.dunk ? turnAt(k) : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
+        const turn = f.hang ? 0 : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
         const yaw = s.facing + Math.PI + ((f.turned ?? 0) + f.spin * turn) * Math.PI * 2;
         if (f.hang) {
           // hanging by the hands from the rim, swinging under them (on under
           // it first, the way you were going)
-          const sw = -0.3 * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9);
+          // (by the elbows: from there, and not so far)
+          const by = f.dunk && hooked(arena.dunk) ? HOOK_REACH : HANG_REACH;
+          const sw = (by === HANG_REACH ? -0.3 : -0.14) * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9);
           rig.root.rotation.set(sw, yaw, 0, 'YXZ');
-          hipsAt.set(0, HANG_REACH, 0).applyEuler(rig.root.rotation);
-          rig.root.position.set(s.x - hipsAt.x, s.y + HANG_REACH - hipsAt.y, s.z - hipsAt.z);
+          hipsAt.set(0, by, 0).applyEuler(rig.root.rotation);
+          rig.root.position.set(s.x - hipsAt.x, s.y + by - hipsAt.y, s.z - hipsAt.z);
+        } else if (f.dunk) {
+          rig.root.rotation.order = 'YXZ';
+          seatDunk(rig, arena.dunk, inAir(f, f.t, s.x, s.y, s.z, s.facing, arena.size));
         } else {
-          rig.root.rotation.set(f.flip * Math.PI * 2 * turn + (f.dunk ? bodyAt(arena.dunk, k).pitch : 0), yaw, 0, 'YXZ');
+          rig.root.rotation.set(f.flip * Math.PI * 2 * turn, yaw, 0, 'YXZ');
           hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
           rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
         }
@@ -2010,7 +2017,8 @@ function Runner({
         const has = armsAt(arena.dunk, f.hang ? 1 : f.t / f.T).ball;
         // (hanging, the other hand comes up to it too)
         const two = f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0;
-        if (at.w > 0) {
+        const by = !f.hang || hooked(arena.dunk) ? handDunk(rig, arena.dunk, { ...inAir(f, f.hang ? f.T : f.t, s.x, s.y, s.z, s.facing, arena.size), ...(f.hang && { spin: f.turned ?? 0 }) }, { rim, ax, az }, (u) => flightPlace(f, u, s.facing), f.hang ? 1 : 0) : false;
+        if (!by && at.w > 0) {
           rig.root.updateMatrixWorld(true);
           // (across the body, from the right shoulder to the left)
           rig.shoulder[0].getWorldPosition(hipsAt);

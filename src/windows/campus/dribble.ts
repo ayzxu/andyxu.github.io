@@ -9,6 +9,8 @@
 
 import { arena } from './arena';
 import { armsAt, byRim, slamAt } from './dunks';
+import { dunkBall, flightPlace, inAir } from './dunkRig';
+import { moveOf } from './dunkMoves';
 import { floorAt } from './world';
 import { sfx } from './sfx';
 import { turnHeld, type Ball } from './ballPhysics';
@@ -17,7 +19,7 @@ export type Holder = { x: number; y: number; z: number; vx: number; vz: number; 
 
 /** The dribble's own clock: the bounce's phase, and where a crossover's
     from-hand was (from you) */
-export const dribbleState = { phase: Math.PI / 2, from: [0, 0, 0] as [number, number, number] };
+export const dribbleState = { phase: Math.PI / 2, from: [0, 0, 0] as [number, number, number], /** a dunk begun: where the ball was from you as it was */ gather: null as { f: object; at: [number, number, number] } | null };
 
 /** One bounce of a crossover, seconds */
 const CROSS = 0.3;
@@ -73,6 +75,22 @@ function place(b: Ball, s: Holder, dt: number): boolean {
   b.vx = s.vx;
   b.vz = s.vz;
   b.vy = 0;
+  if (f?.dunk && !f.hang && arena.pose === 'dunk' && moveOf(arena.dunk)) {
+    // its own way round the body, whatever's been drawn yet (picked up from where it was)
+    const way = { rim: f.dunk.rim, ax: f.dunk.ax, az: f.dunk.az };
+    const k = Math.min(1, f.t / f.T);
+    const was = dribbleState.gather;
+    if (!was || f !== was.f) dribbleState.gather = { f, at: [b.x - s.x, b.y - s.y, b.z - s.z] };
+    dunkBall(arena.dunk, inAir(f, f.t, s.x, s.y, s.z, s.facing, arena.size), way, (u) => flightPlace(f, u, s.facing), b);
+    const [gx, gy, gz] = dribbleState.gather!.at;
+    const g = Math.max(0, 1 - k / 0.12) ** 2;
+    if (g > 0 && Math.hypot(gx, gy, gz) < 3) {
+      b.x += (s.x + gx - b.x) * g;
+      b.y += (s.y + gy - b.y) * g;
+      b.z += (s.z + gz - b.z) * g;
+    }
+    return false;
+  }
   if (grip) {
     if (!fresh) {
       // (no hands drawn yet) over the head going up, at the chest otherwise
