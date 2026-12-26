@@ -139,6 +139,12 @@ export function tickMotion() {
 }
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** How far an arm swings (forward and up −) from `a` to `b`: the short way, but never up behind their back (a shoulder doesn't) */
+function swingTo(a: number, b: number): number {
+  const from = wrap(a) > 2.4 ? wrap(a) - Math.PI * 2 : wrap(a);
+  const by = wrap(b - a);
+  return from + by > 2.4 ? by - Math.PI * 2 : by;
+}
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const ease = (k: number) => {
   const c = clamp(k, 0, 1);
@@ -383,7 +389,7 @@ export function palmOf(l: Limb, side: 1 | -1, arms: Arms, out: number[]): number
  * the body, or as near as it reaches, the elbow down, out and back a little
  * as elbows go: mixed in `weight` of the way from the arm it had.
  */
-export function reach(l: Limb, side: 1 | -1, arms: Arms, tx: number, ty: number, tz: number, weight = 1) {
+export function reach(l: Limb, side: 1 | -1, arms: Arms, tx: number, ty: number, tz: number, weight = 1, ahead = 0) {
   if (weight <= 0) return;
   const U = arms.upper;
   const F = arms.fore + PALM;
@@ -402,7 +408,7 @@ export function reach(l: Limb, side: 1 | -1, arms: Arms, tx: number, ty: number,
   const rho = Math.sqrt(Math.max(0, U * U - a * a));
   let px = side * 0.55;
   let py = -1;
-  let pz = -0.35;
+  let pz = -0.35 + ahead;
   let dot = px * vx + py * vy + pz * vz;
   px -= dot * vx;
   py -= dot * vy;
@@ -443,8 +449,8 @@ export function reach(l: Limb, side: 1 | -1, arms: Arms, tx: number, ty: number,
   const end = Math.asin(clamp(fx / F, -1, 1));
   const bend = Math.atan2(-fz, -fy);
   const k = clamp(weight, 0, 1);
-  // (the shortest way round to the new swing)
-  l.rx += wrap(rx - l.rx) * k;
+  // (round to the new swing the way a shoulder goes: up past the front of them, never over the back)
+  l.rx += swingTo(l.rx, rx) * k;
   l.rz += (rz - l.rz) * k;
   l.bend += wrap(bend - l.bend) * k;
   l.end += (end - l.end) * k;

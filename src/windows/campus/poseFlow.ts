@@ -17,6 +17,7 @@
 
    Allocation-free: fixed arrays, kept per rig. */
 
+import { Carry } from './footwork';
 import type { Rig } from './runner';
 
 /* --- The joints carried over -------------------------------------------------------------- */
@@ -224,6 +225,8 @@ export type PoseFlow = {
   root: Float32Array;
   rootOff: Float32Array;
   rootAge: number;
+  /** the volleyball's: one move run on into the next, still going as it was (footwork.ts) */
+  carry: Carry;
 };
 
 export function makeFlow(): PoseFlow {
@@ -250,12 +253,14 @@ export function makeFlow(): PoseFlow {
     root: new Float32Array(5),
     rootOff: new Float32Array(5),
     rootAge: Infinity,
+    carry: new Carry(CHANNELS),
   };
 }
 
 /** Off the court: start afresh next time */
 export function resetFlow(f: PoseFlow) {
   f.live = false;
+  f.carry.reset();
   f.rootLive = false;
   f.flight = null;
   f.rootAge = Infinity;
@@ -288,9 +293,37 @@ export type FlowIn = {
   /** the feet's height (to tell how hard you come down) */
   y: number;
   dt: number;
+  /** a move runs on into the next, instead of being faded into it */
+  runsOn?: boolean;
 };
 
 const now = new Float32Array(CHANNELS);
+const told = new Float64Array(CHANNELS);
+
+/** How quickly a pose takes over from the last, running on (per second) */
+function quickInto(pose: string, t: number): number {
+  switch (pose) {
+    case 'spike':
+      // (the arms thrown back for the jump aren't in the hurry they're in to hit it)
+      return t < -0.4 ? 13 : 24;
+    case 'block':
+      return 24;
+    case 'dive':
+      return 26;
+    case 'bump':
+    case 'set':
+    case 'serve':
+      return 21;
+    case 'cheer':
+    case 'pump':
+    case 'clap':
+      return 13;
+    case 'slump':
+      return 9;
+    default:
+      return 13;
+  }
+}
 
 /** The speed to run the legs (and the arms' swing) at: yours, eased, so a
     sudden stop, a cut back the other way or a shove doesn't flick the
@@ -328,7 +361,21 @@ export function flowPose(rig: Rig, f: PoseFlow, inp: FlowIn) {
   }
 
   /* the arms (and all): carried over from what was drawn */
-  if (inp.pose !== f.pose || variant !== f.variant) {
+  if (inp.runsOn) {
+    const fresh = inp.pose !== f.pose;
+    if (fresh) f.carry.quick = quickInto(inp.pose, inp.poseT);
+    f.pose = inp.pose;
+    f.variant = variant;
+    f.raw.set(now);
+    told.set(now);
+    // (a spike's whip is meant to be that quick; and arms thrown up for joy, nearly)
+    const whip = inp.pose === 'spike' ? 0.4 : inp.pose === 'cheer' || inp.pose === 'pump' || inp.pose === 'clap' ? 0.25 : 0;
+    f.carry.step(told, dt, fresh, 0.05 + 6 * dt + whip, SPINE, 0.015 + 1.5 * dt + 0.3 * whip);
+    now.set(f.carry.shown);
+    f.off.fill(0);
+    f.age.fill(0);
+    f.dur.fill(0);
+  } else if (inp.pose !== f.pose || variant !== f.variant) {
     const T = blendTime(inp.pose);
     for (let i = 0; i < CHANNELS; i++) {
       f.off[i] = wrap(f.shown[i] - now[i]);

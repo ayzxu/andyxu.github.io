@@ -104,12 +104,13 @@ export function clearTouches() {
 
 /** A ball just struck: the hand (or racket, or forearms) stays with where it
     was hit for a moment as the swing goes through, easing off */
-type After = { kind: TouchKind; x: number; y: number; z: number; r: number; hand: 1 | -1 | 0; t: number };
+type After = { kind: TouchKind; x: number; y: number; z: number; r: number; hand: 1 | -1 | 0; t: number; /** gone with, as it leaves */ ball: { x: number; y: number; z: number } | null };
 const after = new Map<Person, After>();
 
-/** `w` has just struck a ball at (x, y, z) this way */
-export function struck(w: Person, kind: TouchKind, x: number, y: number, z: number, r: number, hand: 1 | -1 | 0 = 0) {
-  after.set(w, { kind, x, y, z, r, hand, t: 0 });
+/** `w` has just struck a ball at (x, y, z) this way (`ball`: the ball itself,
+    if the hands are to go with it as it gives and as it's sent off) */
+export function struck(w: Person, kind: TouchKind, x: number, y: number, z: number, r: number, hand: 1 | -1 | 0 = 0, ball: { x: number; y: number; z: number } | null = null) {
+  after.set(w, { kind, x, y, z, r, hand, t: 0, ball });
   // (on it the frame it's struck, however the reach for it was going)
   touch(w, kind, x, y, z, r, hand, 1);
 }
@@ -129,7 +130,20 @@ export function followThrough(w: Person, dt: number): boolean {
     return false;
   }
   const k = strikeWeight(a.t);
-  touch(w, a.kind, a.x, a.y, a.z, a.r, a.hand, k, w.play?.move === 'spike' ? whipWeight(a.t) : k);
+  let { x, y, z } = a;
+  if (a.ball) {
+    // (with it, slower and slower as they run out of arm)
+    const dx = a.ball.x - x;
+    const dy = a.ball.y - y;
+    const dz = a.ball.z - z;
+    const d = Math.hypot(dx, dy, dz);
+    const far = a.kind === 'fingers' ? 0.3 : 0.15;
+    const go = d > 1e-6 ? (far * (1 - Math.exp(-d / far))) / d : 0;
+    x += dx * go;
+    y += dy * go;
+    z += dz * go;
+  }
+  touch(w, a.kind, x, y, z, a.r, a.hand, k, w.play?.move === 'spike' ? whipWeight(a.t) : k);
   return true;
 }
 
@@ -338,29 +352,25 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
     }
     case 'forearms': {
       // a bump: the arms out straight together, the ball on the flat of the forearms
-      const half = 0.045;
-      const fx = clamp(bx, -0.45, 0.45);
-      const fy = by - r - 0.02;
       // (never pulled in to the chest: the platform's out in front of them)
-      const fz = Math.max(bz, 0.3);
-      // (the hands a forearm's length on past it, toward the body's middle)
-      reach(o.armL, 1, arms, fx + half, fy - 0.04, fz + 0.12, k);
-      reach(o.armR, -1, arms, fx - half, fy - 0.04, fz + 0.12, k);
+      platform(0, arms.sy, arms.sz, clamp(bx, -0.45, 0.45), by, Math.max(bz, 0.22), r, arms.upper + arms.fore + PALM, flat);
+      reach(o.armL, 1, arms, flat[0] + 0.05, flat[1], flat[2], k);
+      reach(o.armR, -1, arms, flat[0] - 0.05, flat[1], flat[2], k);
       return true;
     }
     case 'fingers': {
-      // a set: both hands over it, either side of its top
-      const s = r * 0.85;
-      reach(o.armL, 1, arms, bx + s, by + r * 0.45, bz - r * 0.35, k);
-      reach(o.armR, -1, arms, bx - s, by + r * 0.45, bz - r * 0.35, k);
+      // a set: a window of both hands, either side of the back of it, a little under
+      const s = r * 0.87;
+      reach(o.armL, 1, arms, bx + s, by - r * 0.2, bz - r * 0.4, k, ELBOWS_OUT);
+      reach(o.armR, -1, arms, bx - s, by - r * 0.2, bz - r * 0.4, k, ELBOWS_OUT);
       return true;
     }
     case 'wall': {
       // a hand's width apart, behind it
       const s = 0.1;
       const z = Math.max(0.22, bz - r * 0.8);
-      reach(o.armL, 1, arms, clamp(bx, -0.4, 0.4) + s, by, z, k);
-      reach(o.armR, -1, arms, clamp(bx, -0.4, 0.4) - s, by, z, k);
+      reach(o.armL, 1, arms, clamp(bx, -0.4, 0.4) + s, by, z, k, ELBOWS_OUT);
+      reach(o.armR, -1, arms, clamp(bx, -0.4, 0.4) - s, by, z, k, ELBOWS_OUT);
       return true;
     }
     case 'foot': {
@@ -375,6 +385,40 @@ export function applyTouch(w: Person, o: PoseLike, size: number, arms: Arms, leg
 }
 
 const nrm = [0, 0, 0];
+const flat = [0, 0, 0];
+
+/** Hands up over the forehead have the elbows out in front of them, not behind (npcMotion's reach: how much further ahead they're to be) */
+export const ELBOWS_OUT = 1.15;
+
+/** A forearm's half its thickness (m): a ball on it is that much further off its middle */
+const THICK = 0.035;
+
+/**
+ * The platform: from the middle of the shoulders `a`, two straight arms
+ * `len` long side by side under a ball at `b`, radius r, so it's on the flat
+ * of the forearms: where the hands are for that, into `out`.
+ */
+export function platform(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, len: number, out: number[]) {
+  let x = bx - ax;
+  let y = by - ay;
+  let z = bz - az;
+  const d = Math.hypot(x, y, z) || 1;
+  x /= d;
+  y /= d;
+  z /= d;
+  // (square to the way out to the ball, and under it)
+  const flatness = Math.max(0.05, Math.sqrt(Math.max(0, 1 - y * y)));
+  const nx = (y * x) / flatness;
+  const ny = (y * y - 1) / flatness;
+  const nz = (y * z) / flatness;
+  const s = Math.min(0.9, (r + THICK) / d);
+  const c = Math.sqrt(1 - s * s);
+  // (as straight as arms go)
+  const l = len * 0.985;
+  out[0] = ax + (x * c + nx * s) * l;
+  out[1] = ay + (y * c + ny * s) * l;
+  out[2] = az + (z * c + nz * s) * l;
+}
 
 /** Which way a hand's palm (and a racket's face in it) looks, on the body:
     the hand's own sideways axis, (1, 0, 0) turned by the forearm (end, then
@@ -609,10 +653,11 @@ const rigLimb: Limb = { rx: 0, rz: 0, bend: 0, end: 0 };
  * Your arm (`shoulder` and `elbow` of the scene's figure, side 1 left or −1
  * right) bent so a point `tip` metres down the forearm from the elbow (the
  * palm, or a racket's face) is at the world point `target`, `weight` of
- * the way from where the pose had it. The figure's matrices must be up to
- * date (and are left stale: update them after).
+ * the way from where the pose had it (`ahead`: the elbow out in front, see
+ * ELBOWS_OUT). The figure's matrices must be up to date (and are left stale:
+ * update them after).
  */
-export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 1 | -1, tip: number, target: THREE.Vector3, weight: number) {
+export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 1 | -1, tip: number, target: THREE.Vector3, weight: number, ahead = 0) {
   if (weight <= 0 || !shoulder.parent) return;
   shoulder.parent.worldToLocal(v3.copy(target));
   rigArms.sx = Math.abs(shoulder.position.x);
@@ -624,7 +669,7 @@ export function reachRig(shoulder: THREE.Object3D, elbow: THREE.Object3D, side: 
   rigLimb.rz = shoulder.rotation.z;
   rigLimb.bend = elbow.rotation.x;
   rigLimb.end = elbow.rotation.z;
-  reach(rigLimb, side, rigArms, v3.x, v3.y, v3.z, weight);
+  reach(rigLimb, side, rigArms, v3.x, v3.y, v3.z, weight, ahead);
   // (worked out for an arm that isn't turned about its own length, as a
   // run's is: so it's turned back as the hand gets there)
   shoulder.rotation.set(rigLimb.rx, shoulder.rotation.y * (1 - Math.min(1, weight)), rigLimb.rz);
