@@ -262,7 +262,7 @@ function descent(a: Attempt): { hang: number; drop: number; high: number; land: 
   if (a.hang > 0 && !a.lost) {
     const high = a.rim[1] - (hooked(a.plan.dunk) ? HOOK_REACH : HANG_REACH) * a.size;
     // (or at once, if they're no higher than that already)
-    const t = Math.max(f.T * (CONTACT + 0.05), w.top + Math.sqrt(Math.max(0, (2 * (w.high - high)) / FLOAT)));
+    const t = Math.max(f.T * (CONTACT + 0.03), w.top + Math.sqrt(Math.max(0, (2 * (w.high - high)) / FLOAT)));
     const drop = off + t + a.hang;
     return { hang: off + t, drop, high, land: drop + Math.sqrt((2 * (high - floor)) / G) };
   }
@@ -329,12 +329,16 @@ export function momentAt(a: Attempt, t: number): Moment {
     const x = a.rim[0] + a.ax * 0.44;
     const z = a.rim[2] + a.az * 0.44;
     if (t < drop) {
-      base.x = x;
-      base.y = high;
-      base.z = z;
+      // (taken up by the arms, from where they'd got to)
+      const [fx, fy, fz] = dunkAt(f, fd, hang - a.off);
+      const e = Math.min(1, (t - hang) / 0.16);
+      const w = e * e * (3 - 2 * e);
+      base.x = fx + (x - fx) * w;
+      base.y = fy + (high - fy) * w;
+      base.z = fz + (z - fz) * w;
       base.pose = 'hang';
       base.poseT = t - hang;
-      base.flight = { x0: x, y0: high, z0: z, x1: x, y1: high, z1: z, peak: 0, t: t - hang, T: a.hang, spin: 0, flip: 0, face: facing, turned: f.spin, hang: true, dunk: { ...fd, hold: true } };
+      base.flight = { x0: base.x, y0: base.y, z0: base.z, x1: base.x, y1: base.y, z1: base.z, peak: 0, t: t - hang, T: a.hang, spin: 0, flip: 0, face: facing, turned: f.spin, hang: true, dunk: { ...fd, hold: true } };
       return base;
     }
     landed();
