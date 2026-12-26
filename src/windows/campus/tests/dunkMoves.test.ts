@@ -86,7 +86,7 @@ describe('fifty dunks', () => {
   it('whoever’s hand has it, has it: all the way from the floor to the rim', () => {
     for (const id of IDS) {
       const { at } = flight(id, size);
-      const m = moveOf(id)!;
+      const m = moveOf(id);
       for (let k = 0.04; k < CONTACT; k += 0.02) {
         pose(rig, id, k, at);
         const h = holdAt(m.ball, k);
@@ -208,7 +208,7 @@ describe('each is what it’s called', () => {
     for (const id of IDS) {
       const { at } = flight(id, size);
       pose(rig, id, 0.9, at);
-      const m = moveOf(id)!;
+      const m = moveOf(id);
       const deep = [0, 1].filter((i) => where(rig.hands[i]).y < RIM[1] - 0.2 && Math.hypot(where(rig.hands[i]).x, where(rig.hands[i]).z) < 0.2).length;
       expect(deep, id).toBe(m.finish === 'elbow' ? 1 : m.finish === 'elbows' ? 2 : 0);
     }
@@ -218,7 +218,7 @@ describe('each is what it’s called', () => {
       for (const way of [1, -1]) {
         const t = turnedAt(d.id, d.spin * way || way, CONTACT);
         if (d.spin) expect(t.yaw / (Math.PI * 2), d.id).toBeCloseTo(d.spin * way, 1);
-        const whole = moveOf(d.id) || d.flip ? t.over / (Math.PI * 2) - d.flip : 0;
+        const whole = t.over / (Math.PI * 2) - d.flip;
         // (all the way over by then: whatever's left is a lean)
         expect(Math.abs(whole), d.id).toBeLessThan(0.23);
       }

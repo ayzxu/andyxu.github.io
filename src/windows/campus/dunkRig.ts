@@ -103,10 +103,10 @@ function ballOn(m: Move, keys: readonly BallKey[], id: DunkId, a: InAir, way: Wa
 /** Where a flight has you, any time in it (for a ball let go of partway) */
 export type Path = (k: number) => InAir;
 
-/** Where the ball is in one of dunkMoves.ts's dunks (false: it's not one, the hands say). `second`: the other of the two balls */
+/** Where the ball is in a dunk. `second`: the other of the two (false: there's only the one) */
 export function dunkBall(id: DunkId, a: InAir, way: Way, path: Path, out: { x: number; y: number; z: number }, second = false): boolean {
   const m = moveOf(id);
-  if (!m || (second && !m.second)) return false;
+  if (second && !m.second) return false;
   ballOn(m, second ? m.second! : m.ball, id, a, way, ballAt, second ? SECOND : 0, path);
   out.x = ballAt.x;
   out.y = ballAt.y;
@@ -191,15 +191,13 @@ export function seatDunk(rig: Rig, id: DunkId, a: InAir) {
 }
 
 /**
- * The hands of a dunk of dunkMoves.ts's: on the ball wherever it is, over
- * the rim with it, and in after it if that's how it finishes. The rig's
- * already posed and put in place. `hang`: how far into hanging there after
- * (0 … 1, and held where they had hold of it). False: it's one of
- * dunks.ts's own.
+ * The hands of a dunk: on the ball wherever it is, over the rim with it, and
+ * in after it if that's how it finishes. The rig's already posed and put in
+ * place. `hang`: how far into hanging there after (0 … 1, and held where
+ * they had hold of it).
  */
-export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, hang = 0): boolean {
+export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, hang = 0) {
   const m = moveOf(id);
-  if (!m) return false;
   rig.root.updateMatrixWorld(true);
   const k = a.k;
   const finish = m.finish ?? 'slam';
@@ -253,12 +251,11 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
       armTo(rig, i, palm, f.w * (1 - its));
     }
   }
-  return true;
 }
 
 /** Hung there by the elbows, not the hands */
 export const hooked = (id: DunkId) => {
-  const f = moveOf(id)?.finish;
+  const f = moveOf(id).finish;
   return f === 'elbow' || f === 'elbows';
 };
 

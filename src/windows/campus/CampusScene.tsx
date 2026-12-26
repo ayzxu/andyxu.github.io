@@ -93,7 +93,6 @@ import { mapBlips } from './campusMap';
 import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
 import { Guide } from './GuideScene';
 import { arena, flightAt, flightDown, flightOut, HANG_REACH, HOOK_REACH } from './arena';
-import { armsAt, GRAB, slamAt } from './dunks';
 import { flightPlace, handDunk, hooked, inAir, seatDunk } from './dunkRig';
 import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
 import { follow, makeFollow } from './courtCam';
@@ -2009,33 +2008,13 @@ function Runner({
           reachRig(rig.shoulder[i], rig.elbow[i], side, tip, hipsAt.set(g.x + Math.cos(s.facing) * apart, g.y, g.z - Math.sin(s.facing) * apart), g.w * g.w * (3 - 2 * g.w));
         }
       }
-      // a dunk: the hand (or both) carried over the rim with the ball and
-      // down through it, and on the rim after
+      // a dunk: the hands on the ball, wherever it's got to, over the rim
+      // with it and down through, and on the rim after
       if (f?.dunk) {
         const { rim, ax, az } = f.dunk;
-        const at = slamAt(f.hang ? 0.92 : Math.min(f.dunk.hold ? 0.92 : 1, f.t / f.T));
-        const has = armsAt(arena.dunk, f.hang ? 1 : f.t / f.T).ball;
+        const at = { ...inAir(f, f.hang ? f.T : f.t, s.x, s.y, s.z, s.facing, arena.size), ...(f.hang && { spin: f.turned ?? 0 }) };
         // (hanging, the other hand comes up to it too)
-        const two = f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0;
-        const by = !f.hang || hooked(arena.dunk) ? handDunk(rig, arena.dunk, { ...inAir(f, f.hang ? f.T : f.t, s.x, s.y, s.z, s.facing, arena.size), ...(f.hang && { spin: f.turned ?? 0 }) }, { rim, ax, az }, (u) => flightPlace(f, u, s.facing), f.hang ? 1 : 0) : false;
-        if (!by && at.w > 0) {
-          rig.root.updateMatrixWorld(true);
-          // (across the body, from the right shoulder to the left)
-          rig.shoulder[0].getWorldPosition(hipsAt);
-          rig.shoulder[1].getWorldPosition(elbowAt);
-          const l = Math.hypot(hipsAt.x - elbowAt.x, hipsAt.z - elbowAt.z) || 1;
-          const lx = (hipsAt.x - elbowAt.x) / l;
-          const lz = (hipsAt.z - elbowAt.z) / l;
-          for (let i = 0; i < 2; i++) {
-            const side = i === 0 ? 1 : -1;
-            const its = has === 'both' || (has === 'left') === (side === 1);
-            if (!its && !two) continue;
-            // (both: one either side of it)
-            const apart = side * GRAB.apart * (has === 'both' || !its ? 1 : two);
-            const out = at.palm[0];
-            reachRig(rig.shoulder[i], rig.elbow[i], side, -rig.hands[i].position.y, hipsAt.set(rim[0] + ax * out + lx * apart, rim[1] + at.palm[1] - (has === 'both' ? at.over * 0.06 : 0), rim[2] + az * out + lz * apart), its ? at.w : two);
-          }
-        }
+        handDunk(rig, arena.dunk, at, { rim, ax, az }, (u) => flightPlace(f, u, s.facing), f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0);
       }
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);

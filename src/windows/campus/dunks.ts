@@ -5,9 +5,7 @@
    dotted line, a reverse comes naturally along the baseline, and red hot
    they go for the showy ones.
 
-   Each style says how the body turns in the air (whole turns about the
-   vertical, somersaults), how much higher than the slam it goes, how
-   likely the dunker is to hang on the rim after, and how the arms go.
+   The dunk contest (contest.ts) has you choose, and time, whichever you like.
 
    Everyone's dunk runs on one clock, `k`: 0 the last stride, the ball
    gathered; LIFT off the floor; up, the ball taken round whichever way the
@@ -20,16 +18,15 @@
    the hand's there when it goes down. dunkFlight is your own way there
    (they jump, as everyone in the crowd does). Plain numbers, no THREE.
 
-   The first few have their arms written here, as angles. The rest, the
-   contest's (contest.ts), go by the ball's way round the body instead, and
-   the arms are bent to go with it: dunkMoves.ts. Everything here gives
-   either sort. */
+   How each goes, the ball's way round the body and whose hand has it, is
+   dunkMoves.ts's. This is what they are, when they go down, the way
+   there, and the arms, the legs and the back on it. */
 
 import type { ArenaFlight } from './arena';
 import { holdAt, legsOf, moveOf, trackAt, turnsAt, type MoveId } from './dunkMoves';
 
 /** (what's said between people playing is which of these by number: hoopsGame.ts, `STYLES`. New ones go on the end of DUNKS) */
-export type DunkId = 'power' | 'tomahawk' | 'reverse' | 'cradle' | 'windmill' | 'spin360' | 'flip' | MoveId;
+export type DunkId = MoveId;
 export type PackageId = 'all' | 'power' | 'flyer' | 'finesse' | 'contest';
 /** What sort of thing it is, as the contest's list has them */
 export type DunkGroup = 'classic' | 'spin' | 'legs' | 'back' | 'rim' | 'air' | 'show';
@@ -129,7 +126,7 @@ export const DUNKS = Object.fromEntries(LIST.map((d) => [d.id, d])) as Record<Du
 /** What only you can do in the 2-on-2: the crowd don't go upside down, or let go of it, or carry two */
 export const YOURS_ONLY = new Set<DunkId>(LIST.filter((d) => {
   const m = moveOf(d.id);
-  return !!d.flip || !!m && (!!m.roll || !!m.pitch || !!m.second || m.finish === 'throw' || m.ball.some((b) => b[4] === 'air' || b[4] === 'glass'));
+  return !!d.flip || !!m.roll || !!m.pitch || !!m.second || m.finish === 'throw' || m.ball.some((b) => b[4] === 'air' || b[4] === 'glass');
 }).map((d) => d.id));
 
 export type DunkPackage = { id: PackageId; name: string; styles: DunkId[] };
@@ -210,7 +207,7 @@ const STOP = 0.07;
 /** A dunk's flight, over and above any other's: the top of it (seconds in, and how high), how
     fast it leaves along the floor, and the rim, with the way out from it to the dunker; `hold`:
     the hands stay on it, to hang there */
-export type DunkWay = { top: number; high: number; v0: number; rim: [number, number, number]; ax: number; az: number; hold?: boolean };
+export type DunkWay = { top: number; high: number; v0: number; rim: [number, number, number]; ax: number; az: number; hold?: boolean; /** the pull down on them, if it's not the usual (the contest's: they hang in the air) */ g?: number };
 
 /**
  * Your flight to the rim (`rim`: its middle) from (x0, y0, z0), running in
@@ -218,21 +215,23 @@ export type DunkWay = { top: number; high: number; v0: number; rim: [number, num
  * the floor, then up as any jump goes, a little over the height the ball
  * goes down at, and onto the rim on the way down from it. `far`: off a long
  * take-off, a little higher. `size`: how big they are (1: 1.76 m), and so
- * how high they have to go.
+ * how high they have to go. `as`: how far over it the top of the jump is,
+ * and the pull down on them, if they're not the usual.
  */
-export function dunkFlight(d: DunkStyle, x0: number, y0: number, z0: number, rim: [number, number, number], ax: number, az: number, speed: number, far: boolean, size = 1): Omit<ArenaFlight, 'spin' | 'face'> {
+export function dunkFlight(d: DunkStyle, x0: number, y0: number, z0: number, rim: [number, number, number], ax: number, az: number, speed: number, far: boolean, size = 1, as: { over?: number; g?: number } = {}): Omit<ArenaFlight, 'spin' | 'face'> {
   const y1 = rim[1] - FEET * size + (d.rise ?? 0);
-  const over = 0.05 + d.lift * 0.35 + (far ? 0.12 : 0);
+  const over = as.over ?? 0.05 + d.lift * 0.35 + (far ? 0.12 : 0);
+  const g = as.g ?? GRAVITY;
   const high = y1 + over;
   const rise = Math.max(0.3, high - y0);
   // (as long as it takes to jump that high, and drop back `over`)
-  const up = Math.sqrt((2 * rise) / GRAVITY);
-  const T = (up + Math.sqrt((2 * over) / GRAVITY)) / (CONTACT - LIFT);
+  const up = Math.sqrt((2 * rise) / g);
+  const T = (up + Math.sqrt((2 * over) / g)) / (CONTACT - LIFT);
   const x1 = rim[0] + ax * (d.out ?? OUT);
   const z1 = rim[2] + az * (d.out ?? OUT);
   // (as fast as you were going, if that doesn't overshoot it)
   const v0 = Math.min(speed, (2.4 * Math.hypot(x1 - x0, z1 - z0)) / (T * CONTACT));
-  return { x0, y0, z0, x1, y1, z1, peak: 0, t: 0, T, flip: d.flip, dunk: { top: LIFT * T + up, high, v0, rim, ax, az } };
+  return { x0, y0, z0, x1, y1, z1, peak: 0, t: 0, T, flip: d.flip, dunk: { top: LIFT * T + up, high, v0, rim, ax, az, g: as.g } };
 }
 
 /** Where a dunk's flight has you `t` seconds in, and how fast up or down you're going */
@@ -250,11 +249,9 @@ export function dunkAt(f: Pick<ArenaFlight, 'x0' | 'y0' | 'z0' | 'x1' | 'z1' | '
   const k = D > 1e-6 ? s / D : 0;
   const off = t > f.T * LIFT;
   const dt = t - w.top;
-  return [f.x0 + (f.x1 - f.x0) * k, off ? w.high - 0.5 * GRAVITY * dt * dt : f.y0, f.z0 + (f.z1 - f.z0) * k, off ? -GRAVITY * dt : 0];
+  const g = w.g ?? GRAVITY;
+  return [f.x0 + (f.x1 - f.x0) * k, off ? w.high - 0.5 * g * dt * dt : f.y0, f.z0 + (f.z1 - f.z0) * k, off ? -g * dt : 0];
 }
-
-/** Round (and over) by the time the ball's cocked and on its way down: how much of a dunk's turn is done */
-export const turnAt = (k: number) => smooth(LIFT * 0.7, 0.7, k);
 
 /** How they're turned `k` of the way through (radians): about the vertical, head over heels with the
     whole body's lean (+ forward), and over sideways. `spin`: how many turns it is, and which way (+ left) */
@@ -262,7 +259,6 @@ export function turnedAt(id: DunkId, spin: number, k: number): { yaw: number; ov
   const m = moveOf(id);
   const lean = bodyAt(id, k).pitch;
   const all = Math.PI * 2;
-  if (!m) return { yaw: spin * turnAt(k) * all, over: DUNKS[id].flip * turnAt(k) * all + lean, side: 0 };
   return { yaw: (spin < 0 ? -1 : 1) * turnsAt(m.yaw, k) * all, over: turnsAt(m.flip, k) * all + lean, side: turnsAt(m.roll, k) * all };
 }
 
@@ -315,79 +311,26 @@ const OFF = arm(-0.9, 0.75, -0.7);
 
 /**
  * Both arms for a dunk `k` of the way through it, and where the ball is.
- * Rz is outward-positive for both arms (the caller mirrors the right).
+ * Only roughly: whichever hand's to throw it down goes up with it, the
+ * other's out for balance, and they're then put on the ball where
+ * dunkMoves.ts has it. Rz is outward-positive for both arms (the caller
+ * mirrors the right).
  */
 export function armsAt(id: DunkId, k: number): DunkArms {
+  const m = moveOf(id);
   // the ball gathered low in both hands on the last stride, and swung up to
   // the chest as they leave the floor
   const lift = smooth(0.03, 0.2, k);
   const g = arm(mix(-0.35, -1.05, lift), mix(-0.26, -0.3, lift), mix(-1.25, -1.45, lift));
-  /** …and on from there to how it's cocked, over [a, b] */
-  const to = (a: number, b: number, x: Arm) => between(g, x, smooth(a, b, k));
-  /** off the rim after (or out for balance, the hand that wasn't on it) */
+  // off the rim after (or out for balance, the hand that wasn't on it)
   const s = smooth(CONTACT + 0.02, 0.97, k);
-  const on = (a: Arm) => between(a, UP, s);
-  const off = (a: Arm) => between(a, OFF, s);
-  /** knees up, but only till the slam */
+  const on = between(between(g, arm(-3.05, 0.14, -0.4), smooth(0.28, 0.62, k)), UP, s);
+  const off = between(between(g, arm(-0.8, 0.8, -1.0), smooth(0.18, 0.42, k)), OFF, s);
+  const ends = m.second ? 'both' : holdAt(m.ball, 1);
+  const h = holdAt(m.ball, k);
+  // (knees up, but only till the slam)
   const legs = 1 - smooth(COCKED - 0.06, CONTACT - 0.06, k);
-  const m = moveOf(id);
-  if (m) {
-    // (only roughly: the hands are put on the ball where dunkMoves.ts has it)
-    const h = holdAt(m.ball, k);
-    const ends = m.second ? 'both' : holdAt(m.ball, 1);
-    const up = to(0.28, 0.62, arm(-3.05, 0.14, -0.4));
-    const out = to(0.18, 0.42, arm(-0.8, 0.8, -1.0));
-    // (whichever has it at the end goes up with it; the other's out for balance)
-    const one = (i: 0 | 1) => (ends === 'both' || ends === (i ? 'right' : 'left') ? on(up) : off(out));
-    return { arms: [one(0), one(1)], ball: h === 'left' || h === 'right' || h === 'both' ? h : 'right', tuck: 0.3 * smooth(0.2, 0.5, k) * legs, legsApart: 0.15 * legs };
-  }
-  switch (id) {
-    case 'power': {
-      // both hands up and cocked back behind the head
-      const a = on(to(0.17, 0.56, arm(-3.3, 0.16, -1.35)));
-      return { arms: [a, a], ball: 'both', tuck: 0.25 * smooth(0.2, 0.5, k) * legs, legsApart: 0 };
-    }
-    case 'tomahawk': {
-      // the ball cocked far back behind the head in the right hand, the left
-      // up in front for balance
-      const r = on(to(0.18, 0.56, arm(-3.35, 0.14, -1.75)));
-      const l = off(to(0.2, 0.5, arm(-1.9, 0.4, -0.45)));
-      return { arms: [l, r], ball: k > 0.27 ? 'right' : 'both', tuck: 0.4 * smooth(0.2, 0.5, k) * legs, legsApart: 0.3 * legs };
-    }
-    case 'reverse': {
-      // straight up over the head, to go down behind it (back to the rim)
-      const a = on(to(0.17, 0.58, arm(-3.05, 0.14, -0.6)));
-      return { arms: [a, a], ball: 'both', tuck: 0.25 * legs, legsApart: 0 };
-    }
-    case 'cradle': {
-      // the ball swept down and cradled in the right forearm by the hip,
-      // then swung right round in front and over the top
-      const curl = smooth(0.17, 0.34, k);
-      const swing = smooth(0.34, 0.64, k);
-      const r = on(between(between(g, arm(0.5, 0.18, -1.9), curl), arm(-3.2, 0.12, -0.7), swing));
-      const l = off(to(0.2, 0.4, arm(-1.4, 0.6, -0.5)));
-      return { arms: [l, r], ball: k > 0.24 ? 'right' : 'both', tuck: 0.5 * legs, legsApart: 0.2 * legs };
-    }
-    case 'windmill': {
-      // the right arm all the way round: down past the hip, back, up behind
-      // and over the head (a whole turn on from where it'd be, straight up)
-      const go = smooth(0.18, 0.67, k);
-      const r = between(arm(mix(g.rx, Math.PI * 2 - 3.1, go), mix(g.rz, 0.14, smooth(0.18, 0.3, k)), mix(g.bend, -0.2, smooth(0.18, 0.34, k))), arm(Math.PI * 2 + UP.rx, UP.rz, UP.bend), s);
-      const l = off(to(0.2, 0.42, arm(-2.0, 0.5, -0.4)));
-      return { arms: [l, r], ball: k > 0.22 ? 'right' : 'both', tuck: 0.4 * legs, legsApart: 0.25 * legs };
-    }
-    case 'spin360': {
-      // the ball tucked into the chest through the spin, then up
-      const a = on(between(between(g, arm(-0.85, -0.42, -1.9), smooth(0.17, 0.3, k)), arm(-3.05, 0.14, -0.9), smooth(0.44, 0.66, k)));
-      return { arms: [a, a], ball: 'both', tuck: 0.65 * smooth(0.18, 0.36, k) * legs, legsApart: 0 };
-    }
-    case 'flip': {
-      // tucked through the somersault, and out of it
-      const a = on(between(between(g, arm(-1.15, 0.05, -1.8), smooth(0.17, 0.3, k)), arm(-3.05, 0.16, -0.7), smooth(0.5, 0.68, k)));
-      return { arms: [a, a], ball: 'both', tuck: smooth(0.18, 0.34, k) * legs, legsApart: 0 };
-    }
-  }
-  return { arms: [g, g], ball: 'both', tuck: 0, legsApart: 0 };
+  return { arms: [ends === 'right' ? off : on, ends === 'left' ? off : on], ball: h === 'left' || h === 'both' ? h : 'right', tuck: 0.3 * smooth(0.2, 0.5, k) * legs, legsApart: 0.15 * legs };
 }
 
 /* --- The legs and the back ------------------------------------------------------------------ */
@@ -419,7 +362,7 @@ export function bodyAt(id: DunkId, k: number): { left: Leg; right: Leg; apart: n
     ankle: track(k, 0, 0.3, 0.2, 0.15, 0.6, 0.45, 1, 0.35),
   };
   // (its own way with them, eased into from any dunk's)
-  const own = m && legsOf(m, k);
+  const own = legsOf(m, k);
   if (own) {
     const [lh, lk, la, rh, rk, ra] = own.pose;
     for (const [l, h, n, f] of [[left, lh, lk, la], [right, rh, rk, ra]] as const) {
@@ -433,10 +376,10 @@ export function bodyAt(id: DunkId, k: number): { left: Leg; right: Leg; apart: n
     right,
     apart: a.legsApart,
     out: own ? [own.pose[6] * own.w, own.pose[7] * own.w] : undefined,
-    twist: trackAt(m?.twist, k),
-    back: m?.back ? mix(0.3, trackAt(m.back, k), smooth(0.05, 0.2, k)) : track(k, 0, 0.26, 0.09, 0.34, 0.22, 0.04, 0.45, -0.06, COCKED, -0.24, CONTACT, rev ? -0.2 : 0.28, 1, rev ? 0 : 0.06),
-    nod: m?.nod ? trackAt(m.nod, k) : track(k, 0, -0.15, 0.2, -0.32, COCKED, -0.42, CONTACT, rev ? -0.45 : 0.02, 1, -0.12),
-    pitch: m?.pitch ? trackAt(m.pitch, k) : track(k, 0, 0.04, LIFT, 0.1, 0.3, 0.02, COCKED, -0.1, CONTACT, rev ? -0.1 : 0.04, 1, rev ? 0.06 : -0.12),
+    twist: trackAt(m.twist, k),
+    back: m.back ? mix(0.3, trackAt(m.back, k), smooth(0.05, 0.2, k)) : track(k, 0, 0.26, 0.09, 0.34, 0.22, 0.04, 0.45, -0.06, COCKED, -0.24, CONTACT, rev ? -0.2 : 0.28, 1, rev ? 0 : 0.06),
+    nod: m.nod ? trackAt(m.nod, k) : track(k, 0, -0.15, 0.2, -0.32, COCKED, -0.42, CONTACT, rev ? -0.45 : 0.02, 1, -0.12),
+    pitch: m.pitch ? trackAt(m.pitch, k) : track(k, 0, 0.04, LIFT, 0.1, 0.3, 0.02, COCKED, -0.1, CONTACT, rev ? -0.1 : 0.04, 1, rev ? 0.06 : -0.12),
   };
 }
 

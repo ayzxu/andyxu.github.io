@@ -1,13 +1,11 @@
-/* dunkMoves — how the contest dunks go, move by move: the ones pro dunkers
-   and the NBA's contests are known for, from an eastbay (between the legs)
-   to the scorpion and the 720.
+/* dunkMoves — how the dunks go, move by move: a power slam and a tomahawk,
+   and the ones pro dunkers and the NBA's contests are known for, from an
+   eastbay (between the legs) to the scorpion and the 720.
 
-   dunks.ts's first few are written as angles for the arms, and the ball
-   goes wherever that puts the hands. These are the other way about: the
-   ball's own way round the body, and which hand has it, and the arms bent
-   to go with it (dunkRig.ts; npcMotion.ts for the 2-on-2's others). So
-   under both legs is under both legs, hand to hand, and behind the back is
-   behind the back.
+   Each is the ball's own way round the body, and which hand has it, and the
+   arms are bent to go with it (dunkRig.ts; npcMotion.ts for the 2-on-2's
+   others). So under both legs is under both legs, hand to hand, and behind
+   the back is behind the back.
 
    The ball's keys are [k, x, y, z, who has it from there]: `k` on dunks.ts's
    clock, metres on someone 1.76 m tall stood at the origin (x to their
@@ -118,6 +116,13 @@ const bothKnees = [[0.16, 0.6, 'both']] as const;
 const heels = [[0.26, 0.7, 'back']] as const;
 
 export const MOVES = {
+  power: { ball: [...GATHER, [0.34, 0, 1.84, 0.16], [0.47, 0, 1.86, -0.16], [0.57, 0, 1.82, -0.25], [0.68, 0, 1.98, -0.05]], legs: heels, back: [0.2, 0.04, 0.45, -0.1, 0.62, -0.24, 0.8, 0.3, 1, 0.06], beats: [[0.47, 'Cock it back']] },
+  tomahawk: { ball: COCKED_BACK, legs: heels, back: [0.2, 0.04, 0.45, -0.1, 0.62, -0.2, 0.8, 0.3, 1, 0.06], beats: [[0.47, 'Cock it back']] },
+  reverse: { ball: [...GATHER, [0.34, 0, 1.78, 0.3], [0.5, 0, 2.0, 0.06], [0.65, 0, 2.04, -0.08]], yaw: HALF, beats: [[0.42, 'Turn']] },
+  cradle: { ball: CRADLE, legs: [[0.2, 0.6, 'tuck']], beats: [[0.36, 'Down to the hip'], [0.54, 'And round']] },
+  windmill: { ball: WINDMILL, legs: heels, beats: [[0.36, 'Down'], [0.54, 'And round']] },
+  spin360: { ball: TUCKED, yaw: ONCE, legs: [[0.18, 0.58, 'tuck']], beats: [[0.34, '180'], [0.52, '360']] },
+  flip: { ball: TUCKED, flip: [0.14, 0, 0.66, 1], legs: [[0.16, 0.6, 'tuck']], beats: [[0.34, 'Over'], [0.54, 'Out of it']] },
   betweenLegs: { ball: EASTBAY, ...legsUnder, legs: rightKnee, beats: [[0.37, 'Through the legs']] },
 
   statue: { ball: STATUE, legs: [[0.24, 0.72, 'long']], nod: [0.2, -0.3, 0.8, -0.35, 1, -0.1], beats: [[0.42, 'Hold it up']] },
@@ -177,8 +182,8 @@ export const MOVES = {
 } satisfies Record<string, Move>;
 
 export type MoveId = keyof typeof MOVES;
-/** How a dunk goes, if it's one of these (null: dunks.ts has the arms for it) */
-export const moveOf = (id: string): Move | null => (id in MOVES ? MOVES[id as MoveId] : null);
+/** How a dunk goes */
+export const moveOf = (id: MoveId): Move => MOVES[id];
 
 /* --- Any moment of one ---------------------------------------------------------------------- */
 

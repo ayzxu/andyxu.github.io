@@ -1676,8 +1676,8 @@ export function dunkSlow(): number {
   if ((match.spike && match.spike.t < SPIKE_SLOW) || (match.swat?.spike && !match.swat.hit)) return 1;
   // you, carried up to the rim
   const f = arena.flight;
-  // (from sooner, if there's something to see on the way up)
-  if (match.dunking && f) return smooth((f.t / f.T - (moveOf(match.dunking.style) ? 0.16 : 0.4)) / 0.22);
+  // (from the start of it: there's something to see all the way up)
+  if (match.dunking && f) return smooth((f.t / f.T - 0.16) / 0.22);
   // one of them, off the floor at the rim
   if (match.slam) return smooth((match.slam.t - LIFT * NPC_DUNK) / 0.16);
   // hammered down, and on its way through the net
@@ -3050,37 +3050,16 @@ function npcUp(w: Person, style: DunkId) {
 }
 
 /** Where an NPC dunker's ball is k of the way through the dunk: in the
-    hand (or both) the dunk's arms put it in */
+    hand (or both) the dunk has it in */
 function slamBall(w: Person, style: DunkId, k: number): [number, number, number] {
-  const a = armsAt(style, k);
   const size = w.look.size;
   // (the back as they're drawn, fieldPlay.ts: tipped from the feet)
   const body = bodyAt(style, k);
   const lean = body.back * 0.6 + body.pitch;
   const c = Math.cos(lean);
   const s = Math.sin(lean);
-  // (one that goes by the ball's own way round)
-  const m = moveOf(style);
-  if (m) {
-    const [x, y, z] = pathAt(m.ball, k).at;
-    return hands(w, z * c + y * s, y * c - z * s + w.hop / size, -x);
-  }
-  const at = (i: 0 | 1): [number, number, number] => {
-    const arm = a.arms[i];
-    const reach = 0.66 - Math.abs(arm.bend) * 0.12;
-    const fwd = -Math.sin(arm.rx) * Math.cos(arm.rz) * reach;
-    const up = -Math.cos(arm.rx) * Math.cos(arm.rz) * reach;
-    const out = Math.sin(arm.rz) * reach + 0.2;
-    const f = fwd + 0.08;
-    const y = 1.42 + up + 0.1;
-    return hands(w, f * c + y * s, y * c - f * s + w.hop / size, i === 0 ? -out : out);
-  };
-  if (a.ball === 'both') {
-    const l = at(0);
-    const r = at(1);
-    return [(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2];
-  }
-  return at(a.ball === 'left' ? 0 : 1);
+  const [x, y, z] = pathAt(moveOf(style).ball, k).at;
+  return hands(w, z * c + y * s, y * c - z * s + w.hop / size, -x);
 }
 
 /** and over the front of the rim as they get there, no further than their arms go (the hands stay on it) */
