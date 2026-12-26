@@ -31,7 +31,9 @@
 import {
   landedLogScale,
   rasterZoom,
+  screenCentre,
   type CameraPose,
+  type DeviceGeometry,
   type Hover,
   type StartupLayout,
 } from './startupGeometry';
@@ -59,6 +61,28 @@ const DESK = [4830, 5280] as const;
 export const DESK_PAINT = DESK[0] - 400;
 /** The moment the boot screen starts to give way to the desktop */
 export const REVEAL_AT = DESK[0];
+/** Everything's in view from here: how fast frames are coming is worth watching */
+export const LEAN_FROM = EMERGE[0] + 100;
+/** While the title card holds, and nothing's moving to be held up: the time to
+    get whatever comes next painted */
+const QUIET = [TITLE_IN[1] + 40, TITLE_OUT[0] - 250] as const;
+export const isQuiet = (t: number) => t >= QUIET[0] && t < QUIET[1];
+
+/* --- Keeping up ----------------------------------------------------------- */
+
+/** What's in orbit is drawn every other frame, or not at all */
+export type Lean = 'no' | 'half' | 'none';
+/** Frames it's judged over */
+export const PACE_FRAMES = 12;
+/** What to leave out, for a computer that's taking `pace` ms a frame, on
+    average, where it was taking `usual` with next to nothing to do: 60 a
+    second, or 30 on a laptop or a phone saving its battery */
+export function leanFor(now: Lean, pace: number, usual: number): Lean {
+  const slower = pace / Math.max(1000 / 60, usual);
+  if (now === 'none' || slower > 2.2) return 'none';
+  if (now === 'half') return slower > 1.6 ? 'none' : 'half';
+  return slower > 1.45 ? 'half' : 'no';
+}
 /** Power climbs the cable for this long before the tube switches on */
 const PULSE_MS = 700;
 /** Where a hand-started boot picks the film up: a beat, then the pulse */
@@ -146,6 +170,14 @@ function pushAt(t: number, layout: StartupLayout): CameraPose {
 
 /** Where the camera sits while the machine is switched off */
 const restPose = (layout: StartupLayout) => pushAt(WARM_START, layout);
+
+/** The bottom of the frame at its lowest, in scene units: as the film opens,
+    the camera's at its farthest */
+export function lowestFrame(layout: StartupLayout, { glass }: DeviceGeometry): number {
+  const pose = pushAt(0, layout);
+  const zoom = layout.pxPerUnit * Math.exp(pose.logScale);
+  return glass.y + glass.h / 2 + (layout.vh - screenCentre(pose, layout).y) / zoom;
+}
 
 /** Between a pose standing back (f = 0) and landed on the desktop (f = 1) */
 function toward(from: CameraPose, f: number, layout: StartupLayout): CameraPose {

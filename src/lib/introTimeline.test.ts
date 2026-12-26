@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DESK_PAINT, REVEAL_AT, heldStep, introFrame, type IntroMode } from './introTimeline';
+import { DESK_PAINT, LEAN_FROM, REVEAL_AT, heldStep, introFrame, isQuiet, leanFor, type IntroMode } from './introTimeline';
 import { IPHONE_GEOMETRY, MAC_GEOMETRY, computeStartupLayout, rasterZoom } from './startupGeometry';
 import { WALLPAPERS } from './wallpapers';
 
@@ -41,6 +41,37 @@ describe('holding the reveal for the desktop picture', () => {
       t += heldStep(t, dt, dt);
       expect(t).toBeLessThan(REVEAL_AT);
     }
+  });
+});
+
+describe('a computer that can’t keep up', () => {
+  const [SIXTY, THIRTY] = [1000 / 60, 1000 / 30];
+  it('is left to it while it can, at 60 frames a second or the 30 of one saving its battery', () => {
+    for (const usual of [SIXTY, THIRTY, 1000 / 120]) expect(leanFor('no', Math.max(usual, SIXTY) * 1.2, usual)).toBe('no');
+    expect(leanFor('no', THIRTY, THIRTY)).toBe('no');
+  });
+  it('has what’s in orbit drawn half as often, then not at all: and never the other way', () => {
+    expect(leanFor('no', 27, SIXTY)).toBe('half');
+    expect(leanFor('half', 22, SIXTY)).toBe('half');
+    expect(leanFor('half', 29, SIXTY)).toBe('none');
+    expect(leanFor('no', 50, SIXTY)).toBe('none');
+    expect(leanFor('none', 10, SIXTY)).toBe('none');
+  });
+});
+
+describe('getting ready behind the title card', () => {
+  it('is while the card holds: all there, still, and with nothing else on screen', () => {
+    const layout = computeStartupLayout(MAC_GEOMETRY, { w: 1280, h: 800 });
+    let frames = 0;
+    for (let t = 0; t < 7000; t += FRAME) {
+      if (!isQuiet(t)) continue;
+      frames++;
+      const f = introFrame('cold', t, t, layout, true);
+      expect(f.title).toEqual({ opacity: 1, scale: 1 });
+      expect(f.stageOpacity).toBe(0);
+      expect(t).toBeLessThan(LEAN_FROM);
+    }
+    expect(frames).toBeGreaterThan(8);
   });
 });
 

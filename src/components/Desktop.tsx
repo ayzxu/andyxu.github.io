@@ -655,6 +655,9 @@ export default function Desktop({
       data-dock-tone={DESKTOP_BACKGROUNDS[bgIndex].dock}
     >
       {DESKTOP_BACKGROUNDS.map((bg, i) => {
+        /* (and till the page has settled there's only the one: each is a
+           full-screen layer, and the startup film has enough to carry) */
+        if (!settled && i !== bgIndex) return null;
         /* Only the photo on screen, the one fading out and the next one carry
            an image, so a visit downloads them as they rotate in rather than
            all ten up front */

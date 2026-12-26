@@ -4,7 +4,11 @@
    ink, paper, or nothing.
 
    The scene is drawn by two of these: one canvas behind the machine and one
-   in front of it. Each draws only the half of the world on its own side. */
+   in front of it. Each draws only the half of the world on its own side.
+
+   They're made while the page is still loading, so nothing here waits for the
+   graphics driver: the shaders are handed over all at once, and only asked
+   after (`ready`) once it's had time to compile them. */
 
 import type { LogoId } from './orbitLogos';
 import { MESH_STRIDE, meshAtlas } from './orbitMeshes';
@@ -224,20 +228,22 @@ void main() {
 /** Ink is black; paper is the lit phosphor */
 const PAPER: V3 = [1, 1, 1];
 
+/** Started, not waited for: whether it compiled comes out when it's linked */
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
   const shader = gl.createShader(type);
   if (!shader) throw new Error('shader alloc failed');
   gl.shaderSource(shader, src);
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    throw new Error(gl.getShaderInfoLog(shader) ?? 'shader compile failed');
-  }
   return shader;
 }
+
+/** (KHR_parallel_shader_compile) */
+const COMPLETION_STATUS = 0x91b1;
 
 class Program {
   readonly program: WebGLProgram;
   private readonly at = new Map<string, WebGLUniformLocation | null>();
+  private readonly shaders: WebGLShader[];
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
@@ -246,14 +252,25 @@ class Program {
   ) {
     const program = gl.createProgram();
     if (!program) throw new Error('program alloc failed');
-    const shaders = [compile(gl, gl.VERTEX_SHADER, vs), compile(gl, gl.FRAGMENT_SHADER, fs)];
-    for (const s of shaders) gl.attachShader(program, s);
+    this.shaders = [compile(gl, gl.VERTEX_SHADER, vs), compile(gl, gl.FRAGMENT_SHADER, fs)];
+    for (const s of this.shaders) gl.attachShader(program, s);
     gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(program) ?? 'program link failed');
-    }
-    for (const s of shaders) gl.deleteShader(s);
     this.program = program;
+  }
+
+  /** The driver's done with it (where it can say: asking it anything else waits till it has) */
+  linked(canSay: boolean): boolean {
+    return !canSay || !!this.gl.getProgramParameter(this.program, COMPLETION_STATUS);
+  }
+
+  /** Throws if it's no good */
+  check() {
+    const { gl } = this;
+    if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) {
+      const why = [...this.shaders.map((s) => gl.getShaderInfoLog(s)), gl.getProgramInfoLog(this.program)];
+      throw new Error(why.find(Boolean) ?? 'program link failed');
+    }
+    for (const s of this.shaders.splice(0)) gl.deleteShader(s);
   }
 
   u(name: string): WebGLUniformLocation | null {
@@ -282,6 +299,9 @@ export class OrbitRenderer {
   private readonly tracks: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number };
   private readonly sky: { vao: WebGLVertexArrayObject; buffer: WebGLBuffer; count: number };
   private readonly meshBuffer: WebGLBuffer;
+  private readonly canSay: boolean;
+  /** there's nothing on the canvas */
+  private blank = true;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -291,6 +311,7 @@ export class OrbitRenderer {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, depth: true });
     if (!gl) throw new Error('WebGL2 unavailable');
     this.gl = gl;
+    this.canSay = !!gl.getExtension('KHR_parallel_shader_compile');
     this.mesh = new Program(gl, MESH_VS, MESH_FS);
     this.dots = new Program(gl, DOT_VS, DOT_FS);
     this.logo = new Program(gl, LOGO_VS, LOGO_FS);
@@ -300,7 +321,6 @@ export class OrbitRenderer {
     this.meshBuffer = gl.createBuffer()!;
     gl.bindVertexArray(this.meshVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.meshBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, meshAtlas().data, gl.STATIC_DRAW);
     const stride = MESH_STRIDE * 4;
     [[0, 3, 0], [1, 3, 12], [2, 1, 24]].forEach(([loc, n, off]) => {
       gl.enableVertexAttribArray(loc);
@@ -322,6 +342,18 @@ export class OrbitRenderer {
     this.sky = dotBuffer();
     this.trail = dotBuffer();
     gl.bindVertexArray(null);
+  }
+
+  /** The shaders are in: time to `load` */
+  get ready(): boolean {
+    return [this.mesh, this.dots, this.logo].every((p) => p.linked(this.canSay));
+  }
+  /** What's drawn, handed over: after this it can draw */
+  load() {
+    for (const p of [this.mesh, this.dots, this.logo]) p.check();
+    const { gl } = this;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.meshBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, meshAtlas().data, gl.STATIC_DRAW);
   }
 
   private cell = 1;
@@ -375,6 +407,7 @@ export class OrbitRenderer {
   ) {
     const { gl, mesh, dots, logo } = this;
     const { width, height } = gl.canvas;
+    this.blank = false;
     gl.viewport(0, 0, width, height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -445,6 +478,14 @@ export class OrbitRenderer {
       }
     }
     gl.bindVertexArray(null);
+  }
+
+  /** Nothing to draw: the canvas emptied, once */
+  wipe() {
+    if (this.blank) return;
+    this.blank = true;
+    this.gl.clearColor(0, 0, 0, 0);
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT | this.gl.DEPTH_BUFFER_BIT);
   }
 
   /** Frees what it made. The context is left alone, since the same canvas may

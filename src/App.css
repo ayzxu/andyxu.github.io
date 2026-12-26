@@ -2940,8 +2940,12 @@ button.chess-move-san.current {
 
 /* --- Startup film ------------------------------------------------------------
    App drives all of this frame by frame (transform, opacity, visibility, and
-   the --screen-light / --fine-detail variables); the defaults below are only
-   what shows before its first frame, so they're all "nothing yet". */
+   the --fine-detail variable); the defaults below are only what shows before
+   its first frame, so they're all "nothing yet".
+
+   It plays while the page is still loading, on whatever computer someone has.
+   So nothing in it is repainted as it runs, only moved and faded: anything new
+   that changes every frame wants a layer of its own. */
 
 .startup-stage-wrap {
   position: absolute;
@@ -2975,8 +2979,37 @@ button.chess-move-san.current {
   inset: 0;
 }
 
+/* Screen light on the case: faded by App, and over the artwork rather than in
+   it, so that lighting up doesn't paint the whole machine again each frame */
+.scene-bloom {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    closest-side,
+    rgba(238, 243, 255, 0.55) 0%,
+    rgba(228, 236, 250, 0.24) 45%,
+    rgba(190, 205, 230, 0) 100%
+  );
+}
+
 .scene-cable {
   pointer-events: none;
+}
+
+.scene-cable-glow {
+  opacity: 0;
+}
+
+/* The pulse of power: a bead of light, moved along the cable */
+.scene-pulse {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0), #ffffff 16% 84%, rgba(255, 255, 255, 0)) center / 88% 28% no-repeat,
+    radial-gradient(closest-side, rgba(207, 224, 255, 0.55) 0%, rgba(207, 224, 255, 0) 100%);
 }
 
 .scene-cable path {
@@ -2991,8 +3024,14 @@ button.chess-move-san.current {
    lighting change as it pulls back. */
 .startup-stage--composited,
 .startup-stage--composited .scene-machine,
-.startup-stage--composited .scene-cable {
+.startup-stage--composited .scene-cable,
+.startup-stage--composited .scene-pulse {
   will-change: transform;
+}
+
+.startup-stage--composited .scene-bloom,
+.startup-stage--composited .scene-cable-glow {
+  will-change: opacity;
 }
 
 /* The raster: a viewport-sized layer the camera maps onto the glass */
@@ -3015,6 +3054,16 @@ button.chess-move-san.current {
    pattern in it, is redrawn at a new size on every frame of the dive. */
 .screen-layer--film[data-held] {
   will-change: transform;
+}
+
+/* The desktop's glass is only tinted while the camera's moving. A live blur has
+   to be worked out again on every frame that what's behind it changes size, and
+   there's one in every piece of glass; it comes in as the camera lands. */
+.screen-layer--film *,
+.screen-layer--film *::before,
+.screen-layer--film *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 .screen-desktop {
