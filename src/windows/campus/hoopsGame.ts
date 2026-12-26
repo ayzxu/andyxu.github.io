@@ -2658,7 +2658,7 @@ function stepHangs(dt: number, you: YouInput) {
     if (yh.due && f?.dunk) {
       // still coming down, the hands on the rim: hanging once that's as far
       // as the arms go (or the hands would be off it)
-      const by = hooked(arena.dunk) ? HOOK_REACH : HANG_REACH;
+      const by = (hooked(arena.dunk) ? HOOK_REACH : HANG_REACH) * arena.size;
       if (you.y <= h.y - by + 0.05 || f.t + dt * 1.5 >= f.T) {
         const x = h.x + f.dunk.ax * 0.44;
         const z = h.z + f.dunk.az * 0.44;

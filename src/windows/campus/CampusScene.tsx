@@ -92,8 +92,8 @@ import { ChatPlaces } from './ChatPlaces';
 import { mapBlips } from './campusMap';
 import { nearArm, noteHead, skateEyes, throughEyes } from './skateEyes';
 import { Guide } from './GuideScene';
-import { arena, flightAt, flightDown, flightOut, HANG_REACH, HOOK_REACH } from './arena';
-import { flightPlace, handDunk, hooked, inAir, seatDunk } from './dunkRig';
+import { arena, flightAt, flightDown, flightOut } from './arena';
+import { graspFlight, seatFlight } from './dunkRig';
 import { footRig, propHands, reachRig, strikeWeight, yourHand } from './contact';
 import { follow, makeFollow } from './courtCam';
 import { SkidMarks } from './skids';
@@ -128,9 +128,12 @@ import { GoalNets } from './GoalNets';
 import { PenaltyFx, PenaltyStep } from './PenaltyFx';
 import { NextSigns } from './NextSigns';
 import { PenaltyStadium } from './PenaltyStadium';
+import { DunkHall } from './DunkHall';
+import { ContestStep, DunkCast } from './DunkCast';
+import { contest, subscribeContest } from './contest';
 import { stands } from './stands';
 import { SPOT, kickWay, penalty, subscribePenalty, yourKickT } from './penalty';
-import { YOU_KEEPING, YOU_KIT } from './kits';
+import { YOU_HOOPS, YOU_KEEPING, YOU_KIT } from './kits';
 import { goalWorld } from './goal';
 import { Topple } from './ToppleScene';
 import { LANE_PATH, laneAt, leaveTopple, onTrack, stepTopple, topple } from './toppleGame';
@@ -343,44 +346,51 @@ export default function CampusScene({
         onThrown={onThrown}
       />
       <Atmosphere modern={modern} still={reducedMotion} graphics={graphics} season={season} climate={climate} quality={quality} player={player} light={light} />
-      <group ref={scenery}>
-        <Ground modern={modern} fine={quality.ao > 0} />
-        <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
-        <Lamps modern={modern} light={light} player={player} />
-        {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
-      </group>
-      <Sports />
-      <Stadium modern={modern} light={light} />
-      <Skatepark modern={modern} light={light} />
-      <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
-      <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} grass={quality.grass} still={reducedMotion} water={graphics.water} people={graphics.quality === 'balanced' ? 14 : graphics.quality === 'high' ? 30 : 48} fog={graphics.seaFog && modern} />
-      {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
-      <Landmarks fencePaint={fencePaint} />
-      <ChessTable still={reducedMotion} />
-      <Carnival light={light} />
+      <Outdoors>
+        <group ref={scenery}>
+          <Ground modern={modern} fine={quality.ao > 0} />
+          <Trees modern={modern} still={reducedMotion} season={season} quality={graphics.quality} />
+          <Lamps modern={modern} light={light} player={player} />
+          {modern && quality.grass > 0 && season !== 'winter' && <Grass count={quality.grass} still={reducedMotion} season={season} />}
+        </group>
+        <Sports />
+        <Stadium modern={modern} light={light} />
+        <Skatepark modern={modern} light={light} />
+        <Buildings modern={modern} light={light} detail={graphics.quality !== 'balanced'} />
+        <Outskirts modern={modern} light={light} reach={graphics.distance} season={season} detail={graphics.quality !== 'balanced'} grass={quality.grass} still={reducedMotion} water={graphics.water} people={graphics.quality === 'balanced' ? 14 : graphics.quality === 'high' ? 30 : 48} fog={graphics.seaFog && modern} />
+        {season === 'winter' && graphics.clouds && <Snowfall still={reducedMotion} light={light} />}
+        <Landmarks fencePaint={fencePaint} />
+        <ChessTable still={reducedMotion} />
+        <Carnival light={light} />
+      </Outdoors>
       <Ride player={player} garage={garage} seat={seat} modern={modern} light={light} />
       <TakenCar player={player} seat={seat} light={light} modern={modern} />
       <CarFx player={player} light={light} modern={modern} effects={reducedMotion ? 0 : graphics.fovEffects} inside={graphics.view === 'eyes'} />
       <Runner player={player} view={graphics.view} seat={seat} body={garage.body} closet={closet} still={reducedMotion} />
-      <Visitors player={player} hud={hud} closet={closet} garage={garage} modern={modern} />
-      <NextSigns />
-      <Guide player={player} garage={garage} touch={touch} modern={modern} />
-      <Ballgames player={player} onNearCourt={onNearCourt} />
-      <CourtFx player={player} />
-      <LawnProps />
-      <CampusLife player={player} />
-      <Snowballs player={player} />
-      <Trial />
-      <Pushers player={player} />
-      <FieldGoal />
-      <GoalNets />
-      <PenaltyStep player={player} />
-      <PenaltyFx />
-      <PenaltyStadium light={light} full={Math.min(1, quality.crowd / 200)} still={reducedMotion} />
-      <Topple />
-      <Crowd player={player} walkers={quality.crowd} near={quality.figures} still={reducedMotion} />
-      <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
-      <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
+      <Outdoors>
+        <Visitors player={player} hud={hud} closet={closet} garage={garage} modern={modern} />
+        <NextSigns />
+        <Guide player={player} garage={garage} touch={touch} modern={modern} />
+        <Ballgames player={player} onNearCourt={onNearCourt} />
+        <CourtFx player={player} />
+        <LawnProps />
+        <CampusLife player={player} />
+        <Snowballs player={player} />
+        <Trial />
+        <Pushers player={player} />
+        <FieldGoal />
+        <GoalNets />
+        <PenaltyStep player={player} />
+        <PenaltyFx />
+        <PenaltyStadium light={light} full={Math.min(1, quality.crowd / 200)} still={reducedMotion} />
+        <Topple />
+        <Crowd player={player} walkers={quality.crowd} near={quality.figures} still={reducedMotion} />
+        <Traffic player={player} light={light} count={quality.traffic} modern={modern} />
+        <Shatter player={player} modern={modern} fenceColour={fencePaint.base} />
+      </Outdoors>
+      <ContestStep player={player} />
+      <DunkCast />
+      <DunkHall full={Math.min(1, quality.crowd / 200)} gloss={!modern || quality.ao <= 0 ? 0 : quality.ao >= 1 ? 1024 : 640} still={reducedMotion} />
       <Blood on={graphics.blood} />
       <Replays on={graphics.replays} />
       <CarDamage player={player} light={light} spec={spec} modern={modern} />
@@ -399,6 +409,12 @@ export default function CampusScene({
       )}
     </>
   );
+}
+
+/** The campus, and whatever's going on in it: not drawn while you're indoors (the dunk contest's hall), though it carries on */
+function Outdoors({ children }: { children: React.ReactNode }) {
+  const away = useSyncExternalStore(subscribeContest, () => contest.on);
+  return <group visible={!away}>{children}</group>;
 }
 
 /* --- The HUD's live numbers ------------------------------------------------------- */
@@ -543,6 +559,8 @@ type AtmosphereProps = {
     and the front of the goal that are lit, white, and how bright (its
     lamps, and all that comes back off the stands) */
 const FLOOD_WHITE = new THREE.Color('#fff6e6');
+/** in the dunk contest's hall: where its light comes from, over whoever's in it (m) */
+const HALL_SUN = new THREE.Vector3(90, 640, 150);
 const FLOOD_SUN = 1.25;
 const FLOOD_SKY = 0.6;
 const floodFrom = new THREE.Vector3();
@@ -671,6 +689,16 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
         d.intensity += (FLOOD_SUN - d.intensity) * lit;
       }
     }
+    const inside = arena.indoors && modern;
+    if (d && inside) {
+      // (in the hall: straight down out of the roof, whatever it's doing outside)
+      focus.y = s?.y ?? focus.y;
+      d.target.position.copy(focus);
+      d.target.updateMatrixWorld();
+      d.position.copy(focus).add(HALL_SUN);
+      d.color.copy(FLOOD_WHITE);
+      d.intensity = 2.5;
+    }
     const h = hemi.current;
     if (h) {
       h.color.copy(modern ? l.hemiSky : new THREE.Color('#ffffff'));
@@ -681,6 +709,11 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
         h.color.lerp(FLOOD_WHITE, lit);
         h.intensity += (FLOOD_SKY - h.intensity) * lit;
       }
+    }
+    if (h && inside) {
+      h.color.set('#dfe6ff');
+      h.groundColor.set('#7a5a38');
+      h.intensity = 0.8;
     }
     const fog = scene.fog as THREE.Fog | null;
     // the render distance draws the haze in, so the world ends in it
@@ -696,6 +729,11 @@ export function Atmosphere({ modern, still, graphics, season, climate, quality, 
     }
     gl.toneMappingExposure = (modern ? l.exposure : 0.9) * brightnessScale(graphics.brightness);
     scene.environmentIntensity = l.envIntensity;
+    if (inside) {
+      gl.toneMappingExposure = 1.04 * brightnessScale(graphics.brightness);
+      scene.environmentIntensity = 0.75;
+      if (fog) [fog.near, fog.far] = [400, 900];
+    }
 
   }, -1);
 
@@ -1561,9 +1599,11 @@ function Runner({
       yourself.rig = null;
     };
   }, [rig]);
-  // (at a penalty shootout you're in a football kit: a T-shirt of your build
+  // (in a dunk contest you're in a vest; at a penalty shootout you're in a football kit: a T-shirt of your build
   // with it painted on, the backpack left behind; and a keeper's in goal)
-  const kitted = useSyncExternalStore(subscribePenalty, () => (!penalty.on ? null : penalty.turn === 'them' && penalty.phase !== 'over' ? YOU_KEEPING : YOU_KIT));
+  const football = useSyncExternalStore(subscribePenalty, () => (!penalty.on ? null : penalty.turn === 'them' && penalty.phase !== 'over' ? YOU_KEEPING : YOU_KIT));
+  const dunking = useSyncExternalStore(subscribeContest, () => contest.on);
+  const kitted = dunking ? YOU_HOOPS[FITS[own.fit].build] : football;
   const inKit = !!kitted;
   const closet = useMemo<Closet>(() => (inKit ? { ...own, fit: FITS[own.fit].build === 'f' ? 'jeans' : 'tee', pack: false } : own), [own, inKit]);
   /** how much of the jetpack's hang is in the body (eased) */
@@ -1924,21 +1964,10 @@ function Runner({
       flowPose(rig, flow, flowIn);
       if (f) {
         const k = Math.min(1, f.t / f.T);
-        const turn = f.hang ? 0 : THREE.MathUtils.smootherstep(k, 0.05, 0.8);
+        const turn = THREE.MathUtils.smootherstep(k, 0.05, 0.8);
         const yaw = s.facing + Math.PI + ((f.turned ?? 0) + f.spin * turn) * Math.PI * 2;
-        if (f.hang) {
-          // hanging by the hands from the rim, swinging under them (on under
-          // it first, the way you were going)
-          // (by the elbows: from there, and not so far)
-          const by = f.dunk && hooked(arena.dunk) ? HOOK_REACH : HANG_REACH;
-          const sw = (by === HANG_REACH ? -0.3 : -0.14) * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9);
-          rig.root.rotation.set(sw, yaw, 0, 'YXZ');
-          hipsAt.set(0, by, 0).applyEuler(rig.root.rotation);
-          rig.root.position.set(s.x - hipsAt.x, s.y + by - hipsAt.y, s.z - hipsAt.z);
-        } else if (f.dunk) {
-          rig.root.rotation.order = 'YXZ';
-          seatDunk(rig, arena.dunk, inAir(f, f.t, s.x, s.y, s.z, s.facing, arena.size));
-        } else {
+        if (f.dunk) seatFlight(rig, f, arena.dunk, s.x, s.y, s.z, s.facing, arena.size);
+        else {
           rig.root.rotation.set(f.flip * Math.PI * 2 * turn, yaw, 0, 'YXZ');
           hipsAt.set(0, 0.95, 0).applyEuler(rig.root.rotation);
           rig.root.position.set(s.x - hipsAt.x, s.y + 0.95 - hipsAt.y, s.z - hipsAt.z);
@@ -2010,12 +2039,7 @@ function Runner({
       }
       // a dunk: the hands on the ball, wherever it's got to, over the rim
       // with it and down through, and on the rim after
-      if (f?.dunk && !arena.lost) {
-        const { rim, ax, az } = f.dunk;
-        const at = { ...inAir(f, f.hang ? f.T : f.t, s.x, s.y, s.z, s.facing, arena.size), ...(f.hang && { spin: f.turned ?? 0 }) };
-        // (hanging, the other hand comes up to it too)
-        handDunk(rig, arena.dunk, at, { rim, ax, az }, (u) => flightPlace(f, u, s.facing), f.hang ? THREE.MathUtils.smoothstep(f.t, 0, 0.2) : 0, arena.reach);
-      }
+      if (f?.dunk && !arena.lost) graspFlight(rig, f, arena.dunk, s.x, s.y, s.z, s.facing, arena.size, arena.reach);
       // where your hands are now: the ball you're holding goes there
       rig.root.updateMatrixWorld(true);
       for (let i = 0; i < 2; i++) {
@@ -2261,6 +2285,7 @@ const arenaFloor = (x: number, z: number) => floorAt(x, z).y;
 let arenaLast = -1;
 /** cut to this frame: its angle of view with it, not eased to after */
 let arenaCut = false;
+const nothing = () => false;
 function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
   arena.aspect = (camera as THREE.PerspectiveCamera).aspect;
   // (the first frame of a game, or back after a while away: straight there)
@@ -2268,7 +2293,8 @@ function arenaCamera(camera: THREE.Camera, dt: number, still: boolean) {
   const fresh = arenaLast < 0 || now - arenaLast > 250;
   arenaLast = now;
   arenaCut = arena.cut || fresh;
-  follow(arenaFollow, arena.cam, dt, arenaCut, solidAt, arenaFloor);
+  // (indoors, there's none of the campus to be in the way)
+  follow(arenaFollow, arena.cam, dt, arenaCut, arena.indoors ? nothing : solidAt, arenaFloor);
   arena.cut = false;
   const [x, y, z] = arenaFollow.p;
   camera.position.set(x, y, z);

@@ -9,7 +9,7 @@
    the figure's drawn gets the same answer (`dunkBall`). */
 
 import * as THREE from 'three';
-import { arena, flightAt, type ArenaFlight } from './arena';
+import { arena, flightAt, HANG_REACH, HOOK_REACH, type ArenaFlight } from './arena';
 import { armsAt, CONTACT, GRAB, slamAt, turnedAt, type DunkId } from './dunks';
 import { freeAt, gripsAt, moveOf, pathAt, type BallKey, type Finish, type Hold, type Move } from './dunkMoves';
 import type { Rig } from './runner';
@@ -252,6 +252,34 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
       armTo(rig, i, palm, f.w * (1 - its));
     }
   }
+}
+
+/**
+ * The figure where a flight of the arena's has it (`x, y, z, facing`: where
+ * they are, this moment of it): on the way up, turned as the dunk has them;
+ * or hanging off the rim, swinging under it, by the hands or the elbows.
+ */
+export function seatFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: number, z: number, facing: number, size: number) {
+  rig.root.rotation.order = 'YXZ';
+  if (!f.hang) return seatDunk(rig, id, inAir(f, f.t, x, y, z, facing, size));
+  // (on under it first, the way they were going; by the elbows, not so far)
+  const by = (hooked(id) ? HOOK_REACH : HANG_REACH) * size;
+  const swing = (hooked(id) ? -0.14 : -0.3) * Math.sin(f.t * 5.2) * Math.exp(-f.t * 0.9);
+  rig.root.rotation.set(swing, facing + Math.PI + (f.turned ?? 0) * Math.PI * 2, 0, 'YXZ');
+  up.set(0, by, 0).applyQuaternion(rig.root.quaternion);
+  rig.root.position.set(x - up.x, y + by - up.y, z - up.z);
+}
+/** and their hands in it: on the ball, over the rim and down through it with it, and on the rim after. `on`: see handDunk */
+export function graspFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: number, z: number, facing: number, size: number, on: readonly [number, number] | null = null) {
+  const { rim, ax, az } = f.dunk!;
+  const at = inAir(f, f.hang ? f.T : f.t, x, y, z, facing, size);
+  if (f.hang) at.spin = f.turned ?? 0;
+  const place = (u: number): InAir => {
+    const [px, py, pz] = flightAt(f, u * f.T);
+    return inAir(f, u * f.T, px, py, pz, facing, size);
+  };
+  // (hanging, the other hand comes up to it too)
+  handDunk(rig, id, at, { rim, ax, az }, place, f.hang ? ramp(0, 0.2, f.t) : 0, on);
 }
 
 /** Hung there by the elbows, not the hands */

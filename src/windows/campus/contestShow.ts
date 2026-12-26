@@ -71,7 +71,8 @@ export function shotOn(c: Scene): Shot {
     case 'pick': {
       // over their shoulder: the rim, and what's in the way of it
       const k = 0.12 * Math.sin(c.t * 0.5);
-      return { at: on(u + 3.5 * room, -1.5 + k, 1.95 + 0.5 * tall), look: on(u * 0.3, 0.35, 1.95 + 0.3 * tall), fov: lerp(41, 50, tall) };
+      // (what there is to choose is down the left of a wide window: all this to the right of it. In a tall one it's along the bottom)
+      return { at: on(u + 3.5 * room, lerp(-1.9, -1.4, tall) + k, 1.95 + 0.5 * tall), look: on(u * 0.3, lerp(-1.55, 0.2, tall), lerp(1.75, 1.0, tall)), fov: lerp(43, 58, tall) };
     }
     case 'go': {
       // beside them as they come, holding them and the rim both; then in, and down, and looking up at it
@@ -79,10 +80,10 @@ export function shotOn(c: Scene): Shot {
       const half = (Math.max(u, 1.2) + 1.5) / 2;
       const side = lerp(lerp(8.6, 6.6, c.run), 5.1, air) * lerp(1, 1.25, tall);
       const mid = lerp((u - 0.9) / 2, 1.25, air * 0.7);
-      const at = on(mid + lerp(1.0, 0.9, air), -side, lerp(1.7, 0.95, Math.max(air, c.run * 0.5)));
+      const at = on(mid + lerp(1.0, 0.7, air), -side, lerp(1.75, 1.5, Math.max(air, c.run * 0.5)));
       const fov = clamp(wide(half + 0.5, side, aspect), 30, 66);
       const up = clamp(2 * Math.atan(Math.tan((fov * Math.PI) / 360)) * (180 / Math.PI), 30, 66);
-      return { at, look: on(mid, 0, lerp(1.75, lerp(2.1, 2.05 + wy * 0.32, air), Math.max(air, c.run * 0.4))), fov: lerp(up, Math.max(38, up * 0.94), air) };
+      return { at, look: on(mid, 0, lerp(1.6, lerp(1.8, 1.85 + wy * 0.26, air), Math.max(air, c.run * 0.4))), fov: lerp(up, Math.max(39, up * 0.96), air) };
     }
     case 'down': {
       // from under the basket and out to the side: the slam, the hang, and them coming down

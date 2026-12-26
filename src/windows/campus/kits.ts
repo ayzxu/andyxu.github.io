@@ -1,4 +1,4 @@
-/* kits — football kits for the figures (humans.ts): a shirt with a name and
+/* kits — football kits for the figures (humans.ts), and basketball ones: a shirt with a name and
    a number on the back, shorts and socks painted onto the trousers they
    were baked in, boots, and a keeper's sleeves and gloves. A penalty
    shootout (penalty.ts) puts its players in them, and you.
@@ -8,6 +8,7 @@
    first time anyone wants one. */
 
 import * as THREE from 'three';
+import { RIVALS } from './contestJudge';
 
 export type Kit = {
   /** the shirt, the shorts, the socks, the boots (#rrggbb) */
@@ -20,10 +21,12 @@ export type Kit = {
   front: number;
   /** a keeper: long sleeves, and gloves */
   keeper?: boolean;
+  /** a basketball vest: no sleeves, edged in the socks' colour; cut for whichever build */
+  vest?: 'm' | 'f';
 };
 
 /** The shirts' print sheet: this many cells each way */
-export const CELLS = 4;
+export const CELLS = 5;
 const CELL = 256;
 
 /** What each cell of the sheet says (0 is nothing) */
@@ -48,7 +51,13 @@ const PRINTS: Print[] = [
   { word: 'PITT', ink: '#ffc72c' },
   // whoever you're playing, off campus
   { name: 'RIVAL', number: 10, ink: '#ffc72c' },
+  // the dunk contest: you, and whoever's in it (contestJudge.ts), and across the front
+  { name: 'ANDY', number: 1, ink: '#ffffff' },
+  ...RIVALS.map((r): Print => ({ name: r.name.split(' ')[1], number: r.number, ink: r.look.trim })),
+  { word: 'DUNK', ink: '#ffffff' },
 ];
+/** (where the dunkers' start) */
+const DUNKERS = 16;
 const FRONT_US = 13;
 const FRONT_THEM = 14;
 
@@ -61,6 +70,11 @@ export const THEIR_KEEPER: Kit = { top: '#c6f432', shorts: '#1c2320', socks: '#c
 /** A friend, taking theirs and in goal for yours */
 export const FRIEND_KIT: Kit = { ...THEIRS[0], back: 15 };
 export const FRIEND_KEEPING: Kit = { ...THEIR_KEEPER, shorts: '#1c2320', back: 15 };
+
+/** In the dunk contest: yours, and one of theirs (contestJudge.ts, by which of RIVALS they are) */
+const yours = (vest: 'm' | 'f'): Kit => ({ top: '#c41230', shorts: '#c41230', socks: '#ffffff', boots: '#f2f2f2', back: DUNKERS, front: FRONT_US, vest });
+export const YOU_HOOPS = { m: yours('m'), f: yours('f') };
+export const theirHoops: Kit[] = RIVALS.map((r, i) => ({ top: r.look.top, shorts: r.look.shorts, socks: r.look.trim, boots: '#f2f2f2', back: DUNKERS + 1 + i, front: DUNKERS + 1 + RIVALS.length, vest: r.look.build }));
 
 /** The name on the back of one, and the number, as the scoreboard has them */
 export const nameOn = (k: Kit) => {
@@ -85,7 +99,7 @@ export function prints(): THREE.Texture {
       g.font = '700 38px "Arial Narrow", Impact, sans-serif';
       g.fillText(p.name, x, y + 52, 190);
     }
-    if (p.number) {
+    if (p.number !== undefined) {
       g.font = '900 168px Impact, "Arial Narrow", sans-serif';
       g.fillText(String(p.number), x, y + 204, 180);
     }
@@ -138,7 +152,7 @@ export function paintOf(k: Kit): KitPaint {
       shorts: new THREE.Color(k.shorts),
       print: 1 + k.back + CELLS * CELLS * k.front,
       feet: packColour(new THREE.Color(k.socks)),
-      keeper: 1 + light + (k.keeper ? 8 : 0),
+      keeper: 1 + light + (k.keeper ? 8 : 0) + (k.vest === 'm' ? 16 : k.vest === 'f' ? 32 : 0),
     };
     paints.set(k, p);
   }

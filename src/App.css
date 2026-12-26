@@ -5938,6 +5938,627 @@ button.chess-move-san.current {
   font-size: 22px;
 }
 
+/* a dunk contest: who's up and what they need, the picker, the lane the
+   presses come along, the judges' scores, and how everyone stands */
+.campus-dunk-title small {
+  white-space: normal;
+}
+
+.campus-dunk-bug,
+.campus-dunk-lane,
+.campus-dunk-doing,
+.campus-dunk-cards,
+.campus-dunk-board {
+  --us: #c41230;
+  --ink: #0e1218;
+  color: #ffffff;
+  pointer-events: none;
+}
+
+.campus-dunk-bug {
+  position: absolute;
+  z-index: 2;
+  top: 52px;
+  left: 50%;
+  display: flex;
+  align-items: stretch;
+  max-width: calc(100% - 24px);
+  transform: translateX(-50%);
+  overflow: hidden;
+  background: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.35));
+}
+
+.campus-dunk-bug > * {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+}
+
+.campus-dunk-bug small {
+  background: var(--us);
+  font-size: 12px;
+}
+
+.campus-dunk-bug b[data-you] {
+  color: #ffd9a0;
+}
+
+.campus-dunk-bug em {
+  background: #f2c14a;
+  color: #201400;
+  font-style: normal;
+}
+
+.campus-dunk-goes {
+  gap: 5px;
+  padding-inline: 2px 12px;
+}
+
+.campus-dunk-goes i {
+  width: 9px;
+  height: 9px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 50%;
+}
+
+.campus-dunk-goes i[data-at] {
+  background: #ffffff;
+}
+
+.campus-dunk-goes i[data-gone] {
+  border-color: #ff6b5e;
+  background: #ff6b5e;
+}
+
+.campus-dunk-clock {
+  min-width: 4ch;
+  background: rgba(255, 255, 255, 0.12);
+  font-variant-numeric: tabular-nums;
+}
+
+.campus-dunk-clock[data-low="yes"] {
+  background: #d3281e;
+}
+
+.campus-dunk-doing {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(13% + 82px);
+  left: 6%;
+  margin: 0;
+  font-size: clamp(22px, 4.4vw, 46px);
+  font-weight: 900;
+  line-height: 1.05;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.7);
+}
+
+.campus-dunk-doing[data-low] {
+  bottom: 74px;
+  font-size: clamp(16px, 2.4vw, 26px);
+}
+
+.campus-dunk-doing span {
+  display: block;
+  color: #ffd9a0;
+  font-size: 0.6em;
+}
+
+.campus-dunk-strip {
+  bottom: 13%;
+}
+
+.campus-dunk-call {
+  top: 20%;
+}
+
+/* what you're going to do */
+.campus-dunk-pick {
+  position: absolute;
+  z-index: 3;
+  bottom: 52px;
+  left: 14px;
+  display: grid;
+  gap: 4px;
+  width: min(400px, 48%);
+  box-sizing: border-box;
+  padding: 10px;
+}
+
+.campus-dunk-pick > p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  text-align: center;
+  opacity: 0.7;
+}
+
+/* (on a phone, or in a narrow window, along the bottom) */
+.is-touch .campus-dunk-pick {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  padding: 8px 10px 14px;
+}
+
+.campus-dunk-row {
+  display: grid;
+  grid-template-columns: 44px auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: 8px;
+}
+
+.campus-dunk-row[data-at] {
+  background: rgba(196, 18, 48, 0.13);
+  box-shadow: inset 3px 0 0 #c41230;
+}
+
+.campus-dunk-row > small {
+  padding-left: 6px;
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.campus-dunk-row > button {
+  min-width: 0;
+  padding-inline: 10px;
+}
+
+.campus-dunk-row[data-only] > button {
+  visibility: hidden;
+}
+
+.campus-dunk-row > span {
+  display: grid;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.campus-dunk-row > span b {
+  overflow: hidden;
+  font-size: 16px;
+  text-overflow: ellipsis;
+}
+
+.campus-dunk-row > span em {
+  margin-left: 8px;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 500;
+  opacity: 0.65;
+}
+
+.campus-dunk-row > span i[data-more],
+.campus-dunk-row:not([data-at]) > span em {
+  display: none;
+}
+
+.is-touch .campus-dunk-row > span em {
+  display: inline;
+}
+
+.campus-dunk-row > span i {
+  font-size: 13px;
+  font-style: normal;
+  opacity: 0.75;
+}
+
+.campus-dunk-pick footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 0 10px;
+}
+
+.campus-dunk-pick footer > button:nth-of-type(1) {
+  margin-left: auto;
+}
+
+.campus-dunk-stars {
+  position: relative;
+  color: rgba(128, 128, 136, 0.45);
+  font-size: 19px;
+  letter-spacing: 2px;
+  line-height: 1;
+}
+
+.campus-dunk-stars i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+  color: #e0a012;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+/* all fifty */
+.campus-dunk-book {
+  display: grid;
+  gap: 8px;
+  max-height: min(340px, 44vh);
+  overflow-y: auto;
+  padding: 2px 4px 8px;
+  overscroll-behavior: contain;
+}
+
+.campus-dunk-book header {
+  position: sticky;
+  z-index: 1;
+  top: -2px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  background: inherit;
+}
+
+.campus-dunk-book header span {
+  margin-right: auto;
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+.campus-dunk-book h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.campus-dunk-book section > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px;
+}
+
+.campus-dunk-book section button {
+  display: grid;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid rgba(128, 128, 136, 0.35);
+  border-radius: 7px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.campus-dunk-book section button:hover {
+  border-color: #c41230;
+}
+
+.campus-dunk-book section button[aria-pressed="true"] {
+  border-color: #c41230;
+  background: #c41230;
+  color: #ffffff;
+}
+
+.campus-dunk-book section button[data-used] {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.campus-dunk-book section button small {
+  color: #b57d05;
+  font-size: 11px;
+}
+
+.campus-dunk-book section button[aria-pressed="true"] small {
+  color: #ffe3a6;
+}
+
+/* the presses, on their way to the ring */
+.campus-dunk-lane {
+  position: absolute;
+  z-index: 2;
+  bottom: 74px;
+  left: 50%;
+  width: min(620px, calc(100% - 32px));
+  height: 62px;
+  overflow: hidden;
+  transform: translateX(-50%);
+  border-radius: 31px;
+  background: linear-gradient(90deg, rgba(14, 18, 24, 0.82), rgba(14, 18, 24, 0.55) 70%, rgba(14, 18, 24, 0));
+}
+
+.campus-dunk-ring,
+.campus-dunk-note {
+  position: absolute;
+  top: 7px;
+  left: 46px;
+  width: 48px;
+  height: 48px;
+  box-sizing: border-box;
+}
+
+.campus-dunk-ring {
+  border: 4px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.16);
+}
+
+.campus-dunk-note {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+}
+
+.campus-dunk-note i {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin: 0 7px;
+  border-radius: 50%;
+  background: #7f8896;
+}
+
+.campus-dunk-note b {
+  font-size: 15px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.campus-dunk-note[data-kind="jump"] i {
+  background: #1fd07a;
+}
+
+.campus-dunk-note[data-kind="slam"] i {
+  background: #c41230;
+}
+
+.campus-dunk-note[data-next="yes"] i {
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.85);
+}
+
+.campus-dunk-note[data-grade]:not([data-grade=""]) {
+  animation: campus-dunk-hit 0.4s ease-out forwards;
+}
+
+.campus-dunk-note[data-grade="perfect"] i {
+  background: #ffcf3a;
+}
+
+.campus-dunk-note[data-grade="good"] i {
+  background: #5dffb0;
+}
+
+.campus-dunk-note:is([data-grade="off"], [data-grade="miss"]) i {
+  background: #ff5a4a;
+}
+
+@keyframes campus-dunk-hit {
+  from {
+    filter: brightness(1.8);
+    opacity: 1;
+  }
+
+  to {
+    filter: none;
+    opacity: 0;
+  }
+}
+
+.campus-dunk-timing {
+  bottom: 146px;
+}
+
+.campus-dunk-now {
+  position: absolute;
+  z-index: 2;
+  bottom: 14px;
+  left: 50%;
+  max-width: calc(100% - 24px);
+  box-sizing: border-box;
+  margin: 0;
+  transform: translateX(-50%);
+}
+
+/* the judges */
+.campus-dunk-cards {
+  position: absolute;
+  z-index: 2;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  transform: translateX(-50%);
+}
+
+.campus-dunk-cards span {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.campus-dunk-cards span i {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 48px;
+  border-radius: 6px;
+  background: rgba(14, 18, 24, 0.7);
+  font-size: 22px;
+  font-style: normal;
+  font-weight: 900;
+}
+
+.campus-dunk-cards span i[data-up] {
+  background: #ffffff;
+  color: #14161c;
+  animation: campus-pen-pip 0.3s ease-out;
+}
+
+.campus-dunk-cards span i[data-best] {
+  background: #f2c14a;
+}
+
+.campus-dunk-cards > b {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  padding: 6px 16px 7px;
+  background: #0e1218;
+  border-radius: 8px;
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  animation: campus-pen-pip 0.35s ease-out;
+}
+
+.campus-dunk-cards > b[data-best] {
+  background: #f2c14a;
+  color: #201400;
+}
+
+.campus-dunk-cards small {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+/* how they stand */
+.campus-dunk-board {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 5%;
+  width: min(430px, 90%);
+  box-sizing: border-box;
+  padding: 14px;
+  transform: translateY(-50%);
+  border-radius: 12px;
+  background: rgba(14, 18, 24, 0.86);
+  animation: campus-pen-slide 0.35s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.campus-dunk-board > small {
+  display: block;
+  margin-bottom: 8px;
+  color: #ffd9a0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.campus-dunk-table {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.campus-dunk-table li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px 7px 6px;
+  border-radius: 7px;
+  background: rgba(128, 132, 144, 0.16);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.campus-dunk-table li > b {
+  width: 20px;
+  text-align: center;
+  opacity: 0.7;
+}
+
+.campus-dunk-table li > span {
+  flex: 1;
+  overflow: hidden;
+  font-weight: 700;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.campus-dunk-table li > i {
+  width: 40px;
+  font-style: normal;
+  text-align: right;
+  opacity: 0.8;
+}
+
+.campus-dunk-table li > strong {
+  width: 50px;
+  font-size: 16px;
+  text-align: right;
+}
+
+.campus-dunk-table li[data-in] {
+  box-shadow: inset 3px 0 0 #1fd07a;
+}
+
+.campus-dunk-table li[data-you] {
+  background: #c41230;
+  color: #ffffff;
+}
+
+.campus-dunk-final {
+  top: auto;
+  bottom: 24px;
+  width: min(440px, calc(100% - 32px));
+  transform: translateX(-50%);
+}
+
+.campus-dunk-final .campus-dunk-table strong {
+  font-size: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-dunk-board,
+  .campus-dunk-cards span i,
+  .campus-dunk-cards > b {
+    animation: none;
+  }
+}
+
+@container (max-width: 560px) {
+  .campus-dunk-bug {
+    font-size: 13px;
+  }
+
+  .campus-dunk-bug > * {
+    padding: 7px 8px;
+  }
+
+  .campus-dunk-row {
+    grid-template-columns: 34px auto 1fr auto;
+    gap: 5px;
+  }
+
+  .campus-dunk-row > span em {
+    display: none;
+  }
+
+  .campus-dunk-cards {
+    flex-direction: column-reverse;
+    align-items: center;
+  }
+
+  .campus-dunk-cards span i {
+    width: 40px;
+    min-height: 42px;
+    font-size: 18px;
+  }
+
+  .campus-content:not(.is-touch) .campus-dunk-pick {
+    right: 14px;
+    width: auto;
+  }
+}
+
 /* volleyball: how long the rally's got to (it bumps up as it goes over
    again), a match point, and what you did over the match */
 .campus-volley-rally {

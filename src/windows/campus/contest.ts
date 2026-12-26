@@ -81,6 +81,8 @@ export const contest = {
   nth: 0,
   /** what you've picked (or they have) */
   plan: { dunk: 'windmill', prop: 'none', feed: 'dribble' } as Plan,
+  /** which of the three (the dunk, what it's over, the ball) the arrow keys are changing */
+  row: 0,
   /** which go it is (1 … 3), and what's left on the clock (s) */
   go: 1,
   clock: CLOCK,
@@ -366,6 +368,16 @@ export function nudge(what: keyof Plan, by: 1 | -1) {
   const list: readonly string[] = what === 'dunk' ? Object.keys(DUNKS).sort((a, b) => DUNKS[a as DunkId].hard - DUNKS[b as DunkId].hard) : what === 'prop' ? propsFor(p.dunk) : feedsFor(p.dunk, p.prop);
   const i = list.indexOf(p[what]);
   choose({ [what]: list[(i + by + list.length) % list.length] } as { dunk?: DunkId; prop?: PropId; feed?: FeedId });
+}
+
+/** the arrow keys: up and down from one to the next of the three, sideways through what it can be */
+export function steerPick(across: -1 | 0 | 1, down: -1 | 0 | 1) {
+  if (!choosing()) return;
+  if (down) {
+    contest.row = (contest.row + down + 3) % 3;
+    changed();
+  }
+  if (across) nudge((['dunk', 'prop', 'feed'] as const)[contest.row], across);
 }
 
 /* --- Each frame ----------------------------------------------------------------------------------------------------- */
@@ -948,7 +960,7 @@ function place(dt: number) {
       w.up = cardUp(w.n);
       // (sat down, unless it's something to get up for)
       const wild = contest.made && phase !== 'judges' && now.hyped > 0.75 && stands.joy.us > 0.45;
-      w.y = hall.y - (wild ? 0 : 0.36);
+      w.y = hall.y - (wild ? 0 : 0.24);
       w.pose = w.up > 0.02 ? 'none' : wild ? (w.n % 2 ? 'cheer' : 'rue') : stands.joy.us > 0.5 ? 'clap' : 'none';
       w.poseT = contest.t + w.n * 0.7;
     } else {

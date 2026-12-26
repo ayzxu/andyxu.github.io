@@ -216,7 +216,7 @@ export function chooses(r: Rival, seen: Performed['seen'], o: { final: boolean; 
   if (o.last && o.go === 2) return o.last;
   const unseen = r.dunks.filter((d) => !seen.dunks.includes(d));
   const list = unseen.length ? unseen : r.dunks;
-  const want = clamp(4.4 + 4.2 * r.dares + (o.final ? 1.6 : 0) + (o.need !== undefined ? (o.need - 47) * 0.9 : 0) - (o.go >= 3 ? 3.5 : 0), 2, 13);
+  const want = clamp(2.7 + 3.6 * r.dares + (o.final ? 1.5 : 0) + (o.need !== undefined ? (o.need - 47) * 0.9 : 0) - (o.go >= 3 ? 3.5 : 0), 2, 13);
   let best: Plan | null = null;
   let far = Infinity;
   for (let i = 0; i < 14; i++) {
