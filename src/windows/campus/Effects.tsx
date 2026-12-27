@@ -276,8 +276,13 @@ export function ModernEffects({ quality, light, finish, hdr = false, fog = null,
     chain.composer.setSize(size.width, size.height);
     chain.last.uniforms.uTexel.value.set(1 / (size.width * dpr), 1 / (size.height * dpr));
     chain.last.uniforms.uAspect.value = size.width / Math.max(1, size.height);
-    // occlusion can run below full resolution; it's soft anyway
-    chain.ao?.setSize(Math.round(size.width * dpr * quality.ao), Math.round(size.height * dpr * quality.ao));
+    // occlusion can run below full resolution; it's soft anyway. And never
+    // finer than the page's own pixels: on a screen with two device pixels
+    // to each, Ultra worked it out four times over for shading that comes
+    // out the same but for a crease's edge, and it was the dearest thing in
+    // the frame
+    const ao = Math.min(quality.ao * dpr, 1);
+    chain.ao?.setSize(Math.round(size.width * ao), Math.round(size.height * ao));
   }, [chain, size, gl, quality]);
 
   // the shadow map is drawn once a frame, for the main render, not again for

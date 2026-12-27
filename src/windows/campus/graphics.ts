@@ -81,7 +81,7 @@ export type CampusGraphics = {
 export type QualitySpec = {
   /** device-pixel-ratio range for the canvas */
   dpr: [number, number];
-  /** ambient occlusion, and the fraction of full resolution it runs at */
+  /** ambient occlusion, and the fraction of full resolution it runs at (never finer than the page's own pixels: Effects.tsx) */
   ao: number;
   /** multisampling on the main render */
   msaa: number;
