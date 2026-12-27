@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { boards, boardTexture, crowdUniforms, fans, fansMaterial, FLASH_FRAG, FLASH_VERT, flashes, paper, PAPER_FRAG, PAPER_VERT, rng, stepsMaterial, Terraces, wayRound, type Spot } from './bowl';
+import { arena } from './arena';
 import { cardUp, contest, dunkerNow, faceNow, needed, stage, subscribeContest, totalNow } from './contest';
 import { propOf } from './contestJudge';
 import { DUNKS } from './dunks';
@@ -388,6 +389,14 @@ function Inside({ hall, modern, full, gloss, still }: Props & { hall: Hall }) {
     const disc = new THREE.CircleGeometry(0.165, 20).rotateX(Math.PI / 2).translate(0, -0.045, 0);
     const can = new THREE.CylinderGeometry(0.2, 0.17, 0.42, 14).translate(0, 0.18, 0);
     bits.push(cone, disc, can);
+    // …and the two that really light whoever's up: one from the camera's side, so there's a face to see, and one from
+    // behind, to stand them out against the dark
+    const [front, behind] = ['#fff4e2', '#cfe0ff'].map((colour) => {
+      const l = new THREE.SpotLight(colour, 0, 0, 0.3, 0.9, 0);
+      world.add(l, l.target);
+      return l;
+    });
+
     const spots = Array.from({ length: BEAMS }, (_, i) => {
       const a = ((i + 0.5) / BEAMS) * Math.PI * 2;
       const g = new THREE.Group();
@@ -429,11 +438,11 @@ function Inside({ hall, modern, full, gloss, still }: Props & { hall: Hall }) {
       return m;
     };
     strip(GOOD * 2, '#1fd07a', 0.36, 0.02);
-    const sweet = strip(0.4, '#5dffb0', 0.9, 0.024);
+    const sweet = strip(0.42, '#5dffb0', 0.9, 0.024);
     world.add(mark);
 
     away.push(floor.root, crowd, flash, tape, mark);
-    return { root, world, own, says, loud, gold, lit, shine, floor, basket, table, props, drone, over, spots, flash, tape, mark, sweet, crowd, steps, bits };
+    return { root, world, own, says, loud, gold, lit, shine, floor, basket, table, props, drone, over, front, behind, spots, flash, tape, mark, sweet, crowd, steps, bits };
   }, [hall, full, gloss]);
   useEffect(
     () => () => {
@@ -459,6 +468,7 @@ function Inside({ hall, modern, full, gloss, still }: Props & { hall: Hall }) {
   const wasNear = useRef(false);
   const painted = useRef('');
   const prop = useRef({ id: '', t: 0 });
+  const bar = useRef<THREE.Vector3 | null>(null);
   useFrame(({ camera, size, viewport }, delta) => {
     const dt = Math.min(delta, 0.05);
     clock.current += dt;
@@ -517,6 +527,14 @@ function Inside({ hall, modern, full, gloss, still }: Props & { hall: Hall }) {
     props.root.rotation.y = stage.propYaw;
     const grown = still ? 1 : 1 - Math.pow(1 - Math.min(1, prop.current.t / 0.32), 3);
     props.root.scale.setScalar(0.7 + 0.3 * grown);
+    // (caught by a foot on the way over: the bar's down, the motorcycle's over, and anything heavier shudders)
+    const hit = stage.propHit;
+    const home = (bar.current ??= props.bar.position.clone());
+    const drop = hit > 0 ? 4.9 * hit * hit : 0;
+    props.bar.position.set(home.x, Math.max(0.06, home.y - drop), home.z - (hit > 0 ? Math.min(0.5, hit * 0.9) : 0));
+    props.bar.rotation.x = hit > 0 ? -Math.min(1, hit * 2) * 0.5 : 0;
+    const over_ = hit > 0 && stage.prop === 'bike' ? 1.32 * Math.min(1, (hit / 0.55) ** 2) - 0.12 * Math.max(0, Math.sin((hit - 0.55) * 14)) * Math.exp(-(hit - 0.55) * 6) * (hit > 0.55 ? 1 : 0) : 0;
+    props.root.rotation.x = over_ - (hit > 0 && stage.prop !== 'bike' && stage.prop !== 'bar' ? 0.025 * Math.sin(hit * 38) * Math.exp(-hit * 5) : 0);
 
     drone.root.visible = stage.drone.on;
     if (stage.drone.on) {
@@ -552,6 +570,19 @@ function Inside({ hall, modern, full, gloss, still }: Props & { hall: Hall }) {
       s.uniforms.uHow.value += (how - s.uniforms.uHow.value) * Math.min(1, dt * 4);
     });
 
+    /* and the pair that are lights */
+    const face = lookedAt();
+    const on = !!face && modern;
+    for (const [l, side, high, how] of [[kit.front, 1, 3.4, 1.9], [kit.behind, -1, 4.6, 2.2]] as const) {
+      l.intensity += ((on ? how : 0) - l.intensity) * Math.min(1, dt * 7);
+      if (!face) continue;
+      aim.set(...face);
+      from.copy(camera.position).sub(aim).setY(0).normalize().multiplyScalar(side * 5.5);
+      l.position.set(aim.x + from.x, hall.y + high, aim.z + from.z);
+      l.target.position.copy(aim);
+      l.target.updateMatrixWorld();
+    }
+
     /* the scoreboard: again whenever it'd say something else */
     const now = `${contest.version} ${contest.practice ? '' : Math.ceil(contest.clock)} ${contest.phase === 'faces' ? faceNow().id : ''} ${needed()}`;
     if (now !== painted.current) {
@@ -570,6 +601,14 @@ function Inside({ hall, modern, full, gloss, still }: Props & { hall: Hall }) {
   );
 }
 
+/** …and whoever it is the camera's on, about the chest (the world's; null: nobody) */
+function lookedAt(): [number, number, number] | null {
+  const { phase } = contest;
+  if (!contest.on || phase === 'intro' || phase === 'judges' || phase === 'table' || phase === 'final') return null;
+  const id = phase === 'faces' ? faceNow().id : phase === 'over' ? contest.winner : dunkerNow().id;
+  const who = contest.dunkers[id ?? 0]?.you ? arena.puppet : stage.cast.find((w) => w.kind === 'dunker' && w.n === id);
+  return who ? [who.x, who.y + 1.2, who.z] : null;
+}
 const quat = new THREE.Quaternion();
 const tint = new THREE.Color();
 /** Where whoever's up is, to be lit (the world's; null: nobody is) */

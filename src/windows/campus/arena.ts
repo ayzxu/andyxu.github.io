@@ -32,6 +32,8 @@ export type ArenaPose =
   | 'stagger'
   | 'release'
   | 'hang'
+  /** down off it again: into the knees, the arms out for balance */
+  | 'landed'
   /** volleyball and spikeball (lawn games): a forearm pass, an overhead
       set, a spike (the hitting arm cocked, then whipped through), a
       one-handed slap down onto a spikeball net, and a dive (a dig at full
@@ -96,6 +98,8 @@ export type ArenaFlight = {
   hang?: boolean;
   /** a dunk's: its own way up to the rim (dunks.ts); hanging after it, still the rim it's on */
   dunk?: DunkWay;
+  /** which flight it is, if it's made anew each frame (the contest's, worked out from the clock) */
+  of?: object;
 };
 
 export const arena = {
@@ -110,6 +114,8 @@ export const arena = {
   covered: 0,
   /** cut straight to the camera asked for, this once, instead of easing there */
   cut: false,
+  /** the camera's kept right where it's asked for (a game that moves it smoothly itself), not on its spring */
+  tight: false,
   /** a jolt to the camera, decaying (a dunk, a smash) */
   shake: 0,
   /** pushed in toward what it's looking at, this instant (m) */
@@ -167,7 +173,21 @@ export const arena = {
   /** and before one: along the line, and how low you're set for it */
   stance: null as Stance | null,
   roll: 0,
-  puppet: null as { x: number; y: number; z: number; facing: number; speed: number; airborne: boolean; done: boolean } | null,
+  puppet: null as {
+    x: number;
+    y: number;
+    z: number;
+    facing: number;
+    speed: number;
+    airborne: boolean;
+    done: boolean;
+    /** where the legs are in their stride, if they're kept in step with something (radians) */
+    stride?: number | null;
+    /** the left foot, stuck to the floor there (its ankle), this much */
+    plant?: { at: [number, number, number]; w: number } | null;
+  } | null,
+  /** how many times you've been put somewhere else altogether (another shot, another go): you're not eased there from where you were */
+  leapt: 0,
   /** what your hand's on, a game says (contact.ts): a racket's face on the
       ball (`racket`), or a palm (`hand` 1 left, −1 right, 0 both, side by
       side), at (x, y, z), `w` of the way from the pose; asked for each
@@ -224,6 +244,7 @@ export function leaveArena() {
   arena.face = null;
   arena.racket = false;
   arena.cut = false;
+  arena.tight = false;
   arena.cross = -1;
   arena.hand = 1;
   arena.handsAt = -1;

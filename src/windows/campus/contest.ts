@@ -8,10 +8,13 @@
    ball gets to you, inside ninety seconds, and have three goes at it.
 
    The button runs you in, and jumps: let go of it (or press it again) at
-   the mark on the floor. From there there's a press for each part of the
-   dunk and one for the slam, in time as each comes round (`beats`): dead on
-   and it's clean, near enough and it's untidy, and one never made at all and
-   you've lost it. Held through the slam, you hang on the rim.
+   the mark on the floor. From there each part of the dunk's an arrow, the
+   way it goes, in time as it comes round (`beats`), and the slam's the button
+   again. Dead on and it's clean; out of time, or the wrong way, and the
+   ball's slipping (`grip`), and it only slips so far. One never made at all
+   and you've lost it; a slam that's off is off the iron. The harder the
+   dunk, the nearer you have to be. Held through the slam, you hang on the
+   rim.
 
    A go at a dunk is contestDunk.ts's, worked out from its clock, so it can
    be shown again from anywhere. While it's on, you're where this says each
@@ -25,7 +28,8 @@ import { arena, leaveArena, type ArenaPose } from './arena';
 import type { ArenaFlight } from './arena';
 import { claimArea, releaseArea } from './keepOff';
 import { attempts, averaged, chooses, feedsFor, hardened, hardness, judged, JUDGES, MISSED, possible, propOf, propsFor, RIVALS, totalOf, type FeedId, type Performed, type Plan, type PropId, type Rival } from './contestJudge';
-import { atHall, attempt, ballAt, beatsOf, goUp, GOOD, headingIn, heldUpAt, inHall, landTime, lastChance, momentAt, propAt, rateAt, REACH, reaching, realBetween, RIM, runAt, slamTime, type Attempt, type Beat, type Hall, type Moment } from './contestDunk';
+import { atHall, attempt, ballAt, beatsOf, catches, GAP, goUp, GOOD, headingIn, heldUpAt, inHall, landTime, lastChance, momentAt, plantAt, propAt, rateAt, REACH, reaching, realBetween, RIM, runAt, setOff, slamTime, walkOff, WALKED, type Attempt, type Beat, type Dir, type Hall, type Moment } from './contestDunk';
+import { partyAt, partyFrame } from './celebrate';
 import { BENCH, shotOn, TABLE, type Scene, type View } from './contestShow';
 import { CONTACT, DUNKS, type DunkId } from './dunks';
 import { hooked } from './dunkRig';
@@ -42,12 +46,16 @@ import type { Hoop } from './venues';
 export const CLOCK = 90;
 export const GOES = 3;
 export const EACH = 2;
-/** How near in time each press has to be (real s): dead on, good, and still something */
-export const TIMING = { perfect: 0.05, good: 0.105, near: 0.18, hopeless: 0.34 };
-/** What each is worth (0 … 1) */
-export type Grade = 'perfect' | 'good' | 'near' | 'off' | 'miss';
-export const WORTH: Record<Grade, number> = { perfect: 1, good: 0.82, near: 0.5, off: 0.2, miss: 0 };
-export const GRADE_WORD: Record<Grade, string> = { perfect: 'Perfect', good: 'Good', near: 'Nearly', off: 'Way off', miss: 'Missed it' };
+/** How near in time each press has to be (real s), on a middling dunk: dead on, good, and still something. Any earlier than the last and it's not for that one at all */
+export const TIMING = { perfect: 0.036, good: 0.072, near: 0.115, hopeless: 0.2 };
+/** …and on this one: an easy one gives you a little more, the hardest a good bit less; hard mode less again, and quicker */
+export const sharp = (p: Plan, hard: boolean) => (1.3 - 0.58 * clamp((hardness(p) - 2) / 10, 0, 1)) * (hard ? 0.84 : 1);
+export const HARD_GAP = 0.31;
+/** What each is worth (0 … 1), and how much of your grip on the ball it costs you */
+export type Grade = 'perfect' | 'good' | 'near' | 'off' | 'wrong' | 'miss';
+export const WORTH: Record<Grade, number> = { perfect: 1, good: 0.76, near: 0.4, off: 0.12, wrong: 0.05, miss: 0 };
+export const COSTS: Record<Grade, number> = { perfect: -0.1, good: 0.1, near: 0.4, off: 0.7, wrong: 0.7, miss: 1 };
+export const GRADE_WORD: Record<Grade, string> = { perfect: 'Perfect', good: 'Good', near: 'Nearly', off: 'Way off', wrong: 'Wrong way', miss: 'Missed it' };
 
 export type Phase = 'intro' | 'faces' | 'pick' | 'ready' | 'run' | 'after' | 'replay' | 'judges' | 'table' | 'final' | 'over';
 export type Round = 1 | 2 | 3;
@@ -73,6 +81,8 @@ export const contest = {
   practice: false,
   /** against the better ones (basketball's hard mode, as it was when it began) */
   hard: false,
+  /** not begun yet: it's all there, behind the curtain, and nothing's moving */
+  held: false,
   phase: 'intro' as Phase,
   /** real seconds in this phase */
   t: 0,
@@ -92,6 +102,8 @@ export const contest = {
   /** the presses there are to get right, and how each went */
   beats: [] as Beat[],
   marks: [] as (Mark | null)[],
+  /** how much hold you've still got of the ball (1: all of it … 0: it's gone) */
+  grip: 1,
   /** how the last one ended */
   made: false,
   /** the judges' scores, and how many are showing; the dunk's */
@@ -135,8 +147,11 @@ export type Actor = {
   holds: [number, number, number] | null;
   /** what they've got in their hand (a card, a cup) */
   up: number;
+  /** where their legs are in the stride, and the foot they're going up off (contestDunk.ts) */
+  stride: number | null;
+  plant: { at: [number, number, number]; w: number } | null;
 };
-const actor = (kind: Actor['kind'], n: number): Actor => ({ kind, n, shown: false, x: 0, y: 0, z: 0, facing: 0, speed: 0, air: false, pose: 'none', poseT: n * 1.7, bounce: 1, flight: null, dunk: 'power', lost: false, hands: [0, 0], holds: null, up: 0 });
+const actor = (kind: Actor['kind'], n: number): Actor => ({ kind, n, shown: false, x: 0, y: 0, z: 0, facing: 0, speed: 0, air: false, pose: 'none', poseT: n * 1.7, bounce: 1, flight: null, dunk: 'power', lost: false, hands: [0, 0], holds: null, up: 0, stride: null, plant: null });
 
 /** What's drawn, this frame: everyone but you, the ball (and the other), what's in the lane, the rim */
 export const stage = {
@@ -164,6 +179,10 @@ export const stage = {
   rattle: 0,
   /** ticker tape, since when */
   tape: -1,
+  /** frames everyone's been there for, bodies and all (DunkCast.tsx) */
+  drawn: 0,
+  /** how many times whoever's up has been put somewhere else altogether: they're not eased there */
+  leapt: 0,
 };
 
 /* --- Listening ---------------------------------------------------------------------------------------- */
@@ -238,11 +257,21 @@ const now = {
   /** the cuts of it being shown again: which, and how far in */
   cuts: [] as { view: View; from: number; to: number; rate: number }[],
   cut: 0,
-  /** whoever's just been on: how they feel about it, and since when */
+  /** whoever's just been on: how they feel about it, on the way off and once they've stopped, and since when */
   mood: 'none' as ArenaPose,
+  going: 'none' as ArenaPose,
   moodT: 0,
+  /** stood there bouncing it, before they go (s) */
+  idle: 0,
+  /** the button went down too early to count, and hasn't come up */
+  eager: false,
+  /** which shot it is, as of the last frame; and where whoever's up was */
+  shot: '',
+  at0: [0, 0] as [number, number],
   /** where they ended up */
   spot: null as Moment | null,
+  /** a prop's been caught, this far into the run (s; −1: no) */
+  caught: -1,
   size: 1,
   /** how worked up everyone is about it (0 … 1) */
   hyped: 0,
@@ -266,6 +295,7 @@ export function startContest(hoop: Hoop, practice = false) {
   if (contest.on) endContest();
   const hall: Hall = { x: hoop.x, y: hoop.y - RIM, z: hoop.z, nx: hoop.nx, nz: hoop.nz };
   stage.hall = hall;
+  stage.drawn = 0;
   now.size = arena.size;
   Object.assign(contest, { on: true, hoop, practice, hard: !practice && isHard('hoops'), winner: null, settled: false, banner: null, timing: null });
   // (three of the six, whoever's turned up tonight)
@@ -283,6 +313,8 @@ export function startContest(hoop: Hoop, practice = false) {
   claimArea('contest', { x: cx, z: cz, ux: hall.nx, uz: hall.nz, hu: 32, hv: 28 }, () => [], true);
   arena.on = true;
   arena.cut = true;
+  arena.tight = true;
+  arena.leapt++;
   arena.racket = false;
   arena.indoors = true;
   arena.yaw = headingIn(hall, 0, -1);
@@ -300,7 +332,7 @@ export function startContest(hoop: Hoop, practice = false) {
 
 export function endContest() {
   if (!contest.on) return;
-  Object.assign(contest, { on: false, hoop: null, banner: null, timing: null, replay: false, cards: [], shown: 0, score: null });
+  Object.assign(contest, { on: false, held: false, hoop: null, banner: null, timing: null, replay: false, cards: [], shown: 0, score: null });
   now.at = null;
   stage.hall = null;
   stage.cast = [];
@@ -327,6 +359,7 @@ function fresh() {
 }
 function to(phase: Phase) {
   contest.phase = phase;
+  now.eager = false;
   contest.t = 0;
   contest.replay = phase === 'replay';
   if (phase !== 'after') contest.timing = null;
@@ -340,14 +373,20 @@ function setUp() {
   if (d.rival && contest.phase !== 'pick') contest.plan = chooses(d.rival, contest.seen, { final: contest.round > 1, need: needed() ?? undefined, go: contest.go, last: contest.go > 1 ? contest.plan : undefined });
   else contest.plan = possible(contest.plan);
   now.at = attempt(contest.plan, hall, d.you ? now.size : theirSize(d.rival!), Math.random() < 0.5 ? 1 : -1);
-  Object.assign(now, { clock: 0, spot: null, mood: 'none', moodT: 0 });
+  now.at.gap = contest.hard ? HARD_GAP : GAP;
+  setOff(now.at, now.idle * IDLE);
+  Object.assign(now, { clock: 0, spot: null, mood: 'none', going: 'none', moodT: 0, caught: -1 });
   contest.beats = beatsOf(now.at);
   contest.marks = contest.beats.map(() => null);
+  contest.grip = 1;
   contest.made = false;
   stage.through = stage.through2 = -1;
   stage.propHit = -1;
   stage.hang = 0;
 }
+
+/** bounces a second, stood waiting with it */
+const IDLE = 1.45;
 
 /* --- Choosing --------------------------------------------------------------------------------------------------- */
 
@@ -371,6 +410,8 @@ export function nudge(what: keyof Plan, by: 1 | -1) {
 
 /** the arrow keys: up and down from one to the next of the three, sideways through what it can be */
 export function steerPick(across: -1 | 0 | 1, down: -1 | 0 | 1) {
+  // (once you're on your way, they're the dunk's)
+  if (contest.on && contest.phase === 'run') pressDir(across ? (across < 0 ? 'left' : 'right') : down < 0 ? 'up' : 'down');
   if (!choosing()) return;
   if (down) {
     contest.row = (contest.row + down + 3) % 3;
@@ -385,23 +426,51 @@ export type ContestYou = {
   /** the button just pressed, and held */
   press: boolean;
   hold: boolean;
+  /** an arrow just pressed */
+  dir?: Dir | null;
+  /** how long ago that was, or the button was let go of (real s): a press is judged by when it was made, not by the frame that hears of it */
+  ago?: number;
 };
+/** An arrow (or one of the pad's), for the next frame */
+let asked: Dir | null = null;
+export const pressDir = (d: Dir) => void (asked = d);
+let touched = -1;
+/** A key or a finger's just gone down, or up (its event's time, ms) */
+export const pressedAt = (ms: number) => void (touched = ms);
+export const pressedAgo = (now: number) => (touched < 0 ? 0 : clamp((now - touched) / 1000, 0, 0.1));
+export function takeDir(): Dir | null {
+  const d = asked;
+  asked = null;
+  return d;
+}
 
 /** What the button does just now (none: nothing) */
 export function contestButton(): string {
   if (!contest.on || contest.phase === 'over') return '';
   if (contest.phase === 'pick') return 'Run in';
-  if (contest.phase === 'run' && dunkerNow().you) return now.at?.off === null ? 'Jump' : contest.marks.some((m) => !m) ? 'Now' : 'Hang on';
+  if (contest.phase === 'run' && dunkerNow().you) return now.at?.off === null ? 'Jump' : contest.marks.some((m) => !m) ? 'Slam' : 'Hang on';
   return 'Skip';
 }
+
+/** no press counts for this long after something new comes up (s): it was for what was there before */
+const SOON = 0.35;
 
 /** `real`: seconds of real time */
 export function stepContest(real: number, inp: ContestYou) {
   if (!contest.on || !(real > 0)) return;
   real = Math.min(real, 0.05);
+  if (contest.held) {
+    sim.rate = 1;
+    place(0);
+    return;
+  }
   contest.t += real;
   const d = dunkerNow();
-  const skip = inp.press && contest.t > 0.35;
+  // (pressed before there was time to have meant it, and still down: they mean it)
+  if (inp.press) now.eager = contest.t <= SOON;
+  else if (!inp.hold) now.eager = false;
+  const skip = (inp.press || now.eager) && contest.t > SOON;
+  if (skip) now.eager = false;
   let rate = 1;
   switch (contest.phase) {
     case 'intro':
@@ -413,9 +482,11 @@ export function stepContest(real: number, inp: ContestYou) {
     case 'pick':
       // (the clock's on while you make up your mind; if it runs out, there's just this one go)
       if (!contest.practice) contest.clock = Math.max(0, contest.clock - real);
+      wait(real);
       if (skip || (!contest.practice && contest.clock <= 0)) run(inp);
       break;
     case 'ready':
+      wait(real);
       if (contest.t > 2.3 || skip) run(inp);
       break;
     case 'run':
@@ -424,19 +495,20 @@ export function stepContest(real: number, inp: ContestYou) {
       if (skip && !d.you) {
         for (let i = 0; i < 900 && contest.phase === 'run'; i++) stepRun(0.03, { press: false, hold: false }, d);
         rate = 1;
-        arena.cut = true;
+        leap();
       }
       break;
     case 'after':
       rate = now.at ? rateAt(now.at, now.clock) : 1;
       now.clock += real * rate;
       now.moodT += real;
-      if (contest.t > (contest.made ? 2.6 : 2.0) || (skip && contest.t > 0.7)) settle();
+      if (contest.t > (contest.made ? 3.3 : 2.3) || (skip && contest.t > 0.6)) settle();
       break;
     case 'replay':
       rate = stepReplay(real, skip);
       break;
     case 'judges':
+      now.moodT += real;
       stepCards(real, skip);
       break;
     case 'table':
@@ -456,6 +528,18 @@ export function stepContest(real: number, inp: ContestYou) {
   noises(real * rate);
 }
 
+/** stood there with it, bouncing it: it's still going as they set off */
+function wait(real: number) {
+  now.idle += real;
+  if (now.at) setOff(now.at, now.idle * IDLE);
+}
+/** Somewhere else altogether, from one frame to the next: the camera cuts, and nobody's eased there from where they were */
+function leap() {
+  arena.cut = true;
+  arena.leapt++;
+  stage.leapt++;
+}
+
 /** how long each face gets, before it starts (s) */
 const FACE = 1.7;
 export const faceNow = () => contest.dunkers[Math.min(contest.dunkers.length - 1, Math.floor(contest.t / FACE))];
@@ -465,6 +549,7 @@ function next(same = false) {
   if (contest.practice) {
     fresh();
     setUp();
+    leap();
     to('pick');
     return;
   }
@@ -483,6 +568,7 @@ function next(same = false) {
   // (something you haven't done yet, to start from)
   if (d.you && contest.seen.dunks.includes(contest.plan.dunk) && contest.go === 1) contest.plan = { dunk: pick((Object.keys(DUNKS) as DunkId[]).filter((k) => !contest.seen.dunks.includes(k) && Math.abs(DUNKS[k].hard - 5) < 2)), prop: 'none', feed: 'dribble' };
   setUp();
+  leap();
   to(contest.phase);
 }
 
@@ -517,6 +603,7 @@ function over() {
   sfx('cheer', h.x, h.y + 2, h.z, 1.5);
   sfx('chime', h.x, h.y + 2, h.z, 1.2);
   now.at = null;
+  leap();
   to('over');
 }
 const best = (d: Dunker) => Math.max(0, ...d.scores.flat());
@@ -524,6 +611,8 @@ const best = (d: Dunker) => Math.max(0, ...d.scores.flat());
 /** Off they go */
 function run(inp: ContestYou) {
   if (!now.at) setUp();
+  setOff(now.at!, now.idle * IDLE);
+  takeDir();
   now.clock = 0;
   now.held = inp.hold;
   const d = dunkerNow();
@@ -540,18 +629,19 @@ function run(inp: ContestYou) {
 
 function mark(i: number, off: number, grade: Grade) {
   contest.marks[i] = { grade, off };
+  if (dunkerNow().you) contest.grip = clamp(contest.grip - COSTS[grade], 0, 1);
   if (dunkerNow().you) contest.timing = { text: GRADE_WORD[grade] + (grade === 'near' || grade === 'off' ? (off < 0 ? ': early' : ': late') : ''), tone: grade === 'perfect' ? 'big' : grade === 'good' ? 'good' : grade === 'near' ? 'info' : 'bad', id: ++saidId };
-  if (dunkerNow().you && i > 0) sfx(grade === 'perfect' ? 'chime' : grade === 'miss' ? 'bump' : 'flick', arena.cam.x, arena.cam.y, arena.cam.z, grade === 'perfect' ? 0.3 : 0.5);
+  if (dunkerNow().you && i > 0) sfx(grade === 'perfect' ? 'chime' : grade === 'miss' || grade === 'wrong' ? 'bump' : 'flick', arena.cam.x, arena.cam.y, arena.cam.z, grade === 'perfect' ? 0.3 : 0.5);
   changed();
 }
 const gradeOf = (off: number): Grade => {
-  const o = Math.abs(off);
+  const o = Math.abs(off) / sharp(contest.plan, contest.hard);
   return o <= TIMING.perfect ? 'perfect' : o <= TIMING.good ? 'good' : o <= TIMING.near ? 'near' : 'off';
 };
 /** The jump goes by where, not when: how far from the mark (m; + early) */
 export const jumpGrade = (early: number): Grade => {
   const o = Math.abs(early);
-  return o <= 0.2 ? 'perfect' : o <= GOOD ? 'good' : o <= REACH ? 'near' : 'off';
+  return o <= 0.21 ? 'perfect' : o <= GOOD ? 'good' : o <= REACH ? 'near' : 'off';
 };
 
 function jump(t: number) {
@@ -561,22 +651,41 @@ function jump(t: number) {
   contest.beats = beatsOf(a);
   // from much too far out they're never going to get there; from right under it, it's into the iron
   if (a.early > REACH) a.lost = { k: CONTACT - 0.015, how: 'short' };
+  // (and from the wrong place, whatever's in the way's still in the way)
+  const k = catches(a);
+  if (k >= 0) {
+    a.lost = { k, how: 'clip' };
+    now.caught = t + k * a.flight!.T;
+  }
   sfx('jump', a.rim[0] + a.ax * a.mark, a.hall.y, a.rim[2] + a.az * a.mark, 1.5);
 }
 
-/** a press, at this moment: whichever's nearest that's not been */
-function press(a: Attempt) {
+/** a press, at this moment (`dir`: an arrow; null: the button), for whichever's next */
+function press(a: Attempt, dir: Dir | null, ago = 0) {
   if (a.off === null) {
     // (not in the first step or two)
-    if (now.clock > 0.45) jump(now.clock);
+    if (!dir && now.clock > 0.45) jump(now.clock - ago);
     return;
   }
   const i = contest.marks.findIndex((m) => !m);
   if (i < 0) return;
-  const off = -realBetween(a, now.clock, contest.beats[i].at);
+  const b = contest.beats[i];
+  const off = -realBetween(a, now.clock, b.at) - ago;
   if (Math.abs(off) > TIMING.hopeless) return;
-  mark(i, off, gradeOf(off));
+  // (an arrow's nothing to do with the slam: the last of them pressed twice isn't it gone wrong)
+  if (b.kind === 'slam' && dir) return;
+  mark(i, off, b.dir === dir ? gradeOf(off) : 'wrong');
+  // out of their hands, if that was the last of their hold on it; and a slam that's off is off the iron
+  if (a.lost) return;
+  const k = (now.clock - a.off) / a.flight!.T;
+  const g = contest.marks[i]!.grade;
+  if (b.kind === 'slam') {
+    if (g === 'off' || contest.grip <= 0) a.lost = { k: CONTACT - 0.015, how: 'rim' };
+  } else if (contest.grip <= 0) a.lost = { k: Math.min(k + 0.02, CONTACT - 0.03), how: 'slip' };
 }
+
+/** (a press that was made in time, and is only heard of the frame after, is still in time: s) */
+const LATE = 0.03;
 
 function stepRun(real: number, inp: ContestYou, d: Dunker): number {
   const a = now.at!;
@@ -587,12 +696,13 @@ function stepRun(real: number, inp: ContestYou, d: Dunker): number {
     // up as the button's let go of; or, if it was only a tap that set you off, pressed again
     const let_ = now.held && !inp.hold && was > 0.5;
     if (a.off === null) {
-      if (inp.press || let_) press(a);
+      if (inp.press || let_) press(a, null, inp.ago);
       else if (runAt(a, now.clock)[0] <= lastChance(a)) {
         balk();
         return 1;
       }
-    } else if (inp.press) press(a);
+    } else if (inp.dir) press(a, inp.dir, inp.ago);
+    else if (inp.press) press(a, null, inp.ago);
   } else {
     if (a.off === null) {
       if (now.clock >= a.due + now.off[0] * 0.5) jump(now.clock);
@@ -605,7 +715,7 @@ function stepRun(real: number, inp: ContestYou, d: Dunker): number {
   // one gone by without a press: it's gone out of their hands (or off the iron, if that was the slam)
   if (a.off !== null && !a.lost)
     contest.beats.forEach((b, i) => {
-      if (!i || contest.marks[i] || realBetween(a, b.at, now.clock) < TIMING.near) return;
+      if (!i || contest.marks[i] || realBetween(a, b.at, now.clock) < TIMING.near * sharp(contest.plan, contest.hard) + LATE) return;
       mark(i, 9, 'miss');
       const k = (now.clock - a.off!) / a.flight!.T;
       a.lost = b.kind === 'slam' ? { k: CONTACT - 0.015, how: 'rim' } : { k: Math.min(k, CONTACT - 0.03), how: 'slip' };
@@ -625,6 +735,7 @@ function balk() {
   sfx('step', a.rim[0] + a.ax * 2, a.hall.y, a.rim[2] + a.az * 2, 6);
   contest.clock = Math.max(0, contest.clock - 2);
   setUp();
+  leap();
   to(dunkerNow().you ? 'pick' : 'ready');
   say(propOf(contest.plan.prop).half ? 'Pulled out: jump before you get to it' : 'Pulled out: jump from the mark', 'bad');
 }
@@ -660,11 +771,16 @@ function landed(a: Attempt) {
   now.spot = momentAt(a, landTime(a) + 0.01);
   now.moodT = 0;
   const you = dunkerNow().you;
-  if (contest.made) now.mood = pick(contest.marks.every((m) => m && WORTH[m.grade] >= WORTH.good) ? (['roar', 'cheer', 'ear', 'leap'] as const) : (['pump', 'cheer'] as const));
-  else {
+  if (contest.made) {
+    const clean = contest.marks.every((m) => m && WORTH[m.grade] >= WORTH.good);
+    now.going = pick(clean ? (['cheer', 'pump', 'clap'] as const) : (['none', 'clap'] as const));
+    now.mood = pick(clean ? (['roar', 'ear', 'leap', 'cheer'] as const) : (['pump', 'cheer'] as const));
+  } else {
+    now.going = 'rue';
     now.mood = pick(['rue', 'slump'] as const);
     erupt('them', 0.5);
-    say(a.lost?.how === 'short' ? 'Short! Too far out' : a.lost?.how === 'slip' ? 'Lost the ball' : 'Off the rim', 'bad');
+    const how = a.lost?.how;
+    say(how === 'clip' ? `Clipped ${propOf(contest.plan.prop).over}` : how === 'short' ? 'Short! Too far out' : how === 'slip' ? 'Lost the ball' : 'Off the rim', 'bad');
   }
   if (!contest.practice) contest.clock = Math.max(0, contest.clock - 4);
   sfx('land', now.spot.x, now.spot.y, now.spot.z, you ? 1 : 0.7);
@@ -678,6 +794,7 @@ function settle() {
       if (!contest.practice) contest.go++;
       const d = dunkerNow();
       setUp();
+      leap();
       to(d.you ? 'pick' : 'ready');
       if (!contest.practice) say(contest.go === GOES ? 'Last go' : `Go ${contest.go} of ${GOES}`, contest.go === GOES ? 'bad' : 'info');
       return;
@@ -702,13 +819,13 @@ function showAgain() {
   const g = DUNKS[a.plan.dunk].group;
   const views: View[] = g === 'legs' || g === 'back' ? ['again floor', 'again side'] : g === 'rim' ? ['again side', 'again glass'] : propOf(a.plan.prop).half ? ['again front', 'again side'] : ['again side', 'again glass'];
   now.cuts = [
-    { view: views[0], from: off - 0.12, to: end + 0.32, rate: 0.34 },
-    { view: views[1], from: off + T * 0.24, to: Math.min(end + 0.75, landTime(a)), rate: 0.26 },
+    { view: views[0], from: off - 0.25, to: end + 0.3, rate: 0.46 },
+    { view: views[1], from: off + T * 0.3, to: Math.min(end + 0.5, landTime(a)), rate: 0.3 },
   ];
   now.cut = 0;
   now.clock = now.cuts[0].from;
   stage.through = stage.through2 = -1;
-  arena.cut = true;
+  leap();
   to('replay');
 }
 function stepReplay(real: number, skip: boolean): number {
@@ -727,7 +844,7 @@ function stepReplay(real: number, skip: boolean): number {
     }
     now.clock = now.cuts[now.cut].from;
     stage.through = stage.through2 = -1;
-    arena.cut = true;
+    leap();
     changed();
   }
   return c.rate;
@@ -741,6 +858,7 @@ function toJudges() {
   contest.score = null;
   contest.banner = null;
   now.cardT = 0;
+  leap();
   to('judges');
 }
 /** the card that's coming up now is this far up (0 … 1) */
@@ -809,7 +927,7 @@ function mood() {
   return { tense: 0, swell: 0, chant: p === 'over' ? 1 : 0.7, jeer: 0 };
 }
 
-const scene: Scene = { view: 'sweep', t: 0, aspect: 1.6, angle: 0, who: [0, 0, 0], way: [0, 1], ball: [0, 0, 0], run: 0, up: 0, broad: 0 };
+const scene: Scene = { view: 'sweep', t: 0, aspect: 1.6, angle: 0, who: [0, 0, 0], way: [0, 1], ball: [0, 0, 0], run: 0, up: 0, mark: 4, broad: 0, high: 0, spot: [0, 0], out: [0, 1] };
 
 function viewNow(): View {
   const a = now.at;
@@ -822,7 +940,8 @@ function viewNow(): View {
     case 'pick':
       return 'pick';
     case 'run':
-      return a?.off !== null && a && now.clock > slamTime(a) + 0.16 ? 'down' : 'go';
+      // (from under it, if they're staying up there)
+      return a?.off !== null && a && a.hang > 0 && !a.lost && now.clock > slamTime(a) + 0.2 ? 'down' : 'go';
     case 'after':
       return 'after';
     case 'replay':
@@ -837,6 +956,16 @@ function viewNow(): View {
   }
 }
 
+/** What they do when it's their face up there */
+const STRUTS: ArenaPose[] = ['roar', 'ear', 'pump', 'clap', 'cheer'];
+/** One of the celebrations' own ups and downs, and the turn in the air: whoever draws the body is told where it is (celebrate.ts) */
+const party = partyFrame();
+function jumped(pose: ArenaPose, t: number): { up: number; round: number; air: boolean } {
+  if (pose !== 'leap') return { up: 0, round: 0, air: false };
+  partyAt('leap', t, party);
+  return { up: Math.max(0, party.lift), round: party.spin * Math.PI * 2, air: party.lift > 0.03 };
+}
+
 /** Where the winner's stood with it */
 const CENTRE: [number, number] = [0, 4.4];
 
@@ -848,8 +977,20 @@ function place(dt: number) {
   const t = phase === 'pick' || phase === 'ready' ? 0 : now.clock;
   /** whoever's up is out on the floor (rather than waiting by the side) */
   const on = !!a && (phase === 'pick' || phase === 'ready' || phase === 'run' || phase === 'after' || phase === 'replay' || phase === 'judges');
-  let m: Moment | null = on ? momentAt(a, phase === 'judges' ? Math.max(now.clock, landTime(a)) : t) : null;
-  if (m && phase === 'after' && now.spot) m = { ...now.spot, down: now.moodT };
+  const after = on && (phase === 'after' || phase === 'judges');
+  let m: Moment | null = on ? momentAt(a, after ? landTime(a) + 0.01 : t) : null;
+  if (m && a && after) {
+    // sunk into it, round, and off out of the way; and then what they think of it
+    const w = walkOff(a, now.moodT, contest.made);
+    const stood = now.moodT - (contest.made ? WALKED - 0.1 : WALKED + 0.3);
+    // (they were down a moment before it was `after`)
+    const down = now.moodT + 0.12;
+    const pose = down < 0.6 ? 'landed' : stood < 0 ? now.going : now.mood;
+    const poseT = down < 0.6 ? down : stood < 0 ? Math.max(0, down - 0.6) : stood;
+    const j = jumped(pose, poseT);
+    m = { ...m, ...w, y: hall.y + j.up, facing: w.facing + j.round, air: j.air, pose, poseT, down: now.moodT, stride: null };
+  }
+  const plant = a && phase !== 'pick' && phase !== 'ready' && !after ? plantAt(a, t) : null;
 
   /* what's in the lane, and how the ball's coming */
   const p = propOf(contest.plan.prop);
@@ -869,6 +1010,7 @@ function place(dt: number) {
     stage.mark.yaw = stage.propYaw;
   }
   stage.drone.on = shown && contest.plan.feed === 'drone';
+  stage.propHit = shown && now.caught >= 0 && now.clock > now.caught ? now.clock - now.caught : -1;
 
   /* the ball */
   for (let i = 0; i < 2; i++) {
@@ -901,6 +1043,10 @@ function place(dt: number) {
   };
   const won = phase === 'over' ? contest.winner : null;
   const cheer = (id: number): [ArenaPose, number] => (stands.joy.us > 0.4 ? [id % 2 ? 'cheer' : 'clap', contest.t + id] : stands.woe.us > 0.35 ? ['rue', contest.t + id] : ['none', contest.t]);
+  const strut = (id: number): [ArenaPose, number] => {
+    const into = contest.t % FACE;
+    return faceNow().id === id && into > 0.3 ? [STRUTS[(id * 2 + contest.dunkers[id].number) % STRUTS.length], into - 0.3] : ['none', contest.t];
+  };
   const youNow = contest.dunkers.find((d) => d.you)!;
   let pose: ArenaPose = 'none';
   let poseT = contest.t;
@@ -909,26 +1055,29 @@ function place(dt: number) {
   if (mine) {
     pose = mine.pose;
     poseT = mine.poseT;
-    if (mine.down >= 0 && (phase === 'after' || phase === 'judges')) [pose, poseT] = [now.mood, now.moodT + (phase === 'judges' ? contest.t + 3 : 0)];
     arena.flight = mine.flight;
     arena.dunk = contest.plan.dunk;
     arena.lost = mine.lost;
     arena.reach = mine.flight && !mine.flight.hang ? reaching(a!, t) : null;
     arena.bounce = mine.bounce;
     arena.hand = 1;
-    arena.puppet = { x: mine.x, y: mine.y, z: mine.z, facing: mine.facing, speed: mine.speed, airborne: mine.air, done: false };
+    arena.puppet = { x: mine.x, y: mine.y, z: mine.z, facing: mine.facing, speed: mine.speed, airborne: mine.air, done: false, stride: mine.stride, plant };
   } else {
     let [x, z, face] = waiting(youNow.id);
     if (won === youNow.id) {
       [x, z] = atHall(hall, ...CENTRE);
       face = headingIn(hall, 0.25, 1);
       pose = 'trophy';
-    } else if (phase === 'faces' && faceNow().you) pose = 'none';
+    } else if (phase === 'faces' && faceNow().you) [pose, poseT] = strut(youNow.id);
     else if (won !== null) pose = 'clap';
     else [pose, poseT] = cheer(youNow.id);
     arena.flight = null;
     arena.puppet = { x, y: hall.y, z, facing: face, speed: 0, airborne: false, done: false };
   }
+  // (over to the bench, or back out: that's not somewhere they'd have got to)
+  const { x: px, z: pz } = arena.puppet!;
+  if (Math.hypot(px - now.at0[0], pz - now.at0[1]) > 0.6) arena.leapt++;
+  now.at0 = [px, pz];
   if (arena.pose !== pose) arena.pose = pose;
   arena.poseT = poseT;
 
@@ -942,11 +1091,12 @@ function place(dt: number) {
     w.up = 0;
     w.hands = [0, 0];
     w.y = hall.y;
+    w.stride = null;
+    w.plant = null;
     if (w.kind === 'dunker') {
       w.shown = true;
       if (on && me.id === w.n && m) {
-        Object.assign(w, { x: m.x, y: m.y, z: m.z, facing: m.facing, speed: m.speed, air: m.air, pose: m.pose, poseT: m.poseT, flight: m.flight, lost: m.lost, bounce: m.bounce, dunk: contest.plan.dunk, hands: reaching(a!, t) });
-        if (m.down >= 0 && (phase === 'after' || phase === 'judges')) [w.pose, w.poseT] = [now.mood, now.moodT + (phase === 'judges' ? contest.t + 3 : 0)];
+        Object.assign(w, { x: m.x, y: m.y, z: m.z, facing: m.facing, speed: m.speed, air: m.air, pose: m.pose, poseT: m.poseT, flight: m.flight, lost: m.lost, bounce: m.bounce, dunk: contest.plan.dunk, hands: reaching(a!, t), stride: m.stride, plant });
         continue;
       }
       [w.x, w.z, w.facing] = waiting(w.n);
@@ -956,7 +1106,7 @@ function place(dt: number) {
         w.pose = 'trophy';
         w.poseT = contest.t;
       } else if (won !== null) [w.pose, w.poseT] = ['clap', contest.t + w.n];
-      else [w.pose, w.poseT] = phase === 'faces' ? ['none', contest.t] : cheer(w.n);
+      else [w.pose, w.poseT] = phase === 'faces' ? strut(w.n) : cheer(w.n);
     } else if (w.kind === 'judge') {
       w.shown = true;
       [w.x, w.z] = atHall(hall, TABLE.s + 0.5, TABLE.from + TABLE.gap * w.n);
@@ -982,6 +1132,8 @@ function place(dt: number) {
       const past = phase === 'after' || (a.off !== null && now.clock > slamTime(a) + 0.1);
       w.pose = past && contest.made ? 'cheer' : many > 3 || coming || phase === 'replay' ? 'duck' : 'none';
       w.poseT = contest.t + w.n * 0.4;
+      // (a foot in the back of the head)
+      if (stage.propHit > 0.05 * w.n && !p.gives) [w.pose, w.poseT] = stage.propHit < 1 ? ['stagger', stage.propHit - 0.05 * w.n] : ['rue', stage.propHit - 1];
       if (p.gives) {
         // up through the roof, the ball held up
         const h = heldUpAt(a);
@@ -999,22 +1151,20 @@ function place(dt: number) {
 
   /* and the camera on it */
   const view = viewNow();
-  if (view !== contest.view) {
+  // (the same sort of shot of somebody else is another shot: and one of anybody else is a cut, not a glide across the hall)
+  const shot = `${view} ${phase === 'faces' ? faceNow().id : `${contest.round} ${contest.nth} ${contest.turn} ${view === 'go' || view === 'down' ? '' : contest.go}`}`;
+  if (shot !== now.shot) {
+    now.shot = shot;
     contest.view = view;
     now.viewT = 0;
-    // (from beside them to under them in one move, as they come in)
-    arena.cut = true;
+    // (from over their shoulder to alongside them's one move)
+    if (view !== 'go' || scene.view !== 'pick') arena.cut = true;
     changed();
   } else now.viewT += dt;
   let who: { x: number; y: number; z: number; facing: number } = arena.puppet!;
   if (phase === 'faces' || phase === 'over') {
     const id = phase === 'faces' ? faceNow().id : contest.winner!;
     who = contest.dunkers[id].you ? arena.puppet! : stage.cast.find((w) => w.kind === 'dunker' && w.n === id)!;
-    if (phase === 'faces' && scene.view === 'face' && Math.floor(contest.t / FACE) !== Math.floor((contest.t - dt) / FACE)) {
-      now.viewT = 0;
-      arena.cut = true;
-      changed();
-    }
   } else if (m) who = m;
   scene.view = view;
   scene.t = now.viewT;
@@ -1025,6 +1175,13 @@ function place(dt: number) {
     scene.run = clamp(now.clock / a.due, 0, 1);
     scene.up = a.off === null ? 0 : (now.clock - a.off) / (a.flight!.T * CONTACT);
     scene.broad = p.broad;
+    scene.high = p.high;
+    scene.mark = a.mark;
+    if (after) {
+      const end = walkOff(a, 9, contest.made);
+      scene.spot = inHall(hall, end.x, end.z);
+      scene.out = inHall(hall, hall.x - Math.sin(end.facing), hall.z - Math.cos(end.facing));
+    }
   }
   const [ws, wd] = inHall(hall, who.x, who.z);
   scene.who = [ws, who.y - hall.y, wd];
@@ -1041,6 +1198,12 @@ function place(dt: number) {
 /** The dribble, and what comes off the rim, the floor and the glass */
 function noises(dt: number) {
   const a = now.at;
+  if (a && contest.plan.feed !== 'drone' && stage.balls[0].on && (contest.phase === 'pick' || contest.phase === 'ready')) {
+    // (stood there bouncing it)
+    const n = Math.floor(now.idle * IDLE + 0.5);
+    if (n !== Math.floor((now.idle - dt) * IDLE + 0.5) && momentAt(a, 0).pose === 'dribble') sfx('hoopsBounce', stage.balls[0].x, a.hall.y, stage.balls[0].z, 0.28);
+    return;
+  }
   if (!a || (contest.phase !== 'run' && contest.phase !== 'after' && contest.phase !== 'replay')) return;
   const b = stage.balls[0];
   const floor = a.hall.y;
@@ -1051,7 +1214,10 @@ function noises(dt: number) {
   if (at[1] < floor + 0.34 && at[1] <= was[1] && at[1] < next_[1] && dt > 0) sfx('hoopsBounce', b.x, b.y, b.z, contest.phase === 'run' ? 0.55 : 0.8);
   if (a.lost && a.off !== null) {
     const hit = a.off + a.lost.k * a.flight!.T;
-    if (now.clock - dt < hit && now.clock >= hit && a.lost.how !== 'slip') {
+    if (now.clock - dt < hit && now.clock >= hit && a.lost.how === 'clip') {
+      sfx('knock', stage.propX, floor + 1, stage.propZ, 1.4);
+      arena.shake = 0.7;
+    } else if (now.clock - dt < hit && now.clock >= hit && a.lost.how !== 'slip') {
       sfx('rim', a.rim[0], a.rim[1], a.rim[2], 1.6);
       sfx('doink', a.rim[0], a.rim[1], a.rim[2], 0.9);
       stage.rattle = 0.8;

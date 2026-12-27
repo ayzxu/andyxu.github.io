@@ -21,6 +21,7 @@ import { CONTACT, DUNKS, LIFT, dunkAt, dunkFlight } from './dunks';
 import { gripsAt, moveOf } from './dunkMoves';
 import { dunkBall, hooked, inAir, SECOND, type InAir } from './dunkRig';
 import { propOf, type Plan, type Prop } from './contestJudge';
+import { cadenceAt } from './gait';
 
 /* --- The hall --------------------------------------------------------------------------------- */
 
@@ -51,7 +52,7 @@ export const SLAM = 0.735;
 /** where it's caught, when it's been thrown or bounced up (`k`) */
 const CATCH = 0.2;
 
-export type Lost = { k: number; how: 'slip' | 'rim' | 'short' };
+export type Lost = { k: number; how: 'slip' | 'rim' | 'short' | 'clip' };
 export type Attempt = {
   plan: Plan;
   hall: Hall;
@@ -79,6 +80,11 @@ export type Attempt = {
   hang: number;
   /** which way it squirts off, if it does */
   way: 1 | -1;
+  /** the ball's bounce as they set off (in whole bounces), and how many a second from there: in the hand as it's picked up */
+  bounced: number;
+  beat: number;
+  /** real seconds between one press and the next, at the least */
+  gap: number;
 };
 
 /** Where the middle of what's jumped over is, out from the rim: far enough to
@@ -144,10 +150,23 @@ export function attempt(plan: Plan, hall: Hall, size = 1, way: 1 | -1 = 1): Atte
       }
   }
   const from = Math.min(14, mark + RUN);
-  const made: Attempt = { ...a, from, mark, over, ideal: null as unknown as ArenaFlight, due: 0, off: null, early: 0, flight: null, lost: null, hang: 0, way };
+  const made: Attempt = { ...a, from, mark, over, ideal: null as unknown as ArenaFlight, due: 0, off: null, early: 0, flight: null, lost: null, hang: 0, way, bounced: 0, beat: 0, gap: GAP };
+  // (sets the bounce going, from a standing start)
+  setOff(made, 0);
   made.due = whenAt(made, mark);
   made.ideal = flightFrom(a, mark, runAt(made, made.due)[1], over);
+  made.beat = beatFrom(made);
   return made;
+}
+/** They're off, the ball `bounced` bounces into its dribble: from there it's in the hand again just as it's wanted */
+export function setOff(a: Attempt, bounced: number) {
+  a.bounced = bounced;
+  a.beat = beatFrom(a);
+}
+function beatFrom(a: Attempt): number {
+  if (!a.ideal) return DRIBBLE;
+  const t = Math.max(0.3, pickedUp(a));
+  return (Math.max(1, Math.round(a.bounced + DRIBBLE * t)) - a.bounced) / t;
 }
 
 /** The run, `t` seconds in: how far out they've got to, and how fast */
@@ -176,49 +195,113 @@ export const lastChance = (a: Attempt) => {
 export const GOOD = 0.5;
 export const REACH = 1.05;
 
+/** Where the legs are in their stride, `t` seconds in (radians: runner.ts's phase): so the left foot's just coming down as they get to the mark */
+export function stridingAt(a: Attempt, t: number): number {
+  const n = Math.max(1, Math.ceil(Math.abs(a.due - t) / 0.025));
+  const h = (a.due - t) / n;
+  let turns = 0;
+  for (let i = 0; i < n; i++) turns += h * cadenceAt(runAt(a, t + (i + 0.5) * h)[1]);
+  const p = Math.PI / 2 - turns * Math.PI * 2;
+  return ((p % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+}
+
+/** The foot they go up off (the left), stuck to the floor while they do: where its ankle is, and how much it's held there */
+export function plantAt(a: Attempt, t: number): { at: P3; w: number } | null {
+  if (a.off === null || !a.flight) return null;
+  const f = a.flight;
+  const u = (t - a.off) / (f.T * LIFT);
+  if (u < 0 || u > 1) return null;
+  const [x, , z] = dunkAt(f, f.dunk!, f.T * LIFT * 0.5);
+  // (a little to their left of the way they're going; up on the toes at the end of it)
+  const side = 0.07;
+  const up = ease01((u - 0.45) / 0.5);
+  return { at: [x - a.az * side - a.ax * 0.06 * up, a.rim[1] - RIM + 0.09 + 0.11 * up, z + a.ax * side - a.az * 0.06 * up], w: ease01(u / 0.22) * (1 - ease01((u - 0.72) / 0.28)) };
+}
+const ease01 = (x: number) => {
+  const u = Math.max(0, Math.min(1, x));
+  return u * u * (3 - 2 * u);
+};
+
 /** Up they go, `t` seconds in */
 export function goUp(a: Attempt, t: number) {
   const [d, v] = runAt(a, t);
   a.off = t;
   a.early = d - a.mark;
   // (from too far out they come up short of it, whatever they do in the air)
-  a.flight = flightFrom(a, d, Math.max(3, v), a.over + Math.max(0, -a.early) * 0.12);
+  // (from further off there's less left of it by the time they get there; from right under it they've to go up the more)
+  const over = a.over - Math.max(0, a.early - 0.35) * 0.5 + Math.max(0, -a.early) * 0.12;
+  a.flight = flightFrom(a, d, Math.max(3, v), Math.max(0.12, over));
 }
+/** …and if that's not over what's in the way: when they catch it (`k`; −1: they clear it) */
+export function catches(a: Attempt): number {
+  const p = propOf(a.plan.prop);
+  if (!p.half || !a.flight) return -1;
+  const at = propAt(p);
+  for (let k = LIFT; k < CONTACT; k += 0.01) {
+    const [d, y] = outAt(a, a.flight, k * a.flight.T);
+    if (Math.abs(d - at) < p.half && y < p.high - 0.22 - BRUSH) return k;
+  }
+  return -1;
+}
+/** a foot brushing it's nothing (m) */
+const BRUSH = 0.06;
 
 /* --- What there is to get right -------------------------------------------------------------------- */
 
-export type Beat = { /** seconds into the run */ at: number; word: string; kind: 'jump' | 'trick' | 'slam' };
+export type Dir = 'up' | 'down' | 'left' | 'right';
+export type Beat = { /** seconds into the run */ at: number; word: string; kind: 'jump' | 'trick' | 'slam'; /** which way to press, for a trick */ dir: Dir | null };
+/** Which way each part of a dunk is pressed: the way it goes, near enough, so a windmill's down and
+    round, and a spin's a quarter of the way round the arrows for each half turn */
+const WAYS: Record<string, Dir> = {
+  'Cock it back': 'up', Turn: 'right', 'Down to the hip': 'down', 'And round': 'right', Down: 'down', '180': 'right', '360': 'down', '540': 'left', '720': 'up',
+  Over: 'up', 'Out of it': 'down', 'Through the legs': 'down', 'Hold it up': 'up', 'Down the back': 'down', Up: 'up', 'Cover your eyes': 'left', Round: 'right', 'Hang there': 'up',
+  Clutch: 'down', Windmill: 'left', Spin: 'right', Cradle: 'down', Reach: 'up', Outside: 'right', 'In and through': 'left', Backwards: 'left', 'All the way round': 'right',
+  'Under one': 'down', 'Under the other': 'down', 'Knees up': 'up', 'Under both': 'down', 'Behind the back': 'left', 'Lose it': 'left', 'Find it': 'right', 'Behind you': 'down',
+  'Bend over it': 'up', Higher: 'up', 'And again': 'down', Back: 'down', 'And over': 'up', Sideways: 'left', Twist: 'right', 'Keep flying': 'up', Fly: 'up', 'Go and get it': 'up',
+  'Catch it': 'down', 'Both up': 'up',
+};
+export const wayOf = (word: string): Dir => WAYS[word] ?? 'up';
+/** When each of a dunk's presses is (`k`): as it happens, near enough, but evened out some, so there's a rhythm to it and it needn't be slowed down for the closest two */
+function pressesOf(a: Attempt): number[] {
+  const ks = moveOf(a.plan.dunk).beats.map((b) => b[0]);
+  const n = ks.length;
+  return ks.map((k, i) => k + (FIRST + ((SLAM - FIRST) * (i + 1)) / (n + 1) - k) * (n > 1 ? 0.75 : 0.15));
+}
+/** (from a moment after the jump) */
+const FIRST = 0.06;
 /** The take-off, each part of it, and the slam */
 export function beatsOf(a: Attempt): Beat[] {
   const off = a.off ?? a.due;
   const T = (a.flight ?? a.ideal).T;
   const m = moveOf(a.plan.dunk);
-  return [{ at: a.off ?? a.due, word: 'Jump', kind: 'jump' }, ...m.beats.map(([k, word]) => ({ at: off + k * T, word, kind: 'trick' as const })), { at: off + SLAM * T, word: 'SLAM', kind: 'slam' }];
+  return [{ at: a.off ?? a.due, word: 'Jump', kind: 'jump', dir: null }, ...pressesOf(a).map((k, i) => [k, m.beats[i][1]] as const).map(([k, word]) => ({ at: off + k * T, word, kind: 'trick' as const, dir: wayOf(word) })), { at: off + SLAM * T, word: 'SLAM', kind: 'slam', dir: null }];
 }
 
-/** How fast the world goes at a moment of it: slower as the mark comes up, and
-    in the air as slow as it takes for the parts to be half a second apart */
+/** real seconds between one press and the next, unless it's said */
+export const GAP = 0.38;
+/** How fast the world goes at a moment of it: as it is, on the run; in the
+    air, only as slow as it takes for the presses to be `gap` apart, and one
+    speed all the way; and as it goes down it all but stops, for a blink */
 export function rateAt(a: Attempt, t: number): number {
-  const ease = (x: number, y: number, k: number) => {
-    const u = Math.max(0, Math.min(1, k));
-    return x + (y - x) * u * u * (3 - 2 * u);
-  };
+  const mixed = (x: number, y: number, k: number) => x + (y - x) * ease01(k);
   const off = a.off ?? a.due;
-  const run = ease(1, 0.55, (t - (a.due - 0.55)) / 0.4);
-  if (t < off) return run;
+  if (t < off) return 1;
   const T = (a.flight ?? a.ideal).T;
   const air = airRate(a);
-  const down = off + T * (CONTACT + 0.04);
-  if (t < down) return ease(run, air, (t - off) / (0.1 * T));
-  return ease(air, a.hang ? 0.7 : 0.9, (t - down) / 0.3);
+  const down = off + T * CONTACT;
+  if (t < down) return mixed(1, air, (t - off) / (0.11 * T));
+  if (a.lost) return mixed(air, 1, (t - down) / 0.2);
+  if (t < down + STOPPED) return 0.13;
+  return mixed(0.42, 1, (t - down - STOPPED) / 0.24);
 }
+/** how much of the world's time the blink takes (s: about a tenth of a second to look at) */
+const STOPPED = 0.012;
 function airRate(a: Attempt): number {
   const T = (a.flight ?? a.ideal).T;
-  const m = moveOf(a.plan.dunk);
-  const ks = [0.1, ...m.beats.map((b) => b[0]), SLAM];
+  const ks = [FIRST, ...pressesOf(a), SLAM];
   let gap = 1;
   for (let i = 1; i < ks.length; i++) gap = Math.min(gap, ks[i] - ks[i - 1]);
-  return Math.max(0.2, Math.min(0.46, (gap * T) / 0.5));
+  return Math.max(0.24, Math.min(0.86, (gap * T) / a.gap));
 }
 /** Real seconds between two moments of it (− if it's gone by) */
 export function realBetween(a: Attempt, from: number, to: number): number {
@@ -248,6 +331,8 @@ export type Moment = {
   bounce: number;
   /** on the ground again: how long (s; −1: not yet) */
   down: number;
+  /** where the legs are in the stride, if it's kept in step with something (radians) */
+  stride: number | null;
 };
 
 /** When the ball goes through (or would have) */
@@ -287,7 +372,7 @@ const pickedUp = (a: Attempt) => Math.min(a.due, thrownAt(a)) - PICK_UP;
 export function momentAt(a: Attempt, t: number): Moment {
   const floor = a.rim[1] - RIM;
   const facing = Math.atan2(a.ax, a.az);
-  const base: Moment = { x: 0, y: floor, z: 0, facing, speed: 0, air: false, pose: 'none', poseT: t, flight: null, lost: false, bounce: 1, down: -1 };
+  const base: Moment = { x: 0, y: floor, z: 0, facing, speed: 0, air: false, pose: 'none', poseT: t, flight: null, lost: false, bounce: 1, down: -1, stride: null };
   const put = (d: number) => {
     base.x = a.rim[0] + a.ax * d;
     base.z = a.rim[2] + a.az * d;
@@ -298,11 +383,11 @@ export function momentAt(a: Attempt, t: number): Moment {
     put(Math.max(d, last));
     base.speed = d < last ? 0 : v;
     const has = t < thrownAt(a);
+    if (t > 0) base.stride = stridingAt(a, t);
     if (moveOf(a.plan.dunk).second) base.pose = 'hold';
-    else if (has && t <= 0) base.pose = 'hold';
     else if (has) {
       base.pose = t > pickedUp(a) ? 'hold' : 'dribble';
-      base.bounce = Math.abs(Math.cos(Math.PI * DRIBBLE * t));
+      base.bounce = Math.abs(Math.cos(Math.PI * (a.bounced + a.beat * Math.max(0, t))));
     }
     return base;
   }
@@ -321,6 +406,8 @@ export function momentAt(a: Attempt, t: number): Moment {
   if (t >= land) {
     landed();
     base.down = t - land;
+    base.pose = 'landed';
+    base.poseT = t - land;
     return base;
   }
   base.air = u > f.T * LIFT;
@@ -338,7 +425,7 @@ export function momentAt(a: Attempt, t: number): Moment {
       base.z = fz + (z - fz) * w;
       base.pose = 'hang';
       base.poseT = t - hang;
-      base.flight = { x0: base.x, y0: base.y, z0: base.z, x1: base.x, y1: base.y, z1: base.z, peak: 0, t: t - hang, T: a.hang, spin: 0, flip: 0, face: facing, turned: f.spin, hang: true, dunk: { ...fd, hold: true } };
+      base.flight = { x0: base.x, y0: base.y, z0: base.z, x1: base.x, y1: base.y, z1: base.z, peak: 0, t: t - hang, T: a.hang, spin: 0, flip: 0, face: facing, turned: f.spin, hang: true, of: a, dunk: { ...fd, hold: true } };
       return base;
     }
     landed();
@@ -351,9 +438,9 @@ export function momentAt(a: Attempt, t: number): Moment {
   if (u < f.T) {
     const [x, y, z] = dunkAt(f, fd, u);
     base.x = x;
-    base.y = y;
+    base.y = y + pushed(f, u);
     base.z = z;
-    base.flight = { ...f, t: u, dunk: hang > 0 ? { ...fd, hold: true } : fd };
+    base.flight = { ...f, of: f, t: u, dunk: hang > 0 ? { ...fd, hold: true } : fd };
     base.speed = u < f.T * LIFT ? fd.v0 : 0;
     return base;
   }
@@ -363,7 +450,56 @@ export function momentAt(a: Attempt, t: number): Moment {
   return base;
 }
 
+/* --- And after ------------------------------------------------------------------------------------------- */
+
+/** How long they're over it before they stop, and stand there (s) */
+export const WALKED = 1.75;
+/**
+ * Down again, `t` seconds on: sunk into it, then round and off along the end
+ * line toward the judges, and there they stop and look out at everybody
+ * (what's been jumped is still in the lane). `glad`: with a spring in it, or not.
+ */
+export function walkOff(a: Attempt, t: number, glad: boolean): { x: number; z: number; facing: number; speed: number } {
+  const l = momentAt(a, landTime(a) + 1e-4);
+  const from = l.facing;
+  const along = headingIn(a.hall, 1, -0.14);
+  // (with something big there, out past the end of it)
+  const p = propOf(a.plan.prop);
+  const wide = p.broad > 1.2 || p.half > 0.5;
+  const out = wide ? headingIn(a.hall, 0.94, 0.34) : headingIn(a.hall, 0.62, 0.78);
+  const turn = (x: number, y: number, k: number) => x + Math.atan2(Math.sin(y - x), Math.cos(y - x)) * ease01(k);
+  const [go, top, stop] = glad ? [0.34, wide ? 3 : 2.5, WALKED] : [0.62, wide ? 2.2 : 1.35, WALKED + 0.35];
+  // (stepping round as they go, not spun on the spot)
+  const way = (u: number) => turn(turn(from, along, (u - go) / (wide ? 0.45 : 0.75)), out, (u - stop + (wide ? 0.25 : 0.6)) / 0.7);
+  const pace = (u: number) => top * ease01((u - go + (wide ? -0.1 : 0.14)) / 0.42) * (1 - ease01((u - stop + 0.45) / 0.45));
+  let { x, z } = l;
+  const end = Math.min(t, stop);
+  const n = Math.ceil(end / 0.02);
+  for (let i = 0; i < n; i++) {
+    const u = ((i + 0.5) * end) / n;
+    const v = (pace(u) * end) / n;
+    x -= Math.sin(way(u)) * v;
+    z -= Math.cos(way(u)) * v;
+  }
+  return { x, z, facing: way(t), speed: pace(t) };
+}
+
 /* --- The ball ------------------------------------------------------------------------------------------ */
+
+/** They push off: already on the way up as the foot's still going down through the floor, not still and then flying
+    (m, over dunks.ts's own way there; for a moment either side of leaving it) */
+function pushed(f: ArenaFlight, t: number): number {
+  const w = f.dunk!;
+  const at = f.T * LIFT;
+  const u = t - at;
+  if (Math.abs(u) >= PUSH) return 0;
+  const g = w.g ?? FLOAT;
+  const v = g * (w.top - at);
+  const soft = (v * (u + PUSH) ** 2) / (4 * PUSH);
+  return Math.max(0, soft - (u > 0 ? v * u : 0));
+}
+/** how long before, and after (s) */
+const PUSH = 0.06;
 
 type P3 = [number, number, number];
 const mix = (p: P3, q: P3, u: number): P3 => [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u];
@@ -406,7 +542,7 @@ export function loose(from: P3, v: P3, floor: number, t: number, give = 0.72): P
 /** where a flight has them, for the ball to go by */
 const place = (a: Attempt, f: ArenaFlight) => (k: number): InAir => {
   const [x, y, z] = dunkAt(f, f.dunk!, k * f.T);
-  return inAir(f, k * f.T, x, y, z, f.face, a.size);
+  return inAir(f, k * f.T, x, y + pushed(f, k * f.T), z, f.face, a.size);
 };
 function inHands(a: Attempt, f: ArenaFlight, k: number, second = false): P3 {
   const p = { x: 0, y: 0, z: 0 };
@@ -451,18 +587,20 @@ export function ballAt(a: Attempt, t: number, second = false): BallAt {
       const from = inHands(a, f, last, second);
       if (!a.lost) {
         // down through the net, and off across the floor
-        const side = second ? -0.9 : 0.5;
-        return out(loose([a.rim[0] + (from[0] - a.rim[0]) * 0.3, a.rim[1] + 0.02, a.rim[2] + (from[2] - a.rim[2]) * 0.3], [a.ax * 0.55 + a.az * side, -4.4, a.az * 0.55 - a.ax * side], floor, since), since);
+        // (and well out of the way of whoever's coming down after it: to the far side, away from the cameras)
+        const side = second ? 3.0 : 2.5;
+        const back = second ? -0.3 : -0.85;
+        return out(loose([a.rim[0] + (from[0] - a.rim[0]) * 0.3, a.rim[1] + 0.02, a.rim[2] + (from[2] - a.rim[2]) * 0.3], [a.ax * back + a.az * side, -4.4, a.az * back - a.ax * side], floor, since, 0.6), since);
       }
       // off the iron, or out of their hands on the way
       const w = a.way;
       const v: P3 =
-        a.lost.how === 'slip'
+        a.lost.how === 'slip' || a.lost.how === 'clip'
           ? [-a.ax * 2.2 + a.az * 1.3 * w, 1.4, -a.az * 2.2 - a.ax * 1.3 * w]
           : a.lost.how === 'rim'
             ? [a.ax * 2.4 + a.az * 1.5 * w, 4.6, a.az * 2.4 - a.ax * 1.5 * w]
             : [a.ax * 3.1 + a.az * 0.8 * w, 1.7, a.az * 3.1 - a.ax * 0.8 * w];
-      return out(loose(a.lost.how === 'slip' ? from : [a.rim[0] + a.ax * 0.24, a.rim[1] + 0.14, a.rim[2] + a.az * 0.24], v, floor, since));
+      return out(loose(a.lost.how === 'slip' || a.lost.how === 'clip' ? from : [a.rim[0] + a.ax * 0.24, a.rim[1] + 0.14, a.rim[2] + a.az * 0.24], v, floor, since));
     }
     const caught = gives ? takenAt(a, f) : a.plan.feed === 'dribble' ? -1 : CATCH;
     if (k >= caught + (gives ? 0.08 : 0)) return out(inHands(a, f, k, second));
@@ -511,12 +649,10 @@ export function ballAt(a: Attempt, t: number, second = false): BallAt {
 
   /* theirs, on the run */
   if (two) return out(by(second ? -0.24 : 0.24, 0.95, 0.32));
-  const chest = by(0, 1.05, 0.38);
-  if (t <= 0) return out(chest);
+  // (down a little with the knees, on the last step: dunkMoves.ts has it from there)
+  const chest = by(0, 1.05 - 0.1 * ease01((t - off + 0.16) / 0.16), 0.38);
   const bounced = by(0.26, (R + now.bounce * (0.86 - R)) / a.size, 0.55);
-  const up = Math.max(0, Math.min(1, (t - pickedUp(a)) / (PICK_UP * 0.7)));
-  const start = Math.min(1, t / 0.12);
-  return out(mix(mix(chest, bounced, start), chest, up * up * (3 - 2 * up)));
+  return out(mix(bounced, chest, ease01((t - pickedUp(a)) / (PICK_UP * 0.7))));
 }
 
 /** How much each hand is on it, before the dunk's own arms take over: reaching up to meet one that's on its way (left, right) */

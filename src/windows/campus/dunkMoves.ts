@@ -28,11 +28,11 @@ const LEGS = {
   /** flung wide, one ahead and one behind */
   split: [-1.2, 0.35, 0.55, 0.62, 0.5, 0.7, 0.4, 0.4],
   /** the heels up behind, arched */
-  back: [0.4, 1.8, 0.65, 0.4, 1.8, 0.65, 0.09, 0.09],
+  back: [0.5, 1.5, 0.7, 0.12, 1.95, 0.55, 0.08, 0.13],
   /** long and straight */
   long: [0.08, 0.14, 0.7, 0.2, 0.3, 0.7, 0.05, 0.05],
   /** a ball of knees */
-  tuck: [-1.95, 2.15, 0.4, -1.95, 2.15, 0.4, 0.05, 0.05],
+  tuck: [-1.78, 2.05, 0.45, -2.02, 2.2, 0.35, 0.06, 0.1],
 } satisfies Record<string, Legs>;
 export type LegPose = keyof typeof LEGS;
 
@@ -78,12 +78,12 @@ const EASTBAY: readonly BallKey[] = [...GATHER.slice(0, 2), [0.19, 0.03, 1.16, 0
 /** the other way: in from the outside, and the left hand takes it up */
 const INVERTED: readonly BallKey[] = [...GATHER.slice(0, 2), [0.19, -0.14, 1.12, 0.38, 'right'], [0.28, -0.42, 0.96, 0.22], [0.36, -0.12, 0.83, 0.2, 'left'], [0.45, 0.16, 0.98, 0.36], [0.54, 0.4, 1.45, 0.26], LEFT_HIGH];
 /** under the right, back over, and under the left */
-const DOUBLE_EASTBAY: readonly BallKey[] = [...GATHER.slice(0, 2), [0.17, 0.01, 1.14, 0.42, 'left'], [0.24, 0, 0.88, 0.25], [0.29, -0.1, 0.82, 0.2, 'right'], [0.35, -0.44, 1.04, 0.3], [0.405, -0.08, 1.36, 0.47], [0.45, 0.0, 0.92, 0.26], [0.49, 0.1, 0.83, 0.2, 'left'], [0.55, 0.42, 1.05, 0.22], [0.6, 0.42, 1.6, 0.18], [0.66, 0.2, 2.03, 0.02]];
+const DOUBLE_EASTBAY: readonly BallKey[] = [...GATHER.slice(0, 2), [0.17, 0.01, 1.14, 0.42, 'left'], [0.24, 0, 0.88, 0.25], [0.29, -0.1, 0.82, 0.2, 'right'], [0.35, -0.44, 1.02, 0.36], [0.405, -0.1, 1.24, 0.6], [0.45, 0.0, 0.94, 0.3], [0.49, 0.1, 0.83, 0.2, 'left'], [0.55, 0.42, 1.05, 0.22], [0.6, 0.42, 1.6, 0.18], [0.66, 0.2, 2.03, 0.02]];
 /** under the pair of them, hand to hand */
 const UNDERBOTH: readonly BallKey[] = [...GATHER.slice(0, 2), [0.18, 0.12, 1.16, 0.38, 'left'], [0.27, 0.42, 0.98, 0.24], [0.35, 0.2, 0.82, 0.18], [0.39, 0, 0.8, 0.17, 'right'], [0.44, -0.24, 0.82, 0.18], [0.52, -0.46, 1.2, 0.18], [0.58, -0.4, 1.7, 0.14], [0.65, -0.2, 2.03, 0.02]];
 /** round behind, right hand to left */
 const BEHIND: readonly BallKey[] = [...GATHER.slice(0, 2), [0.19, -0.16, 1.14, 0.35, 'right'], [0.28, -0.44, 1.05, 0.04], [0.38, 0, 1.02, -0.27, 'left'], [0.46, 0.43, 1.08, -0.02], [0.55, 0.43, 1.5, 0.2], LEFT_HIGH];
-const WINDMILL: readonly BallKey[] = [...GATHER.slice(0, 2), [0.19, -0.1, 1.14, 0.4, 'right'], [0.3, -0.33, 0.86, 0.16], [0.39, -0.38, 0.98, -0.28], [0.49, -0.32, 1.55, -0.44], [0.58, -0.24, 1.97, -0.22], HIGH];
+const WINDMILL: readonly BallKey[] = [...GATHER.slice(0, 2), [0.19, -0.1, 1.14, 0.4, 'right'], [0.29, -0.36, 0.86, 0.16], [0.38, -0.44, 0.94, -0.36], [0.48, -0.38, 1.5, -0.66], [0.57, -0.27, 1.99, -0.38], HIGH];
 const CRADLE: readonly BallKey[] = [...GATHER.slice(0, 2), [0.2, -0.12, 1.14, 0.34, 'right'], [0.31, -0.38, 1.0, 0.02], [0.41, -0.38, 0.98, -0.1], [0.5, -0.3, 1.2, 0.34], [0.58, -0.2, 1.75, 0.34], [0.66, -0.2, 2.03, 0.02]];
 /** both hands, down the back of the neck to the shoulder blades */
 const SCRATCH: readonly BallKey[] = [...GATHER, [0.32, 0, 1.78, 0.2], [0.41, 0, 1.86, -0.12], [0.5, 0, 1.45, -0.31], [0.565, 0, 1.42, -0.31], [0.67, 0, 1.96, -0.1]];
@@ -161,8 +161,8 @@ export const MOVES = {
     beats: [[0.31, 'Behind the back'], [0.47, 'Through the legs']],
   },
   lostFound: { ball: [...GATHER.slice(0, 2), [0.19, -0.14, 1.14, 0.35, 'right'], [0.28, -0.43, 1.05, 0.02], [0.36, -0.06, 1.18, -0.3, 'air'], [0.53, -0.26, 1.66, 0.32, 'right'], [0.66, -0.2, 2.03, 0.02]], yaw: ONCE, legs: heels, beats: [[0.36, 'Lose it'], [0.53, 'Find it']] },
-  scorpion: { ball: SCORPION, pitch: BENT, back: [0.2, 0.1, 0.6, 0.2, 0.86, 0.2, 1, 0], nod: [0.15, -0.2, 0.4, 0.35, 0.86, 0.35, 1, -0.1], legs: [[0.26, 0.9, 'back']], finish: 'scorpion', beats: [[0.4, 'Behind you'], [0.57, 'Bend over it']] },
-  scorpion360: { ball: SCORPION, yaw: ONCE, pitch: BENT, back: [0.2, 0.1, 0.6, 0.2, 0.86, 0.2, 1, 0], nod: [0.15, -0.2, 0.4, 0.35, 0.86, 0.35, 1, -0.1], legs: [[0.26, 0.9, 'back']], finish: 'scorpion', beats: [[0.32, 'Spin'], [0.44, 'Behind you'], [0.58, 'Bend over it']] },
+  scorpion: { ball: SCORPION, pitch: BENT, back: [0.2, 0.1, 0.6, 0.2, 0.86, 0.2, 1, 0], nod: [0.15, -0.2, 0.4, 0.35, 0.86, 0.35, 1, -0.1], legs: [[0.26, 0.9, 'back']], free: { left: [0.34, 0.99, 0.56, 1.28, 0.2] }, finish: 'scorpion', beats: [[0.4, 'Behind you'], [0.57, 'Bend over it']] },
+  scorpion360: { ball: SCORPION, yaw: ONCE, pitch: BENT, back: [0.2, 0.1, 0.6, 0.2, 0.86, 0.2, 1, 0], nod: [0.15, -0.2, 0.4, 0.35, 0.86, 0.35, 1, -0.1], legs: [[0.26, 0.9, 'back']], free: { left: [0.34, 0.99, 0.56, 1.28, 0.2] }, finish: 'scorpion', beats: [[0.32, 'Spin'], [0.44, 'Behind you'], [0.58, 'Bend over it']] },
 
   honeydip: { ball: STATUE, ...reaching, legs: [[0.24, 0.7, 'long']], finish: 'elbow', beats: [[0.52, 'Reach']] },
   doubleElbow: { ball: [...GATHER, [0.34, 0, 1.8, 0.28], [0.48, 0, 2.02, 0.08], [0.65, 0, 2.04, 0.04]], ...reaching, legs: heels, finish: 'elbows', beats: [[0.48, 'Higher']] },
@@ -261,8 +261,8 @@ export function pathAt(keys: readonly BallKey[], k: number): { at: [number, numb
 /** How much each hand is on the ball (left, right), coming to it before it's theirs and leaving after */
 export function gripsAt(keys: readonly BallKey[], k: number): [number, number] {
   const out: [number, number] = [0, 0];
-  const IN = 0.07;
-  const OFF = 0.06;
+  const IN = 0.11;
+  const OFF = 0.12;
   for (let i = 0; i < keys.length; i++) {
     const h = heldAt(keys, i);
     if (h === 'air' || h === 'glass') continue;
@@ -276,11 +276,11 @@ export function gripsAt(keys: readonly BallKey[], k: number): [number, number] {
 }
 
 /** The legs' own pose, and how far into it they are (0: as any dunk's are) */
-export function legsOf(m: Move, k: number): { w: number; pose: Legs } | null {
-  let best: { w: number; pose: Legs } | null = null;
+export function legsOf(m: Move, k: number): { w: number; pose: Legs; /** something's going under them */ under: boolean } | null {
+  let best: { w: number; pose: Legs; under: boolean } | null = null;
   for (const [from, till, name] of m.legs ?? []) {
     const w = smooth(from, from + 0.16, k) * (1 - smooth(till - 0.04, till + 0.13, k));
-    if (w > 0 && (!best || w > best.w)) best = { w, pose: LEGS[name] };
+    if (w > 0 && (!best || w > best.w)) best = { w, pose: LEGS[name], under: name === 'right' || name === 'left' || name === 'both' };
   }
   return best;
 }

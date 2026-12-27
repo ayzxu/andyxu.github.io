@@ -4,11 +4,12 @@
 import * as THREE from 'three';
 import { arena } from '../arena';
 import { makeYourBody, yourLegsTo } from '../lawnBody';
-import { flowPose, gaitSpeed, makeFlow } from '../poseFlow';
-import { animateRunner, buildRunner, poseArena, type RunnerAnim } from '../runner';
+import { flowPose, gaitSpeed, makeFlow, resetFlow } from '../poseFlow';
+import { animateRunner, buildRunner, freshPose, poseArena, type RunnerAnim } from '../runner';
 import type { LawnYou } from '../volleyGame';
 import { groundAt } from '../world';
-import { graspFlight, seatFlight } from '../dunkRig';
+import { graspFlight, plantFoot, seatFlight, steadyHands } from '../dunkRig';
+import { stage } from '../contest';
 import { flowRoot } from '../poseFlow';
 import { comingToYou, match, replayHas, yourBall } from '../hoopsGame';
 import { ballInYourHands, handsOut } from '../yourBall';
@@ -114,3 +115,48 @@ export function yourHooper() {
     dispose: () => rig.dispose(),
   };
 }
+
+/** and in the dunk contest: put where it says each frame, in step with the run, a foot planted to go up off, and the
+    hands on the ball it has (as CampusScene.tsx's Runner does it, and DunkCast.tsx for the others) */
+export function yourDunker() {
+  const rig = buildRunner();
+  const flow = makeFlow();
+  const anim: RunnerAnim = { phase: 0, time: 0, air: 0, bank: 0 };
+  let leapt = arena.leapt;
+  const spot = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+  return {
+    rig,
+    /** where each joint is */
+    joints: () => ({ hips: spot(rig.body), chest: spot(rig.neck), hands: [spot(rig.hands[0]), spot(rig.hands[1])], elbows: [spot(rig.elbow[0]), spot(rig.elbow[1])], knees: [spot(rig.knee[0]), spot(rig.knee[1])], feet: [spot(rig.ankle[0]), spot(rig.ankle[1])] }),
+    /** a frame of you (true: cut to, not carried on from the last) */
+    draw(dt: number): boolean {
+      const p = arena.puppet!;
+      const f = arena.flight;
+      const cut = leapt !== arena.leapt;
+      leapt = arena.leapt;
+      if (cut) {
+        resetFlow(flow);
+        freshPose(rig);
+        Object.assign(anim, { pace: undefined, swing: undefined, limbs: undefined, feet: undefined, was: undefined, push: 0, air: p.airborne ? 1 : 0 });
+      }
+      rig.root.position.set(p.x, p.y, p.z);
+      rig.root.rotation.set(0, p.facing + Math.PI, 0);
+      rig.body.position.z = 0;
+      anim.kept = p.stride ?? null;
+      anim.give = 0;
+      animateRunner(rig, anim, gaitSpeed(flow, p.speed, dt), p.airborne, 0, dt, () => p.y);
+      rig.elbow[0].rotation.y = rig.elbow[1].rotation.y = rig.elbow[0].rotation.z = rig.elbow[1].rotation.z = 0;
+      rig.wrist[0] = rig.wrist[1] = 0;
+      poseArena(rig, arena.pose, arena.poseT, { dunk: arena.dunk, k: f && !f.hang ? f.t / f.T : 1, hand: 1, bounce: arena.bounce, cross: -1, speed: p.speed, air: anim.air, up: p.airborne && arena.pose === 'dunk' ? p.y - groundAtHoop() : 0 });
+      flowPose(rig, flow, { pose: arena.pose, poseT: arena.poseT, hand: 1, cross: -1, bounce: arena.bounce, airborne: p.airborne, y: p.y, dt });
+      if (f) seatFlight(rig, f, arena.dunk, p.x, p.y, p.z, p.facing, arena.size);
+      flowRoot(rig, flow, f, dt);
+      if (p.plant) plantFoot(rig, 0, p.plant.at, p.y, p.plant.w);
+      if (f && !arena.lost) graspFlight(rig, f, arena.dunk, p.x, p.y, p.z, p.facing, arena.size, arena.reach);
+      steadyHands(rig, cut ? 0 : dt);
+      return cut;
+    },
+    dispose: () => rig.dispose(),
+  };
+}
+const groundAtHoop = () => stage.hall?.y ?? 0;

@@ -13,6 +13,8 @@ import { arena, flightAt, HANG_REACH, HOOK_REACH, type ArenaFlight } from './are
 import { armsAt, CONTACT, GRAB, slamAt, turnedAt, type DunkId } from './dunks';
 import { freeAt, gripsAt, moveOf, pathAt, type BallKey, type Finish, type Hold, type Move } from './dunkMoves';
 import type { Rig } from './runner';
+import { footTo, type Legs } from './contact';
+import type { Limb } from './npcMotion';
 
 /** what the body turns about, up from the feet (m) */
 const HIPS = 0.95;
@@ -127,6 +129,13 @@ const bz = new THREE.Vector3();
 const basis = new THREE.Matrix4();
 const bent = new THREE.Quaternion();
 const local = new THREE.Vector3();
+const was = new THREE.Vector3();
+const turn = new THREE.Vector3();
+const turned = new THREE.Vector3();
+/** how fast an elbow swings round the line from the shoulder to the hand (rad/s); where each rig's were, and when; and the time it is, if it's a dunk's */
+const SWIVEL = 15;
+const elbows = new WeakMap<Rig, { pole: [THREE.Vector3, THREE.Vector3]; at: [number, number] }>();
+const clock = { on: false, t: 0, /** hanging there, this long */ hung: 0 };
 const ramp = (a: number, b: number, t: number) => {
   const k = Math.max(0, Math.min(1, (t - a) / (b - a)));
   return k * k * (3 - 2 * k);
@@ -137,10 +146,10 @@ const ramp = (a: number, b: number, t: number) => {
  * the way from how it was, the elbow where an elbow would be for it: down
  * and out for something in front, out to the side for something behind the
  * back, up and forward for something behind the head. `hooked`: over the
- * top of the rim, the forearm hung down inside it. The figure's matrices
- * must be up to date.
+ * top of the rim, the forearm hung down inside it; `way`: the elbow out
+ * this way, whatever it's for (from the shoulder, on the body). The figure's matrices must be up to date.
  */
-export function armTo(rig: Rig, i: 0 | 1, target: THREE.Vector3, w: number, hooked = 0) {
+export function armTo(rig: Rig, i: 0 | 1, target: THREE.Vector3, w: number, hooked = 0, way: THREE.Vector3 | null = null) {
   if (w <= 0) return;
   const sh = rig.shoulder[i];
   const el = rig.elbow[i];
@@ -149,21 +158,46 @@ export function armTo(rig: Rig, i: 0 | 1, target: THREE.Vector3, w: number, hook
   along.copy(local).sub(sh.position);
   const U = -el.position.y;
   const F = -rig.hands[i].position.y;
+  if (w < 1) {
+    // (part of the way there's part of the way for the hand, in a line: not for the joints, which might go round the other way)
+    was.set(0, -F, 0).applyEuler(el.rotation).add(el.position).applyQuaternion(sh.quaternion);
+    along.lerpVectors(was, along, w);
+    w = ramp(0, 0.35, w);
+  }
   const far = along.length() || 1e-6;
   const d = Math.max(Math.abs(U - F) + 0.05, Math.min((U + F) * 0.998, far));
   along.multiplyScalar(1 / far);
   // (which way the elbow goes: by where the hand is from the shoulder)
-  const high = ramp(-0.12, 0.2, along.y);
+  const high = ramp(-0.2, 0.3, along.y);
   const behind = ramp(-0.02, -0.4, along.z) * (1 - high);
   const over = high * ramp(0.35, -0.2, along.z);
-  pole.set(side * 0.55, -1, -0.35);
+  pole.set(side * 0.42, -0.8, -0.7);
   pole.lerp(up.set(side * 0.9, -0.15, 0.55), high * (1 - over));
   pole.lerp(up.set(side * 0.5, 0.25, 1), over);
   pole.lerp(up.set(side, 0.1, -0.45), behind);
   if (hooked > 0) pole.lerp(up.set(side * 0.15, 1, 0.25), hooked);
+  if (way) pole.copy(way);
   pole.addScaledVector(along, -pole.dot(along));
   if (pole.lengthSq() < 1e-4) pole.set(side, 0, 0).addScaledVector(along, -side * along.x);
   pole.normalize();
+  // an elbow only swings round so fast, wherever it's wanted: from where it was a moment ago
+  if (clock.on) {
+    let m = elbows.get(rig);
+    if (!m) elbows.set(rig, (m = { pole: [new THREE.Vector3(), new THREE.Vector3()], at: [-9, -9] }));
+    // (onto the rim's the same move, however the clock has it)
+    const dt = clock.hung > 0 && clock.t - m.at[i] > 0.05 ? 0.02 : clock.t - m.at[i];
+    if (dt >= 0 && dt < 0.09) {
+      const p = m.pole[i].addScaledVector(along, -m.pole[i].dot(along));
+      if (p.lengthSq() > 1e-4) {
+        p.normalize();
+        const by_ = Math.atan2(turn.crossVectors(p, pole).dot(along), p.dot(pole));
+        const most = SWIVEL * dt;
+        if (Math.abs(by_) > most) pole.copy(p).applyAxisAngle(along, Math.sign(by_) * most);
+      }
+    }
+    m.pole[i].copy(pole);
+    m.at[i] = clock.t;
+  }
   const a = (U * U - F * F + d * d) / (2 * d);
   const out = Math.sqrt(Math.max(0, U * U - a * a));
   elbowAt.copy(along).multiplyScalar(a).addScaledVector(pole, out);
@@ -201,6 +235,8 @@ export function seatDunk(rig: Rig, id: DunkId, a: InAir) {
 export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, hang = 0, on: readonly [number, number] | null = null, off?: readonly number[]) {
   const m = moveOf(id);
   rig.root.updateMatrixWorld(true);
+  clock.on = true;
+  clock.t = a.k * a.T + clock.hung;
   const k = a.k;
   const finish = m.finish ?? 'slam';
   const grips = gripsAt(m.ball, k);
@@ -219,13 +255,16 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
   for (const i of [0, 1] as const) {
     const side = i === 0 ? 1 : -1;
     const late = m.second && i === 0 ? SECOND : 0;
-    const s = byTheRim(finish, hang > 0 ? 0.92 : k - late);
+    // (hanging there: from however far down through it they'd got, on down to where they stay)
+    const s = byTheRim(finish, clock.hung > 0 ? CONTACT + 0.03 + 0.09 * ramp(0, 0.14, clock.hung) : hang > 0 ? 0.92 : k - late);
     const both = hold === 'both' && !m.second;
     const its = (m.second ? 1 : grips[i]) * (on ? on[i] : 1);
     const ball = m.second && i === 0 ? second : ballAt;
     // on the way: against the side of the ball the arm comes from (both: either side of it)
     // (and till it's got the rim, if that's where it goes: `held`, below, is from one to the other)
-    if (its > 0 && k < CONTACT + late + (finish === 'throw' ? 0.02 : 0.04)) {
+    // (thrown: the hand goes on after it, and lets it go)
+    const lets = finish === 'throw' ? 1 - ramp(0.73, 0.86, k) : 1;
+    if (its * lets > 0 && k < CONTACT + late + (finish === 'throw' ? 0.06 : 0.04)) {
       rig.shoulder[i].getWorldPosition(from);
       palm.copy(from).sub(ball).normalize();
       if (both) palm.multiplyScalar(0.25).addScaledVector(across, side).normalize();
@@ -234,7 +273,10 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
       // (and over the top of it as it's thrown down)
       const o = s.over * settled * (finish === 'throw' ? 0 : 1);
       if (o > 0) palm.lerp(from.set(ball.x + across.x * side * (both ? 0.09 : 0) + way.ax * 0.05, ball.y + R * 0.9, ball.z + across.z * side * (both ? 0.09 : 0) + way.az * 0.05), o);
-      armTo(rig, i, palm, its, hook);
+      // (one that's gone out of reach isn't chased)
+      rig.shoulder[i].getWorldPosition(from);
+      const long = (-rig.elbow[i].position.y - rig.hands[i].position.y) * 1.12;
+      armTo(rig, i, palm, its * lets * (hold === 'air' || hold === 'glass' ? 1 - ramp(long, long * 1.3, from.distanceTo(palm)) : 1), hook);
     }
     // on the rim after, or in it
     const has = armsAt(id, 1).ball;
@@ -255,6 +297,7 @@ export function handDunk(rig: Rig, id: DunkId, a: InAir, way: Way, path: Path, h
       armTo(rig, i, palm, f.w * (1 - its));
     }
   }
+  clock.on = false;
 }
 
 /**
@@ -282,7 +325,81 @@ export function graspFlight(rig: Rig, f: ArenaFlight, id: DunkId, x: number, y: 
     return inAir(f, u * f.T, px, py, pz, facing, size);
   };
   // (hanging, the other hand comes up to it too)
+  clock.hung = f.hang ? f.t : 0;
   handDunk(rig, id, at, { rim, ax, az }, place, f.hang ? ramp(0, 0.2, f.t) : 0, on, off);
+  clock.hung = 0;
+}
+
+/** How fast a hand goes, over and above the body it's on (m/s), when it's nobody's idea that it should */
+const QUICK = 15;
+const steadied = new WeakMap<Rig, { at: [THREE.Vector3, THREE.Vector3]; out: [THREE.Vector3, THREE.Vector3]; live: boolean }>();
+const elbowOut = new THREE.Vector3();
+const line = new THREE.Vector3();
+/**
+ * The hands (and the elbows) as they've ended up, kept from being somewhere else altogether
+ * from one frame to the next (let go of a rim with the arm down through it,
+ * or handed over to another pose): they get there as fast as a hand goes.
+ * Last of all, once everything else has had its say; `dt` 0 or less: afresh.
+ */
+export function steadyHands(rig: Rig, dt: number) {
+  let s = steadied.get(rig);
+  if (!s) steadied.set(rig, (s = { at: [new THREE.Vector3(), new THREE.Vector3()], out: [new THREE.Vector3(), new THREE.Vector3()], live: false }));
+  rig.root.updateMatrixWorld(true);
+  for (const i of [0, 1] as const) {
+    // (as the body has them: its own flying and spinning isn't theirs)
+    rig.spine.worldToLocal(rig.hands[i].getWorldPosition(palm));
+    // which way the elbow's out from the line between the shoulder and the hand
+    const sh = rig.shoulder[i];
+    elbowOut.copy(rig.elbow[i].position).applyQuaternion(sh.quaternion);
+    let put = false;
+    if (s.live && dt > 0) {
+      const most = QUICK * dt;
+      const far = palm.distanceTo(s.at[i]);
+      if (far > most && far < 2) {
+        palm.lerpVectors(s.at[i], palm, most / far);
+        put = true;
+      }
+      line.copy(palm).sub(sh.position).normalize();
+      const [p, q] = [turned.copy(s.out[i]), elbowOut];
+      for (const o of [p, q]) o.addScaledVector(line, -o.dot(line));
+      if (p.lengthSq() > 1e-5 && q.lengthSq() > 1e-5) {
+        p.normalize();
+        q.normalize();
+        const by_ = Math.atan2(turn.crossVectors(p, q).dot(line), p.dot(q));
+        if (Math.abs(by_) > SWIVEL * 1.25 * dt) {
+          q.copy(p).applyAxisAngle(line, Math.sign(by_) * SWIVEL * 1.25 * dt);
+          put = true;
+        }
+      }
+    }
+    s.at[i].copy(palm);
+    s.out[i].copy(elbowOut);
+    if (put) armTo(rig, i, rig.spine.localToWorld(palm), 1, 0, elbowOut);
+  }
+  s.live = dt > 0;
+  rig.root.updateMatrixWorld(true);
+}
+
+const legs: Legs = { hx: 0, hy: 0, hz: 0, thigh: 0, shin: 0 };
+const limb: Limb = { rx: 0, rz: 0, bend: 0, end: 0 };
+/**
+ * A foot (0 the left) stuck to the floor, its ankle at (x, y, z), `w` of the
+ * way from where the pose had it, whatever the body's doing over it: flat,
+ * or up on the toes as the ankle comes up. The matrices are left stale.
+ */
+export function plantFoot(rig: Rig, i: 0 | 1, at: readonly [number, number, number], floor: number, w: number) {
+  if (w <= 0) return;
+  const [hip, knee, ankle] = [rig.hip[i], rig.knee[i], rig.ankle[i]];
+  rig.root.updateMatrixWorld(true);
+  hip.parent!.worldToLocal(local.set(...at));
+  Object.assign(legs, { hx: Math.abs(hip.position.x), hy: hip.position.y, hz: hip.position.z, thigh: -knee.position.y, shin: -ankle.position.y });
+  Object.assign(limb, { rx: hip.rotation.x, rz: hip.rotation.z, bend: knee.rotation.x, end: ankle.rotation.x });
+  footTo(limb, i === 0 ? 1 : -1, legs, local.x, local.y, local.z, w);
+  hip.rotation.set(limb.rx, hip.rotation.y, limb.rz);
+  knee.rotation.x = limb.bend;
+  // (the sole on the floor; the heel up as far as the ankle is)
+  const flat = -(limb.rx + limb.bend) + Math.min(0.9, Math.max(0, at[1] - floor - 0.09) * 6);
+  ankle.rotation.x += (flat - ankle.rotation.x) * w;
 }
 
 /** Hung there by the elbows, not the hands */

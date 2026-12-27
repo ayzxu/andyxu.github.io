@@ -23,7 +23,7 @@
    there, and the arms, the legs and the back on it. */
 
 import type { ArenaFlight } from './arena';
-import { holdAt, legsOf, moveOf, trackAt, turnsAt, type MoveId } from './dunkMoves';
+import { gripsAt, holdAt, legsOf, moveOf, pathAt, trackAt, turnsAt, type Move, type MoveId } from './dunkMoves';
 
 /** (what's said between people playing is which of these by number: hoopsGame.ts, `STYLES`. New ones go on the end of DUNKS) */
 export type DunkId = MoveId;
@@ -277,7 +277,7 @@ export const GRAB = { out: 0.2, up: 0.045, apart: 0.12 };
  * rather than out on the end of the arm.
  */
 export function slamAt(k: number): { w: number; ball: [number, number]; palm: [number, number]; over: number } {
-  const w = smooth(COCKED - 0.02, CONTACT - 0.05, k) * (1 - smooth(0.92, 1, k));
+  const w = smooth(COCKED - 0.02, CONTACT - 0.05, k) * (1 - smooth(0.905, 1, k));
   const over = smooth(CONTACT - 0.12, CONTACT - 0.02, k);
   // up over the front of the rim, and down through it, faster and faster
   const u = clamp01((k - (CONTACT - 0.13)) / 0.13) ** 1.5;
@@ -303,10 +303,10 @@ export type Arm = { rx: number; rz: number; bend: number };
 export type DunkArms = { arms: [Arm, Arm]; ball: 'both' | 'left' | 'right'; tuck: number; legsApart: number };
 
 const arm = (rx: number, rz: number, bend: number): Arm => ({ rx, rz, bend });
-const between = (a: Arm, b: Arm, k: number): Arm => arm(mix(a.rx, b.rx, k), mix(a.rz, b.rz, k), mix(a.bend, b.bend, k));
+export const between = (a: Arm, b: Arm, k: number): Arm => arm(mix(a.rx, b.rx, k), mix(a.rz, b.rz, k), mix(a.bend, b.bend, k));
 
 /** Off the rim: the hands that were on it still up by it; the other arm out for balance */
-const UP = arm(-2.8, 0.22, -0.3);
+const UP = arm(-2.25, 0.45, -0.7);
 const OFF = arm(-0.9, 0.75, -0.7);
 
 /**
@@ -325,7 +325,9 @@ export function armsAt(id: DunkId, k: number): DunkArms {
   // off the rim after (or out for balance, the hand that wasn't on it)
   const s = smooth(CONTACT + 0.02, 0.97, k);
   const on = between(between(g, arm(-3.05, 0.14, -0.4), smooth(0.28, 0.62, k)), UP, s);
-  const off = between(between(g, arm(-0.8, 0.8, -1.0), smooth(0.18, 0.42, k)), OFF, s);
+  // (the other arm's never still: up and out as the ball's wound up, then thrown down and back as it goes in, against it)
+  const wide = between(arm(-0.75, 0.62, -1.15), arm(-1.45, 0.98, -0.55), smooth(0.34, COCKED, k));
+  const off = between(between(between(g, wide, smooth(0.18, 0.42, k)), arm(-0.25, 0.7, -1.2), smooth(COCKED + 0.01, CONTACT + 0.02, k)), OFF, smooth(CONTACT + 0.06, 1, k));
   const ends = m.second ? 'both' : holdAt(m.ball, 1);
   const h = holdAt(m.ball, k);
   // (knees up, but only till the slam)
@@ -361,6 +363,9 @@ export function bodyAt(id: DunkId, k: number): { left: Leg; right: Leg; apart: n
     knee: mix(track(k, 0, 1.0, 0.1, 1.55, 0.2, 1.75, 0.4, 1.5, COCKED, 1.45, CONTACT + 0.02, 0.85, 1, 0.5), 2.0, t),
     ankle: track(k, 0, 0.3, 0.2, 0.15, 0.6, 0.45, 1, 0.35),
   };
+  // (and never still: one drawing up as the other trails, slowly, all the way up)
+  const air = smooth(0.2, 0.36, k) * (1 - smooth(0.6, 0.74, k));
+  const scissor = Math.sin((k - 0.2) * 7.4) * air;
   // (its own way with them, eased into from any dunk's)
   const own = legsOf(m, k);
   if (own) {
@@ -371,16 +376,35 @@ export function bodyAt(id: DunkId, k: number): { left: Leg; right: Leg; apart: n
       l.ankle = mix(l.ankle, f, own.w);
     }
   }
+  // (a ball going under them wants them where they are)
+  const loose = own && own.under ? 1 - 0.85 * own.w : 1;
+  left.hip += 0.2 * scissor * loose;
+  right.hip -= 0.26 * scissor * loose;
+  left.knee += 0.22 * scissor * loose;
+  right.knee -= 0.2 * scissor * loose;
   return {
     left,
     right,
     apart: a.legsApart,
     out: own ? [own.pose[6] * own.w, own.pose[7] * own.w] : undefined,
-    twist: trackAt(m.twist, k),
-    back: m.back ? mix(0.3, trackAt(m.back, k), smooth(0.05, 0.2, k)) : track(k, 0, 0.26, 0.09, 0.34, 0.22, 0.04, 0.45, -0.06, COCKED, -0.24, CONTACT, rev ? -0.2 : 0.28, 1, rev ? 0 : 0.06),
+    twist: m.twist ? trackAt(m.twist, k) : shoulders(m, k),
+    back: m.back ? mix(0.3, trackAt(m.back, k), smooth(0.05, 0.2, k)) : track(k, 0, 0.26, 0.09, 0.34, 0.22, 0.04, 0.45, -0.1, COCKED, -0.33, CONTACT, rev ? -0.22 : 0.4, 1, rev ? 0 : 0.1),
     nod: m.nod ? trackAt(m.nod, k) : track(k, 0, -0.15, 0.2, -0.32, COCKED, -0.42, CONTACT, rev ? -0.45 : 0.02, 1, -0.12),
-    pitch: m.pitch ? trackAt(m.pitch, k) : track(k, 0, 0.04, LIFT, 0.1, 0.3, 0.02, COCKED, -0.1, CONTACT, rev ? -0.1 : 0.04, 1, rev ? 0.06 : -0.12),
+    pitch: m.pitch ? trackAt(m.pitch, k) : track(k, 0, 0.04, LIFT, 0.1, 0.3, 0.02, COCKED, -0.1, CONTACT, rev ? -0.1 : 0.1, 1, rev ? 0.06 : -0.12),
   };
+}
+
+/** The shoulders, turned after a ball held out in one hand (+ to the left): that one back with it as it's wound up,
+    and through after it as it goes down */
+function shoulders(m: Move, k: number): number {
+  if (m.second) return 0;
+  // (by how much each hand has of it: from one to the other's a turn, not a jump)
+  const [l, r] = gripsAt(m.ball, k);
+  const last = holdAt(m.ball, 1);
+  const side = last === 'right' ? 1 : last === 'left' ? -1 : 0;
+  const behind = Math.min(0, pathAt(m.ball, k).at[2]) * (r - l);
+  const wound = 0.85 * behind * smooth(0.16, 0.34, k) * (1 - smooth(COCKED - 0.06, COCKED + 0.06, k));
+  return wound + side * (0.3 * smooth(COCKED, CONTACT, k) - 0.16 * smooth(0.36, COCKED, k) * (1 - smooth(COCKED, CONTACT, k))) * (1 - smooth(0.88, 1, k));
 }
 
 /** Arms straight up, hands on the rim */
@@ -391,5 +415,7 @@ export const HANG_ARMS: [Arm, Arm] = [arm(-3.08, 0.16, -0.05), arm(-3.08, 0.16, 
 export function offRim(a: Arm, up: number): Arm {
   // (a windmill's has been right round: down the front, not back the way it came)
   const rx = a.rx > 1 ? a.rx - Math.PI * 2 : a.rx;
-  return between(arm(-0.55, 0.5, -0.75), { ...a, rx }, smooth(0, 1.2, up));
+  // (out to the side on the way, elbows bent: not straight out in front)
+  const half = arm(-1.35, 0.95, -1.05);
+  return up > 0.62 ? between(half, { ...a, rx }, smooth(0.62, 1.35, up)) : between(arm(-0.6, 0.64, -0.9), half, smooth(0, 0.62, up));
 }

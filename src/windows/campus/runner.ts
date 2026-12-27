@@ -29,7 +29,7 @@ import { thrownBody, type Thrown } from './thrown';
 import { Joint, loadHumans, type HumanCrowd, type Skeleton } from './humans';
 import { initialHop, type HopState } from './hop';
 import { initialGlide, type Glide } from './glide';
-import { armsAt, bodyAt, HANG_ARMS, LIFT, offRim, type Arm, type DunkId } from './dunks';
+import { armsAt, between, bodyAt, CONTACT, HANG_ARMS, LIFT, offRim, type Arm, type DunkId } from './dunks';
 import { CHANNELS, Ch, fadeFor, lawnFrame, readyFrame, swingLeg, type LawnMove } from './lawnMoves';
 import { partyAt, partyFrame } from './celebrate';
 import { STILL, keepAt, stanceAt, stanceWay, type Dive, type Stance } from './keeping';
@@ -228,6 +228,8 @@ export type Rig = {
 
 export type RunnerAnim = {
   phase: number;
+  /** the stride kept in step by somebody else (a run-up that has to end on the right foot): where it is just now (radians), or null */
+  kept?: number | null;
   time: number;
   air: number;
   bank: number;
@@ -741,7 +743,8 @@ export function animateRunner(
 ) {
   a.time += dt;
   a.air += ((airborne ? 1 : 0) - a.air) * Math.min(1, dt * (airborne ? 9 : 14));
-  const pace = (a.pace = a.pace === undefined || dt <= 0 ? speed : a.pace + (speed - a.pace) * Math.min(1, dt * 11));
+  const kept = a.kept ?? null;
+  const pace = (a.pace = a.pace === undefined || dt <= 0 || kept !== null ? speed : a.pace + (speed - a.pace) * Math.min(1, dt * 11));
   const swing = (a.swing = a.swing === undefined || dt <= 0 ? speed : a.swing + (speed - a.swing) * Math.min(1, dt * 8));
   const move = smooth(0.08, 1.1, swing);
   // (the legs step sooner than the rest of the body's into it: short steps, not a slide)
@@ -753,7 +756,7 @@ export function animateRunner(
   st.move = move;
   const run = smooth(2.4, 5.2, swing);
   const sprint = smooth(7.5, 11.5, swing);
-  a.phase = (a.phase + Math.PI * 2 * cadenceAt(pace) * dt) % (Math.PI * 2);
+  a.phase = kept ?? (a.phase + Math.PI * 2 * cadenceAt(pace) * dt) % (Math.PI * 2);
   const p = a.phase;
   const t = a.time;
   const air = a.air;
@@ -1670,6 +1673,13 @@ export type ArenaPoseOpts = {
  * forehand, backhand, serve or the toss before it, or the racket drawn back
  * while a shot charges. `t` is seconds in.
  */
+/** The next pose isn't faded into from the last (they've been put somewhere else altogether) */
+export function freshPose(rig: Rig) {
+  const b = blendOf(rig);
+  b.posed = -10;
+  b.fading = b.changed = false;
+}
+
 /** How far the hitting arm rolls over in a forehand's finish (rad, about its own length) */
 const FOREHAND_ROLL = 1.3;
 
@@ -1805,8 +1815,10 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       const k = o.k ?? 1;
       const d = armsAt(id, k);
       const up = o.up ?? 0;
-      put(L, k < 1 ? d.arms[0] : offRim(d.arms[0], up));
-      put(R, k < 1 ? d.arms[1] : offRim(d.arms[1], up));
+      // (on their way down from the rim as soon as they're off it, by how far there is still to go)
+      const off = o.up === undefined ? (k < 1 ? 0 : 1) : smooth(CONTACT + 0.05, 0.99, k);
+      put(L, off > 0 ? between(d.arms[0], offRim(d.arms[0], up), off) : d.arms[0]);
+      put(R, off > 0 ? between(d.arms[1], offRim(d.arms[1], up), off) : d.arms[1]);
       const b = bodyAt(id, k);
       // (once down on the floor again, the legs are the legs' own)
       const w = k < 1 ? 1 : air;
@@ -1819,6 +1831,18 @@ export function poseArena(rig: Rig, pose: string, t: number, o: ArenaPoseOpts = 
       rig.neck.rotation.x = b.nod;
       // (the last stride's on the floor, down in the knees)
       ground = k < 1 ? 1 - smooth(LIFT, LIFT + 0.05, k) : 0;
+      break;
+    }
+    case 'landed': {
+      // the arms out and down as the feet take it, the back bent over it, and up out of it
+      const up = smooth(0.16, 0.66, t);
+      const swing = 0.12 * Math.sin(Math.min(t, 0.5) * 9) * (1 - up);
+      set(L, mix(-0.62 - swing, -0.05, up), mix(0.62, 0.1, up), mix(-0.95, -0.24, up));
+      set(R, mix(-0.5 + swing, 0.02, up), mix(-0.72, -0.1, up), mix(-0.8, -0.22, up));
+      rig.spine.rotation.x += 0.42 * (1 - up);
+      rig.neck.rotation.x = mix(-0.34, -0.08, up);
+      rig.hip[L].rotation.z += 0.12 * (1 - up);
+      rig.hip[R].rotation.z -= 0.12 * (1 - up);
       break;
     }
     case 'hang': {

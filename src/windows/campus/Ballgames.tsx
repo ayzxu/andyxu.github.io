@@ -27,6 +27,7 @@ import { stepVolley, volley, volleyInHand, volleyKeep, volleyNear } from './voll
 import { courtNear, endMatch, hoopsBody, hoopsKeep, inApron, match, matchInput, shotCounts, shotPoints, stepMatch } from './hoopsGame';
 import { clearedAt } from './keepOff';
 import { penalty, penaltyNear } from './penalty';
+import { slowing } from './slowing';
 import { stepNets } from './goal';
 import type { PlayerState } from './runner';
 import { yourBall } from './contact';
@@ -232,7 +233,7 @@ export function Ballgames({ player, onNearCourt }: { player: React.RefObject<Pla
        F and Q are the game's */
     const game = match.on ? match.ball : null;
     // (a dunk's slow motion never outlives the game; nor a hammered spike's, on the lawn)
-    if (!match.on && !volley.on && !penalty.on && sim.rate !== 1) sim.rate = 1;
+    if (!slowing() && sim.rate !== 1) sim.rate = 1;
     if (game) {
       if (mine && mine !== game) {
         launch(mine, 0, 0, 0, 'you');
